@@ -46,6 +46,7 @@ import gzip
 import hashlib
 import json
 import math
+import os
 from pathlib import Path
 import random
 import shlex
@@ -1004,7 +1005,8 @@ def publish(project, bench, spec, header, rows, lines, extra, record):
     setting_lines, settings = settings_lines(spec.get('route_settings') or {}, spec.get('variant'))
     evaluation.publish(bench, header, rows, lines + route_lines + class_lines + setting_lines + resource_lines, reads,
                        {**extra, 'routes.tsv': routes, 'settings.tsv': settings, 'resources.tsv': text, **class_files}, record,
-                       spec['synthetic'].get('seed') if spec['kind'] == 'synthetic' else None)  # the draw of a synthetic set (#455)
+                       spec['synthetic'].get('seed') if spec['kind'] == 'synthetic' else None,  # the draw of a synthetic set (#455)
+                       de.analysis(bench) if 'de.md' in extra else None)  # the fits evaluate --de just checked (#527)
     for final, stage in CLASS_PLOTS.items():
         if (bench / stage).is_file():
             (bench / stage).replace(bench / final)
@@ -1034,6 +1036,14 @@ def read_tsv(path):
 
 def write_tsv(path, header, rows):
     Path(path).write_text('\t'.join(header) + '\n' + ''.join('\t'.join(str(v) for v in row) + '\n' for row in rows))
+
+
+def replace_text(path, text):
+    """Write `text` to `path` through a temporary file beside it, so that readers see the old file or the new one whole."""
+    path = Path(path)
+    temporary = path.with_name('.{}.{}'.format(path.name, os.getpid()))
+    temporary.write_text(text)
+    temporary.replace(path)
 
 
 def scored_samples(spec, bench):
@@ -1510,7 +1520,7 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
             ids = [e['pool_id'] for e in exact if (e['amount_a'], e['amount_b']) == (a, b)]
             lines.append('| {:g}:{:g} | {:.2f} | {} | '.format(a, b, math.log2(a / b), len(ids)) + ' | '.join(
                 '{:.2f}'.format(statistics.median(observed[r][i] for i in ids)) for r in rows if r in observed) + ' |')
-    lines += de.short_lines(metric_rows, rows) if de_lines else []
+    lines += de.short_lines(metric_rows, rows, table_keys or ()) if de_lines else []
     lines += shifted_section(per_kind, {kind: len(group) for kind, group in by_kind.items()}, kind_keys,
                              [r for r in rows if any(r in v for v in per_kind.values())])
     lines += isomirs.pool_lines(iso, iso_kinds, with_isomirs, no_isomirs)
@@ -1995,7 +2005,7 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
             absent.append('- {}: '.format(name) + ', '.join('{} ({:.0f})'.format(label(i), v) for v, i in top if v > 0))
     if absent:
         lines += ['', '## Reads on miRNAs absent from the truth (top 5, mixed samples)', ''] + absent
-    lines += de.short_lines(metric_rows, rows) if de_lines else []
+    lines += de.short_lines(metric_rows, rows, table_keys or ()) if de_lines else []
 
     def compute(units, pairs, dev_units, scored):
         result = {name: ev.mixed_metrics(name, units, pairs, dev_units) for name in rows}
@@ -2162,7 +2172,7 @@ def evaluate_biological(args, project, bench, spec, ext_dir):
             for m in methods:
                 summary[m].update(nulls_by[m])
             keys += mirgenedb.null_keys()
-            strata_lines += mirgenedb.table_lines(
+            de_lines += mirgenedb.table_lines(
                 '**Null comparisons by stratum**', 'The median share of a stratum\'s tested miRNAs called in the null splits (every call false), '
                 'by edgeR\'s exact test and limma-voom, and the miRNAs tested (`null_tested`, median over the splits): a share of a '
                 'few dozen miRNAs moves by chance.', nulls_by, mirgenedb.null_keys(), methods, md_table)
@@ -2979,7 +2989,7 @@ def imbalance(args):
     header = imbalance_series.lines(spec['name'], [], [], methods, ratios, args.seed, '', md_table, library=kit.library, arms=arms)[:3] + \
         imbalance_series.realised_lines(realised, md_table)
     if not args.de:
-        for name in ('imbalance.tsv', 'imbalance.md'):  # scores of an earlier draw, if any, before any input changes
+        for name in (*imbalance_series.FILES, 'imbalance.md'):  # scores of an earlier draw, if any, before any input changes
             (out / name).unlink(missing_ok=True)
         folders = []
         for scenario, design, ratio in scenarios:
@@ -2996,6 +3006,7 @@ def imbalance(args):
         print(out / 'imbalance.md')
         return
     contrasts, nulls, features = kit.contrasts, kit.nulls, kit.features
+    evaluated = hashlib.sha256((bench / 'evaluation.json').read_bytes()).hexdigest()  # the evaluation these counts are from
     points, null_points, between_points, versions = {s.folder: [] for s in contrasts}, [], [], ''
     fixed_shift = mixture_fixed_shift(kit.counts, kit.design, kit.between, kept, methods) if kit.between else {}
     expected = {'fixed': mixture_expected(kit.counts, kit.design, kit.between, methods, fixed_shift)} if kit.between else {}
@@ -3032,8 +3043,14 @@ def imbalance(args):
     titled = [(depth_series.de_set_name(s.folder), kit.title(s), ordered(points[s.folder])) for s in contrasts]
     null_points, between_points = ordered(null_points), ordered(between_points)
     out.mkdir(parents=True, exist_ok=True)
-    write_tsv(out / 'imbalance.tsv', ['method', 'design', 'arm', 'set', 'metric', 'value'],
-              imbalance_series.rows(titled, null_points, methods, between_points))
+    # imbalance.tsv, then imbalance.json binding it to the evaluation and the analysis (#532 review), each replaced whole
+    scores = '\t'.join(['method', 'design', 'arm', 'set', 'metric', 'value']) + '\n' + ''.join(
+        '\t'.join(str(v) for v in row) + '\n' for row in imbalance_series.rows(titled, null_points, methods, between_points))
+    (out / 'imbalance.json').unlink(missing_ok=True)
+    replace_text(out / 'imbalance.tsv', scores)
+    replace_text(out / 'imbalance.json', json.dumps({
+        'evaluation.json': evaluated, 'imbalance.tsv': hashlib.sha256(scores.encode()).hexdigest(), 'routes': methods,
+        'analysis': 'preset' if all('\nfilter\tfilterByExpr' in s.model for s in sets) else 'other'}, sort_keys=True) + '\n')
     write_tsv(out / 'imbalance_depths.tsv', ['design', 'set', 'first', 'second', 'ratio'], imbalance_series.realised_rows(realised))
     notes = [] if not kit.between else imbalance_series.between_notes(arms, 
         [(s.suffix[1:].replace('_vs_', ' against '), [statistics.mean(fixed_shift[m][s.suffix].values()) if fixed_shift[m][s.suffix] else float('nan')

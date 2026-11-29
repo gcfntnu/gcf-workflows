@@ -176,6 +176,8 @@ analysis.
    DE by adding the dataset's `de:` to `benchmark/dataset.yaml`. The inputs changed with #447 (`model.tsv`, and the
    column `feature` in the counts and results), so a project evaluated earlier needs `evaluate` once more before
    `de.smk`. The DE files are not listed in `evaluation.json`; the report gives each set's results SHA-256.
+   `evaluation.json` records which analysis made the DE metrics (`de_analysis`: `preset` or `other`, from the fits
+   `evaluate --de` checked); the summary shows a synthetic or biological project's DE metrics only under `preset`.
 
    **The preset** (#527) for the genome-wide synthetic and the biological datasets: limma-voom is the main test, on
    edgeR's TMMwsp normalisation factors (`calcNormFactors(method = "TMMwsp")`) of the workflow's library sizes (all the
@@ -236,7 +238,9 @@ analysis.
    `fixed`, `tmm`, `rle`, `tmmwsp`), not binned, each cell the median over the routes averaged over the projects that
    hold it: the synthetic sets' changes called and FDR, the null scenario's false calls, the unbalanced scenario's calls
    against the changes, the set-ratio pools' `offset`, and the biological null comparisons' `<test>_null_p05`, from each
-   project's `benchmark/imbalance/imbalance.tsv` (`imbalance --ratios none`) where it has one, else the preset alone.
+   project's `benchmark/imbalance/imbalance.tsv` (`imbalance --ratios none`) where its record `imbalance.json` is of the
+   project's evaluation now and of the preset's filter (only the routes evaluated now), else the preset alone. A
+   column lists the projects that gave it a value; run `imbalance` after the project's last `evaluate`.
 
    In HTML, **Figures** follow (`figures.py`), embedded as PNG with a title and caption in plain words, each from the
    projects that hold its data (settings variants left out; a figure without one is omitted):
@@ -381,7 +385,8 @@ analysis.
      `--arms` picks them (default `workflow,fixed,tmm`; every arm multiplies the fits). `--ratios none` runs the `none`
      design alone, so `--ratios none --arms workflow,fixed,tmm,rle,tmmwsp` gives each arm's false calls on the real
      null comparisons, unthinned (#527). Inputs go to `de/<design>_<arm>/<set>/`. `none` in the `workflow` arm equals the evaluation's inputs.
-   - **Scores** (`imbalance.tsv`, `imbalance.md`), per design, arm, route and test:
+   - **Scores** (`imbalance.tsv`, `imbalance.md`), per design, arm, route and test; `imbalance.json` binds `imbalance.tsv`
+     to the evaluation it was scored from (the SHA-256 of both) and records the analysis (`preset` with filterByExpr):
      - the null splits' `null_called`, `null_any` and `null_p05`, and `offset`, the median over the splits of the
        median log2 fold change (every change is null, so any shift comes from the normalisation);
      - the contrast's sets against the same arm's unthinned fits: `calls`, `recall`, `precision` and `fc_shift`, the

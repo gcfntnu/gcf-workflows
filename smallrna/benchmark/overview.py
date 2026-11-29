@@ -9,6 +9,9 @@ most samples for the cost. A column without a project is left out; a route the p
 shows its state (`not run`, `stopped`). Settings variants (#417) are left out.
 """
 import csv
+import hashlib
+import io
+import json
 import math
 import statistics
 from pathlib import Path
@@ -18,6 +21,7 @@ import yaml
 import classes
 import de
 import evaluation
+import imbalance as imbalance_series
 import resources
 
 GOOD, INTERMEDIATE, POOR = 'good', 'intermediate', 'poor'
@@ -75,7 +79,8 @@ class Project:
         self.genome = (self.spec.get('synthetic') or {}).get('mode') == 'genome'
         # a synthetic set with designed changes: not a null scenario (#453), whose structure.group.fraction is 0
         self.designed = (((self.spec.get('synthetic') or {}).get('structure') or {}).get('group') or {}).get('fraction', 1) != 0
-        self.preset = de.analysis(bench) == 'preset'  # DE metrics from #527's preset, not an earlier analysis (#531 review)
+        # DE metrics from #527's preset, as the evaluation recorded it, not an earlier analysis (#531, #532 reviews)
+        self.preset = self.record.get('de_analysis') == 'preset'
         self.bench = bench
 
         self.variant = bool(self.spec.get('variant'))
@@ -88,13 +93,25 @@ class Project:
 
     def imbalance_nulls(self):
         """{(arm, test): {route: null_p05}} of the null comparisons unthinned in each arm, from benchmark/imbalance's
-        imbalance.tsv (`imbalance --ratios none`, #530); {} without it."""
-        path = self.bench / 'imbalance' / 'imbalance.tsv'
+        imbalance.tsv (`imbalance --ratios none`, #530); {} without it, or when its record (imbalance.json) is not of
+        this evaluation, of the preset's filter and of these very scores. Only the routes evaluated now (#532 review)."""
+        folder = self.bench / 'imbalance'
+        try:
+            record = json.loads((folder / 'imbalance.json').read_text())
+            data = (folder / 'imbalance.tsv').read_bytes()
+            current = hashlib.sha256((self.bench / 'evaluation.json').read_bytes()).hexdigest()
+        except (OSError, ValueError):
+            return {}
+        if not isinstance(record, dict) or record.get('analysis') != 'preset' or record.get('evaluation.json') != current or \
+                record.get('imbalance.tsv') != hashlib.sha256(data).hexdigest():
+            return {}
+        routes = {c for c in self.columns if c not in ('truth', 'oracle') and c not in self.status}
         out = {}
-        if path.is_file():
-            for row in read_tsv(path):
-                if row['design'] == 'none' and row['set'] == 'null' and row['metric'].endswith('_null_p05'):
-                    out.setdefault((row['arm'], row['metric'][:-len('_null_p05')]), {})[row['method']] = number(row['value'])
+        for row in csv.DictReader(io.StringIO(data.decode()), delimiter='\t'):
+            if None in row.values() or None in row:  # a short or long row: not imbalance.tsv's layout
+                return {}
+            if row['design'] == 'none' and row['set'] == 'null' and row['metric'].endswith('_null_p05') and row['method'] in routes:
+                out.setdefault((row['arm'], row['metric'][:-len('_null_p05')]), {})[row['method']] = number(row['value'])
         return out
 
     def value(self, metric, route):
@@ -307,7 +324,8 @@ def analysis(paths):
     one_way = [p for p in designed if p.has('voom_false_calls_against')]
     null_scenarios = [p for p in synthetic if not p.designed]
     pools = [p for p in usable if p.kind == 'pool' and p.pool == 'ratiometric' and p.has('voom_offset')]
-    real = [p for p in usable if p.kind == 'biological' and not p.lanes and p.preset and p.has('voom_null_p05')]
+    # real data: imbalance --ratios none's arms where they are of this evaluation, else the preset's own null result
+    real = [p for p in usable if p.kind == 'biological' and not p.lanes and (p.imbalance_nulls() or (p.preset and p.has('voom_null_p05')))]
     columns += [('synthetic: changes called', designed, from_metrics('called', 'tmmwsp')),
                 ('synthetic: FDR', designed, from_metrics('fdr', 'tmmwsp')),
                 ('synthetic null: false calls', null_scenarios, from_metrics('false_calls', 'tmmwsp')),
@@ -318,24 +336,29 @@ def analysis(paths):
         found = p.imbalance_nulls().get((norm, test))
         if found is not None:
             return found
-        return {r: p.value(test + '_null_p05', r) for r in routes_of(p)} if norm == 'tmmwsp' else None
+        return {r: p.value(test + '_null_p05', r) for r in routes_of(p)} if norm == 'tmmwsp' and p.preset else None
     columns.append(('real data: null p ≤ 0.05', real, real_null))
     columns = [c for c in columns if c[1]]
     if not columns:
         return None
-    rows = []
+    rows, contributed = [], [set() for _ in columns]  # the projects that gave each column a value (#532 review)
     for test in TESTS:
         for norm in NORMALISATIONS:
             cells = []
-            for _, chosen, get in columns:
+            for i, (_, chosen, get) in enumerate(columns):
                 per_project = []
                 for p in chosen:
                     values = get(p, test, norm)
                     finite = [v for v in (values or {}).values() if v is not None]
                     if finite:
                         per_project.append(statistics.median(finite))
+                        contributed[i].add(p.path.name)
                 cells.append('{:.3f}'.format(statistics.mean(per_project)) if per_project else '')
             if any(cells):
                 rows.append([TEST_LABELS[test], norm] + cells)
-    sources = [', '.join(p.path.name for p in chosen) for _, chosen, _ in columns]
-    return ['test', 'normalisation'] + [c[0] for c in columns], rows, sources
+    keep = [i for i in range(len(columns)) if contributed[i]]
+    if not keep:
+        return None
+    rows = [row[:2] + [row[2 + i] for i in keep] for row in rows]
+    sources = [', '.join(p.path.name for p in columns[i][1] if p.path.name in contributed[i]) for i in keep]
+    return ['test', 'normalisation'] + [columns[i][0] for i in keep], rows, sources

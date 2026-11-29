@@ -22,6 +22,7 @@ import urllib.parse
 import de
 import evaluation
 import figures as summary_figures
+import imbalance as imbalance_series
 import overview as overview_table
 
 import yaml
@@ -127,7 +128,7 @@ def read_project(project, out_dir):
     table, record, intervals, routes = evaluation.read_evaluation(bench)
     columns = table[0][1:]
     values = {(row[0], c): v for row in table[1:] for c, v in zip(columns, row[1:]) if v != ''}
-    if kind in ('synthetic', 'biological') and de.analysis(bench) == 'other':  # DE metrics of an earlier analysis (#531 review)
+    if kind in ('synthetic', 'biological') and record.get('de_analysis') != 'preset':  # DE metrics of another analysis (#531, #532 reviews)
         values = {k: v for k, v in values.items() if not k[0].startswith(tuple(t + '_' for t in de.TESTS))}
     for ci in intervals:  # bootstrap intervals (#413): the value with its interval
         if (ci['metric'], ci['row']) in values and ci['low'] != '' and ci['high'] != '':
@@ -552,7 +553,8 @@ def validate_destination(projects, entry, directory, directory_links):
             if (info.st_dev, info.st_ino) in ancestors:
                 raise ValueError(f'the output {entry} is inside the project {project}')
         sources = [project / 'config.yaml', *(bench / name for name in
-                   ('dataset.yaml', 'metrics.tsv', 'report.md', '.evaluation.lock', 'evaluation.json', 'truth.tsv', 'samples.tsv'))]
+                   ('dataset.yaml', 'metrics.tsv', 'report.md', '.evaluation.lock', 'evaluation.json', 'truth.tsv', 'samples.tsv',
+                    *evaluation.EXTRA_FILES, *('imbalance/' + name for name in imbalance_series.FILES)))]
         inputs = set()
         for source in sources:
             target, links = resolve_with_links(source)

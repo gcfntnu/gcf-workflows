@@ -65,11 +65,12 @@ EXTRA_FILES = ('de.md', 'metrics_ci.tsv', 'differences.tsv', 'routes.tsv', 'sett
                'class_states.tsv', 'class_truth.tsv')
 
 
-def publish(bench, header, rows, lines, reads_processed=None, extra=None, bootstrap=None, synthetic_seed=None):
+def publish(bench, header, rows, lines, reads_processed=None, extra=None, bootstrap=None, synthetic_seed=None, de_analysis=None):
     """Publish metrics.tsv and report.md with evaluation.json, the completion record: their SHA-256 and the reads the
     evaluated run processed (`reads_processed`, as read when evaluating; null when unknown). `extra`: {name: text} of
     EXTRA_FILES published with them (an earlier evaluation's EXTRA_FILES not in it are removed), and `bootstrap`
-    ({'resamples': n, 'seed': s}) recorded with them."""
+    ({'resamples': n, 'seed': s}) recorded with them. `de_analysis`: which DE analysis made the DE metrics (de.analysis,
+    as checked when evaluating, #527), recorded when given."""
     table = '\n'.join('\t'.join(map(str, row)) for row in [header, *rows]) + '\n'
     files = {'metrics.tsv': table.encode(), 'report.md': ('\n'.join([*lines, '', REPORT_MARKER]) + '\n').encode()}
     extra = extra or {}
@@ -83,6 +84,8 @@ def publish(bench, header, rows, lines, reads_processed=None, extra=None, bootst
         record['bootstrap'] = bootstrap
     if synthetic_seed is not None:  # the draw of a synthetic set (#455)
         record['synthetic_seed'] = synthetic_seed
+    if de_analysis is not None:
+        record['de_analysis'] = de_analysis
     files['evaluation.json'] = (json.dumps(record, sort_keys=True) + '\n').encode()
     with TemporaryDirectory(dir=bench) as directory:
         stage = Path(directory)
@@ -92,10 +95,10 @@ def publish(bench, header, rows, lines, reads_processed=None, extra=None, bootst
         pending.write_text('{"status":"publishing"}\n')
         with evaluation_lock(bench, writer=True):
             pending.replace(bench / 'evaluation.json')
+            for name in set(EXTRA_FILES) - set(files):  # before the completion record: none outlives an interruption
+                (bench / name).unlink(missing_ok=True)
             for name in files:  # The completion record is installed last.
                 (stage / name).replace(bench / name)
-            for name in set(EXTRA_FILES) - set(files):
-                (bench / name).unlink(missing_ok=True)
 
 
 def evaluation_files(bench):
@@ -140,12 +143,14 @@ def read_evaluation(bench):
         except ValueError:
             raise ValueError(message) from None
         digests = {'metrics.tsv': hashlib.sha256(data).hexdigest(), 'report.md': hashlib.sha256(report).hexdigest()}
-        if not isinstance(record, dict) or set(record) - {'metrics.tsv', 'report.md', 'reads_processed', 'bootstrap', 'synthetic_seed', *EXTRA_FILES} or \
+        if not isinstance(record, dict) or set(record) - {'metrics.tsv', 'report.md', 'reads_processed', 'bootstrap', 'synthetic_seed', 'de_analysis', *EXTRA_FILES} or \
                 {k: record.get(k) for k in digests} != digests:
             raise ValueError(message)
         for name in EXTRA_FILES:
             if name in record and (name not in files or hashlib.sha256(files[name]).hexdigest() != record[name]):
                 raise ValueError(message)
+        if record.get('de_analysis', 'preset') not in ('preset', 'other'):
+            raise ValueError(message)
         count = record.get('reads_processed')
         if count is not None and (type(count) is not int or count < 0):
             raise ValueError(message)
