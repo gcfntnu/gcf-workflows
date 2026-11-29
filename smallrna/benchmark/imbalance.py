@@ -45,6 +45,7 @@ import numpy as np
 import de
 import depth
 
+FILES = ('imbalance.tsv', 'imbalance.json')  # imbalance --de's scores and their record (#532 review)
 ALL_ARMS = ('workflow',) + de.ARMS  # every arm `--arms` may name (#453, #527)
 ARMS = 'workflow,fixed,tmmwsp'  # the default, with #527's preset (tmmwsp): every arm multiplies the scenario fits
 NONE = 'none'

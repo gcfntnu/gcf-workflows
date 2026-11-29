@@ -402,6 +402,45 @@ def set_lines(title, intro, label, sets, values, rows, reference='oracle', keys=
     return lines
 
 
+SHORT_KEYS = ('called', 'false_calls', 'fdr', 'fc_bias', 'offset', 'wrong_direction', 'called_shared', 'null_called', 'null_any',
+              'null_p05')  # report.md's DE in short (#527): limma-voom's metrics of the main set, where a dataset has them
+
+
+def short_lines(metric_rows, columns, shown=()):
+    """report.md's DE section in short (#527, layer 1): limma-voom's metrics from `metric_rows` ([metric, value per
+    column], the evaluation's metric rows) under `columns`, those of the main set and those of the null comparisons
+    apart, leaving out the metrics in `shown` (already in the report's metrics table); the rest is in de.md. []
+    without DE metrics."""
+    by_metric = {row[0]: row[1:] for row in metric_rows}
+    keys = ['voom_' + key for key in SHORT_KEYS if 'voom_' + key in by_metric and 'voom_' + key not in shown]
+    lines = ['', '## Differential expression in short', '',
+             'limma-voom: #527\'s preset for the synthetic and biological datasets (edgeR\'s TMMwsp factors, the features '
+             'filterByExpr keeps); the library sizes without factors for pools and mixtures. Every test, normalisation arm, '
+             'level and null comparison is in `de.md`; `metrics.tsv` holds all their metrics.']
+    if any(k in shown for k in by_metric if k.startswith('voom_')):
+        lines[-1] += ' The main set\'s metrics of each test are in the metrics table above.'
+    if not keys:
+        return lines if shown else ['', '## Differential expression', '', 'Every test, normalisation arm, level and null comparison is in `de.md` (#527).']
+
+    def table(title, chosen):
+        return ['', title, '', '| metric | ' + ' | '.join(columns) + ' |', '|---' * (len(columns) + 1) + '|'] + \
+            ['| {} | {} |'.format(k, ' | '.join('' if v in ('', None) else str(v) for v in by_metric[k])) for k in chosen]
+    main = [k for k in keys if not k.startswith('voom_null_')]
+    nulls = [k for k in keys if k.startswith('voom_null_')]
+    if main:
+        lines += table('The main set:', main)
+    if nulls:
+        lines += table('The null comparisons (splits within a group, every call false):', nulls)
+    return lines
+
+
+def de_document(name, de_lines):
+    """de.md (#527, layer 2): a dataset's DE sections, as report.md had them."""
+    return '\n'.join(['# Differential expression: {}'.format(name), '',
+                      'The downstream layer (#527): every test, normalisation arm, level and null comparison of the evaluation. '
+                      '`report.md` has the main set\'s limma-voom in short; the metrics are in `metrics.tsv` either way.'] + de_lines) + '\n'
+
+
 def arm_lines(sets, values, rows, reference='oracle', preset=False):
     """report.md's section on the normalisation arms (#453): the whole dataset's set and each arm, with DESIGN_KEYS and
     the reference keys. `sets` as for set_lines, the whole dataset's first; with `preset` (#527) the main set is the

@@ -1243,11 +1243,11 @@ def adapter_report(project, sample, count):
     write(project / 'data/tmp/smallrna/filter/cutadapt_stages' / f'{sample}.adapter.json', json.dumps({'read_counts': {'input': count}}))
 
 
-def summary_project(root, name, spec, metrics, samples=None, truth=None, published=True):
+def summary_project(root, name, spec, metrics, samples=None, truth=None, published=True, de_analysis=None):
     """An evaluated project as the summary reads it: config.yaml, benchmark/dataset.yaml, metrics.tsv, samples.tsv
     (truth.tsv for synthetic data), report.md and each sample's first cutadapt report with its `reads` (the truth
     total for synthetic data; none when empty), published with evaluation.json as `evaluate` does (an older evaluation
-    without it when not `published`)."""
+    without it when not `published`), with `de_analysis` recorded when given."""
     project = root / name
     names = [row[0] for row in samples[1:]] if samples else ['S01', 'S02']
     runs = {name: [name] for name in names}
@@ -1274,8 +1274,20 @@ def summary_project(root, name, spec, metrics, samples=None, truth=None, publish
                 adapter_report(project, row[0], int(row[samples[0].index('reads')]))
     if published:
         evaluation.publish(project / 'benchmark', metrics[0], metrics[1:], ['# {}'.format(spec['name'])],
-                           evaluation.reads_processed(project))
+                           evaluation.reads_processed(project), de_analysis=de_analysis)
     return project
+
+
+def imbalance_scores(project, rows, analysis='preset', evaluated=None):
+    """benchmark/imbalance's imbalance.tsv of `rows` (method, design, arm, set, metric, value) and its record, as
+    imbalance --de writes them: of the project's evaluation now (or of the `evaluated` bytes)."""
+    import hashlib
+    folder = project / 'benchmark/imbalance'
+    text = 'method\tdesign\tarm\tset\tmetric\tvalue\n' + ''.join('\t'.join(row) + '\n' for row in rows)
+    evaluated = evaluated if evaluated is not None else (project / 'benchmark/evaluation.json').read_bytes()
+    write(folder / 'imbalance.tsv', text)
+    write(folder / 'imbalance.json', json.dumps({'evaluation.json': hashlib.sha256(evaluated).hexdigest(), 'analysis': analysis,
+                                                 'imbalance.tsv': hashlib.sha256(text.encode()).hexdigest(), 'routes': []}))
 
 
 POOL_SAMPLES = ['sample', 'group', 'lab', 'reads']
@@ -1384,6 +1396,74 @@ def test_overview_scores_only_what_was_measured(tmp_path):
     assert [c[1] for c in cols] == ['counted as miRNA'] and cells[('unitas', 0)] == ('0.020', 'intermediate')
     assert figures.stratum_bounds('seen_cpm_1e-05-1', 'seen_cpm_') == ('1e-05', '1')
     assert figures.stratum_label('seen_cpm_100+', 'seen_cpm_') == '≥100 CPM'
+
+
+def test_overview_groups_the_preset_columns_and_takes_only_preset_projects(tmp_path):
+    """#527, #531 and #532 reviews: the synthetic set's real changes found and the real data's false changes form one
+    group, from projects whose evaluation recorded the preset; one evaluated with another analysis, or before the
+    analysis was recorded, is left out, whatever its DE fits' records say now."""
+    import overview
+    samples = [['sample', 'library', 'group', 'lane', 'runs', 'reads'], ['G1', 'G1', 'g', 'merged', 'SRR1', '100'],
+               ['G2', 'G2', 'g', 'merged', 'SRR2', '100']]
+    preset = ('field\tvalue\nnormalisation\tTMMwsp factors (calcNormFactors) on the library sizes\n'
+              'filter\tfilterByExpr(design = model, min.count = 10) on the library sizes\n')
+    made = []
+    for name, analysis in (('now', 'preset'), ('before', 'other'), ('unrecorded', None)):
+        project = summary_project(tmp_path / 'projects', name, dict(name='plasma_' + name, kind='biological', libprepkit='Kit A', methods=['unitas']),
+                                  [['metric', 'unitas'], ['voom_null_p05', '0.07' if name == 'now' else '0.30']], samples=samples,
+                                  de_analysis=analysis)
+        write(project / 'benchmark/de/null/g-1/record.tsv', preset)  # fits refreshed since: not what the metrics came from
+        made.append(project)
+    syn = summary_project(tmp_path / 'projects', 'syn', dict(name='s', kind='synthetic', libprepkit='Kit A', methods=['unitas'],
+                                                             synthetic={'mode': 'genome'}),
+                          [['metric', 'truth', 'unitas'], ['recovered', '1.0', '0.95'], ['voom_called', '0.8', '0.6']], truth=[('S01', 10)],
+                          de_analysis='preset')
+    routes, cols, cells, used = overview.build(made + [syn])
+    assert [(c[0], c[1]) for c in cols][-2:] == [('DE under the preset', 'synthetic: real changes found vs truth'),
+                                                 ('DE under the preset', 'real data: false changes above 5%')]
+    assert cells[('unitas', len(cols) - 1)][0] == '0.020' and used[-1] == ['now']   # 0.07 above 5%; the others left out
+    assert cells[('unitas', len(cols) - 2)][0] == '0.75'   # 0.6 of the truth's 0.8
+
+
+def test_analysis_overview_per_test_and_normalisation(tmp_path):
+    """#527: the analysis overview's rows are test × normalisation; a synthetic set's main metrics are the preset's
+    (tmmwsp) and its suffixed ones the arms; real data reads imbalance.tsv's unthinned null comparisons per arm.
+    #532 review: imbalance.tsv only when its record is of the evaluation now and the preset, and only its routes
+    evaluated now; a project with such scores counts without DE metrics of its own; a column lists only the projects
+    that gave it a value, and a column without any is left out."""
+    import overview
+    syn = summary_project(tmp_path / 'projects', 'syn', dict(name='s', kind='synthetic', libprepkit='Kit A', methods=['unitas', 'mirge3'],
+                                                             synthetic={'mode': 'genome'}),
+                          [['metric', 'truth', 'unitas', 'mirge3'], ['recovered', '1.0', '0.9', '0.8'], ['voom_called', '0.8', '0.6', '0.7'],
+                           ['voom_called.workflow', '0.6', '0.4', '0.5'], ['voom_fdr', '0.0', '0.1', '0.3']], truth=[('S01', 10)],
+                          de_analysis='preset')
+    quiet = summary_project(tmp_path / 'projects', 'quiet', dict(name='q', kind='synthetic', libprepkit='Kit A', methods=['unitas'],
+                                                                 synthetic={'mode': 'genome'}),
+                            [['metric', 'truth', 'unitas'], ['recovered', '1.0', '0.9'], ['voom_called', '0.8', '0.6'], ['voom_fdr', '', '']],
+                            truth=[('S01', 10)], de_analysis='preset')   # no calls: no FDR
+    samples = [['sample', 'library', 'group', 'lane', 'runs', 'reads'], ['G1', 'G1', 'g', 'merged', 'SRR1', '100'],
+               ['G2', 'G2', 'g', 'merged', 'SRR2', '100']]
+    nulls = [(m, 'none', arm, 'null', 'voom_null_p05', v) for m, arm, v in
+             (('unitas', 'workflow', '0.06'), ('mirge3', 'workflow', '0.08'), ('unitas', 'tmmwsp', '0.04'), ('mirge3', 'tmmwsp', '0.05'),
+              ('gone', 'tmmwsp', '0.90'))]   # a route no longer evaluated
+    bio = summary_project(tmp_path / 'projects', 'bio', dict(name='b', kind='biological', libprepkit='Kit A', methods=['unitas', 'mirge3']),
+                          [['metric', 'unitas', 'mirge3'], ['voom_null_p05', '0.04', '0.05']], samples=samples, de_analysis='preset')
+    imbalance_scores(bio, nulls)
+    plain = summary_project(tmp_path / 'projects', 'plain', dict(name='p', kind='biological', libprepkit='Kit A', methods=['unitas']),
+                            [['metric', 'unitas'], ['detected', '300']], samples=samples)   # evaluated without --de
+    imbalance_scores(plain, [('unitas', 'none', 'tmmwsp', 'null', 'voom_null_p05', '0.055'), ('unitas', 'none', 'workflow', 'null', 'voom_null_p05', '0.09')])
+    stale = summary_project(tmp_path / 'projects', 'stale', dict(name='t', kind='biological', libprepkit='Kit A', methods=['unitas']),
+                            [['metric', 'unitas'], ['voom_null_p05', '0.30']], samples=samples, de_analysis='other')
+    imbalance_scores(stale, [('unitas', 'none', 'workflow', 'null', 'voom_null_p05', '0.50')], evaluated=b'an earlier evaluation')
+    other = summary_project(tmp_path / 'projects', 'older', dict(name='o', kind='biological', libprepkit='Kit A', methods=['unitas']),
+                            [['metric', 'unitas'], ['detected', '300']], samples=samples)
+    imbalance_scores(other, [('unitas', 'none', 'workflow', 'null', 'voom_null_p05', '0.50')], analysis='other')
+    header, rows, sources = overview.analysis([syn, quiet, bio, plain, stale, other])
+    assert header == ['test', 'normalisation', 'synthetic: changes called', 'synthetic: FDR', 'real data: null p ≤ 0.05']
+    table = {(r[0], r[1]): r[2:] for r in rows}
+    assert table[('limma-voom', 'tmmwsp')] == ['0.625', '0.200', '0.050'] and table[('limma-voom', 'workflow')] == ['0.450', '', '0.080']
+    assert sources == ['syn, quiet', 'syn', 'bio, plain'] and ('edgeR exact', 'tmmwsp') not in table   # rows without any value are left out
+    assert overview.analysis([quiet, stale, other]) == (['test', 'normalisation', 'synthetic: changes called'], [['limma-voom', 'tmmwsp', '0.600']], ['quiet'])
 
 
 def test_summary_figures_take_projects_by_what_they_declare_and_need_matplotlib(tmp_path, monkeypatch):
@@ -1760,10 +1840,10 @@ def test_summary_follows_links_inside_link_targets_and_publishes_to_checked_pare
     alias.symlink_to(storage)
     render = summary.markdown
 
-    def render_after_alias_change(sections, view=None):
+    def render_after_alias_change(sections, view=None, **kwargs):
         alias.unlink()
         alias.symlink_to(project)
-        return render(sections, view)
+        return render(sections, view, **kwargs)
 
     monkeypatch.setattr(summary, 'markdown', render_after_alias_change)
     published = summary.write([project], alias / 'overview.md')
@@ -1862,6 +1942,36 @@ def test_project_input_link_entries_are_preserved(tmp_path):
     assert entry.is_symlink() and report.read_bytes() == original
 
 
+@pytest.mark.parametrize('name', ['de.md', 'imbalance/imbalance.tsv'])
+def test_summary_keeps_linked_de_report_and_imbalance_scores(tmp_path, name):
+    """#532 review: de.md and imbalance.tsv are project inputs too; a summary to the file one links to is refused."""
+    import summary
+    project = summary_projects(tmp_path / 'projects')[0]
+    outside = tmp_path / 'outside'
+    outside.mkdir()
+    target = outside / 'kept.md'
+    target.write_text('kept\n')
+    write(project / 'benchmark' / name, '')
+    (project / 'benchmark' / name).unlink()
+    (project / 'benchmark' / name).symlink_to(target)
+    with pytest.raises(ValueError, match='aliases one of its inputs'):
+        summary.write([project], target)
+    assert target.read_text() == 'kept\n'
+
+
+def test_short_de_lines_leave_out_shown_rows_and_label_null_comparisons():
+    """#532 review: report.md's DE in short repeats no row of the metrics table above it, and puts the null
+    comparisons' rates apart from the main set."""
+    import de
+    rows = [['recovered', '1.0'], ['voom_called', '0.9'], ['voom_fdr', '0.1'], ['edger_called', '0.8'], ['voom_null_p05', '0.05']]
+    shown = de.short_lines(rows, ['unitas'], ['recovered', 'voom_called', 'voom_fdr', 'edger_called'])
+    assert '| voom_called |' not in '\n'.join(shown) and 'in the metrics table above' in shown[3]
+    assert shown[shown.index('The null comparisons (splits within a group, every call false):') + 4] == '| voom_null_p05 | 0.05 |'
+    alone = de.short_lines(rows, ['unitas'])
+    assert alone.index('The main set:') < alone.index('| voom_called | 0.9 |') < alone.index('The null comparisons (splits within a group, every call false):')
+    assert de.short_lines(rows[:1] + rows[3:4], ['unitas'])[1] == '## Differential expression'   # no limma-voom rows: a pointer
+
+
 def test_write_rechecks_current_input_entries_before_publishing(tmp_path, monkeypatch):
     import summary
     project = summary_projects(tmp_path / 'projects')[0]
@@ -1873,10 +1983,10 @@ def test_write_rechecks_current_input_entries_before_publishing(tmp_path, monkey
     original = destination.read_bytes()
     render = summary.markdown
 
-    def render_after_report_relocation(sections, view=None):
+    def render_after_report_relocation(sections, view=None, **kwargs):
         report.unlink()
         report.symlink_to(destination)
-        return render(sections, view)
+        return render(sections, view, **kwargs)
 
     monkeypatch.setattr(summary, 'markdown', render_after_report_relocation)
     with pytest.raises(ValueError, match='aliases one of its inputs'):
@@ -2758,7 +2868,7 @@ def test_evaluate_de_adds_metrics_intervals_and_report(tmp_path):
     assert [line for line in ci if not line.startswith(('edger_', 'voom_'))] == plain_ci  # the existing intervals are unchanged
     assert json.loads((bench / 'evaluation.json').read_text())['bootstrap']['skipped'] == 0  # the DE scores use every draw
     assert any(line.startswith('edger_called\tunitas\t1.0\t') for line in ci)
-    report = (bench / 'report.md').read_text()
+    report = (bench / 'report.md').read_text() + (bench / 'de.md').read_text()   # the DE sections are in de.md (#527)
     assert '## Differential expression' in report and '| 4× | 1 | 1.00 | 1.00 | 1.00 |' in report and '| 1× | 1 | 0.00 |' in report
     assert 'design `~lab + group`' in report and hashlib.sha256((bench / 'de/results.tsv').read_bytes()).hexdigest() in report
     assert "**edgeR's GLM likelihood-ratio test**" in report and 'GLM test: GLM test, design `~lab + group`' in report
@@ -2801,13 +2911,13 @@ def test_evaluate_de_within_each_lab_scores_each_lab_and_against_the_oracle(tmp_
     ci = (bench / 'metrics_ci.tsv').read_text().splitlines()
     assert [line for line in ci if not line.startswith(('edger_', 'voom_'))] == plain_ci  # the existing intervals are unchanged
     assert any(line.startswith('edger_discordant_vs_oracle.L1\tunitas\t0.0\t') for line in ci)
-    report = (bench / 'report.md').read_text()
+    report = (bench / 'report.md').read_text() + (bench / 'de.md').read_text()   # the DE sections are in de.md (#527)
     main = report.split('## Differential expression')[0]
     assert '| edger_fc_error_vs_oracle |  | 0.0 | 0.0 |' in main and '.L1 |' not in main  # each lab's metrics have their own table
     assert '### Within each lab' in report and '| L2 | called | 1.0 | 1.0 | 1.0 |' in report and '|  | fc_error_vs_oracle |  | 0.0 | 0.0 |' in report
     assert 'L1: 2 A and 2 B runs, design `~group` (edgeR 4.10.7, limma 3.68.5); `de/lab/L1/results.tsv` SHA-256 `{}`.'.format(
         hashlib.sha256((bench / 'de/lab/L1/results.tsv').read_bytes()).hexdigest()) in report
-    assert '.L1' not in report.split('## Uncertainty')[1] and '\tunitas\tmirge3\t' in (bench / 'differences.tsv').read_text()
+    assert '.L1' not in (bench / 'report.md').read_text().split('## Uncertainty')[1] and '\tunitas\tmirge3\t' in (bench / 'differences.tsv').read_text()
     arms = report.split('### Normalisation arms')[1]   # the whole design side by side in the three normalisations (#453)
     assert '| workflow | called | 1.0 | 1.0 | 1.0 |' in arms and '| fixed | called |' in arms and '| tmm | called |' in arms and '|  | offset |' in arms
     assert table['voom_offset.fixed'] and '### Within each lab' in report.split('### Normalisation arms')[0]
@@ -2949,9 +3059,11 @@ def test_a_biological_dataset_goes_through_the_de_step_without_scores(tmp_path):
     de_outputs(project, dict(fits, MIMAT0000076=(-0.6, 0.2, 0.3)), folder='lab/L2')  # in L2, miR-21-5p is not called
     result = evaluate_cmd(project, '--de')
     assert result.returncode == 0, result.stderr
-    report = (bench / 'report.md').read_text()
+    report = (bench / 'report.md').read_text() + (bench / 'de.md').read_text()   # the DE sections are in de.md (#527)
+    assert 'case against control over the 3' not in (bench / 'report.md').read_text() and 'is in `de.md` (#527)' in (bench / 'report.md').read_text()
+    assert (bench / 'de.md').read_text().startswith('# Differential expression: ') and 'case against control over the 3' in (bench / 'de.md').read_text()
     assert '## Differential expression' in report and 'case against control over the 3 miRNAs any method reports' in report
-    whole, lab1, lab2 = report.split('## Differential expression')[1].split('\n**')[1:4]  # a table per DE set, each lab's too
+    whole, lab1, lab2 = (bench / 'de.md').read_text().split('## Differential expression')[1].split('\n**')[1:4]  # a table per DE set, each lab's too
     assert whole.startswith('All samples of the contrast** (4 case and 4 control samples)') and lab2.startswith('L2** (2 case and 2 control samples)')
     assert "| edgeR's exact test | tested | 2 | 2 |" in whole and '|  | up | 1 | 1 |' in whole and '|  | down | 1 | 1 |' in whole
     assert '|  | down | 1 | 1 |' in lab1 and '|  | down | 0 | 0 |' in lab2 and '|  | up | 1 | 1 |' in lab2
@@ -3284,12 +3396,13 @@ def test_evaluate_reports_null_comparisons(tmp_path):
     assert result.returncode == 0, result.stderr
     strata = {line.split('\t')[0]: line.split('\t')[1:] for line in (project / 'benchmark/metrics.tsv').read_text().splitlines()}
     assert strata['edger_null_called.mirgenedb'] == ['1.0', '1.0'] and strata['edger_null_called.star'] == ['0.0', '0.0']   # miR-16-5p, miR-21-5p
-    assert strata['null_tested.mirgenedb'] == ['1.0', '1.0'] and '**Null comparisons by stratum**' in (project / 'benchmark/report.md').read_text()
+    assert strata['null_tested.mirgenedb'] == ['1.0', '1.0'] and '**Null comparisons by stratum**' in (project / 'benchmark/de.md').read_text() \
+        and '**Null comparisons by stratum**' not in (project / 'benchmark/report.md').read_text()  # the downstream layer's (#532 review)
     table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
     assert table['edger_null_called'] == ['0.5', '0.5'] and table['voom_null_any'] == ['1.0', '1.0']  # 1 of 2 tested, in every split
     assert table['edger_glm_null_p05'] == ['0.5', '0.5'] and not any(line.split('\t')[0].endswith(('_null_called', '_null_any'))
                                                                     for line in (bench / 'metrics_ci.tsv').read_text().splitlines())
-    report = (bench / 'report.md').read_text()
+    report = (bench / 'report.md').read_text() + (bench / 'de.md').read_text()   # the DE sections are in de.md (#527)
     assert '## Null comparisons' in report and 'case (4 samples) 2; control (4 samples) 2' in report
     assert '| null_called (range) | 0.5 (0.5–0.5) | 0.5 (0.5–0.5) |' in report and '| hsa-miR-16-5p | 4/4/4 (' in report
     assert '## Differential expression' in report  # the contrast is still described
@@ -3311,8 +3424,8 @@ def test_evaluate_null_comparisons_without_a_contrast(tmp_path):
         de_outputs(project, {'MIMAT0000069': (0.1, 0.5, 0.9), 'MIMAT0000076': (0.2, 0.04, 0.9), 'MIMAT0001631': (None, None, None)}, folder=folder)
     result = evaluate_cmd(project, '--de')
     assert result.returncode == 0, result.stderr
-    report = (bench / 'report.md').read_text()
-    assert '## Differential expression' not in report and 'No route called any miRNA in any split.' in report
+    report = (bench / 'report.md').read_text() + (bench / 'de.md').read_text()   # the DE sections are in de.md (#527)
+    assert '\n## Differential expression\n' not in report and 'No route called any miRNA in any split.' in report
     table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
     assert table['voom_null_called'] == ['0.0', '0.0'] and table['edger_null_p05'] == ['0.5', '0.5']
 
@@ -4094,6 +4207,9 @@ def test_imbalance_of_an_evaluated_biological_project(tmp_path):
     assert result.returncode == 0, result.stderr
     tsv = (out / 'imbalance.tsv').read_text().splitlines()
     assert tsv[0] == 'method\tdesign\tarm\tset\tmetric\tvalue' and 'mirge3\tnone\tfixed\tall\tvoom_calls\t2' in tsv
+    record = json.loads((out / 'imbalance.json').read_text())   # bound to the evaluation and the scores (#532 review)
+    assert record['evaluation.json'] == hashlib.sha256((project / 'benchmark/evaluation.json').read_bytes()).hexdigest()
+    assert record['imbalance.tsv'] == hashlib.sha256((out / 'imbalance.tsv').read_bytes()).hexdigest() and record['analysis'] == 'preset'
     assert 'unitas\ttied-2\tworkflow\tall\tedger_recall\t0.5' in tsv and 'unitas\ttied-2\tworkflow\tall\tedger_fc_shift\t0.15' in tsv
     assert 'unitas\ttied-2\ttmmwsp\tnull\tedger_null_called\t0.5' in tsv and 'unitas\tnone\tworkflow\tnull\tvoom_offset\t-0.1' in tsv
     report = (out / 'imbalance.md').read_text()
