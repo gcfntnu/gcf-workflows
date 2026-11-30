@@ -15,7 +15,8 @@ later without new data.
   and the spacers; Y RNA 3'-region pieces ending a few nt before the annotated end, 5' ends and internal pieces;
   snoRNA 5'- and 3'-end and internal fragments; piRNAs 24-32 nt, starting with U (T) in a share `pirna_5u`; the other
   classes uniform fragments of `length`. Precursor fragments come from the hairpins outside every mature.
-- **Parts per read (#509):** a unit with parts (PARTS: tRNA fragment types, rRNA molecules, Y RNA and snoRNA pieces;
+- **Parts per read (#509):** a unit with parts (PARTS: tRNA fragment types, rRNA molecules, Y RNA and snoRNA pieces,
+  the other ncRNA's gene families;
   `parts` overrides them per unit) draws its catalogue part by part and scales each part's weights to its share, so the
   shares hold for reads, not for distinct fragments (a part with few distinct fragments, such as Y RNA ends, is not
   thinned out by deduplication). The default shares are a middle mix of cell, plasma and tissue libraries.
@@ -61,7 +62,12 @@ TRNA_PARTS = {'3p_tRF': 0.4, 'i_tRF': 0.25, '5p_tRF': 0.1, '5p_half': 0.2, '3p_h
 PARTS = {'tRNA-gtrnadb': TRNA_PARTS, 'tRNA-ensembl': TRNA_PARTS,
          'rRNA-refseq': {'28S': 0.4, '18S': 0.2, '5.8S_L': 0.2, '28S_5p': 0.05, '5.8S': 0.04, '5S': 0.06, 'spacers': 0.05},
          'Y_RNA-ensembl': {'3p_region': 0.5, '5p_end': 0.2, 'internal': 0.3},
-         'snoRNA-ensembl': {'5p_end': 0.35, '3p_end': 0.35, 'internal': 0.3}}
+         'snoRNA-ensembl': {'5p_end': 0.35, '3p_end': 0.35, 'internal': 0.3},
+         # families, so that few-copy genes (7SL, vault) get their share beside the many U1 variant genes (RNVU1)
+         'other_ncRNA-ensembl': {'U1': 0.45, '7SL': 0.2, 'vault': 0.07, 'U2': 0.08, 'U4': 0.05, 'U5': 0.02, 'U6': 0.02, 'U11_U12': 0.05,
+                                 '7SK': 0.02, 'other': 0.04}}
+OTHER_NCRNA_FAMILIES = {'U1': r'RNV?U1-.*', 'U2': r'RNV?U2-.*', 'U4': r'RNU4.*', 'U5': r'RNU5.*', 'U6': r'RNU6.*', 'U11_U12': r'RNU1[12]',
+                        '7SK': r'RN7SK', '7SL': r'RN7SL[12]', 'vault': r'VTRNA.*'}
 DEFAULTS = {'fragments': 2000, 'weight_sd': 1.5, 'length': [16, 40], 'modification': 0.2, 'pirna_5u': 0.85, 'nuisance': 0.0, 'parts': {}}
 
 
@@ -373,6 +379,9 @@ class Decoys:
         if unit == 'rRNA-refseq':
             names = RRNA_SPACERS if part == 'spacers' else (part,)
             return [m for m in mols if m[0] in names]
+        if unit == 'other_ncRNA-ensembl':
+            family = lambda name: next((f for f, pat in OTHER_NCRNA_FAMILIES.items() if re.fullmatch(pat, name)), 'other')
+            return [m for m in mols if family(m[0]) == part]
         return mols
 
     def draw_catalogue(self, unit):

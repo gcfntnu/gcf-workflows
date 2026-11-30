@@ -481,7 +481,8 @@ genome-wide synthetic set has two, with the same seed, data folder, decoys and p
   the unchanged miRNAs the other way; `false_calls_against` counts the calls that makes, and the normalisation arms
   show how much `fixed` and the factor arms (`tmm`, `rle`, `tmmwsp`) remove.
   - **Fragments:** each unit draws a fixed catalogue of fragments with lognormal weights.
-  - **Parts per read** (#509): tRNA fragment types, rRNA molecules and Y RNA and snoRNA pieces have shares of the
+  - **Parts per read** (#509): tRNA fragment types, rRNA molecules, Y RNA and snoRNA pieces and the other ncRNA's gene
+    families (U1 with its variant genes, U2, U4, U5, U6, U11/U12, 7SK, 7SL, vault) have shares of the
     unit's reads (`decoys.PARTS`, a middle mix of cell, plasma and tissue libraries; `parts` overrides them per unit).
     The catalogue is drawn part by part and each part's weights scaled to its share, so the shares hold for reads
     rather than for distinct fragments.

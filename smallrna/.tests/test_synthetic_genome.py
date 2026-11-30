@@ -714,6 +714,8 @@ def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
         if unit != 'precursor-mirbase':
             assert not any(len(f) < decoys.OVERLAP and any(f in h for h in hairpins) for f, _ in d.catalogue[unit][0])
     assert {name for name, _, _ in d.molecules['other_ncRNA-ensembl']} == {'RNU1-1'}
+    # the other ncRNA by gene family: here only U1 (RNU1-1) has a functional gene, so it holds every read
+    assert d.parts['other_ncRNA-ensembl']['7SL'] == pytest.approx(0.2) and shares('other_ncRNA-ensembl', lambda o: o.split(':')[0]) == {'RNU1-1': pytest.approx(1.0)}
 
 
 def test_decoy_declaration_is_checked(tmp_path):
