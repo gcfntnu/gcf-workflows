@@ -99,5 +99,6 @@ synthetic:
       precursor-mirbase: 0.01     # hairpin loops and flanks outside the matures
     nuisance: 0.5           # log2 change of the load per unit of the nuisance score: degraded samples carry more fragments
     fragments: 2000         # distinct fragments per class and source, lognormal weights (weight_sd 1.5)
-    modification: 0.2       # share of the reads of tRNA fragments covering m1A58 or m1G9 with a mismatch there (m1A58 where both)
+    modification: 0.13      # share of the reads of tRNA fragments covering m1A58 or m1G9 with a mismatch there (m1A58 where both;
+                            # the mean over five libraries' tRNA reads with one mismatch, #509)
     probe: {reads: 5000}    # decoy reads of one class and source per probe sample (P_decoy_<class>-<source>_<replicate>)

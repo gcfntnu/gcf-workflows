@@ -57,17 +57,19 @@ END_LENGTHS = {'Y_RNA': (22, 33), 'snoRNA': (17, 30)}   # Y RNA: its 3'-region p
 Y_RNA_3P_GAP = 7            # Y RNA 3'-region pieces end about this many nt before the annotated end (+-2)
 TRNA_MODIFIED = (8, 57)     # 0-based positions of m1G9 and m1A58 in the mature tRNA
 RRNA_SPACERS = ('5ETS', 'ITS1', 'ITS2', '3ETS')
-# Parts and their shares of a unit's reads (#509), a middle mix of cell, plasma and tissue libraries (route-independent
-# composition: tRNA 3' tRFs with CCA dominate cells, 5' halves tissue; rRNA 28S and 18S plasma, the 5.8S long form's 5'
-# end cells; Y RNA 3'-region pieces). Overridden per unit by `parts`.
-TRNA_PARTS = {'3p_tRF': 0.4, 'i_tRF': 0.25, '5p_tRF': 0.1, '5p_half': 0.2, '3p_half': 0.05}
+# Parts and their shares of a unit's reads (#509): the mean over five libraries of the route-independent composition (every
+# filtered read matched exactly, or after a 3' tail or with one mismatch, to each class's molecules): HCT116 cells, plasma,
+# lung tissue, fibroblasts and mouse liver/spleen tissue. They differ widely (tRNA 5' halves are 0.89 of tRNA reads in
+# lung tissue and under 0.02 in cells; the 5.8S long form's 5' end 0.49 of rRNA reads in cells and none in plasma), so the
+# mean is a middle mix, not any one sample type. Overridden per unit by `parts`.
+TRNA_PARTS = {'3p_tRF': 0.40, '5p_half': 0.28, 'i_tRF': 0.22, '5p_tRF': 0.08, '3p_half': 0.02}
 PARTS = {'tRNA-gtrnadb': TRNA_PARTS, 'tRNA-ensembl': TRNA_PARTS,
-         'rRNA-refseq': {'28S': 0.4, '18S': 0.2, '5.8S_L': 0.2, '28S_5p': 0.05, '5.8S': 0.04, '5S': 0.06, 'spacers': 0.05},
-         'Y_RNA-ensembl': {'3p_region': 0.5, '5p_end': 0.2, 'internal': 0.3},
-         'snoRNA-ensembl': {'5p_end': 0.35, '3p_end': 0.35, 'internal': 0.3},
+         'rRNA-refseq': {'28S': 0.52, '18S': 0.16, '5.8S_L': 0.14, '5S': 0.07, '5.8S': 0.07, '28S_5p': 0.02, 'spacers': 0.02},
+         'Y_RNA-ensembl': {'3p_region': 0.62, 'internal': 0.26, '5p_end': 0.12},
+         'snoRNA-ensembl': {'3p_end': 0.50, 'internal': 0.34, '5p_end': 0.16},
          # families, so that few-copy genes (7SL, vault) get their share beside the many U1 variant genes (RNVU1)
-         'other_ncRNA-ensembl': {'U1': 0.45, '7SL': 0.2, 'vault': 0.07, 'U2': 0.08, 'U4': 0.05, 'U5': 0.02, 'U6': 0.02, 'U11_U12': 0.05,
-                                 '7SK': 0.02, 'other': 0.04}}
+         'other_ncRNA-ensembl': {'U1': 0.56, '7SL': 0.19, 'U4': 0.06, 'U2': 0.05, 'U5': 0.04, 'vault': 0.03, 'U11_U12': 0.03,
+                                 '7SK': 0.02, 'U6': 0.01, 'other': 0.01}}
 OTHER_NCRNA_FAMILIES = {'U1': r'RNV?U1-.*', 'U2': r'RNV?U2-.*', 'U4': r'RNU4.*', 'U5': r'RNU5.*', 'U6': r'RNU6.*', 'U11_U12': r'RNU1[12]',
                         '7SK': r'RN7SK', '7SL': r'RN7SL[12]', 'vault': r'VTRNA.*'}
 DEFAULTS = {'fragments': 2000, 'weight_sd': 1.5, 'length': [16, 40], 'modification': 0.2, 'pirna_5u': 0.85, 'nuisance': 0.0, 'parts': {}}
