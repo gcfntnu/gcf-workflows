@@ -560,9 +560,12 @@ def check_decoys(syn, path):
             where, ', '.join(decoys.UNITS), load))
     sources = d.get('sources') or {}
     needed = sorted({decoys.UNITS[u] for u in load if decoys.UNITS[u]})
-    bad = [s for s in needed if not (isinstance(sources.get(s), dict) and {'url', 'sha256'} <= set(sources[s]))]
+    # a derived source (#509) gives the genome it is cut from (relative to EXT_DIR) instead of a url, and needs its parent
+    needed = sorted(set(needed) | {decoys.DERIVED[s] for s in needed if s in decoys.DERIVED})
+    bad = [s for s in needed if not (isinstance(sources.get(s), dict) and
+                                     ({'genome', 'sha256'} if s in decoys.DERIVED else {'url', 'sha256'}) <= set(sources[s]))]
     if bad or set(sources) - set(decoys.SOURCES):
-        fail('{}.sources needs url and sha256 for {} (sources: {}), got {!r}'.format(where, ', '.join(needed), ', '.join(decoys.SOURCES),
+        fail('{}.sources needs url and sha256 (a derived source: genome and sha256) for {} (sources: {}), got {!r}'.format(where, ', '.join(needed), ', '.join(decoys.SOURCES),
                                                                                  sorted(sources)))
     reads = (d.get('probe') or {}).get('reads', 0)
     if type(reads) is not int or reads < 0 or (reads and not syn.get('probes')):
@@ -660,7 +663,7 @@ def other_rna_section(flag, iso_rows, methods, no_isomirs, summary, common, mole
 def decoy_files(spec, ext_dir):
     """{source: filled path} of a genome-wide synthetic declaration's decoy sources (fill.decoy_path)."""
     sources = ((spec['synthetic'].get('decoys') or {}).get('sources') or {})
-    return {key: filler.decoy_path(spec, ext_dir, key, value['url']) for key, value in sources.items()}
+    return {key: filler.decoy_path(spec, ext_dir, key, value.get('url')) for key, value in sources.items()}
 
 
 def synthetic_files(spec, ext_dir):

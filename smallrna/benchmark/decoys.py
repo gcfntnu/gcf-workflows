@@ -42,8 +42,10 @@ import re
 
 import numpy as np
 
-SOURCES = ('refseq_rrna', 'gtrnadb', 'ensembl_ncrna', 'ensembl_cdna', 'pirnaclusterdb')
-UNITS = {'rRNA-refseq': 'refseq_rrna', 'rRNA-ensembl': 'ensembl_ncrna', 'tRNA-gtrnadb': 'gtrnadb', 'tRNA-ensembl': 'ensembl_ncrna',
+SOURCES = ('refseq_rrna', 'gtrnadb', 'ensembl_ncrna', 'ensembl_cdna', 'pirnaclusterdb', 'trna_trailers')
+DERIVED = {'trna_trailers': 'gtrnadb'}   # sources fill cuts from the reference genome at another source's coordinates (#509)
+TRAILER_FLANK = 60    # genomic bases after a tRNA gene searched for its Pol III terminator
+UNITS = {'rRNA-refseq': 'refseq_rrna', 'rRNA-ensembl': 'ensembl_ncrna', 'tRNA-gtrnadb': 'gtrnadb', 'tRNA-trailer': 'trna_trailers', 'tRNA-ensembl': 'ensembl_ncrna',
          'Y_RNA-ensembl': 'ensembl_ncrna', 'snoRNA-ensembl': 'ensembl_ncrna', 'other_ncRNA-ensembl': 'ensembl_ncrna',
          'mRNA-ensembl': 'ensembl_cdna', 'piRNA-pirnaclusterdb': 'pirnaclusterdb', 'precursor-mirbase': None}
 EMBEDDING = ('rRNA', 'tRNA', 'Y_RNA', 'snoRNA', 'other_ncRNA')  # classes searched for miRBase matures inside their molecules
@@ -72,6 +74,54 @@ PARTS = {'tRNA-gtrnadb': TRNA_PARTS, 'tRNA-ensembl': TRNA_PARTS,
 OTHER_NCRNA_FAMILIES = {'U1': r'RNV?U1-.*', 'U2': r'RNV?U2-.*', 'U4': r'RNU4.*', 'U5': r'RNU5.*', 'U6': r'RNU6.*', 'U11_U12': r'RNU1[12]',
                         '7SK': r'RN7SK', '7SL': r'RN7SL[12]', 'vault': r'VTRNA.*'}
 DEFAULTS = {'fragments': 2000, 'weight_sd': 1.5, 'length': [16, 40], 'modification': 0.2, 'pirna_5u': 0.85, 'nuisance': 0.0, 'parts': {}}
+
+
+def fai_sequence(genome, index, chrom, start, end):
+    """Bases [start, end) (0-based) of a chromosome of an indexed FASTA ({chrom: (length, offset, bases per line, bytes
+    per line)}, its .fai), upper case."""
+    length, offset, per_line, line_bytes = index[chrom]
+    start, end = max(0, start), min(end, length)
+    first = offset + start // per_line * line_bytes + start % per_line
+    last = offset + (end - 1) // per_line * line_bytes + (end - 1) % per_line
+    genome.seek(first)
+    return genome.read(last - first + 1).replace(b'\n', b'').replace(b'\r', b'').decode().upper()
+
+
+GENE_SPAN = re.compile(r'\b(chr[^:\s]+):(\d+)-(\d+) \(([+-])\)')
+COMPLEMENT = str.maketrans('ACGTN', 'TGCAN')
+
+
+def trailers(mature_fa, genome_fa):
+    """FASTA text of the pre-tRNA 3' trailers (tRF-1, #509): for each GtRNAdb tRNA (its header's genomic span and strand;
+    not `Undet`), the genome after the gene's 3' end up to the end of the first run of at least four T (RNA polymerase
+    III's terminator), within TRAILER_FLANK bases; a trailer without one in reach is left out. GtRNAdb's hg38 names are
+    Ensembl's without `chr` (chrM: MT)."""
+    index = {}
+    with open(str(genome_fa) + '.fai') as fh:
+        for line in fh:
+            name, length, offset, per_line, line_bytes = line.split('\t')[:5]
+            index[name] = (int(length), int(offset), int(per_line), int(line_bytes))
+    out = []
+    with open(genome_fa, 'rb') as genome:
+        for header, _ in fasta(mature_fa):
+            name, span = header.split()[0].replace('Homo_sapiens_', ''), GENE_SPAN.search(header)
+            if 'Undet' in name or not span:
+                continue
+            chrom, start, end, strand = span.group(1)[3:], int(span.group(2)), int(span.group(3)), span.group(4)
+            chrom = 'MT' if chrom == 'M' else chrom
+            if chrom not in index:
+                continue
+            if strand == '+':
+                flank = fai_sequence(genome, index, chrom, end, end + TRAILER_FLANK)
+            else:
+                flank = fai_sequence(genome, index, chrom, start - 1 - TRAILER_FLANK, start - 1)[::-1].translate(COMPLEMENT)
+            stop = flank.find('TTTT')
+            if stop >= 0:
+                stop += 4
+                while stop < len(flank) and flank[stop] == 'T':   # the whole T run: reads carry part of it
+                    stop += 1
+                out.append('>{}_trailer {}:{}-{}({})\n{}\n'.format(name, span.group(1), start, end, strand, flank[:stop]))
+    return ''.join(out)
 
 
 def unit_class(unit):
@@ -140,7 +190,7 @@ def molecules(unit, path, hairpins=None, functional_only=False):
                 continue
             out.append((name, seq if seq.endswith('CCA') else seq + 'CCA', codon.group(1).replace('U', 'T')))
         return out
-    if unit == 'piRNA-pirnaclusterdb':
+    if unit in ('piRNA-pirnaclusterdb', 'tRNA-trailer'):
         return [(header.split()[0], seq, None) for header, seq in records]
     pick = {'rRNA-ensembl': lambda f: f.get('transcript_biotype') in ('rRNA', 'Mt_rRNA'),
             'tRNA-ensembl': lambda f: f.get('transcript_biotype') == 'Mt_tRNA',
@@ -301,6 +351,9 @@ class Decoys:
         """(fragment, type) of one molecule, or None; `kind`: the part drawn (tRNA fragment type, Y RNA or snoRNA piece)."""
         cls, rng = unit_class(unit), self.rng
         n = len(seq)
+        if unit == 'tRNA-trailer':  # tRF-1: from RNase Z's cut after the gene into the terminator's U tract
+            end = n - int(rng.integers(0, 3))
+            return (seq[:end], 'tRF-1') if end <= MAX_LENGTH else (seq[:self.lengths(16, 30)], 'tRF-1')
         if cls == 'tRNA':
             near = [i for i in range(28, min(40, n - 3)) if seq[i:i + 3] == extra] if extra else []
             anticodon = min(near, key=lambda i: abs(i - 33)) if near else min(33, n // 2)

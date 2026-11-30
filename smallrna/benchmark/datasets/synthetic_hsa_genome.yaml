@@ -82,11 +82,15 @@ synthetic:
       ensembl_cdna:
         url: https://ftp.ensembl.org/pub/release-116/fasta/homo_sapiens/cdna/Homo_sapiens.GRCh38.cdna.all.fa.gz
         sha256: 683eb19310c40bf1396e4718f45afa2ce86755717c0990f47a171f535d248ea1
+      trna_trailers:        # pre-tRNA 3' trailers (tRF-1, #509): cut by fill from the genome after each GtRNAdb gene
+        genome: ensembl/release-116/homo_sapiens/GRCh38/fasta/genome.fa   # in EXT_DIR, with its .fai
+        sha256: 7edf920e23283ba91e2192e599dae1f1be42464ba04bf6a5db73858d09d6f46e
       pirnaclusterdb:       # the 927 human piRNA clusters UNITAS and TEsmall use
         url: https://www.pirnaclusterdb.org/data/FASTA/Homo_sapiens.piRNAclusters.fasta
         sha256: 2078dcb76ae76fd3249550dca5dbbce10da752dd8febd6854fa2a30d96026488
     load:                   # decoy reads per read of a mixed sample's miRNA library size, added to it, by class and source (plasma-like)
       tRNA-gtrnadb: 0.15
+      tRNA-trailer: 0.01    # tRF-1, the pre-tRNA 3' trailers
       tRNA-ensembl: 0.02    # mitochondrial tRNAs
       rRNA-refseq: 0.08
       rRNA-ensembl: 0.02    # mitochondrial 12S/16S, 5S and 5.8S genes
