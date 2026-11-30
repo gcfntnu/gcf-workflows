@@ -1431,12 +1431,30 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
     for name in ('summary.md', 'summary.html'):
         benchmark.summarizer.write(projects, tmp_path / name)
     text = (tmp_path / 'summary.md').read_text()
-    section = text[text.index('## At matched depth (#519)'):]
+    section = text[text.index('## At matched depth'):]
     assert '| project | depth | unitas | mirge3 | mirflowz |' in section and 'tesmall' not in section
     assert '| 1M | 150 (0.27M) | 160 (0.25M) |  |' in section and '500k' not in section   # 500k is not a matched depth
     assert '| full (150 per sample) | 581.5 (3M) | 640.5 (2.9M) | 435.5 (2.9M) |' in section
     html_text = (tmp_path / 'summary.html').read_text()
-    assert '<h2>At matched depth (#519)</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
+    assert '<h2>At matched depth</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
+
+
+def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
+    """#534: reader-facing text without issue numbers; per route, its good and poor columns; a route with no value in any
+    column is one line, not a row."""
+    import summary
+    assert summary.plain('Decoys (#412 PR 2, `x`): a (#527: limma-voom) and #449, b (#453).') == 'Decoys (`x`): a (limma-voom) and b.'
+    import overview
+    cols = [('Synthetic', 'share right', overview.UP, 0.9, 0.8, '{:.2f}'), ('Pools', 'error,', overview.DOWN, 1.0, 1.2, '{:.2f}')]
+    cells = {('a', 0): ('0.95', overview.GOOD), ('a', 1): ('1.30', overview.POOR), ('b', 0): ('0.85', overview.INTERMEDIATE),
+             ('b', 1): ('0.90', overview.GOOD), ('c', 0): ('not run', 'not run'), ('c', 1): ('not run', 'not run')}
+    view = (['a', 'b', 'c'], cols, cells, None)
+    assert overview.idle_routes(view) == ['c']
+    assert overview.strengths(view) == [('a', ['Synthetic share right'], ['Pools error']), ('b', ['Pools error'], [])]
+    assert overview.cutoff(cols[0]) == '≥0.90 / <0.80' and overview.cutoff(cols[1]) == '≤1.00 / >1.20'
+    lines = summary.overview_markdown(view)
+    assert '- **a**: good on Synthetic share right; poor on Pools error.' in lines and '| a | 0.95 ✓ | 1.30 ✗ |' in lines
+    assert 'Declared but not run: c.' in lines and not any(line.startswith('| c |') for line in lines)
 
 
 def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_projects_hold(tmp_path):
@@ -3599,7 +3617,8 @@ def test_routes_not_evaluated_get_a_state_in_the_report_and_the_summary(tmp_path
     row = next(line for line in summary_md.read_text().splitlines() if line.startswith('| [project]'))
     import summary
     keys = next(keys for kind, _, keys, _ in summary.SECTIONS if kind == 'biological')
-    assert row.count('not run') == 2 * len([k for k in keys if k not in summary.OPTIONAL]) and 'stopped' not in row   # mirge3 and tinyrna in each key metric, but the MirGeneDB strata, which this evaluation lacks (#493)
+    assert 'not run' not in row and 'stopped' not in row   # routes not run in any project of the section: one line, no columns (#534)
+    assert 'Declared but not run here: mirge3, tinyrna.' in summary_md.read_text() or 'Declared but not run here: tinyrna, mirge3.' in summary_md.read_text()
     write(bench / 'routes.tsv', 'route\tstate\treason\nunitas\tstopped\tedited\n')   # not the published file: the summary refuses it
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)

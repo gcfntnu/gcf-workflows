@@ -235,7 +235,7 @@ def matched_markdown(matched):
     methods, table = matched or ([], [])
     if not table:
         return []
-    lines = ['', '## At matched depth (#519)', '', MATCHED_NOTE, '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
+    lines = ['', '## At matched depth', '', plain(MATCHED_NOTE), '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
              '|---' * (len(methods) + 2) + '|']
     return lines + ['| [{}]({}) | {} | '.format(markdown_cell(p), link, markdown_cell(d)) + ' | '.join(markdown_cell(cells.get(m, '')) for m in methods) + ' |'
                     for p, link, d, cells in table]
@@ -248,7 +248,7 @@ def matched_html(matched):
     head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in ['project', 'depth'] + methods)
     trs = ['<tr><td><a href="{}">{}</a></td><td>{}</td>{}</tr>'.format(html.escape(link), html.escape(p), html.escape(d), ''.join(
         '<td class="num">{}</td>'.format(html.escape(cells.get(m, ''))) for m in methods)) for p, link, d, cells in table]
-    return ['<h2>At matched depth (#519)</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
+    return ['<h2>At matched depth</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
 
 
@@ -293,8 +293,11 @@ def summarize(projects, out_dir):
         present = {k for row in rows for k, _ in row['values']}  # the strata metrics (#493) get route states only where evaluated
         for row in rows:
             row['values'].update({(k, m): state for k in keys if k in present or k not in OPTIONAL for m, state in row['status'].items()})
-        metrics = [(k, [m for m in methods if any((k, m) in row['values'] for row in rows)]) for k in keys]
+        # a route not run in any of the section's projects is one line, not columns of states (#534)
+        idle = [m for m in methods if all(m in row['status'] or m not in row['columns'] for row in rows)]
+        metrics = [(k, [m for m in methods if m not in idle and any((k, m) in row['values'] for row in rows)]) for k in keys]
         metrics = [(k, ms) for k, ms in metrics if ms]
+        note = note + (' Declared but not run here: {}.'.format(', '.join(idle)) if idle else '')
         sections.append((title, note, metrics, rows, over_seeds(rows, metrics), settings_variants(rows, metrics)))
     return sections
 
@@ -336,7 +339,8 @@ def over_seeds(rows, metrics):
             sign = lambda x: (x > 0) - (x < 0)
             pairs = [(a, b) for i, a in enumerate(complete) for b in list(complete)[i + 1:]]
             kept = sum(len({sign(complete[a][i] - complete[b][i]) for i in range(len(members))}) == 1 for a, b in pairs)
-            lines.append((k, spread, '{} of {} pairs'.format(kept, len(pairs)) if pairs else ''))
+            if spread:   # a metric no route has in every seed (e.g. the probe metrics of the one seed with probes) is left out
+                lines.append((k, spread, '{} of {} pairs'.format(kept, len(pairs)) if pairs else ''))
         out.append((members[0]['dataset'], seeds, lines))
     return out
 
@@ -435,8 +439,8 @@ def overview_markdown(view):
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
     lines = ['', '## What this shows', ''] + ['- **{}**: good on {}; poor on {}.'.format(
         markdown_cell(r), markdown_cell(', '.join(good) or 'none'), markdown_cell(', '.join(poor) or 'none'))
-        for r, good, poor in overview_table.strengths(view)] + ['', STRENGTHS_NOTE]
-    lines += ['', '## Overview', '', overview_table.NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
+        for r, good, poor in overview_table.strengths(view)] + ['', plain(STRENGTHS_NOTE)]
+    lines += ['', '## Overview', '', plain(overview_table.NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
     for r in [r for r in routes if r not in idle]:
         texts = []
         for j, c in enumerate(cols):
@@ -454,9 +458,12 @@ def analysis_markdown(table):
     if not table:
         return []
     header, rows, sources = table
-    return (['', '## Analysis overview', '', overview_table.ANALYSIS_NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |',
-             '|---' * len(header) + '|'] + ['| ' + ' | '.join(map(markdown_cell, row)) + ' |' for row in rows] +
-            ['| projects | | ' + ' | '.join(map(markdown_cell, sources)) + ' |'])
+    mark = lambda row: ['**{}**'.format(markdown_cell(c)) if c else c for c in row[:2]] + [markdown_cell(c) for c in row[2:]] \
+        if overview_table.is_preset(row) else list(map(markdown_cell, row))
+    return (['', '## Analysis overview', '', plain(overview_table.ANALYSIS_NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |',
+             '|---' * len(header) + '|'] + ['| ' + ' | '.join(mark(row)) + ' |' for row in rows] +
+            ['', 'The preset is in bold. Projects: ' + '; '.join('{}: {}'.format(markdown_cell(h), markdown_cell(s))
+                                                                for h, s in zip(header[2:], sources)) + '.'])
 
 
 def analysis_html(table):
@@ -464,28 +471,30 @@ def analysis_html(table):
         return []
     header, rows, sources = table
     head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in header)
-    trs = ['<tr>{}</tr>'.format(''.join('<td{}>{}</td>'.format(' class="num"' if i > 1 else '', html.escape(c)) for i, c in enumerate(row)))
-           for row in rows + [['projects', ''] + sources]]
+    trs = ['<tr{}>{}</tr>'.format(' class="preset"' if overview_table.is_preset(row) else '', ''.join(
+        '<td{}>{}</td>'.format(' class="num"' if i > 1 else '', html.escape(c)) for i, c in enumerate(row))) for row in rows]
+    projects = ''.join('<li>{}: {}</li>'.format(html.escape(h), html.escape(s)) for h, s in zip(header[2:], sources))
     return (['<h2>Analysis overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.ANALYSIS_NOTE)),
-             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>'])
+             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>',
+             '<p>The preset is in bold.</p><details><summary>The projects behind each column</summary><ul>{}</ul></details>'.format(projects)])
 
 
 def markdown(sections, view=None, analysis=None, matched=None):
-    lines = ['# Small-RNA benchmark summary', '', INTRO] + overview_markdown(view) + analysis_markdown(analysis)
+    lines = ['# Small-RNA benchmark summary', '', plain(INTRO)] + overview_markdown(view) + analysis_markdown(analysis)
     for title, note, metrics, rows, seeds, variants in sections:
         header = FIXED + ['{}: {}'.format(k, m) for k, ms in metrics for m in ms]
-        lines += ['', '## ' + title, '', note, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
+        lines += ['', '## ' + title, '', plain(note), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
         for row in rows:
             cells = ['[{}]({})'.format(markdown_cell(row['project']), row['link'])] + [markdown_cell(row[k]) for k in FIXED[1:]]
             lines.append('| ' + ' | '.join(cells + [markdown_cell(row['values'].get((k, m), '')) for k, ms in metrics for m in ms]) + ' |')
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))
-            lines += ['', '### {} over seeds {}'.format(markdown_cell(dataset), ', '.join(map(str, used))), '', SEEDS_NOTE, '',
+            lines += ['', '### {} over seeds {}'.format(markdown_cell(dataset), ', '.join(map(str, used))), '', plain(SEEDS_NOTE), '',
                       '| metric | ' + ' | '.join(map(markdown_cell, methods)) + ' | order |', '|---' * (len(methods) + 2) + '|']
             lines += ['| ' + ' | '.join([markdown_cell(k)] + [markdown_cell(seed_cell(spread.get(m))) for m in methods] + [order]) + ' |'
                       for k, spread, order in table]
         for dataset, project, entries in variants:
-            lines += ['', '### {}: settings against {}'.format(markdown_cell(dataset), markdown_cell(project)), '', VARIANTS_NOTE, '',
+            lines += ['', '### {}: settings against {}'.format(markdown_cell(dataset), markdown_cell(project)), '', plain(VARIANTS_NOTE), '',
                       '| metric | route | setting (project) | default | setting | order changed against |', '|---' * 6 + '|']
             lines += ['| ' + ' | '.join(map(markdown_cell, cells)) + ' |' for cells in variant_rows(entries)]
     lines += matched_markdown(matched)
@@ -514,6 +523,7 @@ td.num { text-align: right; }
 table th.route, table td:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
 thead th.route { background: var(--head); }
 .glyph { font-weight: 600; }
+tr.preset td { font-weight: 700; }
 section.shows { border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px; margin: 1em 0; }
 section.shows li { margin: 2px 0; }
 details summary { cursor: pointer; color: var(--muted); }
@@ -529,8 +539,21 @@ figcaption { color: var(--muted); max-width: 70em; margin-top: 0.5em; }
 '''
 
 
+ISSUE = (re.compile(r'\s*\(#\d+(?: PR \d+)?\)'), re.compile(r'\(#\d+(?: PR \d+)?[,;:]\s*'), re.compile(r'#\d+(?: PR \d+)?[:,]\s+'),
+         re.compile(r'\s*#\d+\b'))
+
+
+def plain(text):
+    """Reader-facing text without issue numbers (#534): `(#412)` and `#412 PR 2` go, `(#527: limma-voom` keeps its words."""
+    text = ISSUE[0].sub('', text)
+    text = ISSUE[1].sub('(', text)
+    text = ISSUE[2].sub('', text)
+    return ISSUE[3].sub('', text)
+
+
 def inline_code(text):
-    """Escaped text with `code` spans as <code>."""
+    """Escaped text with `code` spans as <code>, without issue numbers."""
+    text = plain(text)
     parts = html.escape(text).split('`')
     return ''.join('<code>{}</code>'.format(p) if i % 2 else p for i, p in enumerate(parts))
 
@@ -603,7 +626,7 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None):
             cells += ['<td{}>{}</td>'.format(' class="num"' if k in NUMERIC else '', html.escape(str(row[k]))) for k in FIXED[1:]]
             cells += ['<td class="num">{}</td>'.format(html.escape(row['values'].get((k, m), ''))) for k, ms in metrics for m in ms]
             trs.append('<tr>{}</tr>'.format(''.join(cells)))
-        body += ['<h2>{}</h2>'.format(html.escape(title)), '<p>{}</p>'.format(inline_code(note)),
+        body += ['<h2>{}</h2>'.format(html.escape(title)), '<details><summary>What the columns mean</summary><p>{}</p></details>'.format(inline_code(note)),
                  '<div class="scroll"><table><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + ['</tbody></table></div>']
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))

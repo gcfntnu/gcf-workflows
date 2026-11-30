@@ -334,6 +334,11 @@ ANALYSIS_NOTE = ('The downstream layer (#527): each test with each normalisation
                  'comparisons (0.05 when calibrated), from `imbalance --ratios none` where a project has it, else the preset alone.')
 
 
+def is_preset(row):
+    """Whether an analysis overview row (test, normalisation, ...) is the preset's: limma-voom on TMMwsp factors (#527)."""
+    return row[0] == TEST_LABELS['voom'] and row[1] == 'tmmwsp'
+
+
 def analysis(paths):
     """(header, rows, sources) of the summary's analysis overview (#527): per test and normalisation, the medians over
     the routes of the downstream metrics, averaged over the projects at `paths`; None without any."""
