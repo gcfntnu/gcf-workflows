@@ -136,6 +136,15 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotIn('method', config['align'])
                 self.assertNotIn('transcriptome', config['align'])
 
+    def test_project_scientific_values_survive_initialization_and_defaults(self):
+        config, _ = self.load_fixture('rnaseq', {
+            'libprepkit': MRNA_KIT, 'read_geometry': [75, 150],
+            'quant': {'method': 'featurecounts', 'future_rule': {'levels': [2, 3]}},
+        }, initialize=True)
+        self.assertEqual(config['quant']['method'], 'featurecounts')
+        self.assertEqual(config['quant']['salmon']['index'], 'transcriptome')
+        self.assertEqual(config['quant']['future_rule']['levels'], [2, 3])
+
     def test_smallrna_defaults_keep_kit_trimming(self):
         config, _ = self.load_fixture('smallrna')
         self.assertEqual(config['align']['genome']['aligner'], 'star')

@@ -240,3 +240,21 @@ There is no complete schema validation of the configuration.
   - singlecell validates `quant.assay` and the TCR settings (`singlecell/rules/immune_config.py`).
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.
+
+## Project YAML attachments
+
+ConfigMaker applies the project-scoped SampleSheet attachment when it initializes
+the workdir. Explicit scientific settings win over kit defaults. Mappings merge
+recursively, lists replace the previous list, and new keys appear at the root
+paths chosen by the author. For instance, an upload can set `quant.method`,
+`db.reference_db`, or a new `assembly.transcriptome` parameter. Add a rule
+that reads the new parameter and, where appropriate, a workflow default.
+The cleaner accepts the parameter before the rule is released.
+
+[The intake policy](../project-config-policy.json) lists the workflow-owned
+protected leaves and whole branches, with the reason for each. An upload cannot
+set `docker.fastqc`, change `interim_dir`, or replace a mapping containing a
+protected descendant. ConfigMaker packages an exact copy of the reviewed policy
+for offline intake and adds its generated metadata protections. Changes to this
+file require a coordinated gcf-tools policy refresh. Existing operator-authored
+configs continue through the normal workflow loader.
