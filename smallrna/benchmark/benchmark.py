@@ -58,6 +58,7 @@ from tempfile import TemporaryDirectory
 import yaml
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
+import abundance  # noqa: E402
 import adapters  # noqa: E402
 import biological  # noqa: E402
 import classes  # noqa: E402
@@ -1444,20 +1445,25 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
     by_kind = {kind: group for kind, group in by_kind.items() if group}
     de_texts = de_results = de_reports = table_keys = None
     de_lines = []
+    strata = pool.abundance_strata(oracle, pool.scored(entries), list(sample_groups))  # #519
     if spec['pool'] == 'equimolar':
-        summary = pool.equimolar_metrics(counts, reads, oracle, entries, methods, list(sample_groups))
+        summary = pool.equimolar_metrics(counts, reads, oracle, entries, methods, list(sample_groups), strata=strata)
         keys = ['detected', 'cv', 'qcd', 'median_log2_vs_oracle', 'within_2fold', 'beyond_10fold', 'spearman_vs_oracle', 'outside', 'unplaced']
+        stratum_keys = abundance.keys(['within_2fold'], pool.ABUNDANCE_COUNT)
         kind_keys = ['detected', 'median_log2_vs_oracle', 'within_2fold']
         if shifted:
             for row, values in pool.agreement(counts, oracle, shifted, methods, list(sample_groups)).items():
                 summary[row].update({'shifted_' + k: v for k, v in values.items()})
             keys += ['shifted_' + k for k in ['detected', 'median_log2_vs_oracle', 'within_2fold', 'beyond_10fold', 'spearman_vs_oracle']]
+        keys += stratum_keys
         per_kind = {kind: pool.agreement(counts, oracle, group, methods, list(sample_groups)) for kind, group in by_kind.items()}
         observed = {}
     else:
-        summary, observed = pool.ratiometric_metrics(counts, oracle, entries, methods, list(sample_groups.items()))
+        summary, observed = pool.ratiometric_metrics(counts, oracle, entries, methods, list(sample_groups.items()), strata=strata)
         keys = ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls']
         keys += ['shifted_' + k for k in keys] if shifted else []
+        stratum_keys = abundance.keys(['median_abs_error'], pool.ABUNDANCE_COUNT)
+        keys += stratum_keys
         kind_keys = ['median_abs_error', 'called']
         per_kind = {kind: {r: pool.ratio_scores([(observed[r][e['pool_id']], math.log2(e['amount_a'] / e['amount_b']))
                                                  for e in group if not math.isnan(observed[r][e['pool_id']])])
@@ -1511,7 +1517,14 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
              'prefix over {} `shifted` sequences ({} left out); `oracle` is the filtered reads counted by exact match to the pool '
              'sequences.'.format(len(exact), groups['exact'] - len(exact), len(shifted), groups['shifted'] - len(shifted)), '',
              '| metric | ' + ' | '.join(rows) + ' |', '|---' * (len(rows) + 1) + '|']
-    lines += ['| {} | '.format(k) + ' | '.join(str(summary.get(r, {}).get(k, '')) for r in rows) + ' |' for k in table_keys or keys]
+    lines += ['| {} | '.format(k) + ' | '.join(str(summary.get(r, {}).get(k, '')) for r in rows) + ' |'
+              for k in table_keys or keys if k not in stratum_keys]
+    lines += ['', '## By abundance (#519)', '',
+              '`{}` per abundance stratum of the scored `exact` sequences: the oracle\'s mean reads per million over the runs (per '
+              'million of its reads on pool sequences), the same sequences for every method (`sequences`). Counting noise '
+              'dominates the low strata.'.format(stratum_keys[0].split('.')[0]), ''] + md_table(
+        ['metric'] + rows, [[k] + [blank_nan(summary.get(r, {}).get(k, '')) for r in rows]
+                            for k in abundance.filled(stratum_keys, pool.ABUNDANCE_COUNT, summary)])
     if observed:
         designs = sorted({(e['amount_a'], e['amount_b']) for e in exact}, key=lambda ab: ab[0] / ab[1])
         lines += ['', '## Median observed log2(A/B) per designed ratio', '',
@@ -1528,7 +1541,7 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
                             next(iter(stages.values()))[0][2])
     if spec['pool'] == 'equimolar':
         def compute(ex, sh, samples):
-            result = pool.equimolar_metrics(counts, reads, oracle, entries, methods, samples, exact=ex)
+            result = pool.equimolar_metrics(counts, reads, oracle, entries, methods, samples, exact=ex, strata=strata)
             if sh:
                 for row, values in pool.agreement(counts, oracle, sh, methods, samples).items():
                     result[row].update({'shifted_' + k: v for k, v in values.items()})
@@ -1540,7 +1553,7 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
     else:
         def compute(ex, sh, pairs):
             try:
-                result = pool.ratiometric_metrics(counts, oracle, entries, methods, pairs, exact=ex, shifted=sh)[0]
+                result = pool.ratiometric_metrics(counts, oracle, entries, methods, pairs, exact=ex, shifted=sh, strata=strata)[0]
             except ValueError:  # a draw without a 1:1 sequence: no ratio metrics, but the DE scores need none
                 if not de_results:
                     raise
@@ -1556,7 +1569,8 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
         units = 'the scored pool sequences (exact and shifted) and the runs within each pool (A, B)'
         if de_results:
             units += '; the differential-expression metrics resample the sequences only, on the fixed fits'
-    extra, record, ci_lines = bootstrap(args, summary, compute, draw, rows, keys, units, table_keys)
+    counted = lambda names: [k for k in names if not k.startswith(pool.ABUNDANCE_COUNT + '.')]  # no interval for a count
+    extra, record, ci_lines = bootstrap(args, summary, compute, draw, rows, counted(keys), units, counted(table_keys) if table_keys else None)
     if de_lines:  # the downstream layer's own document (#527)
         extra['de.md'] = de.de_document(spec['name'], de_lines)
     publish(project, bench, spec, ['metric'] + rows, metric_rows, lines + ci_lines, extra, record)
@@ -1808,6 +1822,10 @@ LOSSY_SHOWN = 20
 # Human miRNAs the NEXTflex blood miRNA blockers target (#361), by accession (names change between miRBase releases:
 # miR-451a is hsa-miR-451a-5p in 23.1); reported to show whether blockers were used.
 BLOCKED = {'miR-451a': 'MIMAT0001631', 'miR-486-5p': 'MIMAT0002177', 'miR-92a-3p': 'MIMAT0000092'}
+
+
+def blank_nan(value):
+    return '' if isinstance(value, float) and math.isnan(value) else value
 
 
 def md_table(header, rows):
@@ -2213,7 +2231,15 @@ def evaluate_biological(args, project, bench, spec, ext_dir):
         lines += ['', 'Most reads without an accession: ' + '; '.join(
             '{}: {}'.format(m, ', '.join('`{}` ({:.0f})'.format(n, c) for mm, n, c in named if mm == m)) for m in methods if unplaced[m]['names'])]
     lines += ['', '## Agreement between methods (medians over samples)', ''] + md_table(
-        ['methods'] + pair_keys, [['{} / {}'.format(a, b)] + [v.get(k, '') for k in pair_keys] for (a, b), v in pairs.items()])
+        ['methods'] + [k for k in pair_keys if not abundance.is_key(k)],
+        [['{} / {}'.format(a, b)] + [v.get(k, '') for k in pair_keys if not abundance.is_key(k)] for (a, b), v in pairs.items()])
+    filled = [name for name in abundance.NAMES if any(v.get('median_abs_log2_ratio.' + name, '') != '' for v in pairs.values())]
+    lines += ['', '`median_abs_log2_ratio` by abundance (#519): over the miRNAs both methods detect, by their mean CPM per stratum, '
+              'with the miRNAs per stratum in parentheses (medians over samples). Counting noise widens the ratios in the low '
+              'strata at any depth; a shallow project has few miRNAs there.', ''] + md_table(
+        ['methods'] + filled, [['{} / {}'.format(a, b)] + ['{} ({})'.format(v['median_abs_log2_ratio.' + n], v['both.' + n])
+                                                          if v['median_abs_log2_ratio.' + n] != '' else '' for n in filled]
+                               for (a, b), v in pairs.items()]) if filled else []
     lines += isomirs.biological_lines(iso, iso_kinds, iso_overlap, with_isomirs, no_isomirs)
     lines += strata_lines
     lines += other_lines
@@ -2229,10 +2255,10 @@ def evaluate_biological(args, project, bench, spec, ext_dir):
         fk = list(next(iter(filt.values())))
         lines += ['', '## Filtering (cutadapt route)', ''] + md_table(['sample'] + fk, [[s] + [filt[s][k] for k in fk] for s in filt])
 
-    abundance = collections.Counter()
+    summed_cpm = collections.Counter()
     for counts in biological.counts_by(common).values():
-        abundance.update(biological.cpm(counts))
-    top = {id_to_name[i]: id_to_seq[i] for i, _ in sorted(abundance.items(), key=lambda kv: (-kv[1], kv[0]))[:20] if i in id_to_seq}
+        summed_cpm.update(biological.cpm(counts))
+    top = {id_to_name[i]: id_to_seq[i] for i, _ in sorted(summed_cpm.items(), key=lambda kv: (-kv[1], kv[0]))[:20] if i in id_to_seq}
     shares = []
     for s in samples:
         counts, quality = biological.first_base(reads[s], top)
@@ -2588,6 +2614,10 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
     described = biological.method_summary(common, methods, samples)
     point = {m: dict(mirna_reads=described[m]['mirna_reads'], detected=described[m]['detected'], **scores[m].values()) for m in methods}
     keys = ['mirna_reads', 'detected'] + list(mixture.KEYS)
+    masks = mixture.abundance_masks(scores, methods)  # #519: the linearity per abundance stratum, over the pairs every method scores
+    for m in methods:
+        point[m].update(mixture.abundance_values(scores[m], masks))
+    keys += mixture.abundance_keys()
     rnd = lambda v: '' if isinstance(v, float) and math.isnan(v) else v
 
     de_texts = de_results = None
@@ -2661,10 +2691,16 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
         ['subject'] + methods, [[subject] + ['{} / {}'.format(rnd(scores[m].values(subjects=[subject])['linearity_error']),
                                                               round(scores[m].ks[subject], 4) if subject in scores[m].ks else '')
                                              for m in methods] for subject in sorted(design.series)])
-    abundance = {m: scores[m].by_abundance() for m in methods}
+    by_reads = {m: scores[m].by_abundance() for m in methods}
     lines += ['', '`linearity_error` by predicted reads (pairs / error):', ''] + md_table(
-        ['predicted reads'] + methods, [[abundance[methods[0]][i][0]] + ['{} / {}'.format(abundance[m][i][1], rnd(abundance[m][i][2]))
+        ['predicted reads'] + methods, [[by_reads[methods[0]][i][0]] + ['{} / {}'.format(by_reads[m][i][1], rnd(by_reads[m][i][2]))
                                                                          for m in methods] for i in range(len(mixture.BINS))])
+    lines += ['', '## By abundance (#519)', '',
+              '`linearity_error` and `within_1_5fold` per abundance stratum: the miRNA-sample pairs every method scores, by the '
+              'methods\' mean predicted reads per million (`{}`), so each method is scored over the same pairs (`pairs`). The '
+              'table by predicted reads above has each method\'s own pairs. Counting noise dominates the low strata; a project '
+              'at about 1M reads per sample has no scored pair below about 10 per million.'.format('`, `'.join(abundance.NAMES)), ''] + md_table(
+        ['metric'] + methods, [row for row in metric_rows if row[0] in abundance.filled(mixture.abundance_keys(), mixture.ABUNDANCE_COUNT, point)])
     stratum, source = mirgenedb_strata(args, groups)
     if stratum:  # #493: the linearity per MirGeneDB stratum
         strata_values = mirgenedb.mixture_values(scores, counts, methods, stratum)
@@ -2683,8 +2719,10 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
     subjects = sorted(design.series)
     extra, record, ci_lines = bootstrap(
         args, {m: {k: rnd(v) for k, v in point[m].items()} for m in methods},
-        lambda drawn, people: {m: scores[m].values(drawn, people) for m in methods},
-        lambda rng: (uncertainty.resample(rng, index), uncertainty.resample(rng, subjects)), methods, list(mixture.SCORE_KEYS),
+        lambda drawn, people: {m: {**scores[m].values(drawn, people), **mixture.abundance_values(scores[m], masks, drawn, people)}
+                               for m in methods},
+        lambda rng: (uncertainty.resample(rng, index), uncertainty.resample(rng, subjects)), methods,
+        list(mixture.SCORE_KEYS) + abundance.keys(mixture.ABUNDANCE_KEYS),
         'the miRNAs and the subjects, on the fitted content ratios (`replicate_error` resamples the miRNAs only; the '
         'differential-expression metrics have no interval)')
     if de_lines:  # the downstream layer's own document (#527)

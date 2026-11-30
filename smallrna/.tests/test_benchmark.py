@@ -404,6 +404,41 @@ def test_equimolar_metrics_against_the_oracle(tmp_path):
     assert m['off']['outside'] == round(10 / 2100, 4)  # among all reported reads: the shifted entry's and unplaced ones too
     assert m['off']['unplaced'] == round(40 / 2100, 4) and m['good']['unplaced'] == 0
     assert m['oracle']['detected'] == 1 and 'within_2fold' not in m['oracle']
+    assert not any('.cpm_' in k for k in m['good'])   # strata only when asked for
+
+
+def test_pool_metrics_per_abundance_stratum(tmp_path):
+    """#519: a pool sequence's stratum is the oracle's mean reads per million over the runs (per million of its reads on
+    pool sequences), the same for every method."""
+    entries = pool_entries(tmp_path, EQ)
+    oracle = {'S1': {'TGGAATGTAAAGAAGTATGTAT': 100, 'ACAGTAGTCTGCACATTGGTTA': 10, 'TAGCTTATCAGACTGATGTTGAC': 10 ** 7 - 110}}
+    strata = pool.abundance_strata(oracle, pool.scored(entries), ['S1'])
+    assert strata == {'MIR-1': 'cpm_10-100', 'MIR-199A-3P': 'cpm_1-10'}
+    unseen = dict(oracle['S1'], ACAGTAGTCTGCACATTGGTTA=0)   # a sequence the oracle never sees has no stratum (review)
+    assert pool.abundance_strata({'S1': unseen}, pool.scored(entries), ['S1']) == {'MIR-1': 'cpm_10-100'}
+    common = [('good', 'S1', 'miR-1-3p', 'MIMAT0000416', 100), ('good', 'S1', 'miR-199a-3p', 'MIMAT0000232', 10),
+              ('off', 'S1', 'miR-1-3p', 'MIMAT0000416', 2000), ('off', 'S1', 'miR-199a-3p', 'MIMAT0000232', 10)]
+    counts, reads = pool.method_counts(common, entries)
+    m = pool.equimolar_metrics(counts, reads, oracle, entries, ['good', 'off'], ['S1'], strata=strata)
+    assert m['good']['within_2fold.cpm_10-100'] == m['good']['within_2fold.cpm_1-10'] == 1
+    assert m['off']['within_2fold.cpm_10-100'] == 0 and m['off']['within_2fold.cpm_1-10'] == 1   # off only on the abundant one
+    assert math.isnan(m['off']['within_2fold.cpm_100+']) and m['off']['sequences.cpm_10-100'] == 1 and m['off']['sequences.cpm_0-1'] == 0
+    # a run without oracle reads on a stratum's sequences does not score it: the mean is over the runs that do
+    oracle['S2'] = {'TGGAATGTAAAGAAGTATGTAT': 100, 'ACAGTAGTCTGCACATTGGTTA': 0, 'TAGCTTATCAGACTGATGTTGAC': 10 ** 7 - 100}
+    common += [('good', 'S2', 'miR-1-3p', 'MIMAT0000416', 100)]
+    counts, reads = pool.method_counts(common, entries)
+    m = pool.equimolar_metrics(counts, reads, oracle, entries, ['good'], ['S1', 'S2'], strata=strata)
+    assert m['good']['within_2fold.cpm_1-10'] == 1 and m['good']['within_2fold.cpm_10-100'] == 1
+
+
+def test_abundance_strata_use_the_depth_steps_edges():
+    import abundance
+    import depth
+    assert abundance.EDGES == depth.STRATA
+    assert [abundance.stratum(v) for v in (0, 0.99, 1, 9.9, 10, 99.9, 100, 1e6)] == [
+        'cpm_0-1', 'cpm_0-1', 'cpm_1-10', 'cpm_1-10', 'cpm_10-100', 'cpm_10-100', 'cpm_100+', 'cpm_100+']
+    assert abundance.keys(['x'], 'n')[:2] == ['x.cpm_0-1', 'x.cpm_1-10'] and abundance.keys(['x'], 'n')[-1] == 'n.cpm_100+'
+    assert abundance.is_key('x.cpm_1-10') and not abundance.is_key('x.mirgenedb') and not abundance.is_key('x')
 
 
 def test_exact_entry_sharing_its_mirna_with_a_shifted_one_is_not_scored(tmp_path):
@@ -464,6 +499,11 @@ def test_ratiometric_metrics_against_the_design(tmp_path):
     assert m['oracle'] == m['exact'] and m['exact']['median_abs_error'] == 0 and m['exact']['called'] == 1
     assert m['exact']['false_calls'] == 0 and m['flat']['called'] == 0
     assert observed['exact']['hsa-miR-21-5p'] < -2 and 'shifted_called' not in m['exact']  # no shifted entries
+    strata = pool.abundance_strata(oracle, entries, list(groups))   # #519: every sequence at 100+ per million here
+    assert set(strata.values()) == {'cpm_100+'}
+    by = pool.ratiometric_metrics(counts, oracle, entries, ['exact', 'flat'], list(groups.items()), pseudo=0, strata=strata)[0]
+    assert by['flat']['median_abs_error.cpm_100+'] == m['flat']['median_abs_error'] and by['oracle']['sequences.cpm_100+'] == 3
+    assert math.isnan(by['flat']['median_abs_error.cpm_0-1']) and by['flat']['sequences.cpm_0-1'] == 0
 
     # A shifted entry (miR-16-5p without its first base, 1:4) is scaled and centred as the exact ones: the exact
     # group's results do not change.
@@ -805,6 +845,12 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
         assert low != '' and float(low) <= float(value) <= float(high)
     assert '| metric | oracle | unitas | mirge3 |' in report and '| called | 1.0 | 1.0 | 1.0 |' in report
     assert '| 1:8 | -3.00 | 1 |' in report
+    # #519: per abundance stratum, in their own section (a few reads per run: every sequence at 100+ per million)
+    # (MIR-21's 1:8 sequence has no oracle reads, so it has no stratum: it scores in no run)
+    assert table['sequences.cpm_100+'] == ['2', '2', '2'] and table['sequences.cpm_0-1'] == ['0', '0', '0']
+    assert table['median_abs_error.cpm_1-10'] == ['nan'] * 3 and '| sequences.cpm_1-10 |' not in report   # an empty stratum's rows are left out
+    assert '## By abundance (#519)' in report and '| sequences.cpm_100+ | 2 | 2 | 2 |' in report
+    assert ('median_abs_error.cpm_100+', 'unitas') in ci and ('sequences.cpm_100+', 'unitas') not in ci   # no interval for a count
     per_sequence = (project / 'benchmark/per_sequence.tsv').read_text().splitlines()
     assert per_sequence[0] == 'sample\tpool_id\tgroup\tshift\tshared_with\toracle\tunitas\tmirge3' and 'SRRA\thsa-miR-1-3p\texact\t\t\t8\t8\t8' in per_sequence
     assert '## Filter route' in report and '| exact | 3 | 24 | 16.67% | 0.00% | 83.33% |' in report
@@ -888,6 +934,16 @@ def test_method_summary_and_agreement():
     # a method without reads in one sample: that sample's Spearman is left out, not NaN in the median
     empty = common + common_rows('x', 'S2', {'M1': 0}) + common_rows('y', 'S2', b)
     assert biological.agreement(empty, ['x', 'y'], ['S2', 'S1'])[('x', 'y')]['spearman_either'] == pair['spearman_either']
+    # #519: per abundance stratum of the pair's mean CPM, over the miRNAs both detect (M1, M2: both at 100+ per million)
+    assert pair['both.cpm_100+'] == 2 and pair['median_abs_log2_ratio.cpm_100+'] == pair['median_abs_log2_ratio']
+    assert pair['both.cpm_10-100'] == 0 and pair['median_abs_log2_ratio.cpm_10-100'] == ''
+    deep = common_rows('x', 'S1', dict(a, M9=10 ** 7)) + common_rows('y', 'S1', dict(b, M9=10 ** 7))   # M1, M2 now about 10-90 per million
+    pair = biological.agreement(deep, ['x', 'y'], ['S1'])[('x', 'y')]
+    assert pair['both.cpm_10-100'] == 2 and pair['both.cpm_100+'] == 1 and pair['median_abs_log2_ratio.cpm_100+'] < 0.001
+    # a stratum filled in one sample of two: its miRNAs over that sample, not a median with the empty one (review)
+    two = deep + common_rows('x', 'S2', a) + common_rows('y', 'S2', b)   # S2 as S1 without M9: nothing at 10-100 there
+    pair = biological.agreement(two, ['x', 'y'], ['S1', 'S2'])[('x', 'y')]
+    assert pair['both.cpm_10-100'] == 2 and pair['median_abs_log2_ratio.cpm_10-100'] != ''
 
 
 def test_identical_sequences_count_as_one_and_unplaced_reads_are_reported():
@@ -1213,6 +1269,9 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     assert result.returncode == 0, result.stderr
     report = (project / 'benchmark/report.md').read_text()
     assert '2 lane samples' in report and '| unitas / mirge3 |' in report
+    assert '`median_abs_log2_ratio` by abundance (#519)' in report   # per stratum in a table of its own
+    agreement = (project / 'benchmark/agreement.tsv').read_text().splitlines()
+    assert 'median_abs_log2_ratio.cpm_100+' in agreement[0].split('\t') and 'both.cpm_0-1' in agreement[0].split('\t')
     assert '| unitas | 3 | 81 | 160 | 950 (unitas) | 2.47 |' in report    # 200 input reads over 81 s
     assert '| mirge3 | not measured |' in report and 'mirge3 (2 missing, e.g. `mirge3_quant.tsv`)' in report
     record = json.loads((project / 'benchmark/evaluation.json').read_text())

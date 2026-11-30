@@ -18,6 +18,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from pool import spearman  # noqa: E402
+import abundance  # noqa: E402
 
 MERGE_CUTADAPT = Path(__file__).resolve().parents[1] / 'rules/filter/scripts/merge_cutadapt.py'
 
@@ -147,12 +148,14 @@ def summary_of(stats, methods, samples, all_samples=True, flagged=None):
 def agreement(common, methods, samples):
     """Per pair of methods (medians over samples): Spearman of log2(CPM + 1) over miRNAs either detects and over those
     both detect, median |log2 CPM ratio| over miRNAs both detect, overlap of the TOP most abundant, and miRNAs only one
-    of them detects (only_a for the first method of the pair, only_b for the second)."""
+    of them detects (only_a for the first method of the pair, only_b for the second). Per abundance stratum (#519,
+    abundance.NAMES, by the two methods' mean CPM): the median |log2 CPM ratio| and the miRNAs both detect (`both`)."""
     by = counts_by(common)
     out = {}
     for i, a in enumerate(methods):
         for b in methods[i + 1:]:
             rho, rho_both, ratio, overlap, only_a, only_b = [], [], [], [], [], []
+            by_stratum = {name: ([], []) for name in abundance.NAMES}   # per sample: median |log2 ratio|, miRNAs
             for s in samples:
                 ca, cb = by.get((a, s), {}), by.get((b, s), {})
                 pa, pb = cpm(ca), cpm(cb)
@@ -166,6 +169,13 @@ def agreement(common, methods, samples):
                 rho_both += [] if math.isnan(r) else [r]
                 if both:
                     ratio.append(statistics.median(abs(math.log2(pa[k] / pb[k])) for k in both))
+                strata = collections.defaultdict(list)
+                for k in both:
+                    strata[abundance.stratum((pa[k] + pb[k]) / 2)].append(abs(math.log2(pa[k] / pb[k])))
+                for name, (ratios, sizes) in by_stratum.items():
+                    if strata[name]:   # the miRNAs over the samples that give the stratum a ratio
+                        ratios.append(statistics.median(strata[name]))
+                        sizes.append(len(strata[name]))
                 ta = set(sorted((k for k in ca if ca[k] > 0), key=lambda k: (-ca[k], k))[:TOP])
                 tb = set(sorted((k for k in cb if cb[k] > 0), key=lambda k: (-cb[k], k))[:TOP])
                 if ta and tb:
@@ -174,7 +184,9 @@ def agreement(common, methods, samples):
                 only_b.append(len(db - da))
             med = lambda v, n=4: round(statistics.median(v), n) if v else ''
             out[(a, b)] = {'spearman_either': med(rho), 'spearman_both': med(rho_both), 'median_abs_log2_ratio': med(ratio), 'top{}_overlap'.format(TOP): med(overlap),
-                           'only_a': med(only_a, 1), 'only_b': med(only_b, 1)}
+                           'only_a': med(only_a, 1), 'only_b': med(only_b, 1),
+                           **{'median_abs_log2_ratio.' + name: med(r) for name, (r, _) in by_stratum.items()},
+                           **{'both.' + name: med(n, 1) if n else 0 for name, (_, n) in by_stratum.items()}}
     return out
 
 

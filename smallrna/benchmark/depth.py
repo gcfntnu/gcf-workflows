@@ -31,6 +31,7 @@ import statistics
 
 import numpy as np
 
+import abundance
 import biological
 import de
 import pool
@@ -45,7 +46,7 @@ SEEN = 3                       # reads that count a full-depth miRNA (feature) a
 SEEN_KEY = 'full_cpm_seen'     # share of the full depth's miRNAs at CPM or more seen with SEEN reads at a depth
 SATURATION_KEYS = (SATURATION_KEY, SEEN_KEY)  # the saturation table's two definitions of detected
 AGREEMENT_KEYS = ('spearman_either', 'median_abs_log2_ratio', 'top{}_overlap'.format(biological.TOP))
-STRATA = (1, 10, 100)          # abundance strata of the full depth's miRNAs: per million from `cpm` up to 1, 10, 100, and above
+STRATA = abundance.EDGES       # abundance strata of the full depth's miRNAs: per million from `cpm` up to 1, 10, 100, and above
 STRATUM_PREFIX = 'seen_cpm_'   # their metrics: the share of a stratum still seen with SEEN reads
 GAIN_KEYS = ('detected_1', 'detected_5', 'detected_10')   # new miRNAs per step of depth, at a ladder of read counts
 STRICT_FDR = 0.01              # depth DE: recall also of the full depth's calls at this BH-adjusted p (#414)

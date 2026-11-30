@@ -45,6 +45,8 @@ import math
 
 import numpy as np
 
+import abundance
+
 MIN_READS = 10            # predicted (or mean) reads of a miRNA-sample pair that is scored
 SPECIFIC = 2.0            # log2 difference between the pure samples of a tissue-specific miRNA
 WITHIN = math.log2(1.5)
@@ -175,20 +177,22 @@ class Scores:
         n = len(counts.features)
         self.subjects = sorted(design.series)
         columns, owner = [], []
-        self.reads = []
+        self.reads, cpm = [], []
         for subject in self.subjects:
             members = design.series[subject]
             for fraction, sample in members[1:-1]:
-                expected = predicted(counts, members, fraction, self.ks[subject]) * counts.total[counts.column[sample]] \
-                    if subject in self.ks else np.full(n, np.nan)
+                share = predicted(counts, members, fraction, self.ks[subject]) if subject in self.ks else np.full(n, np.nan)
+                expected = share * counts.total[counts.column[sample]]
                 observed = counts.matrix[:, counts.column[sample]]
                 with np.errstate(invalid='ignore'):
                     residual = np.where(expected >= MIN_READS, np.log2((observed + 0.5) / (expected + 0.5)), np.nan)
                 columns.append(residual)
                 self.reads.append(expected)
+                cpm.append(share * 1e6)
                 owner.append(subject)
         self.residual = np.column_stack(columns) if columns else np.empty((n, 0))   # miRNA x mixture sample
         self.reads = np.column_stack(self.reads) if columns else np.empty((n, 0))
+        self.cpm = np.column_stack(cpm) if columns else np.empty((n, 0))   # predicted reads per million (#519)
         self.owner = owner
         trend = []
         for subject in self.subjects:
@@ -213,12 +217,15 @@ class Scores:
             pairs.append(np.where((ca + cb) / 2 >= MIN_READS, ratio, np.nan))
         self.replicate = np.column_stack(pairs) if pairs else np.empty((n, 0))   # miRNA x replicate pair
 
-    def values(self, features=None, subjects=None):
-        """{metric: value} over the miRNAs (row indices; a resample repeats some) and subjects given; all by default."""
+    def values(self, features=None, subjects=None, pairs=None):
+        """{metric: value} over the miRNAs (row indices; a resample repeats some) and subjects given; all by default.
+        `pairs`: a mask of the miRNA-sample pairs (as `residual`) the linearity metrics are limited to."""
         rows = np.arange(self.residual.shape[0]) if features is None else np.asarray(features, dtype=int)
         subjects = self.subjects if subjects is None else subjects
         columns = [j for subject in subjects for j, owner in enumerate(self.owner) if owner == subject]
         residual = np.abs(self.residual[np.ix_(rows, columns)]) if len(rows) and columns else np.empty(0)
+        if pairs is not None and residual.size:
+            residual = np.where(pairs[np.ix_(rows, columns)], residual, np.nan)
         residual = residual[~np.isnan(residual)]
         trend = self.trend[np.ix_(rows, [self.subjects.index(s) for s in subjects])] if len(rows) else np.empty(0)
         trend = trend[~np.isnan(trend)]
@@ -241,6 +248,36 @@ class Scores:
             out.append(('{}-{}'.format(low, high - 1) if high else '>= {}'.format(low), int(values.size),
                         round(float(np.median(values)), 4) if values.size else float('nan')))
         return out
+
+
+ABUNDANCE_KEYS = ('linearity_error', 'within_1_5fold')
+ABUNDANCE_COUNT = 'pairs'
+
+
+def abundance_masks(scores, methods):
+    """{stratum: mask of the miRNA-sample pairs} (#519): the pairs every method scores, by the methods' mean predicted
+    reads per million (abundance.NAMES), so each method is scored over the same pairs."""
+    scored = np.logical_and.reduce([~np.isnan(scores[m].residual) for m in methods])
+    with np.errstate(invalid='ignore'):
+        mean = np.mean(np.stack([scores[m].cpm for m in methods]), axis=0) if scored.size else np.empty(scored.shape)
+        index = sum((mean >= e).astype(int) for e in abundance.EDGES) if scored.size else np.zeros(scored.shape, dtype=int)
+    return {name: scored & (index == i) for i, name in enumerate(abundance.NAMES)}
+
+
+def abundance_keys():
+    """The linearity metrics per abundance stratum, `<metric>.<stratum>`, and `pairs.<stratum>`."""
+    return abundance.keys(ABUNDANCE_KEYS, ABUNDANCE_COUNT)
+
+
+def abundance_values(score, masks, features=None, subjects=None):
+    """{`<metric>.<stratum>`: value} of one method's Scores over each stratum's pairs (NaN for an empty stratum), and the
+    pairs per stratum (the full set's: a resample's values only)."""
+    out = {}
+    for name, mask in masks.items():
+        values = score.values(features, subjects, pairs=mask)
+        out.update({'{}.{}'.format(k, name): values[k] for k in ABUNDANCE_KEYS})
+        out['{}.{}'.format(ABUNDANCE_COUNT, name)] = int(mask.sum())
+    return out
 
 
 def expected_changes(counts, design, ks, numerator, denominator, offsets=None):
