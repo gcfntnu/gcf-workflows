@@ -559,7 +559,8 @@ def fake_decoy_sources(folder, matures, seed=5):
              'ENST4.1 ncrna gene_biotype:Mt_tRNA transcript_biotype:Mt_tRNA gene_symbol:MT-TA': rand(69),
              'ENST5.1 ncrna gene_biotype:Mt_rRNA transcript_biotype:Mt_rRNA gene_symbol:MT-RNR1': rand(300),
              'ENST6.1 ncrna gene_biotype:rRNA transcript_biotype:rRNA gene_symbol:RNA5S1': rand(120),
-             'ENST7.1 ncrna gene_biotype:lncRNA transcript_biotype:lncRNA gene_symbol:LINC1': rand(400)}
+             'ENST7.1 ncrna gene_biotype:lncRNA transcript_biotype:lncRNA gene_symbol:LINC1': rand(400),
+             'ENST11.1 ncrna gene_biotype:snRNA transcript_biotype:snRNA gene_symbol:RNU6-346P': 'GATTACAGGC' * 12}   # a pseudogene (#509)
     cdna = {'ENST8.1 cdna transcript_biotype:protein_coding gene_symbol:GENEA': rand(500),
             'ENST9.1 cdna transcript_biotype:protein_coding gene_symbol:GENEB': rand(500),
             'ENST10.1 cdna transcript_biotype:nonsense_mediated_decay gene_symbol:GENEC': rand(500)}
@@ -626,7 +627,8 @@ def test_decoy_fragments_follow_their_class(tmp_path, mirbase):
     d = decoys.Decoys(dict(DECOYS, fragments=300, modification=1.0), sources, universe, hairpins, reads, 7)
     names = {u: sorted({name for name, _, _ in d.molecules[u]}) for u in d.units}
     assert names['tRNA-ensembl'] == ['MT-TA'] and names['Y_RNA-ensembl'] == ['RNY1'] and names['mRNA-ensembl'] == ['GENEA', 'GENEB']
-    assert names['rRNA-refseq'] == ['18S', '28S', '3ETS', '5.8S', '5ETS', '5S', 'ITS1', 'ITS2'] and 'tRNA-Undet-NNN-1-1' not in names['tRNA-gtrnadb']
+    assert names['rRNA-refseq'] == ['18S', '28S', '28S_5p', '3ETS', '5.8S', '5.8S_L', '5ETS', '5S', 'ITS1', 'ITS2']
+    assert 'tRNA-Undet-NNN-1-1' not in names['tRNA-gtrnadb']
     assert names['other_ncRNA-ensembl'] == ['RNU1-1'] and names['rRNA-ensembl'] == ['MT-RNR1', 'RNA5S1']
     kmers = {seq[i:i + 18] for _, seq, _ in hairpins for i in range(len(seq) - 17)}
     for unit in d.units:
@@ -657,20 +659,71 @@ def test_decoy_fragments_follow_their_class(tmp_path, mirbase):
             assert fragment not in reads.forbidden and source == {'rRNA': 'refseq', 'tRNA': 'gtrnadb'}[cls]
 
 
-def test_decoy_loads_follow_the_declaration_and_the_nuisance(tmp_path, mirbase):
+def decoys_of(tmp_path, mirbase, **changes):
     files, matures = mirbase
     sources = fake_decoy_sources(tmp_path / 'decoys', matures)
-    spec = decoy_spec()
-    spec['reads'] = {'mean': 20000, 'cv': 0.2}
-    out = tmp_path / 'fastq'
-    truth, samples, _ = sg.generate(spec, *files, 'hsa-', ADAPTER, 0, lambda s: out / '{}_R1.fastq.gz'.format(s), sources)
+    universe = sg.Universe(*files, 'hsa-')
+    reads = sg.Reads(universe, [], SPEC, np.random.default_rng(1))
+    return decoys.Decoys(dict(DECOYS, **changes), sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
+
+
+def test_decoy_loads_follow_the_declaration_the_library_and_the_nuisance(tmp_path, mirbase):
+    """#509: decoys per read of the sample's library size (not its miRNA reads after the design), times the nuisance."""
+    d = decoys_of(tmp_path, mirbase)
     total_load = sum(DECOYS['load'].values())
-    for sample, kind, _, _, _, _, _, nuisance in samples:
-        if kind != 'mixed':
-            continue
-        mirna = sum(t[5] for t in truth if t[0] == sample and t[3])
-        decoy = sum(t[5] for t in truth if t[0] == sample and not t[3] and t[1] != 'random')
-        assert decoy / (mirna * total_load) == pytest.approx(2 ** (0.5 * nuisance), rel=0.1)
+    for library, nuisance in ((200000, 0.0), (200000, 1.0), (50000, -1.0)):
+        drawn = sum(row[4] for row in d.mixed(library, nuisance))
+        assert drawn / (library * total_load) == pytest.approx(2 ** (0.5 * nuisance), rel=0.05)
+
+
+def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
+    """#509: a unit's parts (tRNA fragment types, rRNA molecules, Y RNA pieces) get their declared share of the reads, not
+    of the distinct fragments, which deduplication thins where a part has few (Y RNA ends); tRNA modification mismatches
+    the declared share of each part's reads; a part declared 0 is not drawn."""
+    d = decoys_of(tmp_path, mirbase, fragments=400, modification=0.3, parts={'Y_RNA-ensembl': {'3p_region': 0.6, '5p_end': 0.4, 'internal': 0}})
+    def shares(unit, part_of):
+        catalogue, weights = d.catalogue[unit]
+        out = collections.Counter()
+        for (fragment, origin), w in zip(catalogue, weights):
+            out[part_of(origin)] += w
+        return out
+    y = shares('Y_RNA-ensembl', lambda o: o.split(':')[1])
+    assert y['3p_region'] == pytest.approx(0.6) and y['5p_end'] == pytest.approx(0.4) and 'internal' not in y
+    trna = shares('tRNA-gtrnadb', lambda o: o.split(':', 1)[1])
+    for part, share in decoys.TRNA_PARTS.items():
+        assert sum(w for k, w in trna.items() if k.startswith(part)) == pytest.approx(share, abs=1e-9)
+    catalogue, weights = d.catalogue['tRNA-gtrnadb']
+    site, modified = d.site['tRNA-gtrnadb'], np.array([o.endswith((':m1G9', ':m1A58')) for _, o in catalogue])
+    for part in decoys.TRNA_PARTS:   # of each part's reads of fragments that cover a site, 0.3 carry the mismatch (#538 review)
+        idx = np.array([o.split(':')[1] == part for _, o in catalogue])
+        if (idx & site & modified).any() and (idx & site & ~modified).any():
+            assert weights[idx & site & modified].sum() / weights[idx & site].sum() == pytest.approx(0.3)
+    assert not (modified & ~site).any() and (~site).any()   # fragments without a site exist and are never modified
+    assert sum(w for k, w in trna.items() if k.endswith('m1A58')) > 0
+    rrna = shares('rRNA-refseq', lambda o: o.split(':')[0])
+    assert rrna['5.8S_L'] == pytest.approx(0.14) and rrna['28S_5p'] == pytest.approx(0.02)
+    assert sum(rrna[s] for s in decoys.RRNA_SPACERS) == pytest.approx(0.02)
+    # the 5.8S long form's 5' end starts 5-7 nt before the 5.8S, the 28S reads one nt before its start, in the 45S
+    files, matures = mirbase
+    refseq = dict(decoys.fasta(fake_decoy_sources(tmp_path / 'again', matures)['refseq_rrna']))
+    pre = next(s for h, s in refseq.items() if '45S' in h)
+    at58, at28 = pre.find(next(s for h, s in refseq.items() if '5.8S' in h)), pre.find(next(s for h, s in refseq.items() if h.endswith('28S')))
+    for fragment, origin in d.catalogue['rRNA-refseq'][0]:
+        if origin.startswith('5.8S_L:'):
+            assert at58 - 7 <= pre.find(fragment) <= at58 - 5 and 16 <= len(fragment) <= 19
+        if origin.startswith('28S_5p:'):
+            assert pre.find(fragment) == at28 - 1
+    # no fragment shorter than the overlap lies inside a hairpin; no pseudogene among the other ncRNA
+    hairpins = [seq for _, seq, _ in sg.hairpin_records(files[1], 'hsa-', sg.Universe(*files, 'hsa-'))]
+    for unit in d.units:
+        if unit != 'precursor-mirbase':
+            assert not any(len(f) < decoys.OVERLAP and any(f in h for h in hairpins) for f, _ in d.catalogue[unit][0])
+    assert {name for name, _, _ in d.molecules['other_ncRNA-ensembl']} == {'RNU1-1'}
+    # the biological evaluation's flag reads every gene, pseudogenes too: only the decoy catalogues leave them out (#538 review)
+    ncrna = fake_decoy_sources(tmp_path / 'flag', mirbase[1])['ensembl_ncrna']
+    assert {name for name, _, _ in decoys.molecules('other_ncRNA-ensembl', ncrna)} == {'RNU1-1', 'RNU6-346P'}
+    # the other ncRNA by gene family: here only U1 (RNU1-1) has a functional gene, so it holds every read
+    assert d.parts['other_ncRNA-ensembl']['7SL'] == pytest.approx(0.19) and shares('other_ncRNA-ensembl', lambda o: o.split(':')[0]) == {'RNU1-1': pytest.approx(1.0)}
 
 
 def test_decoy_declaration_is_checked(tmp_path):
@@ -685,7 +738,9 @@ def test_decoy_declaration_is_checked(tmp_path):
     for changes, message in (({'load': {'tRNA-elsewhere': 0.1}}, 'decoys.load must give'), ({'load': {'tRNA-gtrnadb': -1}}, 'decoys.load must give'),
                              ({'sources': {}}, 'decoys.sources needs url and sha256 for'), ({'length': [0, 40]}, 'decoys.length'),   # below the filter's minimum: at prepare (#500)
                              ({'probe': {'reads': 1.5}}, 'decoys.probe.reads'), ({'modification': 2}, 'decoys.modification'),
-                             ({'colour': 'red'}, 'synthetic.decoys takes')):
+                             ({'colour': 'red'}, 'synthetic.decoys takes'), ({'parts': {'mRNA-ensembl': {'x': 1}}}, 'decoys.parts must give'),
+                             ({'parts': {'Y_RNA-ensembl': {'3p_region': 0, '5p_end': 0, 'internal': 0}}}, 'decoys.parts must give'),
+                             ({'parts': {'tRNA-gtrnadb': {'5p_half': -1}}}, 'decoys.parts must give'), ({'parts': None}, 'decoys.parts must be a mapping')):
         with pytest.raises(SystemExit, match=re.escape(message)):
             load(**changes)
     spec = {'data': 'd', 'synthetic': {'decoys': {'sources': {'ensembl_cdna': {'url': 'https://x/cdna.all.fa.gz', 'sha256': 's'},

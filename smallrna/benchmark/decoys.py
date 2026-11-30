@@ -9,17 +9,28 @@ later without new data.
 - **Fragments:** each unit draws a fixed catalogue of `fragments` distinct fragment species once, with lognormal
   weights (`weight_sd`), as degradation favours some fragments; reads are then drawn from the catalogue. Fragment
   types follow the class: tRNA 5' and 3' halves (cut in the anticodon loop), 5'-tRFs, 3'-tRFs ending in the added CCA
-  and internal i-tRFs, a share `modification` of them with a mismatch at m1G9 or m1A58; Y RNA and snoRNA mostly 5'- and
-  3'-end fragments; piRNAs 24-32 nt, starting with U (T) in a share `pirna_5u`; the other classes uniform fragments of
-  `length`. Precursor fragments come from the hairpins outside every mature.
+  and internal i-tRFs, a share `modification` of the reads of fragments that cover m1A58 or m1G9 with a mismatch there
+  (m1A58 where a fragment covers both: the common read-through); rRNA by molecule, with the 5' end of the 5.8S long
+  form (starting 5-7 nt before the 5.8S) and reads one nt before the 28S start, cut from the 45S, beside the matures
+  and the spacers; Y RNA 3'-region pieces ending a few nt before the annotated end, 5' ends and internal pieces;
+  snoRNA 5'- and 3'-end and internal fragments; piRNAs 24-32 nt, starting with U (T) in a share `pirna_5u`; the other
+  classes uniform fragments of `length`. Precursor fragments come from the hairpins outside every mature.
+- **Parts per read (#509):** a unit with parts (PARTS: tRNA fragment types, rRNA molecules, Y RNA and snoRNA pieces,
+  the other ncRNA's gene families;
+  `parts` overrides them per unit) draws its catalogue part by part and scales each part's weights to its share, so the
+  shares hold for reads, not for distinct fragments (a part with few distinct fragments, such as Y RNA ends, is not
+  thinned out by deduplication). The default shares are a middle mix of cell, plasma and tissue libraries.
 - **No miRBase look-alikes:** a fragment that shares OVERLAP nucleotides with any of the organism's miRBase hairpins
-  (precursor fragments: that overlaps a mature), or equals a read a miRNA could give, is drawn again, so these decoys
+  (shorter ones: that lies inside one; precursor fragments: that overlaps a mature), or equals a read a miRNA could
+  give, is drawn again, so these decoys
   measure reads unrelated to miRBase. The miRBase matures that lie in other-class molecules are found instead
   (`embedded`) and probed from both sides: their canonical reads (embedded probes), and fragments of their host
   molecules that cover at least half the mature without being a read any miRNA could give (overlap probes; #412's
   class of fragments overlapping a miRBase hairpin, reported on its own and not as false positives).
-- **Mixed samples:** unit u gets `load[u]` decoy reads per miRNA read of the sample, times 2^(`nuisance` x the sample's
-  nuisance score), Poisson; reads carry sequencing errors as miRNA reads do.
+- **Mixed samples:** unit u gets `load[u]` decoy reads per read of the sample's miRNA library size (the miRNA reads the
+  sample is drawn with, #509: not its miRNA reads after the design, so decoys do not follow the miRNA design), times
+  2^(`nuisance` x the sample's nuisance score), Poisson, added to the miRNA reads: a load of 0.4 in all makes decoys about
+  0.29 of the sample's reads. Reads carry sequencing errors as miRNA reads do.
 - **Probe samples** (`probe.reads` per unit and replicate) hold the carrier and one unit's reads, without errors.
 
 Everything is drawn from its own stream (Decoys.rng), so the miRNA reads of a declaration stay the same with or
@@ -38,14 +49,29 @@ UNITS = {'rRNA-refseq': 'refseq_rrna', 'rRNA-ensembl': 'ensembl_ncrna', 'tRNA-gt
 EMBEDDING = ('rRNA', 'tRNA', 'Y_RNA', 'snoRNA', 'other_ncRNA')  # classes searched for miRBase matures inside their molecules
 REFSEQ_RRNA = {'NR_003286': '18S', 'NR_003287': '28S', 'NR_003285': '5.8S', 'NR_023363': '5S', 'NR_046235': '45S'}
 Y_RNAS = ('RNY1', 'RNY3', 'RNY4', 'RNY5')
-OTHER_NCRNA = re.compile(r'RN7SK|RN7SL[12]|VTRNA\d-\d')  # 7SK, 7SL and vault RNAs; snRNAs by biotype
+OTHER_NCRNA = re.compile(r'RN7SK|RN7SL[12]|VTRNA\d-\d')  # 7SK, 7SL and vault RNAs; snRNAs by biotype (functional genes only)
 OVERLAP = 18
 MAX_LENGTH = 45  # inserts longer than this are not drawn (a 3' tRNA half with CCA is about 40 nt)
-TRNA_FRAGMENTS = {'5p_half': 0.3, '3p_half': 0.15, '5p_tRF': 0.25, '3p_tRF': 0.2, 'i_tRF': 0.1}
-END_FRAGMENTS = {'Y_RNA': ({'5p_end': 0.6, '3p_end': 0.3, 'internal': 0.1}, (25, 33)),
-                 'snoRNA': ({'5p_end': 0.35, '3p_end': 0.35, 'internal': 0.3}, (17, 30))}
-TRNA_MODIFIED = (8, 57)  # 0-based positions of m1G9 and m1A58 in the mature tRNA
-DEFAULTS = {'fragments': 2000, 'weight_sd': 1.5, 'length': [16, 40], 'modification': 0.2, 'pirna_5u': 0.85, 'nuisance': 0.0}
+END_LENGTHS = {'Y_RNA': (22, 33), 'snoRNA': (17, 30)}   # Y RNA: its 3'-region pieces are 22-27 nt, its 5' ends longer
+Y_RNA_3P_GAP = 7            # Y RNA 3'-region pieces end about this many nt before the annotated end (+-2)
+TRNA_MODIFIED = (8, 57)     # 0-based positions of m1G9 and m1A58 in the mature tRNA
+RRNA_SPACERS = ('5ETS', 'ITS1', 'ITS2', '3ETS')
+# Parts and their shares of a unit's reads (#509): the mean over five libraries of the route-independent composition (every
+# filtered read matched exactly, or after a 3' tail or with one mismatch, to each class's molecules): HCT116 cells, plasma,
+# lung tissue, fibroblasts and mouse liver/spleen tissue. They differ widely (tRNA 5' halves are 0.89 of tRNA reads in
+# lung tissue and under 0.02 in cells; the 5.8S long form's 5' end 0.49 of rRNA reads in cells and none in plasma), so the
+# mean is a middle mix, not any one sample type. Overridden per unit by `parts`.
+TRNA_PARTS = {'3p_tRF': 0.40, '5p_half': 0.28, 'i_tRF': 0.22, '5p_tRF': 0.08, '3p_half': 0.02}
+PARTS = {'tRNA-gtrnadb': TRNA_PARTS, 'tRNA-ensembl': TRNA_PARTS,
+         'rRNA-refseq': {'28S': 0.52, '18S': 0.16, '5.8S_L': 0.14, '5S': 0.07, '5.8S': 0.07, '28S_5p': 0.02, 'spacers': 0.02},
+         'Y_RNA-ensembl': {'3p_region': 0.62, 'internal': 0.26, '5p_end': 0.12},
+         'snoRNA-ensembl': {'3p_end': 0.50, 'internal': 0.34, '5p_end': 0.16},
+         # families, so that few-copy genes (7SL, vault) get their share beside the many U1 variant genes (RNVU1)
+         'other_ncRNA-ensembl': {'U1': 0.56, '7SL': 0.19, 'U4': 0.06, 'U2': 0.05, 'U5': 0.04, 'vault': 0.03, 'U11_U12': 0.03,
+                                 '7SK': 0.02, 'U6': 0.01, 'other': 0.01}}
+OTHER_NCRNA_FAMILIES = {'U1': r'RNV?U1-.*', 'U2': r'RNV?U2-.*', 'U4': r'RNU4.*', 'U5': r'RNU5.*', 'U6': r'RNU6.*', 'U11_U12': r'RNU1[12]',
+                        '7SK': r'RN7SK', '7SL': r'RN7SL[12]', 'vault': r'VTRNA.*'}
+DEFAULTS = {'fragments': 2000, 'weight_sd': 1.5, 'length': [16, 40], 'modification': 0.2, 'pirna_5u': 0.85, 'nuisance': 0.0, 'parts': {}}
 
 
 def unit_class(unit):
@@ -76,9 +102,10 @@ def ensembl_fields(header):
     return fields
 
 
-def molecules(unit, path, hairpins=None):
+def molecules(unit, path, hairpins=None, functional_only=False):
     """[(name, sequence, anticodon)] of a unit's molecules (anticodon: tRNAs whose header names it, else None).
-    `hairpins` [(name, sequence, mature spans)] gives the precursor unit's."""
+    `hairpins` [(name, sequence, mature spans)] gives the precursor unit's. `functional_only`: the other ncRNA's functional
+    genes alone, no pseudogenes (the decoy catalogues, #509; the biological evaluation's flag keeps every gene)."""
     if unit == 'precursor-mirbase':
         return [(name, seq, spans) for name, seq, spans in hairpins]
     records = fasta(path)
@@ -99,7 +126,10 @@ def molecules(unit, path, hairpins=None):
                 raise ValueError('{}: the {} rRNA is not in the 45S pre-rRNA'.format(path, kind))
             cuts.append((at, at + len(by_kind[kind])))
         bounds = [0] + [x for cut in sorted(cuts) for x in cut] + [len(pre)]
-        out += [(name, pre[bounds[2 * i]:bounds[2 * i + 1]], None) for i, name in enumerate(('5ETS', 'ITS1', 'ITS2', '3ETS'))]
+        out += [(name, pre[bounds[2 * i]:bounds[2 * i + 1]], None) for i, name in enumerate(RRNA_SPACERS)]
+        # the 5.8S long form's 5' end (from 7 nt before the 5.8S) and reads from one nt before the 28S start (#509)
+        at58, at28 = pre.find(by_kind['5.8S']), pre.find(by_kind['28S'])
+        out += [('5.8S_L', pre[max(0, at58 - 7):at58 + 20], None), ('28S_5p', pre[max(0, at28 - 1):at28 + 20], None)]
         return [m for m in out if m[1]]
     if unit == 'tRNA-gtrnadb':
         out = []
@@ -116,7 +146,8 @@ def molecules(unit, path, hairpins=None):
             'tRNA-ensembl': lambda f: f.get('transcript_biotype') == 'Mt_tRNA',
             'Y_RNA-ensembl': lambda f: f.get('gene_symbol') in Y_RNAS,
             'snoRNA-ensembl': lambda f: f.get('transcript_biotype') in ('snoRNA', 'scaRNA'),
-            'other_ncRNA-ensembl': lambda f: f.get('transcript_biotype') == 'snRNA' or bool(OTHER_NCRNA.fullmatch(f.get('gene_symbol', ''))),
+            'other_ncRNA-ensembl': lambda f: (f.get('transcript_biotype') == 'snRNA' or bool(OTHER_NCRNA.fullmatch(f.get('gene_symbol', ''))))
+                                             and (not functional_only or functional(f.get('gene_symbol') or f['id'])),
             'mRNA-ensembl': lambda f: f.get('transcript_biotype') == 'protein_coding'}[unit]
     out = []
     for header, seq in records:
@@ -229,6 +260,13 @@ def contained(molecules_by_unit, sequences):
     return {seq: sorted(classes) for seq, classes in out.items()}
 
 
+def shares_of(parts):
+    """{part: share} normalised to sum to 1, the parts with a share above 0."""
+    kept = {p: float(s) for p, s in parts.items() if float(s) > 0}
+    total = sum(kept.values())
+    return {p: s / total for p, s in kept.items()} if total else {}
+
+
 class Decoys:
     """The declared units' fragment catalogues, the embedded miRNAs, and the decoy rows of mixed and probe samples."""
 
@@ -241,8 +279,13 @@ class Decoys:
             raise ValueError('decoys: length starts at {}, below the filter\'s minimum read length {}; such reads never reach '
                              'a route'.format(self.spec['length'][0], self.min_length))
         self.kmers = {seq[i:i + OVERLAP] for _, seq, _ in hairpins for i in range(len(seq) - OVERLAP + 1)}
+        # shorter fragments must not lie inside a hairpin (#509: 16-17 nt reads are the likeliest chance matches)
+        self.site = {}   # per unit: the catalogue's fragments that cover a tRNA modification site
+        self.short = {seq[i:i + k] for _, seq, _ in hairpins for k in range(self.min_length, OVERLAP) for i in range(len(seq) - k + 1)}
         self.units = list(self.spec['load'])
-        self.molecules = {u: molecules(u, sources.get(UNITS[u]) if UNITS[u] else None, hairpins) for u in self.units}
+        declared = self.spec.get('parts') or {}
+        self.parts = {u: shares_of(dict(PARTS.get(u) or {}, **(declared.get(u) or {}))) for u in self.units if PARTS.get(u) or declared.get(u)}
+        self.molecules = {u: molecules(u, sources.get(UNITS[u]) if UNITS[u] else None, hairpins, functional_only=True) for u in self.units}
         empty = [u for u in self.units if not self.molecules[u]]
         if empty:
             raise ValueError('decoys: no molecules for {}'.format(', '.join(empty)))
@@ -254,12 +297,11 @@ class Decoys:
         lo, hi = self.spec['length']
         return int(self.rng.integers(low or lo, (high or hi) + 1))
 
-    def fragment(self, unit, name, seq, extra):
-        """(fragment, type) of one molecule, or None."""
+    def fragment(self, unit, name, seq, extra, kind=None):
+        """(fragment, type) of one molecule, or None; `kind`: the part drawn (tRNA fragment type, Y RNA or snoRNA piece)."""
         cls, rng = unit_class(unit), self.rng
         n = len(seq)
         if cls == 'tRNA':
-            kind = rng.choice(list(TRNA_FRAGMENTS), p=list(TRNA_FRAGMENTS.values()))
             near = [i for i in range(28, min(40, n - 3)) if seq[i:i + 3] == extra] if extra else []
             anticodon = min(near, key=lambda i: abs(i - 33)) if near else min(33, n // 2)
             cut = anticodon + int(rng.integers(0, 3))  # angiogenin cuts in the anticodon loop
@@ -275,15 +317,25 @@ class Decoys:
                 start = int(rng.integers(10, n - length - 10))
                 end = start + length
             fragment = seq[start:end]
-            inside = [p - start for p in TRNA_MODIFIED if start <= p < end]
-            if inside and rng.random() < float(self.spec['modification']):
-                p = int(rng.choice(inside))
+            inside = [p for p in TRNA_MODIFIED if start <= p < end]
+            self.covers_site = bool(inside)   # whether the fragment can carry a modification (draw_catalogue's weights)
+            if inside and rng.random() < float(self.spec['modification']):  # the read share is set by the weights
+                p = max(inside) - start   # m1A58 where both: the common read-through
                 fragment = fragment[:p] + rng.choice([b for b in 'ACGT' if b != fragment[p]]) + fragment[p + 1:]
-                kind += ':m1G9' if p + start == TRNA_MODIFIED[0] else ':m1A58'
+                kind += ':m1A58' if p + start == TRNA_MODIFIED[1] else ':m1G9'
             return fragment, kind
-        if cls in END_FRAGMENTS:
-            shares, (lo, hi) = END_FRAGMENTS[cls]
-            kind = rng.choice(list(shares), p=list(shares.values()))
+        if cls == 'rRNA' and name in ('5.8S_L', '28S_5p'):  # the 5.8S long form's 5' end, reads from one nt before the 28S
+            start = int(rng.integers(0, 3)) if name == '5.8S_L' else 0
+            length = self.lengths(16, 19 if name == '5.8S_L' else 20)
+            return seq[start:start + length], 'end'
+        if cls in END_LENGTHS:
+            lo, hi = END_LENGTHS[cls]
+            if kind == '3p_region':  # Y RNA: 22-27 nt ending a few nt before the annotated end
+                length = self.lengths(22, 27)
+                end = n - Y_RNA_3P_GAP + int(rng.integers(-2, 3))
+                if end - length < 0:
+                    return None
+                return seq[end - length:end], kind
             length = min(self.lengths(lo, hi), n)
             start = {'5p_end': 0, '3p_end': n - length}.get(kind)
             if start is None:
@@ -323,24 +375,64 @@ class Decoys:
             return False
         if unit == 'precursor-mirbase':
             return True  # outside the matures by construction
+        if len(fragment) < OVERLAP:
+            return fragment not in self.short
         return not any(fragment[i:i + OVERLAP] in self.kmers for i in range(len(fragment) - OVERLAP + 1))
 
+    def part_molecules(self, unit, part):
+        """The molecules a part draws from: an rRNA part its molecule (the spacers: the four), other parts all of the unit's."""
+        mols = self.molecules[unit]
+        if unit == 'rRNA-refseq':
+            names = RRNA_SPACERS if part == 'spacers' else (part,)
+            return [m for m in mols if m[0] in names]
+        if unit == 'other_ncRNA-ensembl':
+            family = lambda name: next((f for f, pat in OTHER_NCRNA_FAMILIES.items() if re.fullmatch(pat, name)), 'other')
+            return [m for m in mols if family(m[0]) == part]
+        return mols
+
     def draw_catalogue(self, unit):
-        """[(fragment, origin)] and their weights: up to `fragments` distinct fragments of a unit."""
-        mols, wanted = self.molecules[unit], int(self.spec['fragments'])
-        seen, out = set(), []
-        for _ in range(50 * wanted):
-            if len(out) >= wanted:
-                break
-            name, seq, extra = mols[int(self.rng.integers(len(mols)))]
-            drawn = self.fragment(unit, name, seq, extra)
-            if drawn is None or drawn[0] in seen or not self.acceptable(unit, drawn[0]):
-                continue
-            seen.add(drawn[0])
-            out.append((drawn[0], '{}:{}'.format(name, drawn[1])))
+        """[(fragment, origin)] and their weights: up to `fragments` distinct fragments of a unit. A unit with parts
+        (self.parts) draws each part's share of them, at least one, and scales the part's weights to its share of the
+        reads; within a tRNA part, the fragments with a modification mismatch to `modification` of it."""
+        wanted, seen, out, part_of, eligible = int(self.spec['fragments']), set(), [], [], []
+        parts = self.parts.get(unit) or {None: 1.0}
+        for part, share in parts.items():
+            mols = self.part_molecules(unit, part) if part else self.molecules[unit]
+            target, found = max(1, round(wanted * share)), 0
+            for _ in range(50 * target if mols else 0):
+                if found >= target:
+                    break
+                name, seq, extra = mols[int(self.rng.integers(len(mols)))]
+                self.covers_site = False
+                drawn = self.fragment(unit, name, seq, extra, part)
+                if drawn is None or drawn[0] in seen or not self.acceptable(unit, drawn[0]):
+                    continue
+                seen.add(drawn[0])
+                out.append((drawn[0], '{}:{}'.format(name, drawn[1])))
+                part_of.append(part)
+                eligible.append(self.covers_site)
+                found += 1
         if not out:
             raise ValueError('decoys: no acceptable fragment of {}'.format(unit))
         weights = np.exp(self.rng.normal(0, float(self.spec['weight_sd']), len(out)))
+        if None in parts:
+            return out, weights / weights.sum()
+        present = {p: s for p, s in parts.items() if p in part_of}
+        total = sum(present.values())
+        modified = np.array([o.endswith((':m1G9', ':m1A58')) for _, o in out])
+        covers = np.array(eligible)
+        self.site[unit] = covers   # the fragments that cover m1A58 or m1G9
+        share = float(self.spec['modification'])
+        for part, s in present.items():
+            idx = np.array([p == part for p in part_of])
+            weights[idx] *= s / total / weights[idx].sum()
+            # tRNA: of the reads of fragments that cover m1A58 or m1G9, the share `modification` carries the mismatch; the
+            # fragments that cover neither keep their weight (#538 review)
+            site = idx & covers
+            if unit_class(unit) == 'tRNA' and (site & modified).any() and (site & ~modified).any():
+                mass = weights[site].sum()
+                for mask, fraction in ((site & modified, share), (site & ~modified, 1 - share)):
+                    weights[mask] *= mass * fraction / weights[mask].sum()
         return out, weights / weights.sum()
 
     def find_embedded(self, universe):
@@ -395,12 +487,13 @@ class Decoys:
         drawn = self.rng.multinomial(n, self.catalogue[unit][1])
         return {i: int(k) for i, k in enumerate(drawn) if k}
 
-    def mixed(self, mirna_reads, nuisance):
-        """[(class, source, origin, read, count, error positions)] of a mixed sample with mirna_reads miRNA reads."""
+    def mixed(self, library, nuisance):
+        """[(class, source, origin, read, count, error positions)] of a mixed sample of library size `library` (#509: its
+        library, not its miRNA reads after the design)."""
         rows = []
         factor = 2 ** (float(self.spec['nuisance']) * nuisance)
         for unit in self.units:
-            n = int(self.rng.poisson(float(self.spec['load'][unit]) * mirna_reads * factor))
+            n = int(self.rng.poisson(float(self.spec['load'][unit]) * library * factor))
             cls, source = unit.rsplit('-', 1)
             for i, k in self.draw(unit, n).items():
                 fragment, origin = self.catalogue[unit][0][i]

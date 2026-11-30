@@ -60,7 +60,7 @@ synthetic:
   qualities:                # binned NextSeq qualities: correct bases, and bases carrying an error
     correct: {37: 0.9, 23: 0.08, 12: 0.02}
     error: {12: 0.6, 2: 0.25, 23: 0.15}
-  random_reads: {per_million: 100, length: [18, 26]}
+  random_reads: {per_million: 1000, length: [16, 26]}   # 16-17 nt: where chance matches are likeliest (#509)
   probes:                   # class-pure samples: a canonical carrier plus one read class of other miRNAs
     replicates: 2
     carrier: {mirnas: 30, reads: 1000}
@@ -82,7 +82,7 @@ synthetic:
       pirnaclusterdb:       # the 927 human piRNA clusters UNITAS and TEsmall use
         url: https://www.pirnaclusterdb.org/data/FASTA/Homo_sapiens.piRNAclusters.fasta
         sha256: 2078dcb76ae76fd3249550dca5dbbce10da752dd8febd6854fa2a30d96026488
-    load:                   # decoy reads per miRNA read in a mixed sample, by class and source (plasma-like)
+    load:                   # decoy reads per read of a mixed sample's miRNA library size, added to it, by class and source (plasma-like)
       tRNA-gtrnadb: 0.15
       tRNA-ensembl: 0.02    # mitochondrial tRNAs
       rRNA-refseq: 0.08
@@ -95,5 +95,6 @@ synthetic:
       precursor-mirbase: 0.01     # hairpin loops and flanks outside the matures
     nuisance: 0.5           # log2 change of the load per unit of the nuisance score: degraded samples carry more fragments
     fragments: 2000         # distinct fragments per class and source, lognormal weights (weight_sd 1.5)
-    modification: 0.2       # tRNA fragments with a mismatch at m1G9 or m1A58
+    modification: 0.13      # share of the reads of tRNA fragments covering m1A58 or m1G9 with a mismatch there (m1A58 where both;
+                            # the mean over five libraries' tRNA reads with one mismatch, #509)
     probe: {reads: 5000}    # decoy reads of one class and source per probe sample (P_decoy_<class>-<source>_<replicate>)

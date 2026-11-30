@@ -520,7 +520,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
             truth.append((sample, 'random', '', '', s, k, 0, '', ''))
         more = []
         if decoy:
-            decoy_rows = decoy.mixed(sum(table[(j, r)] for r in chosen), f2)
+            decoy_rows = decoy.mixed(library[j], f2)   # per read of the library, not of the miRNA reads (#509)
             truth += [(sample, cls, '', '', read, k, len(hits), source, origin) for cls, source, origin, read, k, hits in decoy_rows]
             more = [([(read, k, hits) for _, _, _, read, k, hits in decoy_rows], decoy.reads)]
         n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, reads, more)
