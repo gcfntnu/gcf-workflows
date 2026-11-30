@@ -202,8 +202,8 @@ def columns(projects):
             preset.append((PRESET_GROUP, 'synthetic: changes found ÷ the truth\'s', UP, 0.95, 0.85, '{:.2f}',
                            mean_metric(called, 'voom_called', True), called))
     for pool, metric, label, direction, good, poor, fmt, relative in (
-            ('equimolar', 'within_2fold', 'share within 2-fold of exact matches,', UP, 0.95, 0.80, '{:.2f}', False),
-            ('ratiometric', 'median_abs_error', 'ratio error ÷ exact matches\' (1 = same),', DOWN, 1.05, 1.20, '{:.2f}', True)):
+            ('equimolar', 'within_2fold', 'share within 2-fold of exact matches', UP, 0.95, 0.80, '{:.2f}', False),
+            ('ratiometric', 'median_abs_error', 'ratio error ÷ exact matches\' (1 = same)', DOWN, 1.05, 1.20, '{:.2f}', True)):
         for kit in sorted({p.kit for p in usable if p.kind == 'pool' and p.pool == pool}):
             chosen = [p for p in usable if p.kind == 'pool' and p.pool == pool and p.kit == kit and p.has(metric)]
             if not chosen:
@@ -211,7 +211,7 @@ def columns(projects):
             get = (lambda ps, m: lambda routes: {r: mean(p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
                                                           and p.value(m, 'oracle') else None for p in ps) for r in routes})(chosen, metric) \
                 if relative else mean_metric(chosen, metric)
-            out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} {}'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
+            out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} ({})'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
     mixture = [p for p in usable if p.kind == 'mixture' and p.has('linearity_error')]
     if mixture:
         out += [('Tissue mixture', 'error against the mixing model (median |log2|)', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
@@ -295,7 +295,7 @@ def idle_routes(view):
 def strengths(view):
     """[(route, [good columns], [poor columns])] of the routes with values: what the overview shows, per route (#534)."""
     routes, cols, cells, _ = view
-    name = lambda c: '{} {}'.format(c[0], c[1]).rstrip(',')
+    name = lambda c: '{}: {}'.format(c[0], c[1])
     out = []
     for r in routes:
         if r in idle_routes(view):

@@ -151,6 +151,7 @@ def null_figure(projects, routes):
         return None
     import matplotlib.pyplot as plt
     tests = [(k, t, name) for k, (t, name) in enumerate(NULL_TESTS) if any(p.has(t + '_null_p05') for p in nulls)]
+    routes = [r for r in routes if any(p.value(t + '_null_p05', r) is not None for p in nulls for _, t, _ in tests)]   # no idle rows (#534)
     # one panel per dataset, stacked, so the figure keeps its size at page width (#534); the axis around the data and the line
     values = [v for p in nulls for r in routes for _, t, _ in tests for v in [p.value(t + '_null_p05', r)] if v is not None]
     low, high = min(values + [overview.NULL_LEVEL]), max(values + [overview.NULL_LEVEL])

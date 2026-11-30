@@ -437,8 +437,9 @@ def overview_markdown(view):
     routes, cols, cells, _ = view
     idle = overview_table.idle_routes(view)
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
-    lines = ['', '## What this shows', ''] + ['- **{}**: good on {}; poor on {}.'.format(
-        markdown_cell(r), markdown_cell(', '.join(good) or 'none'), markdown_cell(', '.join(poor) or 'none'))
+    binned = sum(1 for c in cols if c[2])
+    lines = ['', '## What this shows', ''] + ['- **{}**: {}; good on {} of {} columns.'.format(
+        r, 'poor on ' + '; '.join(poor).replace('|', '\\|') if poor else 'no poor column', len(good), binned)
         for r, good, poor in overview_table.strengths(view)] + ['', plain(STRENGTHS_NOTE)]
     lines += ['', '## Overview', '', plain(overview_table.NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
     for r in [r for r in routes if r not in idle]:
@@ -572,7 +573,7 @@ def overview_html(view):
     idle = overview_table.idle_routes(view)
     top = '<th rowspan="2" class="route">route</th>' + ''.join('<th colspan="{}">{}</th>'.format(n, html.escape(g)) for g, n in groups)
     sub = ''.join('<th title="{}">{} {}</th>'.format(html.escape('good / poor: ' + overview_table.cutoff(c)) if overview_table.cutoff(c) else '',
-                                                    html.escape(c[1].rstrip(',')), overview_table.ARROW[c[2]]) for c in cols)
+                                                    html.escape(c[1]), overview_table.ARROW[c[2]]) for c in cols)
     trs = []
     for r in [r for r in routes if r not in idle]:
         tds = []
@@ -584,8 +585,10 @@ def overview_html(view):
         trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(r), ''.join(tds)))
     legend = ''.join('<span class="key {}">{} {}</span>'.format(k, overview_table.GLYPH[k], k)
                      for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR))
-    shows = ['<li><b>{}</b>: good on {}; poor on {}.</li>'.format(html.escape(r), html.escape(', '.join(good) or 'none'),
-                                                                 html.escape(', '.join(poor) or 'none')) for r, good, poor in overview_table.strengths(view)]
+    binned = sum(1 for c in cols if c[2])
+    shows = ['<li><b>{}</b>: {}; good on {} of {} columns.</li>'.format(html.escape(r), html.escape('poor on ' + '; '.join(poor)) if poor
+                                                                         else 'no poor column', len(good), binned)
+             for r, good, poor in overview_table.strengths(view)]
     return (['<section class="shows"><h2>What this shows</h2><ul>'] + shows + ['</ul><p>{}</p></section>'.format(inline_code(STRENGTHS_NOTE)),
              '<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
              '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
@@ -596,8 +599,9 @@ def overview_html(view):
 
 
 FIGURES_NOTE = 'Figures need matplotlib, which is not installed where this summary was written.'
-STRENGTHS_NOTE = ('From the overview\'s bins below, per route. A good or poor bin is a fixed cut-off on a value with its own '
-                  'uncertainty: read the values and, for close calls, the intervals in each report.')
+STRENGTHS_NOTE = ('From the overview\'s bins below, per route: its poor columns, and how many of the binned columns it is good on. '
+                  'A bin is a fixed cut-off on a value with its own uncertainty: read the values and, for close calls, the intervals '
+                  'in each report.')
 
 
 DEPTH_FIGURE = 'Sequencing depth'   # depth figures sit with the matched-depth table, not among the route comparisons (#534)

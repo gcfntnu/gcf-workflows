@@ -1450,10 +1450,11 @@ def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
              ('b', 1): ('0.90', overview.GOOD), ('c', 0): ('not run', 'not run'), ('c', 1): ('not run', 'not run')}
     view = (['a', 'b', 'c'], cols, cells, None)
     assert overview.idle_routes(view) == ['c']
-    assert overview.strengths(view) == [('a', ['Synthetic share right'], ['Pools error']), ('b', ['Pools error'], [])]
+    assert overview.strengths(view) == [('a', ['Synthetic: share right'], ['Pools: error,']), ('b', ['Pools: error,'], [])]
     assert overview.cutoff(cols[0]) == '≥0.90 / <0.80' and overview.cutoff(cols[1]) == '≤1.00 / >1.20'
     lines = summary.overview_markdown(view)
-    assert '- **a**: good on Synthetic share right; poor on Pools error.' in lines and '| a | 0.95 ✓ | 1.30 ✗ |' in lines
+    assert '- **a**: poor on Pools: error,; good on 1 of 2 columns.' in lines and '- **b**: no poor column; good on 1 of 2 columns.' in lines
+    assert '| a | 0.95 ✓ | 1.30 ✗ |' in lines
     assert 'Declared but not run: c.' in lines and not any(line.startswith('| c |') for line in lines)
 
 
@@ -1468,13 +1469,13 @@ def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_proj
     projects = summary_projects(tmp_path)
     routes, cols, cells, used = overview.build(projects)
     # only the equimolar pools hold an overview metric here (within_2fold), one column per kit
-    assert [(c[0], c[1]) for c in cols] == [('Equal-amount pools', 'share within 2-fold of exact matches, Kit A'), ('Equal-amount pools', 'share within 2-fold of exact matches, Kit B')]
+    assert [(c[0], c[1]) for c in cols] == [('Equal-amount pools', 'share within 2-fold of exact matches (Kit A)'), ('Equal-amount pools', 'share within 2-fold of exact matches (Kit B)')]
     assert used == [['eq3'], ['eq2']]
     assert routes[:3] == ['unitas', 'tesmall', 'mirge3'] and cells[('unitas', 0)] == ('0.77', 'poor') and cells[('mirge3', 1)] == ('0.85', 'intermediate')
     assert cells[('tesmall', 0)] == ('n/a', None)   # a route the pool does not have
     text = summary.markdown(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
     assert '## Overview' in text and '| unitas | 0.77 ✗ | 0.86 – |' in text
-    assert 'Cut-offs (good / poor): Equal-amount pools share within 2-fold of exact matches, Kit A ≥0.95 / &lt;0.80' in text
+    assert 'Cut-offs (good / poor): Equal-amount pools share within 2-fold of exact matches (Kit A) ≥0.95 / &lt;0.80' in text
     page = summary.html_page(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
     assert '<td class="num poor">0.77 <span class="glyph">✗</span></td>' in page and '<th colspan="2">Equal-amount pools</th>' in page
     assert overview.build(projects[3:4]) is None   # the ratiometric pool here has no median_abs_error: no overview
