@@ -1416,10 +1416,16 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
     merged = next(p for p in projects if p.name == 'bio_merged')
     rows = [('unitas', '500k', 'detected_10', '100'), ('unitas', '1M', 'detected_10', '150'), ('unitas', '1M', 'mirna_reads', '270000'),
             ('mirge3', '1M', 'detected_10', '160'), ('mirge3', '1M', 'mirna_reads', '250000'), ('unitas', '1M', 'replicate_cv', '0.2'),
-            ('unitas', 'full', 'detected_10', '580'), ('unitas', 'full', 'mirna_reads', '2966861'),
-            ('mirge3', 'full', 'detected_10', '640'), ('mirge3', 'full', 'mirna_reads', '2858766'),
-            ('mirflowz', 'full', 'detected_10', '430'), ('mirflowz', 'full', 'mirna_reads', '2861471'),
+            ('unitas', 'full', 'detected_10', '581.5'), ('unitas', 'full', 'mirna_reads', '2966861'),
+            ('mirge3', 'full', 'detected_10', '640.5'), ('mirge3', 'full', 'mirna_reads', '2858766'),
+            ('mirflowz', 'full', 'detected_10', '435.5'), ('mirflowz', 'full', 'mirna_reads', '2861471'),
             ('tesmall', 'full', 'detected_10', '1'), ('tesmall', 'full', 'mirna_reads', '1')]   # tesmall: not evaluated here
+    write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in rows))
+    # a series from another evaluation (its full depth's detection differs from the evaluation's) is not shown (#537 review)
+    stale = [r if r[1:3] != ('full', 'detected_10') or r[0] != 'unitas' else ('unitas', 'full', 'detected_10', '999') for r in rows]
+    write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in stale))
+    benchmark.summarizer.write(projects, tmp_path / 'stale.md')
+    assert '## At matched depth' not in (tmp_path / 'stale.md').read_text()
     write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in rows))
     for name in ('summary.md', 'summary.html'):
         benchmark.summarizer.write(projects, tmp_path / name)
@@ -1427,7 +1433,7 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
     section = text[text.index('## At matched depth (#519)'):]
     assert '| project | depth | unitas | mirge3 | mirflowz |' in section and 'tesmall' not in section
     assert '| 1M | 150 (0.27M) | 160 (0.25M) |  |' in section and '500k' not in section   # 500k is not a matched depth
-    assert '| full (150 per sample) | 580 (3M) | 640 (2.9M) | 430 (2.9M) |' in section
+    assert '| full (150 per sample) | 581.5 (3M) | 640.5 (2.9M) | 435.5 (2.9M) |' in section
     html_text = (tmp_path / 'summary.html').read_text()
     assert '<h2>At matched depth (#519)</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
 

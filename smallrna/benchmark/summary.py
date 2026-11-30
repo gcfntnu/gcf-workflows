@@ -193,10 +193,23 @@ def reads_text(value):
     return '{:.2g}M'.format(number / 1e6) if number < 1e8 else '{:,.0f}M'.format(number / 1e6)
 
 
+def current_depth(row):
+    """Whether a project's depth series is of its evaluation now: its full depth's miRNAs detected with 10 reads equal the
+    evaluation's `detected` for every route (the same count from the same tables); a series left from an earlier
+    evaluation (other reads) differs and is not shown (#537 review)."""
+    for (depth, method), v in row['depth'].items():
+        if depth == 'full':
+            evaluated = number(str(row['values'].get(('detected', method), '')).split(' ')[0])
+            if evaluated is None or number(v.get('detected_10')) != evaluated:
+                return False
+    return True
+
+
 def matched_depth(sections):
-    """(methods, [(project, link, depth, {method: cell})]): the projects with a depth series at MATCHED_DEPTHS, each cell
-    the miRNAs detected with at least 10 reads and the miRNA reads (medians per sample) at that depth."""
-    rows = [row for section in sections for row in section[3] if row.get('depth')]
+    """(methods, [(project, link, depth, {method: cell})]): the projects with a depth series of their evaluation now
+    (current_depth) at MATCHED_DEPTHS, each cell the miRNAs detected with at least 10 reads and the miRNA reads (medians
+    per sample) at that depth."""
+    rows = [row for section in sections for row in section[3] if row.get('depth') and current_depth(row)]
     methods = list(dict.fromkeys(m for row in rows for _, m in row['depth']))
     table = []
     for row in rows:
