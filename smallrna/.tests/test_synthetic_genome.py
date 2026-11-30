@@ -127,9 +127,12 @@ def test_an_added_base_that_any_hairpin_has_next_is_templated():
     assert sg.variant(m, '3p_add_A', 1) is None and sg.variant(m, '3p_add_U', 1) == seq + 'T'
     assert sg.variant(m, '3p_templated_1', 1) == seq + 'C' and sg.variant(m, '5p_shift', -1) == 'T' + seq   # the first hairpin
     assert {seq + 'C', seq + 'AT', 'T' + seq, 'C' + seq, seq + 'A', seq[:-2], seq[1:]} <= sg.possible_reads(m, 15)
+    # longer tails (#509): untemplated when their first base differs from every hairpin's next base
+    assert sg.variant(m, '3p_add_UU', 1) == seq + 'TT' and sg.variant(m, '3p_add_AA', 1) is None and sg.variant(m, '3p_add_AAA', 1) is None
+    assert {seq + 'AA', seq + 'TT', seq + 'AAA'} <= sg.possible_reads(m, 15)   # forbidden to decoys and random reads, templated or not
     for unknown in (('GGC', ''), None):      # the mature ends the second hairpin, or is not found in it
         m['flanks'][1] = unknown
-        assert sg.variant(m, '3p_add_A', 1) is None and sg.variant(m, '3p_add_U', 1) is None
+        assert sg.variant(m, '3p_add_A', 1) is None and sg.variant(m, '3p_add_U', 1) is None and sg.variant(m, '3p_add_UU', 1) is None
 
 
 class FamilyUniverse:
@@ -180,7 +183,7 @@ def test_generation_is_deterministic_and_every_read_has_its_truth(tmp_path, mirb
         assert all(line.endswith(ADAPTER) for line in lines[1::4]) and inserts == expected[sample]
         assert all(len(q) == len(s) for s, q in zip(lines[1::4], lines[3::4]))
     kinds = collections.Counter(s[1] for s in samples)
-    assert kinds == {'mixed': 6, 'probe': 8, 'control': 1}
+    assert kinds == {'mixed': 6, 'probe': 11, 'control': 1}   # a probe per isomiR class (#509: three tail classes more) and errors
 
 
 def test_near_identical_pairs_and_counts_follow_the_design(mirbase):
@@ -336,7 +339,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     result = subprocess.run(cmd + ['prepare', '--dataset', str(dataset), '--project', str(project), '--ext-dir', str(ext), *extra],
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    assert '6 mixed samples' in result.stdout and ('9 probe samples' in result.stdout or with_decoys or extra)
+    assert '6 mixed samples' in result.stdout and ('12 probe samples' in result.stdout or with_decoys or extra)
     config = yaml.safe_load((project / 'config.yaml').read_text())
     assert config['db'] == {'mirbase': {'release': '23.1'}}  # the standard references, on the declaration's release
     # drawn at the kit's filter minimum, recorded with the draw (#500)
@@ -344,7 +347,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     minimum = kit['filter']['trim']['cutadapt']['minimum_length']
     assert yaml.safe_load((project / 'benchmark/dataset.yaml').read_text())['synthetic']['min_length'] == minimum
     assert min(len(row['sequence']) for row in benchmark.read_tsv(project / 'benchmark/truth.tsv')) >= minimum
-    assert len(config['samples']) == 15 or with_decoys or extra  # mixed + probe + control
+    assert len(config['samples']) == 18 or with_decoys or extra  # mixed + probe + control
     bench = project / 'benchmark'
     truth = benchmark.read_tsv(bench / 'truth.tsv')
     counts = collections.defaultdict(float)
@@ -380,7 +383,7 @@ def test_prepare_and_evaluate_in_genome_mode(tmp_path):
     result = subprocess.run(cmd + ['summary', '--projects', str(project), '--output', str(out)], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
     row = next(line for line in out.read_text().splitlines() if line.startswith('| [project]'))
-    assert '| 6 mixed, 9 probe |' in row and '| tinyrna |' in row
+    assert '| 6 mixed, 12 probe |' in row and '| tinyrna |' in row
 
     # MirGeneDB strata (#493): rows of the recovery table; an accession MirGeneDB does not list is miRBase-only
     gff = tmp_path / 'MirGeneDB.gff3'
