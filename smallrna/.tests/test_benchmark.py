@@ -1640,7 +1640,7 @@ def test_summary_html_embeds_figures_of_what_projects_hold(tmp_path):
                          '{}\t{}\tgain_doubling_detected_10\t'.format(method, label)]   # empty: no bar
     (depth / 'depth.tsv').write_text('\n'.join(rows) + '\n')
     built = figures.build(projects)
-    assert [title for title, _, _ in built] == ['How sure are the results?', 'Changes called where there are none', 'Sequencing depth']
+    assert [title for title, _, _ in built] == ['How sure are the results?', 'Changes called where there are none', 'Sequencing depth: plasma']
     assert '(10 resamples)' in built[0][2] and 'Data: `eq_pool`' in built[0][2]
     assert '2 common tests' in built[1][2] and 'Data: `plasma`' in built[1][2]
     assert 'counted with UNITAS' in built[2][2]   # the first declared route the depth series has

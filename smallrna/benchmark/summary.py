@@ -600,13 +600,18 @@ STRENGTHS_NOTE = ('From the overview\'s bins below, per route. A good or poor bi
                   'uncertainty: read the values and, for close calls, the intervals in each report.')
 
 
-def figures_html(figures):
-    """The figures' HTML (figures.build): each an embedded PNG with its caption; a note when matplotlib was missing (None)."""
+DEPTH_FIGURE = 'Sequencing depth'   # depth figures sit with the matched-depth table, not among the route comparisons (#534)
+
+
+def figures_html(figures, depth=False, heading='Figures'):
+    """The figures' HTML (figures.build): each an embedded PNG with its caption; a note when matplotlib was missing (None).
+    `depth`: the depth figures alone, else the others."""
     if figures is None:
-        return ['<h2>Figures</h2>', '<p>{}</p>'.format(FIGURES_NOTE)]
+        return [] if depth else ['<h2>{}</h2>'.format(heading), '<p>{}</p>'.format(FIGURES_NOTE)]
+    figures = [f for f in figures if f[0].startswith(DEPTH_FIGURE) == depth]
     if not figures:
         return []
-    out = ['<h2>Figures</h2>']
+    out = [] if depth else ['<h2>{}</h2>'.format(heading)]
     for title, png, caption in figures:
         out.append('<figure><img src="data:image/png;base64,{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
             png, html.escape(title), inline_code(caption)))
@@ -642,7 +647,7 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None):
                    for cells in variant_rows(entries)]
             body += ['<h3>{}: settings against {}</h3>'.format(html.escape(dataset), html.escape(project)), '<p>{}</p>'.format(inline_code(VARIANTS_NOTE)),
                      '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
-    body += matched_html(matched)
+    body += matched_html(matched) + figures_html(figures, depth=True)
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Small-RNA benchmark summary</title>\n'
             '<style>{}</style>\n</head>\n<body>\n{}\n</body>\n</html>\n'.format(STYLE, '\n'.join(body)))
