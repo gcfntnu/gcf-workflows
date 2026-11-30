@@ -251,6 +251,11 @@ def test_prepare_and_evaluate_a_mixture(tmp_path):
     assert '## Linearity' in report and '| A | ' in report and '| >= 1000 |' in report and '## Uncertainty' in report
     assert 'Per subject, `linearity_error` / content ratio' in report and ' / 0.5' in report  # each subject's own ratio
     assert any(line.startswith('linearity_error\tunitas\t') for line in (bench / 'metrics_ci.tsv').read_text().splitlines())
+    # #519: per abundance stratum over the pairs both methods score, in metrics.tsv, the report and the intervals
+    assert table['pairs.cpm_0-1'] == ['0', '0'] and table['pairs.cpm_100+'][0] == table['pairs.cpm_100+'][1] != '0'
+    assert float(table['linearity_error.cpm_100+'][0]) < 0.01 < float(table['linearity_error.cpm_100+'][1])
+    assert '## By abundance (#519)' in report and '| pairs.cpm_0-1 |' not in report   # an empty stratum's rows are left out
+    assert any(line.startswith('linearity_error.cpm_100+\tunitas\t') for line in (bench / 'metrics_ci.tsv').read_text().splitlines())
     assert (bench / 'de/levels.tsv').read_text() == 'column\tlevel\ncontrast\t50_vs_25\ncontrast\t75_vs_25\ncontrast\t75_vs_50\n'
     assert (bench / 'de/contrast/75_vs_25/input/design.tsv').read_text() == (
         'sample\tgroup\tsubject\nA_075\t75\tA\nB_075\t75\tB\nA_025\t25\tA\nB_025\t25\tB\n')
@@ -432,6 +437,33 @@ def test_imbalance_scores_a_mixture_against_its_expected_changes(tmp_path):
     assert '## Between the mixtures, against the expected changes' in report and '| tied-2 | tmm | 0.00 (0.00) / - / ' in report
     assert "each subject's log ratios before their mean" in report and '| 75 against 25 | +0.00 | +0.00 |' in report
     assert "`workflow` (the route's reads on miRNAs with an accession)" in report
+
+
+def test_mixture_linearity_per_abundance_stratum():
+    """#519: the linearity per abundance stratum, over the miRNA-sample pairs every method scores, by the methods' mean
+    predicted reads per million."""
+    rare = lambda sample, fraction, counts: counts.update(rare=12.0)   # about 60 per million in every sample
+    def lossy(sample, fraction, counts):
+        rare(sample, fraction, counts)
+        if 0 < fraction < 1:
+            counts['more_spleen'] = counts['more_spleen'] // 2
+    _, _, plain = scored(change=rare)
+    _, _, halved = scored(change=lossy)
+    scores = {'plain': plain, 'halved': halved}
+    masks = mixture.abundance_masks(scores, list(scores))
+    values = {m: mixture.abundance_values(s, masks) for m, s in scores.items()}
+    assert values['plain']['pairs.cpm_10-100'] == 9 and values['plain']['pairs.cpm_100+'] == 45   # 3 subjects x 3 mixtures
+    assert values['plain']['pairs.cpm_0-1'] == 0 and math.isnan(values['plain']['linearity_error.cpm_0-1'])
+    assert values['plain']['linearity_error.cpm_10-100'] < 0.01 and values['plain']['within_1_5fold.cpm_10-100'] == 1.0
+    assert values['halved']['within_1_5fold.cpm_100+'] < values['plain']['within_1_5fold.cpm_100+'] == 1.0
+    assert set(mixture.abundance_keys()) >= set(values['plain'])
+    # a pair one method does not score (no reads in its pure samples) is left out for every method
+    _, _, missing = scored(change=lambda sample, fraction, counts: counts.update(rare=0.0))
+    masks = mixture.abundance_masks({'plain': plain, 'missing': missing}, ['plain', 'missing'])
+    assert int(masks['cpm_10-100'].sum()) == 0 and int(masks['cpm_100+'].sum()) == 45
+    # a bootstrap resample: some miRNAs and subjects, the masks of the full set
+    drawn = mixture.abundance_values(plain, masks, features=[0, 0, 1], subjects=['A'])
+    assert drawn['pairs.cpm_100+'] == 45 and drawn['within_1_5fold.cpm_100+'] == 1.0
 
 
 def test_mixture_linearity_per_mirgenedb_stratum(tmp_path):

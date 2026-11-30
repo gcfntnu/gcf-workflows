@@ -26,6 +26,8 @@ import gzip
 import math
 import statistics
 
+import abundance
+
 GROUPS = ('exact', 'shifted', 'foreign', 'excluded')
 MAX_SHIFT = 3
 POOL_COLUMNS = ('pool_id', 'sequence', 'group', 'mature_ids', 'amount_a', 'amount_b')
@@ -286,6 +288,29 @@ def against_oracle(values, truth):
             'spearman_vs_oracle': spearman([v for v, _ in pairs], [t for _, t in pairs])}
 
 
+ABUNDANCE_COUNT = 'sequences'
+
+
+def abundance_strata(oracle_counts, entries, samples):
+    """{pool_id: stratum} of the entries (#519, abundance.NAMES): the oracle's mean reads per million over the runs, per
+    million of all its reads on pool sequences in a run. The same for every method, and fixed for a bootstrap."""
+    totals = {s: sum(oracle_counts[s].values()) for s in samples}
+    used = [s for s in samples if totals[s]]
+    return {e['pool_id']: abundance.stratum(statistics.mean(oracle_counts[s].get(e['sequence'], 0) * 1e6 / totals[s] for s in used)
+                                            if used else 0.0) for e in entries}
+
+
+def by_stratum(entries, strata, score):
+    """{`<metric>.<stratum>`: value} from score(the indices of `entries` in a stratum) for each stratum, and
+    `sequences.<stratum>`, the entries in it."""
+    out = {}
+    for name in abundance.NAMES:
+        inside = [i for i, e in enumerate(entries) if strata.get(e['pool_id']) == name]
+        out.update({'{}.{}'.format(k, name): v for k, v in score(inside).items()})
+        out['{}.{}'.format(ABUNDANCE_COUNT, name)] = len(inside)
+    return out
+
+
 def detected(values):
     return sum(1 for v in values if v > 0) / len(values) if values else float('nan')
 
@@ -304,7 +329,7 @@ def agreement(counts, oracle_counts, entries, methods, samples):
     return result
 
 
-def equimolar_metrics(counts, reads, oracle_counts, pool, methods, samples, exact=None):
+def equimolar_metrics(counts, reads, oracle_counts, pool, methods, samples, exact=None, strata=None):
     """{row: {metric: value}} for 'oracle' and each method, over the scored exact entries, averaged over samples.
 
     Against the oracle (methods only): median log2(method + 1) / (oracle + 1), share within 2-fold and beyond 10-fold,
@@ -313,7 +338,8 @@ def equimolar_metrics(counts, reads, oracle_counts, pool, methods, samples, exac
     on miRNAs of no exact or shifted entry (reads from foreign pool sequences assigned to the organism's miRNAs) and
     `unplaced`: the share on names without a miRBase accession.
 
-    `exact`: the scored entries to use instead of scored(pool) (a bootstrap resample, with repeats).
+    `exact`: the scored entries to use instead of scored(pool) (a bootstrap resample, with repeats). `strata`
+    ({pool_id: stratum}, abundance_strata): also `within_2fold.<stratum>` and `sequences.<stratum>` (#519).
     """
     exact = scored(pool) if exact is None else exact
     result = {}
@@ -330,6 +356,9 @@ def equimolar_metrics(counts, reads, oracle_counts, pool, methods, samples, exac
                 r = reads.get((row, sample), {'all': 0})
                 m['outside'] = r['outside'] / r['all'] if r['all'] else float('nan')
                 m['unplaced'] = r['unplaced'] / r['all'] if r['all'] else float('nan')
+                if strata is not None:
+                    m.update(by_stratum(exact, strata, lambda inside: {'within_2fold': against_oracle(
+                        [values[i] for i in inside], [truth[i] for i in inside])['within_2fold']}))
             per_sample.append(m)
         result[row] = {k: round(statistics.mean(m[k] for m in per_sample), 4) for k in per_sample[0]} if per_sample else {}
     return result
@@ -347,7 +376,7 @@ def ratio_scores(pairs):
             'false_calls': round(sum(1 for o in close if abs(o) >= 1) / len(close), 4) if close else float('nan')}
 
 
-def ratiometric_metrics(counts, oracle_counts, pool, methods, sample_groups, pseudo=1.0, exact=None, shifted=None):
+def ratiometric_metrics(counts, oracle_counts, pool, methods, sample_groups, pseudo=1.0, exact=None, shifted=None, strata=None):
     """{row: {metric: value}} for 'oracle' and each method, over the scored exact entries, and with a `shifted_`
     prefix over the scored shifted entries.
 
@@ -360,7 +389,8 @@ def ratiometric_metrics(counts, oracle_counts, pool, methods, sample_groups, pse
     Also returns {row: {pool_id: observed log2(A / B)}} for both groups.
 
     `sample_groups`: (sample, pool) pairs (a bootstrap resample may repeat a sample); `exact` and `shifted`: the
-    scored entries to use instead of scored(pool) (a resample, with repeats).
+    scored entries to use instead of scored(pool) (a resample, with repeats). `strata` ({pool_id: stratum},
+    abundance_strata): also the exact entries' `median_abs_error.<stratum>` and `sequences.<stratum>` (#519).
     """
     exact = scored(pool) if exact is None else exact
     entries = exact + (scored(pool, 'shifted') if shifted is None else shifted)
@@ -389,6 +419,9 @@ def ratiometric_metrics(counts, oracle_counts, pool, methods, sample_groups, pse
         pairs = list(zip(observed, designed))
         kept = lambda part: [(o, d) for o, d in part if not math.isnan(o)]
         result[row] = ratio_scores(kept(pairs[:len(exact)]))
+        if strata is not None:
+            result[row].update(by_stratum(exact, strata, lambda inside: {'median_abs_error': ratio_scores(
+                kept([pairs[i] for i in inside]))['median_abs_error']}))
         if len(entries) > len(exact):
             result[row].update({'shifted_' + k: v for k, v in ratio_scores(kept(pairs[len(exact):])).items()})
         observed_all[row] = {e['pool_id']: o for e, o in zip(entries, observed)}
