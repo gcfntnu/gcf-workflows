@@ -267,7 +267,8 @@ analysis.
    Figures need matplotlib; without it the page says so. Markdown has no figures.
 
    Then a section per dataset kind (synthetic, equimolar pool, ratiometric pool, biological) with a row per project:
-   its dataset, kit, samples, reads processed, methods, a link to its
+   its dataset, kit, samples, reads processed, reads per sample (their mean over the samples; real data only, where it
+   is the project's depth, #519), methods, a link to its
    `report.md`, and the kind's key metrics from its `metrics.tsv` per method (and the oracle, where it has values),
    each with its bootstrap interval in parentheses when the evaluation has one.
    A declared route that was not evaluated shows its state, `not run` or `stopped` (#448); a metric missing from a
@@ -276,6 +277,12 @@ analysis.
    also get a table over the seeds after their section: per key metric and route the mean and the range, and how many
    pairs of the routes with a value in every seed keep their order in every seed. Two projects with one seed stop it. The seed is read from `evaluation.json`
    (`synthetic_seed`), or from the project's `benchmark/dataset.yaml` for an earlier evaluation.
+   **At matched depth** (#519): the projects with a depth series (`benchmark/depth/depth.tsv`, step 6) are shown at the
+   depths of its ladder 1M, 4M and 16M and at their own depth: per evaluated route, the miRNAs detected with at least 10
+   reads and the miRNA reads (medians per sample). Within a project the routes are at the same depth already; the table
+   compares projects, and whether a route's gap holds at another project's depth. A series stops at the depth every
+   sample reaches. Differential expression and agreement by depth stay in each `depth.md`: recall is against each
+   project's own full depth, and agreement under independent thinning falls faster than on real shallow data.
    A settings variant (`prepare --set`, #417) gets a table against the project of the same dataset, samples, draw and
    reads processed run with the defaults (metrics over the routes' shared features left out): per key metric, the
    varied route's value with the defaults and with the setting, and the routes whose order with it (higher, lower or

@@ -106,7 +106,10 @@ SECTIONS = [
      '`voom_wrong_direction` (the share of its calls against the expected direction) and `voom_called_shared` (`called` over '
      'the miRNAs every method expects at least 2-fold apart). edgeR\'s tests are in each report.'),
 ]
-FIXED = ['project', 'dataset', 'kit', 'samples', 'reads processed', 'methods']
+FIXED = ['project', 'dataset', 'kit', 'samples', 'reads processed', 'reads per sample', 'methods']
+NUMERIC = ('samples', 'reads processed', 'reads per sample')
+REAL = ('equimolar', 'ratiometric', 'biological', 'mixture')   # real reads: the reads per sample are the project's depth (#519)
+MATCHED_DEPTHS = ('1M', '4M', '16M', 'full')   # depth's ladder (#409): the depths a matched-depth row is shown at (#519)
 
 
 def read_tsv(path):
@@ -163,10 +166,77 @@ def read_project(project, out_dir):
     identity = json.dumps([dict(base, synthetic=synthetic) if spec.get('kind') == 'synthetic' else base, seed, samples,
                            record.get('reads_processed')], sort_keys=True, default=str)
     report = os.path.relpath((bench / 'report.md').resolve(), out_dir)
+    reads = record.get('reads_processed')
+    per_sample = '{:,.0f}'.format(reads / len(configured_samples)) if reads is not None and kind in REAL and configured_samples else ''
     return kind, {'project': project.resolve().name, 'link': urllib.parse.quote(report), 'dataset': spec['name'], 'kit': spec['libprepkit'],
-                  'samples': samples, 'reads processed': '' if record.get('reads_processed') is None else '{:,}'.format(record['reads_processed']),
+                  'samples': samples, 'reads processed': '' if reads is None else '{:,}'.format(reads), 'reads per sample': per_sample,
+                  'depth': read_depth(bench / 'depth' / 'depth.tsv', columns),
                   'methods': ', '.join(c for c in columns if c not in ('oracle', 'truth')), 'columns': columns, 'values': values,
                   'status': status, 'seed': seed, 'declaration': declaration, 'variant': spec.get('variant') or {}, 'identity': identity}
+
+
+def read_depth(path, methods):
+    """{(depth, method): {metric: value}} of a project's depth series (depth.tsv, #409) for `detected_10` and
+    `mirna_reads` at MATCHED_DEPTHS, the evaluated routes only; empty without a series."""
+    if not path.is_file():
+        return {}
+    out = {}
+    for row in read_tsv(path):
+        if row['depth'] in MATCHED_DEPTHS and row['method'] in methods and row['metric'] in ('detected_10', 'mirna_reads'):
+            out.setdefault((row['depth'], row['method']), {})[row['metric']] = row['value']
+    return out
+
+
+def reads_text(value):
+    """Reads in millions, two significant figures (e.g. 0.27M, 4.1M, 27M)."""
+    number = float(value)
+    return '{:.2g}M'.format(number / 1e6) if number < 1e8 else '{:,.0f}M'.format(number / 1e6)
+
+
+def matched_depth(sections):
+    """(methods, [(project, link, depth, {method: cell})]): the projects with a depth series at MATCHED_DEPTHS, each cell
+    the miRNAs detected with at least 10 reads and the miRNA reads (medians per sample) at that depth."""
+    rows = [row for section in sections for row in section[3] if row.get('depth')]
+    methods = list(dict.fromkeys(m for row in rows for _, m in row['depth']))
+    table = []
+    for row in rows:
+        for depth in MATCHED_DEPTHS:
+            cells = {m: '{} ({})'.format(v['detected_10'], reads_text(v['mirna_reads'])) for (d, m), v in row['depth'].items()
+                     if d == depth and 'detected_10' in v and 'mirna_reads' in v}
+            if cells:
+                table.append((row['project'], row['link'], 'full ({} per sample)'.format(row['reads per sample']) if depth == 'full'
+                              and row['reads per sample'] else depth, cells))
+    return methods, table
+
+
+MATCHED_NOTE = ('Real-data detection depends on depth, and the projects run at different depths (`reads per sample` in each section). '
+                'Here each project with a depth series (`benchmark.py depth`, #409) is shown at matched depths, its count tables thinned '
+                'to the same reads per sample: miRNAs detected with at least 10 reads (median per sample), with the median miRNA reads per '
+                'sample in parentheses; the share of a sample\'s reads that are miRNAs differs between projects, so equal depth is not '
+                'equal miRNA reads. Within a project the routes are at the same depth already; this compares projects, and whether a '
+                'route\'s gap holds at the depth of another project. A series stops at the depth every sample reaches. Differential '
+                'expression and agreement by depth are in each project\'s `depth.md`.')
+
+
+def matched_markdown(matched):
+    methods, table = matched or ([], [])
+    if not table:
+        return []
+    lines = ['', '## At matched depth (#519)', '', MATCHED_NOTE, '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
+             '|---' * (len(methods) + 2) + '|']
+    return lines + ['| [{}]({}) | {} | '.format(markdown_cell(p), link, markdown_cell(d)) + ' | '.join(markdown_cell(cells.get(m, '')) for m in methods) + ' |'
+                    for p, link, d, cells in table]
+
+
+def matched_html(matched):
+    methods, table = matched or ([], [])
+    if not table:
+        return []
+    head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in ['project', 'depth'] + methods)
+    trs = ['<tr><td><a href="{}">{}</a></td><td>{}</td>{}</tr>'.format(html.escape(link), html.escape(p), html.escape(d), ''.join(
+        '<td class="num">{}</td>'.format(html.escape(cells.get(m, ''))) for m in methods)) for p, link, d, cells in table]
+    return ['<h2>At matched depth (#519)</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
+            '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
 
 
 def resolve_with_links(path):
@@ -317,7 +387,8 @@ def seed_cell(spread):
 INTRO = ('Key metrics of each evaluated project, from its `metrics.tsv`; its `report.md` has them all, and '
          '`smallrna/benchmark/README.md` defines them. `reads processed` is the reads the evaluated run filtered, from '
          'its cutadapt reports as recorded by `evaluate` (empty for another filter route, without the reports, or for an '
-         'evaluation older than this record). `not run` or `stopped` in a metric cell: a route the dataset declares that '
+         'evaluation older than this record); `reads per sample`, its mean over the samples, is a real-data project\'s depth (#519). '
+         '`not run` or `stopped` in a metric cell: a route the dataset declares that '
          'was not selected or not run (`benchmark/not_run.tsv`), or whose checks failed; the report\'s Routes section has '
          'the reason (#448). An empty metric cell: the metric is not in the project\'s table, the method is not declared '
          'there, or the evaluation predates the route states. `oracle` is the pool reads counted by exact '
@@ -379,7 +450,7 @@ def analysis_html(table):
              '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>'])
 
 
-def markdown(sections, view=None, analysis=None):
+def markdown(sections, view=None, analysis=None, matched=None):
     lines = ['# Small-RNA benchmark summary', '', INTRO] + overview_markdown(view) + analysis_markdown(analysis)
     for title, note, metrics, rows, seeds, variants in sections:
         header = FIXED + ['{}: {}'.format(k, m) for k, ms in metrics for m in ms]
@@ -397,6 +468,7 @@ def markdown(sections, view=None, analysis=None):
             lines += ['', '### {}: settings against {}'.format(markdown_cell(dataset), markdown_cell(project)), '', VARIANTS_NOTE, '',
                       '| metric | route | setting (project) | default | setting | order changed against |', '|---' * 6 + '|']
             lines += ['| ' + ' | '.join(map(markdown_cell, cells)) + ' |' for cells in variant_rows(entries)]
+    lines += matched_markdown(matched)
     return '\n'.join(lines) + '\n'
 
 
@@ -481,7 +553,7 @@ def figures_html(figures):
     return out
 
 
-def html_page(sections, view=None, figures=(), analysis=None):
+def html_page(sections, view=None, figures=(), analysis=None, matched=None):
     body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + overview_html(view) + analysis_html(analysis) + \
         figures_html(figures)
     for title, note, metrics, rows, seeds, variants in sections:
@@ -491,7 +563,7 @@ def html_page(sections, view=None, figures=(), analysis=None):
         trs = []
         for row in rows:
             cells = ['<td><a href="{}">{}</a></td>'.format(html.escape(row['link']), html.escape(row['project']))]
-            cells += ['<td{}>{}</td>'.format(' class="num"' if k in ('samples', 'reads processed') else '', html.escape(str(row[k]))) for k in FIXED[1:]]
+            cells += ['<td{}>{}</td>'.format(' class="num"' if k in NUMERIC else '', html.escape(str(row[k]))) for k in FIXED[1:]]
             cells += ['<td class="num">{}</td>'.format(html.escape(row['values'].get((k, m), ''))) for k, ms in metrics for m in ms]
             trs.append('<tr>{}</tr>'.format(''.join(cells)))
         body += ['<h2>{}</h2>'.format(html.escape(title)), '<p>{}</p>'.format(inline_code(note)),
@@ -510,6 +582,7 @@ def html_page(sections, view=None, figures=(), analysis=None):
                    for cells in variant_rows(entries)]
             body += ['<h3>{}: settings against {}</h3>'.format(html.escape(dataset), html.escape(project)), '<p>{}</p>'.format(inline_code(VARIANTS_NOTE)),
                      '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
+    body += matched_html(matched)
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Small-RNA benchmark summary</title>\n'
             '<style>{}</style>\n</head>\n<body>\n{}\n</body>\n</html>\n'.format(STYLE, '\n'.join(body)))
@@ -554,7 +627,7 @@ def validate_destination(projects, entry, directory, directory_links):
                 raise ValueError(f'the output {entry} is inside the project {project}')
         sources = [project / 'config.yaml', *(bench / name for name in
                    ('dataset.yaml', 'metrics.tsv', 'report.md', '.evaluation.lock', 'evaluation.json', 'truth.tsv', 'samples.tsv',
-                    *evaluation.EXTRA_FILES, *('imbalance/' + name for name in imbalance_series.FILES)))]
+                    *evaluation.EXTRA_FILES, *('imbalance/' + name for name in imbalance_series.FILES), 'depth/depth.tsv'))]
         inputs = set()
         for source in sources:
             target, links = resolve_with_links(source)
@@ -605,7 +678,7 @@ def write(projects, output):
         sections = summarize(projects, output.parent)
         # the figures only in HTML: a Markdown summary stays one text file
         extra = {'figures': summary_figures.build(projects)} if Path(name).suffix == '.html' else {}
-        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), **extra)
+        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections), **extra)
         check_directory_identity(directory, output.parent)
         temporary = '.summary-' + secrets.token_hex(16)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=directory)
