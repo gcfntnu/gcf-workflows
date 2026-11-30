@@ -53,8 +53,8 @@ synthetic:
     3p_trim_2: 0.02
     3p_templated_1: 0.04    # one more base of the hairpin
     3p_templated_2: 0.01
-    3p_add_A: 0.04          # non-templated tails (#509): 0.14 in all, a middle mix of cells (~0.11 of miRNA reads),
-    3p_add_U: 0.03          # plasma (~0.1) and tissue (~0.27, adenylation)
+    3p_add_A: 0.04          # non-templated tails (#509): 0.14 in all, the mean of cell, plasma and tissue libraries;
+    3p_add_U: 0.03          # about 0.10 drawn, since a tail a miRNA's hairpin templates is left out for that miRNA
     3p_add_AA: 0.03
     3p_add_UU: 0.02
     3p_add_AAA: 0.02

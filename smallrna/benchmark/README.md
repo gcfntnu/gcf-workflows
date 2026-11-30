@@ -444,8 +444,9 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   (sparse: 15% of the miRNAs, some near-identical and multi-locus) + loading × nuisance (a factor correlated 0.3 with the
   group, shared by miRNAs of one miRBase cluster). Counts are negative binomial with dispersion 0.05 + 2 / expected count.
 - **Reads of a miRNA:** canonical (about 70%), 3' trimmed by 1–2 nt, 3' extended by 1–2 hairpin bases, a non-templated
-  3' tail (A, U, AA, UU or AAA, 14% in all: adenylation and uridylation, a middle mix of cell, plasma and tissue
-  libraries, #509), or the 5' end moved by one. An isomiR that would equal another mature, or a read of any of these
+  3' tail (A, U, AA, UU or AAA: adenylation and uridylation, #509; declared 0.14 of the reads, the mean of cell, plasma
+  and tissue libraries, and about 0.10 drawn, since a miRNA whose hairpin continues with a tail's first base does not get
+  that tail and its share goes to its other classes), or the 5' end moved by one. An isomiR that would equal another mature, or a read of any of these
   classes that another miRNA's loci could give, is not generated; nor is a tail whose first base any of the miRNA's
   hairpins has next. Each class has its probe samples.
 - **Sequencing errors:** substitutions at 0.1% per base and 2% at the first base, with binned NextSeq qualities, low on
