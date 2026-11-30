@@ -658,11 +658,10 @@ def decoy_lines(summary, methods):
              '(mean of the replicates). Right class: one of the classes in the first column; `lumped`, the route\'s coarser '
              'class that holds it (miRge3\'s `ncrna others`, TEsmall\'s gene exons); `n/r`, the route has no such class; `n/a`, a file the route writes is missing. '
              "biocore_htseq counts a read in every class it touches, so its shares can sum to more than 100. For the routes with "
-             'outputs per sequence, the rRNA decoys are also scored by molecule (RefSeq\'s 18S, 5.8S, 28S, 5S and the 45S '
-             "pre-rRNA's spacers; Ensembl's 5S, 5.8S and mitochondrial rRNA) and the tRNA decoys by fragment type. The decoys' "
-             'mix of these parts differs from real libraries (spacers and tRNA halves are far more common among them), and '
-             'fragments beyond the annotated ends, such as the 5.8S long form\'s 5\' end, are not in the truth. Every class is '
-             'in `class_truth.tsv`.', '',
+             'outputs per sequence, the rRNA decoys are also scored by molecule and the tRNA and Y RNA decoys by fragment type, '
+             'for the parts the truth holds: draws since #509 have the 5.8S long form\'s 5\' end and reads from one nt before '
+             'the 28S, and their parts in the shares of real libraries; earlier draws have neither, and far more 45S spacers and '
+             'tRNA halves. Every class is in `class_truth.tsv`.', '',
              '| decoy source (right class) | ' + ' | '.join(shown) + ' |', '|' + '---|' * (len(shown) + 1)]
     for s in sources:
         cells = []

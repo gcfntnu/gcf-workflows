@@ -82,7 +82,7 @@ synthetic:
       pirnaclusterdb:       # the 927 human piRNA clusters UNITAS and TEsmall use
         url: https://www.pirnaclusterdb.org/data/FASTA/Homo_sapiens.piRNAclusters.fasta
         sha256: 2078dcb76ae76fd3249550dca5dbbce10da752dd8febd6854fa2a30d96026488
-    load:                   # decoy reads per read of a mixed sample's library size, by class and source (plasma-like)
+    load:                   # decoy reads per read of a mixed sample's miRNA library size, added to it, by class and source (plasma-like)
       tRNA-gtrnadb: 0.15
       tRNA-ensembl: 0.02    # mitochondrial tRNAs
       rRNA-refseq: 0.08
