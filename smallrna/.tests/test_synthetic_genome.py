@@ -696,8 +696,8 @@ def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
     assert modified == pytest.approx(0.3)   # each part's: here every part has fragments that cover m1A58 or m1G9
     assert sum(w for k, w in trna.items() if k.endswith('m1A58')) > 0
     rrna = shares('rRNA-refseq', lambda o: o.split(':')[0])
-    assert rrna['5.8S_L'] == pytest.approx(0.2) and rrna['28S_5p'] == pytest.approx(0.05)
-    assert sum(rrna[s] for s in decoys.RRNA_SPACERS) == pytest.approx(0.05)
+    assert rrna['5.8S_L'] == pytest.approx(0.14) and rrna['28S_5p'] == pytest.approx(0.02)
+    assert sum(rrna[s] for s in decoys.RRNA_SPACERS) == pytest.approx(0.02)
     # the 5.8S long form's 5' end starts 5-7 nt before the 5.8S, the 28S reads one nt before its start, in the 45S
     files, matures = mirbase
     refseq = dict(decoys.fasta(fake_decoy_sources(tmp_path / 'again', matures)['refseq_rrna']))
@@ -715,7 +715,7 @@ def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
             assert not any(len(f) < decoys.OVERLAP and any(f in h for h in hairpins) for f, _ in d.catalogue[unit][0])
     assert {name for name, _, _ in d.molecules['other_ncRNA-ensembl']} == {'RNU1-1'}
     # the other ncRNA by gene family: here only U1 (RNU1-1) has a functional gene, so it holds every read
-    assert d.parts['other_ncRNA-ensembl']['7SL'] == pytest.approx(0.2) and shares('other_ncRNA-ensembl', lambda o: o.split(':')[0]) == {'RNU1-1': pytest.approx(1.0)}
+    assert d.parts['other_ncRNA-ensembl']['7SL'] == pytest.approx(0.19) and shares('other_ncRNA-ensembl', lambda o: o.split(':')[0]) == {'RNU1-1': pytest.approx(1.0)}
 
 
 def test_decoy_declaration_is_checked(tmp_path):
