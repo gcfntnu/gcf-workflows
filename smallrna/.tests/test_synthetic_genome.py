@@ -626,6 +626,7 @@ def test_trailers_are_cut_from_the_genome_after_each_trna_gene(tmp_path, mirbase
         (ext / 'g' / name).write_text((tmp_path / 'decoys' / name).read_text())
     (ext / 'd/decoys/gtrnadb.fa').write_text(sources['gtrnadb'].read_text())
     assert fill.derive(spec, ext, log=lambda *a: None) == 1 and (ext / 'd/decoys/trna_trailers.fa').read_text() == text
+    assert (ext / 'd/decoys/trna_trailers.fa').stat().st_mode & 0o777 == 0o666 & ~fill.UMASK   # readable as the store's downloads
     assert fill.derive(spec, ext, log=lambda *a: None) == 0   # in place
     (ext / 'd/decoys/trna_trailers.fa').unlink()
     spec['synthetic']['decoys']['sources']['trna_trailers']['sha256'] = '0' * 64
