@@ -462,26 +462,33 @@ def analysis_markdown(table):
     """The analysis overview (#527): tests × normalisations, not binned."""
     if not table:
         return []
-    header, rows, sources = table
+    header, rows, sources = table[:3]
     mark = lambda row: ['**{}**'.format(markdown_cell(c)) if c else c for c in row[:2]] + [markdown_cell(c) for c in row[2:]] \
         if overview_table.is_preset(row) else list(map(markdown_cell, row))
     return (['', '## Analysis overview', '', plain(overview_table.ANALYSIS_NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |',
              '|---' * len(header) + '|'] + ['| ' + ' | '.join(mark(row)) + ' |' for row in rows] +
             ['', 'The preset is in bold. Projects: ' + '; '.join('{}: {}'.format(markdown_cell(h), markdown_cell(s))
-                                                                for h, s in zip(header[2:], sources)) + '.'])
+                                                                for h, s in zip(header[2:], sources)) + '.'] + analysis_uniform(table, markdown_cell))
+
+
+def analysis_uniform(table, escape):
+    """The analysis overview's columns with one value in every row, as one line (#534)."""
+    uniform = table[3] if len(table) > 3 else []
+    return ['', escape('The same in every row: ' + '; '.join('{} {}'.format(h, v) for h, v in uniform) + '.')] if uniform else []
 
 
 def analysis_html(table):
     if not table:
         return []
-    header, rows, sources = table
+    header, rows, sources = table[:3]
     head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in header)
     trs = ['<tr{}>{}</tr>'.format(' class="preset"' if overview_table.is_preset(row) else '', ''.join(
         '<td{}>{}</td>'.format(' class="num"' if i > 1 else '', html.escape(c)) for i, c in enumerate(row))) for row in rows]
     projects = ''.join('<li>{}: {}</li>'.format(html.escape(h), html.escape(s)) for h, s in zip(header[2:], sources))
     return (['<h2>Analysis overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.ANALYSIS_NOTE)),
              '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>',
-             '<p>The preset is in bold.</p><details><summary>The projects behind each column</summary><ul>{}</ul></details>'.format(projects)])
+             '<p>The preset is in bold.</p><details><summary>The projects behind each column</summary><ul>{}</ul></details>'.format(projects)] +
+            ['<p>{}</p>'.format(line) for line in analysis_uniform(table, html.escape) if line])
 
 
 def markdown(sections, view=None, analysis=None, matched=None):

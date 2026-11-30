@@ -448,8 +448,12 @@ def analysis(paths):
             if any(cells):
                 rows.append([TEST_LABELS[test], norm] + cells)
     keep = [i for i in range(len(columns)) if contributed[i]]
-    if not keep:
+    # a column with one value in every row separates no test or normalisation: one line below the table (#534)
+    same = [i for i in keep if len(rows) > 1 and len({row[2 + i] for row in rows}) == 1]
+    uniform = [(columns[i][0], rows[0][2 + i]) for i in same]
+    keep = [i for i in keep if i not in same]
+    if not keep and not uniform:
         return None
     rows = [row[:2] + [row[2 + i] for i in keep] for row in rows]
     sources = [', '.join(p.path.name for p in columns[i][1] if p.path.name in contributed[i]) for i in keep]
-    return ['test', 'normalisation'] + [columns[i][0] for i in keep], rows, sources
+    return ['test', 'normalisation'] + [columns[i][0] for i in keep], rows, sources, uniform

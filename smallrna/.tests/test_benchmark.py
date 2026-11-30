@@ -1579,12 +1579,13 @@ def test_analysis_overview_per_test_and_normalisation(tmp_path):
     other = summary_project(tmp_path / 'projects', 'older', dict(name='o', kind='biological', libprepkit='Kit A', methods=['unitas']),
                             [['metric', 'unitas'], ['detected', '300']], samples=samples)
     imbalance_scores(other, [('unitas', 'none', 'workflow', 'null', 'voom_null_p05', '0.50')], analysis='other')
-    header, rows, sources = overview.analysis([syn, quiet, bio, plain, stale, other])
+    header, rows, sources, uniform = overview.analysis([syn, quiet, bio, plain, stale, other])
     assert header == ['test', 'normalisation', 'synthetic: changes called', 'synthetic: FDR', 'real data: null p ≤ 0.05']
     table = {(r[0], r[1]): r[2:] for r in rows}
     assert table[('limma-voom', 'tmmwsp')] == ['0.625', '0.200', '0.050'] and table[('limma-voom', 'workflow')] == ['0.450', '', '0.080']
     assert sources == ['syn, quiet', 'syn', 'bio, plain'] and ('edgeR exact', 'tmmwsp') not in table   # rows without any value are left out
-    assert overview.analysis([quiet, stale, other]) == (['test', 'normalisation', 'synthetic: changes called'], [['limma-voom', 'tmmwsp', '0.600']], ['quiet'])
+    assert uniform == []   # every column differs between rows here
+    assert overview.analysis([quiet, stale, other]) == (['test', 'normalisation', 'synthetic: changes called'], [['limma-voom', 'tmmwsp', '0.600']], ['quiet'], [])
 
 
 def test_summary_figures_take_projects_by_what_they_declare_and_need_matplotlib(tmp_path, monkeypatch):
