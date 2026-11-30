@@ -48,13 +48,16 @@ synthetic:
     nuisance: {sd: 0.5, group_correlation: 0.3}
   coregulate: {distance: 10000, shared: 0.8}  # miRBase clusters (hairpins within 10 kb, same strand) share the nuisance
   isomirs:                  # shares of a miRNA's reads (mean over miRNAs; each miRNA draws its own around these)
-    canonical: 0.8
+    canonical: 0.71
     3p_trim_1: 0.06
     3p_trim_2: 0.02
     3p_templated_1: 0.04    # one more base of the hairpin
     3p_templated_2: 0.01
-    3p_add_A: 0.03          # non-templated
-    3p_add_U: 0.02
+    3p_add_A: 0.04          # non-templated tails (#509): 0.14 in all, the mean of cell, plasma and tissue libraries;
+    3p_add_U: 0.03          # about 0.10 drawn, since a tail a miRNA's hairpin templates is left out for that miRNA
+    3p_add_AA: 0.03
+    3p_add_UU: 0.02
+    3p_add_AAA: 0.02
     5p_shift: 0.02          # +1 (trimmed) or -1 (one hairpin base added)
   errors: {rate: 0.001, first_base: 0.02}   # substitutions per base; NEXTflex v4 starts the insert at cycle 1
   qualities:                # binned NextSeq qualities: correct bases, and bases carrying an error

@@ -1394,18 +1394,48 @@ def test_summary_across_kinds_and_method_sets(tmp_path):
     text = output.read_text()
     assert [line for line in text.splitlines() if line.startswith('## ')] == [
         '## Overview', '## Synthetic data', '## Equimolar pools', '## Ratiometric pools', '## Biological samples']
-    fixed = '| project | dataset | kit | samples | reads processed | methods |'
+    fixed = '| project | dataset | kit | samples | reads processed | reads per sample | methods |'
     # synthetic: a metric no project has (unplaced) is left out, one a method lacks is an empty cell
     assert fixed + ' recovered: unitas | recovered: tesmall | exact: unitas | misassigned: unitas | misassigned: tesmall |' in text
-    assert '| [syn](../projects/syn/benchmark/report.md) | synthetic_set | Kit A | 2 | 100 | unitas, tesmall | 1.0 | 0.9 | 1.0 | 0 | 3 |' in text
+    assert '| [syn](../projects/syn/benchmark/report.md) | synthetic_set | Kit A | 2 | 100 |  | unitas, tesmall | 1.0 | 0.9 | 1.0 | 0 | 3 |' in text
     # equimolar: methods in order of appearance, the oracle only where it has values, missing methods and reads empty
     assert (fixed + ' detected: oracle | detected: unitas | detected: mirge3 | detected: mirflowz | within_2fold: unitas | within_2fold: mirge3 | '
             'within_2fold: mirflowz | shifted_within_2fold: unitas | shifted_within_2fold: mirge3 | shifted_within_2fold: mirflowz |') in text
-    assert '| eq_pool | Kit A | 2 | 2,000,000 | unitas, mirge3, mirflowz | 0.9 | 0.97 | 0.95 | 0.96 | 0.77 | 0.76 | 0.74 | 0.79 | 0.75 | 0.79 |' in text
-    assert '| eq_pool_b | Kit B | 2 |  | mirge3, unitas | 0.89 | 0.94 | 0.89 |  | 0.86 | 0.85 |  |  |  |  |' in text
-    assert '| ratio_pool | Kit A | 2 | 20 | unitas | 0.88 | 0.89 | 0.05 | 0.06 |' in text
-    assert '| plasma | Kit A | 3 lanes of 2 samples | 300 | unitas, mirge3 | 742128 | 714978 |  | 349.0 | 373.5 |  |' in text
-    assert '| plasma | Kit A | 2 | 300 | unitas, mirge3, mirflowz | 2966861 | 2858766 | 2861471 | 581.5 | 640.5 | 435.5 |' in text
+    assert '| eq_pool | Kit A | 2 | 2,000,000 | 1,000,000 | unitas, mirge3, mirflowz | 0.9 | 0.97 | 0.95 | 0.96 | 0.77 | 0.76 | 0.74 | 0.79 | 0.75 | 0.79 |' in text
+    assert '| eq_pool_b | Kit B | 2 |  |  | mirge3, unitas | 0.89 | 0.94 | 0.89 |  | 0.86 | 0.85 |  |  |  |  |' in text
+    assert '| ratio_pool | Kit A | 2 | 20 | 10 | unitas | 0.88 | 0.89 | 0.05 | 0.06 |' in text
+    assert '| plasma | Kit A | 3 lanes of 2 samples | 300 | 100 | unitas, mirge3 | 742128 | 714978 |  | 349.0 | 373.5 |  |' in text
+    assert '| plasma | Kit A | 2 | 300 | 150 | unitas, mirge3, mirflowz | 2966861 | 2858766 | 2861471 | 581.5 | 640.5 | 435.5 |' in text
+    assert '## At matched depth' not in text   # no project with a depth series
+
+
+def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
+    """#519: each project's depth (reads per sample) in its section, and the projects with a depth series (depth.tsv)
+    at matched depths of its ladder: miRNAs detected with at least 10 reads and the miRNA reads, the evaluated routes only."""
+    projects = summary_projects(tmp_path / 'projects')
+    merged = next(p for p in projects if p.name == 'bio_merged')
+    rows = [('unitas', '500k', 'detected_10', '100'), ('unitas', '1M', 'detected_10', '150'), ('unitas', '1M', 'mirna_reads', '270000'),
+            ('mirge3', '1M', 'detected_10', '160'), ('mirge3', '1M', 'mirna_reads', '250000'), ('unitas', '1M', 'replicate_cv', '0.2'),
+            ('unitas', 'full', 'detected_10', '581.5'), ('unitas', 'full', 'mirna_reads', '2966861'),
+            ('mirge3', 'full', 'detected_10', '640.5'), ('mirge3', 'full', 'mirna_reads', '2858766'),
+            ('mirflowz', 'full', 'detected_10', '435.5'), ('mirflowz', 'full', 'mirna_reads', '2861471'),
+            ('tesmall', 'full', 'detected_10', '1'), ('tesmall', 'full', 'mirna_reads', '1')]   # tesmall: not evaluated here
+    write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in rows))
+    # a series from another evaluation (its full depth's detection differs from the evaluation's) is not shown (#537 review)
+    stale = [r if r[1:3] != ('full', 'detected_10') or r[0] != 'unitas' else ('unitas', 'full', 'detected_10', '999') for r in rows]
+    write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in stale))
+    benchmark.summarizer.write(projects, tmp_path / 'stale.md')
+    assert '## At matched depth' not in (tmp_path / 'stale.md').read_text()
+    write(merged / 'benchmark/depth/depth.tsv', 'method\tdepth\tmetric\tvalue\n' + ''.join('\t'.join(r) + '\n' for r in rows))
+    for name in ('summary.md', 'summary.html'):
+        benchmark.summarizer.write(projects, tmp_path / name)
+    text = (tmp_path / 'summary.md').read_text()
+    section = text[text.index('## At matched depth (#519)'):]
+    assert '| project | depth | unitas | mirge3 | mirflowz |' in section and 'tesmall' not in section
+    assert '| 1M | 150 (0.27M) | 160 (0.25M) |  |' in section and '500k' not in section   # 500k is not a matched depth
+    assert '| full (150 per sample) | 581.5 (3M) | 640.5 (2.9M) | 435.5 (2.9M) |' in section
+    html_text = (tmp_path / 'summary.html').read_text()
+    assert '<h2>At matched depth (#519)</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
 
 
 def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_projects_hold(tmp_path):

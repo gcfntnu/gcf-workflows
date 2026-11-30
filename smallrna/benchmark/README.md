@@ -267,7 +267,8 @@ analysis.
    Figures need matplotlib; without it the page says so. Markdown has no figures.
 
    Then a section per dataset kind (synthetic, equimolar pool, ratiometric pool, biological) with a row per project:
-   its dataset, kit, samples, reads processed, methods, a link to its
+   its dataset, kit, samples, reads processed, reads per sample (their mean over the samples; real data only, where it
+   is the project's depth, #519), methods, a link to its
    `report.md`, and the kind's key metrics from its `metrics.tsv` per method (and the oracle, where it has values),
    each with its bootstrap interval in parentheses when the evaluation has one.
    A declared route that was not evaluated shows its state, `not run` or `stopped` (#448); a metric missing from a
@@ -276,6 +277,12 @@ analysis.
    also get a table over the seeds after their section: per key metric and route the mean and the range, and how many
    pairs of the routes with a value in every seed keep their order in every seed. Two projects with one seed stop it. The seed is read from `evaluation.json`
    (`synthetic_seed`), or from the project's `benchmark/dataset.yaml` for an earlier evaluation.
+   **At matched depth** (#519): the projects with a depth series (`benchmark/depth/depth.tsv`, step 6) are shown at the
+   depths of its ladder 1M, 4M and 16M and at their own depth: per evaluated route, the miRNAs detected with at least 10
+   reads and the miRNA reads (medians per sample). Within a project the routes are at the same depth already; the table
+   compares projects, and whether a route's gap holds at another project's depth. A series stops at the depth every
+   sample reaches. Differential expression and agreement by depth stay in each `depth.md`: recall is against each
+   project's own full depth, and agreement under independent thinning falls faster than on real shallow data.
    A settings variant (`prepare --set`, #417) gets a table against the project of the same dataset, samples, draw and
    reads processed run with the defaults (metrics over the routes' shared features left out): per key metric, the
    varied route's value with the defaults and with the setting, and the routes whose order with it (higher, lower or
@@ -443,9 +450,12 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
 - **Mixed samples:** 6 + 6 in two groups, with about 1M reads each. log2 μ = log2 base + log2 fold change × group
   (sparse: 15% of the miRNAs, some near-identical and multi-locus) + loading × nuisance (a factor correlated 0.3 with the
   group, shared by miRNAs of one miRBase cluster). Counts are negative binomial with dispersion 0.05 + 2 / expected count.
-- **Reads of a miRNA:** canonical (about 80%), 3' trimmed by 1–2 nt, 3' extended by 1–2 hairpin bases, a non-templated
-  A or U, or the 5' end moved by one. An isomiR that would equal another mature, or a read of any of these classes that
-  another miRNA's loci could give, is not generated; nor is an added A or U that any of the miRNA's hairpins has next.
+- **Reads of a miRNA:** canonical (about 70%), 3' trimmed by 1–2 nt, 3' extended by 1–2 hairpin bases, a non-templated
+  3' tail (A, U, AA, UU or AAA: adenylation and uridylation, #509; declared 0.14 of the reads, the mean of cell, plasma
+  and tissue libraries, and about 0.10 drawn, since a miRNA whose hairpin continues with a tail's first base does not get
+  that tail and its share goes to its other classes), or the 5' end moved by one. An isomiR that would equal another mature, or a read of any of these
+  classes that another miRNA's loci could give, is not generated; nor is a tail whose first base any of the miRNA's
+  hairpins has next. Each class has its probe samples.
 - **Sequencing errors:** substitutions at 0.1% per base and 2% at the first base, with binned NextSeq qualities, low on
   the substituted bases; a few random reads.
 - **Probe samples:** one canonical carrier set of miRNAs outside the truth, plus one read class of truth miRNAs (each
