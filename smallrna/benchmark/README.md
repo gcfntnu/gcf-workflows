@@ -115,12 +115,12 @@ analysis.
    class holding it, in miRNA, elsewhere or nowhere. Routes with outputs per sequence are read again without the
    truth's carrier sequences (a route can place a carrier differently from sample to sample); TEsmall and tiny-count
    by their classes minus `P_control`'s. Right classes: tRNA for GtRNAdb and mitochondrial tRNA, rRNA, misc ncRNA for
-   Y RNA, snoRNA, snRNA or misc ncRNA for `other_ncRNA` (snRNA, 7SK, 7SL, vault RNA), mRNA, piRNA, and hairpin for
-   miRNA precursors. For the routes with outputs per sequence, the rRNA decoys are also scored by molecule (RefSeq's
-   18S, 5.8S, 28S, 5S and the 45S pre-rRNA's spacers; Ensembl's 5S, 5.8S and mitochondrial rRNA) and the tRNA decoys by
-   fragment type, from the truth's origin. The decoys' mix of these parts differs from real libraries (the spacers and
-   tRNA halves are far more common among them), and fragments beyond the annotated ends, such as the 5.8S long form's
-   5' end, are not in the truth.
+   Y RNA, snoRNA, snRNA or misc ncRNA for `other_ncRNA` (snRNA, 7SK, 7SL, vault RNA), mRNA, and hairpin for miRNA
+   precursors. The piRNA decoys are not scored for their class (#509): they are windows of piRNAclusterDB's genomic
+   clusters, the database UNITAS and TEsmall use, not piRNAs; counted as miRNA they stay false. For the routes with
+   outputs per sequence, the rRNA decoys are also scored by molecule (RefSeq's 18S, 5.8S, the 5.8S long form's 5' end,
+   28S, reads from one nt before the 28S, 5S and the 45S pre-rRNA's spacers; Ensembl's 5S, 5.8S and mitochondrial
+   rRNA), the tRNA decoys by fragment type and the Y RNA decoys by piece, from the truth's origin.
    Every metric gets a 95% bootstrap interval (#413), and so does every difference between two methods, paired
    because both are computed on the same resample. A resample draws the scoring units (truth miRNAs; the scored exact
    and shifted pool sequences) and, where there are several, the runs or samples, the ratiometric pools' runs within
@@ -452,10 +452,14 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   isomiR class, or canonical reads with at least one error), two replicates each; and a carrier-only control.
 - **Decoys** (#412 PR 2, `synthetic.decoys`, decoys.py): reads of other RNA classes, from a random stream of their own
   after the miRNA reads, so those stay the same with or without decoys. Each class and source is a unit:
-  - **rRNA:** RefSeq 18S, 28S, 5.8S, 5S and the 45S spacers; Ensembl mitochondrial 12S/16S and 5S/5.8S genes.
-  - **tRNA:** GtRNAdb mature tRNAs, and Ensembl mitochondrial tRNAs, both with CCA added. Fragments are 5′ and 3′
-    halves, 5′- and 3′-tRFs and i-tRFs, some with an m1G9 or m1A58 mismatch.
-  - **Ensembl:** Y RNA, snoRNA and scaRNA, other ncRNA (snRNA, 7SK, 7SL, vault RNA), and mRNA.
+  - **rRNA:** RefSeq 18S, 28S, 5.8S, 5S, the 5′ end of the 5.8S long form (from 5–7 nt before the 5.8S) and reads
+    from one nt before the 28S start (both cut from the 45S), and the 45S spacers; Ensembl mitochondrial 12S/16S and
+    5S/5.8S genes.
+  - **tRNA:** GtRNAdb mature tRNAs, and Ensembl mitochondrial tRNAs, both with CCA added. Fragments are 3′-tRFs ending
+    in the CCA, i-tRFs, 5′-tRFs and 5′ and 3′ halves; a share (`modification`) of the reads of fragments covering m1A58
+    or m1G9 carry a mismatch there (m1A58 where a fragment covers both, the common read-through).
+  - **Ensembl:** Y RNA (3′-region pieces of 22–27 nt ending a few nt before the annotated end, 5′ ends, internal
+    pieces), snoRNA and scaRNA, other ncRNA (snRNA, 7SK, 7SL, vault RNA; functional genes, no pseudogenes), and mRNA.
   - **piRNA:** piRNAclusterDB clusters, 24–32 nt with a 5′ U bias.
   - **Precursor:** miRBase hairpin loops and flanks outside the matures.
 
@@ -477,9 +481,14 @@ genome-wide synthetic set has two, with the same seed, data folder, decoys and p
   the unchanged miRNAs the other way; `false_calls_against` counts the calls that makes, and the normalisation arms
   show how much `fixed` and the factor arms (`tmm`, `rle`, `tmmwsp`) remove.
   - **Fragments:** each unit draws a fixed catalogue of fragments with lognormal weights.
-  - **No look-alikes:** a fragment sharing 18 nt with a miRBase hairpin is drawn again, so these decoys measure reads
-    unrelated to miRBase.
-  - **Mixed samples:** `load` gives decoy reads per miRNA read, rising with the nuisance factor (`nuisance`).
+  - **Parts per read** (#509): tRNA fragment types, rRNA molecules and Y RNA and snoRNA pieces have shares of the
+    unit's reads (`decoys.PARTS`, a middle mix of cell, plasma and tissue libraries; `parts` overrides them per unit).
+    The catalogue is drawn part by part and each part's weights scaled to its share, so the shares hold for reads
+    rather than for distinct fragments.
+  - **No look-alikes:** a fragment sharing 18 nt with a miRBase hairpin, or a shorter one lying inside one, is drawn
+    again, so these decoys measure reads unrelated to miRBase.
+  - **Mixed samples:** `load` gives decoy reads per read of the sample's library size (#509: not per miRNA read after
+    the design, which no other-class fragment follows), rising with the nuisance factor (`nuisance`).
   - **Probe samples:** each unit has its own (`P_decoy_<unit>_<n>`, kind `decoy`), with the carrier.
   - **miRBase matures inside other-class molecules** (e.g. tRNA- and rRNA-derived entries) are probed from both sides:
     their canonical reads (`P_embedded_<class>_<n>`), and fragments of the host molecules that cover at least half of

@@ -500,15 +500,18 @@ def summarize(quant, methods, samples, fastq=None):
 
 
 # The synthetic set's decoy probe samples (#412): each holds the carriers of P_control and the reads of one class and
-# source; the common classes that are right for it (decoys.py: other_ncRNA is snRNA, 7SK, 7SL and vault RNA).
+# source; the common classes that are right for it (decoys.py: other_ncRNA is snRNA, 7SK, 7SL and vault RNA). piRNA is
+# not scored for its class (#509): its decoys are windows of piRNAclusterDB's genomic clusters, the database UNITAS and
+# TEsmall use, not piRNAs; they stay decoys that no route should count as miRNA.
 DECOY_CLASSES = {'tRNA-gtrnadb': ('tRNA',), 'tRNA-ensembl': ('tRNA',), 'rRNA-refseq': ('rRNA',), 'rRNA-ensembl': ('rRNA',),
                  'Y_RNA-ensembl': ('misc ncRNA',), 'snoRNA-ensembl': ('snoRNA',), 'other_ncRNA-ensembl': ('snRNA', 'misc ncRNA'),
-                 'mRNA-ensembl': ('mRNA',), 'piRNA-pirnaclusterdb': ('piRNA',), 'precursor-mirbase': ('hairpin',)}
+                 'mRNA-ensembl': ('mRNA',), 'precursor-mirbase': ('hairpin',)}
 # Sources scored also by molecule or fragment type, as such reads in real libraries are counted: a part's pattern is
 # searched in the truth's `origin` (rRNA: `<region or gene>:...`; tRNA: `<tRNA>:<fragment type>`). The decoys' mix of
-# parts differs from real libraries (e.g. the 45S spacers and tRNA halves are far more common among them).
-DECOY_PARTS = {'rRNA-refseq': {'18S': r'^18S:', '5.8S': r'^5\.8S:', '28S': r'^28S:', '5S': r'^5S:',
-                               'spacers': r'^(5ETS|ITS1|ITS2|3ETS):'},
+# parts follows decoys.PARTS, a middle mix of cell, plasma and tissue libraries (#509).
+DECOY_PARTS = {'rRNA-refseq': {'18S': r'^18S:', '5.8S': r'^5\.8S:', '5.8S long form 5\' end': r'^5\.8S_L:', '28S': r'^28S:',
+                               '28S from one nt before': r'^28S_5p:', '5S': r'^5S:', 'spacers': r'^(5ETS|ITS1|ITS2|3ETS):'},
+               'Y_RNA-ensembl': {"3' region": r':3p_region$', "5' end": r':5p_end$', 'internal': r':internal$'},
                'rRNA-ensembl': {'5S': r'^(RNA5S\d*|RNA5SP\d+|5S_rRNA):', '5.8S': r'^(RNA5-8SN?\d*|RNA5-8SP\d+|5_8S_rRNA):',
                                 'mitochondrial': r'^MT-RNR[12]:'},
                **{source: {"5' tRF": r':5p_tRF$', "5' half": r':5p_half$', "3' tRF": r':3p_tRF$', "3' half": r':3p_half$',

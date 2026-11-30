@@ -575,6 +575,13 @@ def check_decoys(syn, path):
     for key in ('modification', 'pirna_5u'):
         if not (number(d.get(key, 0)) and 0 <= d.get(key, 0) <= 1):
             fail('{}.{} must be a share between 0 and 1, got {!r}'.format(where, key, d[key]))
+    parts = d.get('parts') or {}   # #509: {unit: {part: share}} over decoys.PARTS
+    for unit, shares in (parts.items() if isinstance(parts, dict) else [(None, None)]):
+        known_parts = decoys.PARTS.get(unit) or {}
+        if not known_parts or not isinstance(shares, dict) or set(shares) - set(known_parts) or \
+                not all(number(v) and v >= 0 for v in shares.values()) or not decoys.shares_of(dict(known_parts, **shares)):
+            fail('{}.parts must give, per unit of {}, shares of at least 0 of its parts (some above 0), got {!r}'.format(
+                where, ', '.join('{} ({})'.format(u, ', '.join(p)) for u, p in decoys.PARTS.items()), parts))
     if not (type(d.get('fragments', 1)) is int and d.get('fragments', 1) > 0) or not number(d.get('weight_sd', 0)) or \
             d.get('weight_sd', 0) < 0 or not number(d.get('nuisance', 0)):
         fail('{}: fragments must be a whole number above 0, weight_sd a number of at least 0 and nuisance a number'.format(where))
