@@ -173,9 +173,9 @@ def agreement(common, methods, samples):
                 for k in both:
                     strata[abundance.stratum((pa[k] + pb[k]) / 2)].append(abs(math.log2(pa[k] / pb[k])))
                 for name, (ratios, sizes) in by_stratum.items():
-                    if strata[name]:
+                    if strata[name]:   # the miRNAs over the samples that give the stratum a ratio
                         ratios.append(statistics.median(strata[name]))
-                    sizes.append(len(strata[name]))
+                        sizes.append(len(strata[name]))
                 ta = set(sorted((k for k in ca if ca[k] > 0), key=lambda k: (-ca[k], k))[:TOP])
                 tb = set(sorted((k for k in cb if cb[k] > 0), key=lambda k: (-cb[k], k))[:TOP])
                 if ta and tb:
@@ -186,7 +186,7 @@ def agreement(common, methods, samples):
             out[(a, b)] = {'spearman_either': med(rho), 'spearman_both': med(rho_both), 'median_abs_log2_ratio': med(ratio), 'top{}_overlap'.format(TOP): med(overlap),
                            'only_a': med(only_a, 1), 'only_b': med(only_b, 1),
                            **{'median_abs_log2_ratio.' + name: med(r) for name, (r, _) in by_stratum.items()},
-                           **{'both.' + name: med(n, 1) for name, (_, n) in by_stratum.items()}}
+                           **{'both.' + name: med(n, 1) if n else 0 for name, (_, n) in by_stratum.items()}}
     return out
 
 

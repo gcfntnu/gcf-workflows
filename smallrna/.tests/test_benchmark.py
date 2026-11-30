@@ -414,6 +414,8 @@ def test_pool_metrics_per_abundance_stratum(tmp_path):
     oracle = {'S1': {'TGGAATGTAAAGAAGTATGTAT': 100, 'ACAGTAGTCTGCACATTGGTTA': 10, 'TAGCTTATCAGACTGATGTTGAC': 10 ** 7 - 110}}
     strata = pool.abundance_strata(oracle, pool.scored(entries), ['S1'])
     assert strata == {'MIR-1': 'cpm_10-100', 'MIR-199A-3P': 'cpm_1-10'}
+    unseen = dict(oracle['S1'], ACAGTAGTCTGCACATTGGTTA=0)   # a sequence the oracle never sees has no stratum (review)
+    assert pool.abundance_strata({'S1': unseen}, pool.scored(entries), ['S1']) == {'MIR-1': 'cpm_10-100'}
     common = [('good', 'S1', 'miR-1-3p', 'MIMAT0000416', 100), ('good', 'S1', 'miR-199a-3p', 'MIMAT0000232', 10),
               ('off', 'S1', 'miR-1-3p', 'MIMAT0000416', 2000), ('off', 'S1', 'miR-199a-3p', 'MIMAT0000232', 10)]
     counts, reads = pool.method_counts(common, entries)
@@ -844,8 +846,8 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
     assert '| metric | oracle | unitas | mirge3 |' in report and '| called | 1.0 | 1.0 | 1.0 |' in report
     assert '| 1:8 | -3.00 | 1 |' in report
     # #519: per abundance stratum, in their own section (a few reads per run: every sequence at 100+ per million)
-    # (MIR-21's 1:8 sequence has no oracle reads, so it is at 0-1 per million; nothing between)
-    assert table['sequences.cpm_100+'] == ['2', '2', '2'] and table['sequences.cpm_0-1'] == ['1', '1', '1']
+    # (MIR-21's 1:8 sequence has no oracle reads, so it has no stratum: it scores in no run)
+    assert table['sequences.cpm_100+'] == ['2', '2', '2'] and table['sequences.cpm_0-1'] == ['0', '0', '0']
     assert table['median_abs_error.cpm_1-10'] == ['nan'] * 3 and '| sequences.cpm_1-10 |' not in report   # an empty stratum's rows are left out
     assert '## By abundance (#519)' in report and '| sequences.cpm_100+ | 2 | 2 | 2 |' in report
     assert ('median_abs_error.cpm_100+', 'unitas') in ci and ('sequences.cpm_100+', 'unitas') not in ci   # no interval for a count
@@ -938,6 +940,10 @@ def test_method_summary_and_agreement():
     deep = common_rows('x', 'S1', dict(a, M9=10 ** 7)) + common_rows('y', 'S1', dict(b, M9=10 ** 7))   # M1, M2 now about 10-90 per million
     pair = biological.agreement(deep, ['x', 'y'], ['S1'])[('x', 'y')]
     assert pair['both.cpm_10-100'] == 2 and pair['both.cpm_100+'] == 1 and pair['median_abs_log2_ratio.cpm_100+'] < 0.001
+    # a stratum filled in one sample of two: its miRNAs over that sample, not a median with the empty one (review)
+    two = deep + common_rows('x', 'S2', a) + common_rows('y', 'S2', b)   # S2 as S1 without M9: nothing at 10-100 there
+    pair = biological.agreement(two, ['x', 'y'], ['S1', 'S2'])[('x', 'y')]
+    assert pair['both.cpm_10-100'] == 2 and pair['median_abs_log2_ratio.cpm_10-100'] != ''
 
 
 def test_identical_sequences_count_as_one_and_unplaced_reads_are_reported():

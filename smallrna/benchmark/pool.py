@@ -293,11 +293,13 @@ ABUNDANCE_COUNT = 'sequences'
 
 def abundance_strata(oracle_counts, entries, samples):
     """{pool_id: stratum} of the entries (#519, abundance.NAMES): the oracle's mean reads per million over the runs, per
-    million of all its reads on pool sequences in a run. The same for every method, and fixed for a bootstrap."""
+    million of all its reads on pool sequences in a run. The same for every method, and fixed for a bootstrap. An entry
+    the oracle never sees has no stratum: it is scored in no run."""
     totals = {s: sum(oracle_counts[s].values()) for s in samples}
     used = [s for s in samples if totals[s]]
-    return {e['pool_id']: abundance.stratum(statistics.mean(oracle_counts[s].get(e['sequence'], 0) * 1e6 / totals[s] for s in used)
-                                            if used else 0.0) for e in entries}
+    seen = [e for e in entries if any(oracle_counts[s].get(e['sequence'], 0) for s in used)]
+    return {e['pool_id']: abundance.stratum(statistics.mean(oracle_counts[s].get(e['sequence'], 0) * 1e6 / totals[s] for s in used))
+            for e in seen}
 
 
 def by_stratum(entries, strata, score):
