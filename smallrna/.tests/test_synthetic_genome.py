@@ -6,6 +6,7 @@ import gzip
 import json
 import math
 from pathlib import Path
+import hashlib
 import random
 import re
 import subprocess
@@ -328,7 +329,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     if with_decoys:
         spec['synthetic']['decoys'] = copy.deepcopy(DECOYS)
         for key, path in fake_decoy_sources(ext / 'benchmark/smallrna/syn_genome/decoys', matures).items():
-            path.rename(fill.decoy_path(spec, ext, key, spec['synthetic']['decoys']['sources'][key]['url']))
+            path.rename(fill.decoy_path(spec, ext, key, spec['synthetic']['decoys']['sources'][key].get('url')))
     dataset = tmp_path / 'ds.yaml'
     dataset.write_text(yaml.safe_dump(spec, sort_keys=False))  # the groups in their order: control, then case
     project = tmp_path / 'project'
@@ -536,7 +537,8 @@ def test_differential_expression_uses_the_pools_tests_in_genome_mode(tmp_path):
 
 # Decoys from other RNA classes (#412 PR 2)
 
-DECOYS = {'sources': {key: {'url': 'unused' + ('.gz' if key.startswith('ensembl') else ''), 'sha256': 'unused'} for key in decoys.SOURCES},
+DECOYS = {'sources': {key: {'genome': 'genome.fa', 'sha256': 'unused'} if key in decoys.DERIVED else
+                     {'url': 'unused' + ('.gz' if key.startswith('ensembl') else ''), 'sha256': 'unused'} for key in decoys.SOURCES},
           'load': {unit: 0.1 for unit in decoys.UNITS}, 'fragments': 40, 'nuisance': 0.5, 'probe': {'reads': 200}}
 
 
@@ -550,9 +552,9 @@ def fake_decoy_sources(folder, matures, seed=5):
     s18, s58, s28, s5 = rand(300), rand(60), rand(100) + matures[20] + rand(100) + matures[22] + rand(100), rand(120)
     refseq = {'NR_003286.4 18S': s18, 'NR_003287.4 28S': s28, 'NR_003285.3 5.8S': s58, 'NR_023363.1 5S': s5,
               'NR_046235.3 45S': rand(50) + s18 + rand(40) + s58 + rand(40) + s28 + rand(30)}
-    trnas = {'Homo_sapiens_tRNA-Gly-GCC-1-1 (tRNAscan-SE ID: chr1.trna1) Gly (GCC) 72 bp': rand(33) + 'GCC' + rand(36),
-             'Homo_sapiens_tRNA-Ala-AGC-1-1 (tRNAscan-SE ID: chr6.trna2) Ala (AGC) 72 bp': rand(33) + 'AGC' + rand(4) + matures[21] + rand(10),
-             'Homo_sapiens_tRNA-Undet-NNN-1-1 (tRNAscan-SE ID: chr2.trna3) Undet (NNN) 72 bp': rand(72)}
+    trnas = {'Homo_sapiens_tRNA-Gly-GCC-1-1 (tRNAscan-SE ID: chr1.trna1) Gly (GCC) 72 bp chr1:101-172 (+)': rand(33) + 'GCC' + rand(36),
+             'Homo_sapiens_tRNA-Ala-AGC-1-1 (tRNAscan-SE ID: chr6.trna2) Ala (AGC) 72 bp chr1:301-372 (-)': rand(33) + 'AGC' + rand(4) + matures[21] + rand(10),
+             'Homo_sapiens_tRNA-Undet-NNN-1-1 (tRNAscan-SE ID: chr2.trna3) Undet (NNN) 72 bp chr1:401-472 (+)': rand(72)}
     ncrna = {'ENST1.1 ncrna gene_biotype:misc_RNA transcript_biotype:misc_RNA gene_symbol:RNY1': rand(110),
              'ENST2.1 ncrna gene_biotype:snoRNA transcript_biotype:snoRNA gene_symbol:SNORD3A': rand(200),
              'ENST3.1 ncrna gene_biotype:snRNA transcript_biotype:snRNA gene_symbol:RNU1-1': rand(160),
@@ -570,11 +572,63 @@ def fake_decoy_sources(folder, matures, seed=5):
     paths['refseq_rrna'].write_text(fa(refseq))
     paths['gtrnadb'].write_text(fa(trnas, rna=True))
     paths['pirnaclusterdb'].write_text(fa(pirna))
+    genome = fake_genome(folder)   # the trailers (tRF-1, #509), cut as fill does
+    paths['trna_trailers'].write_text(decoys.trailers(paths['gtrnadb'], genome))
     for key, records in (('ensembl_ncrna', ncrna), ('ensembl_cdna', cdna)):
         paths[key] = folder / '{}.fa.gz'.format(key)
         with gzip.open(paths[key], 'wt') as fh:
             fh.write(fa(records))
     return paths
+
+
+GLY_TRAILER = 'GACCGAGCAGGCACGCGACGTTTTT'      # after the Gly gene (+, ends at 172): 20 nt and its terminator's T run
+ALA_TRAILER = 'CCAGGACGACGCAGCGAGACATTTT'      # after the Ala gene (-, starts at 301), in the gene's direction
+
+
+def fake_genome(folder):
+    """An indexed one-chromosome genome (Ensembl's name `1`) holding the fake GtRNAdb genes' trailers; no T in the filler,
+    so the only terminators are the designed ones. The Undet gene's trailer has none."""
+    rng = random.Random(3)
+    seq = [rng.choice('ACG') for _ in range(600)]
+    seq[172:172 + len(GLY_TRAILER)] = GLY_TRAILER
+    ala = ALA_TRAILER[::-1].translate(str.maketrans('ACGT', 'TGCA'))
+    seq[300 - len(ala):300] = ala
+    text = ''.join(seq)
+    genome = folder / 'genome.fa'
+    genome.write_text('>1 chromosome\n' + '\n'.join(text[i:i + 60] for i in range(0, len(text), 60)) + '\n')
+    (folder / 'genome.fa.fai').write_text('1\t{}\t{}\t60\t61\n'.format(len(text), len('>1 chromosome\n')))
+    return genome
+
+
+def test_trailers_are_cut_from_the_genome_after_each_trna_gene(tmp_path, mirbase):
+    """#509: tRF-1 decoys, each GtRNAdb gene's 3' trailer from the genome (strand-aware) through its terminator's T run;
+    the derived source is filled by its checksum, and its fragments start at the gene's end."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures)
+    assert dict(decoys.fasta(sources['trna_trailers'])) == {'tRNA-Gly-GCC-1-1_trailer chr1:101-172(+)': GLY_TRAILER,
+                                                            'tRNA-Ala-AGC-1-1_trailer chr1:301-372(-)': ALA_TRAILER}
+    d = decoys_of(tmp_path / 'd', mirbase)
+    for fragment, origin in d.catalogue['tRNA-trailer'][0]:
+        assert origin.endswith(':tRF-1') and (GLY_TRAILER.startswith(fragment) or ALA_TRAILER.startswith(fragment))
+    import classes
+    assert classes.DECOY_CLASSES['tRNA-trailer'] == ('tRNA',)
+    # fill cuts it from the genome by its declared checksum, and refuses another
+    text = sources['trna_trailers'].read_text()
+    ext = tmp_path / 'ext'
+    spec = {'data': 'd', 'synthetic': {'decoys': {'sources': {'gtrnadb': {'url': 'https://x/gtrnadb.fa', 'sha256': 's'},
+                                                              'trna_trailers': {'genome': 'g/genome.fa', 'sha256': hashlib.sha256(text.encode()).hexdigest()}}}}}
+    (ext / 'd/decoys').mkdir(parents=True)
+    (ext / 'g').mkdir()
+    for name in ('genome.fa', 'genome.fa.fai'):
+        (ext / 'g' / name).write_text((tmp_path / 'decoys' / name).read_text())
+    (ext / 'd/decoys/gtrnadb.fa').write_text(sources['gtrnadb'].read_text())
+    assert fill.derive(spec, ext, log=lambda *a: None) == 1 and (ext / 'd/decoys/trna_trailers.fa').read_text() == text
+    assert fill.derive(spec, ext, log=lambda *a: None) == 0   # in place
+    (ext / 'd/decoys/trna_trailers.fa').unlink()
+    spec['synthetic']['decoys']['sources']['trna_trailers']['sha256'] = '0' * 64
+    with pytest.raises(ValueError, match='not the declared'):
+        fill.derive(spec, ext, log=lambda *a: None)
+    assert not (ext / 'd/decoys/trna_trailers.fa').exists()
 
 
 def decoy_spec(**changes):
@@ -728,7 +782,7 @@ def test_decoy_declaration_is_checked(tmp_path):
         return benchmark.load_dataset(path)
     assert load()['synthetic']['decoys']['probe'] == {'reads': 200}
     for changes, message in (({'load': {'tRNA-elsewhere': 0.1}}, 'decoys.load must give'), ({'load': {'tRNA-gtrnadb': -1}}, 'decoys.load must give'),
-                             ({'sources': {}}, 'decoys.sources needs url and sha256 for'), ({'length': [0, 40]}, 'decoys.length'),   # below the filter's minimum: at prepare (#500)
+                             ({'sources': {}}, 'decoys.sources needs url and sha256 (a derived source: genome and sha256) for'), ({'length': [0, 40]}, 'decoys.length'),   # below the filter's minimum: at prepare (#500)
                              ({'probe': {'reads': 1.5}}, 'decoys.probe.reads'), ({'modification': 2}, 'decoys.modification'),
                              ({'colour': 'red'}, 'synthetic.decoys takes'), ({'parts': {'mRNA-ensembl': {'x': 1}}}, 'decoys.parts must give'),
                              ({'parts': {'Y_RNA-ensembl': {'3p_region': 0, '5p_end': 0, 'internal': 0}}}, 'decoys.parts must give'),

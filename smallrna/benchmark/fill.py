@@ -64,7 +64,8 @@ def targets(spec, ext_dir):
         for key, name in (('hairpin', 'hairpin.fa'), ('gff', 'genes.gff3')):
             files.append((mirbase[key]['url'], 'sha256', mirbase[key]['sha256'], data / 'mirbase' / str(mirbase['release']) / name))
         sources = (spec['synthetic'].get('decoys') or {}).get('sources') or {}  # #412 PR 2
-        files += [(value['url'], 'sha256', value['sha256'], decoy_path(spec, ext_dir, key, value['url'])) for key, value in sorted(sources.items())]
+        files += [(value['url'], 'sha256', value['sha256'], decoy_path(spec, ext_dir, key, value['url'])) for key, value in sorted(sources.items())
+                  if 'url' in value]   # a derived source (decoys.DERIVED) is cut from the genome after the downloads
         return files
     if spec['kind'] == 'biological':  # the other RNA classes whose molecules flag miRBase entries (#415)
         sources = (spec.get('other_rna') or {}).get('sources') or {}
@@ -124,8 +125,37 @@ def transfer(url, out, checksum, log=print):
 
 def decoy_path(spec, ext_dir, key, url, folder='decoys'):
     """Where a declaration's source `key` of other RNA classes is filled: <data>/<folder>/<key>.fa, or .fa.gz for a gzipped
-    download; `decoys` for a genome-wide synthetic declaration's decoys (#412), `other_rna` for a biological one's (#415)."""
-    return Path(ext_dir) / spec['data'] / folder / '{}.fa{}'.format(key, '.gz' if url.split('?')[0].endswith('.gz') else '')
+    download (a derived source, without url: .fa); `decoys` for a genome-wide synthetic declaration's decoys (#412),
+    `other_rna` for a biological one's (#415)."""
+    return Path(ext_dir) / spec['data'] / folder / '{}.fa{}'.format(key, '.gz' if (url or '').split('?')[0].endswith('.gz') else '')
+
+
+def derive(spec, ext_dir, log=print):
+    """Cut a genome-wide synthetic declaration's derived decoy sources (decoys.DERIVED, #509) from the reference genome
+    (`genome`, relative to EXT_DIR, with its .fai) at the coordinates of the source they come from, through a temporary
+    file renamed only when its checksum is the declared `sha256`. Returns the number written."""
+    import decoys
+    sources = (((spec.get('synthetic') or {}).get('decoys') or {}).get('sources') or {})
+    done = 0
+    for key, parent in decoys.DERIVED.items():
+        if key not in sources:
+            continue
+        path = decoy_path(spec, ext_dir, key, None)
+        if path.exists():
+            log('{}: in place'.format(path))
+            continue
+        genome = Path(ext_dir) / sources[key]['genome']
+        text = decoys.trailers(decoy_path(spec, ext_dir, parent, sources[parent]['url']), genome)
+        digest = hashlib.sha256(text.encode()).hexdigest()
+        if digest != sources[key]['sha256']:
+            raise ValueError('{}: cut from {} with SHA-256 {}, not the declared {}'.format(path, genome, digest, sources[key]['sha256']))
+        fd, name = tempfile.mkstemp(prefix='.partial-{}.'.format(path.name), dir=path.parent)
+        with os.fdopen(fd, 'w') as out:
+            out.write(text)
+        os.replace(name, path)
+        log('{}: {} trailers cut from {}'.format(path, text.count('>'), genome))
+        done += 1
+    return done
 
 
 def download(url, algorithm, digest, path, log=print):
@@ -320,6 +350,8 @@ def fill(spec, ext_dir, log=print, fetch=download, source='ena', connections=8, 
         done += len(waiting) - len(failed)
         if failed:
             raise ValueError('{} of {} runs not filled from SRA: {}'.format(len(failed), len(waiting), '; '.join(failed)))
+    if genome:
+        done += derive(spec, ext_dir, log)
     free = shutil.disk_usage(Path(ext_dir) / spec['data']).free
     log('{}: {} file(s) downloaded, {:.0f} GB free'.format(spec['name'], done, free / 1e9))
     return done

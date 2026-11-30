@@ -503,7 +503,7 @@ def summarize(quant, methods, samples, fastq=None):
 # source; the common classes that are right for it (decoys.py: other_ncRNA is snRNA, 7SK, 7SL and vault RNA). piRNA is
 # not scored for its class (#509): its decoys are windows of piRNAclusterDB's genomic clusters, the database UNITAS and
 # TEsmall use, not piRNAs; they stay decoys that no route should count as miRNA.
-DECOY_CLASSES = {'tRNA-gtrnadb': ('tRNA',), 'tRNA-ensembl': ('tRNA',), 'rRNA-refseq': ('rRNA',), 'rRNA-ensembl': ('rRNA',),
+DECOY_CLASSES = {'tRNA-gtrnadb': ('tRNA',), 'tRNA-trailer': ('tRNA',), 'tRNA-ensembl': ('tRNA',), 'rRNA-refseq': ('rRNA',), 'rRNA-ensembl': ('rRNA',),
                  'Y_RNA-ensembl': ('misc ncRNA',), 'snoRNA-ensembl': ('snoRNA',), 'other_ncRNA-ensembl': ('snRNA', 'misc ncRNA'),
                  'mRNA-ensembl': ('mRNA',), 'precursor-mirbase': ('hairpin',)}
 # Sources scored also by molecule or fragment type, as such reads in real libraries are counted: a part's pattern is

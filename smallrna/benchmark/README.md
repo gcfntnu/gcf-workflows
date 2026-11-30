@@ -455,6 +455,10 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   - **rRNA:** RefSeq 18S, 28S, 5.8S, 5S, the 5′ end of the 5.8S long form (from 5–7 nt before the 5.8S) and reads
     from one nt before the 28S start (both cut from the 45S), and the 45S spacers; Ensembl mitochondrial 12S/16S and
     5S/5.8S genes.
+  - **tRF-1** (`tRNA-trailer`, #509): pre-tRNA 3′ trailers, from the gene's end through its terminator's T run
+    (reads stop within the T run). `fill` cuts them from the reference genome (`trna_trailers.genome`, relative to
+    EXT_DIR, with its `.fai`) after each GtRNAdb gene of the `gtrnadb` source, and keeps the file only when its
+    checksum is the declared `sha256`; trailers without a terminator within 60 nt are left out. Scored as tRNA.
   - **tRNA:** GtRNAdb mature tRNAs, and Ensembl mitochondrial tRNAs, both with CCA added. Fragments are 3′-tRFs ending
     in the CCA, i-tRFs, 5′-tRFs and 5′ and 3′ halves; a share (`modification`) of the reads of fragments covering m1A58
     or m1G9 carry a mismatch there (m1A58 where a fragment covers both, the common read-through).
