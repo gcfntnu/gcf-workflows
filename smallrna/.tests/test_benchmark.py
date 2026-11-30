@@ -1439,6 +1439,38 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
     assert '<h2>At matched depth</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
 
 
+def test_summary_opens_with_curated_findings_checked_against_the_evaluations(tmp_path):
+    """#534: findings from a file, first on the page, each cited value shown as the evaluations hold it now; a value moved
+    beyond its written precision marks the finding stale, a project not in the summary leaves it unchecked."""
+    import findings
+    import summary
+    assert findings.tolerance(0.153) == pytest.approx(0.0005) and findings.tolerance(763) == 0.5 and findings.tolerance(581.5) == pytest.approx(0.05)
+    projects = summary_projects(tmp_path / 'projects')
+    path = write(tmp_path / 'findings.yaml', yaml.safe_dump({'findings': [
+        {'claim': 'mirge3 detects more miRNAs than unitas in plasma.', 'see': 'Biological samples', 'caveat': 'One plasma set.',
+         'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'mirge3', 'value': 640.5},
+                      {'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 581.5}]},
+        {'claim': 'An old reading.', 'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 600}]},
+        {'claim': 'From a project left out.', 'evidence': [{'project': 'elsewhere', 'metric': 'detected', 'route': 'unitas', 'value': 1}]}]}))
+    out = summary.write(projects, tmp_path / 'summary.md', path)
+    text = out.read_text()
+    assert text.index('## Findings') < text.index('## Overview')
+    assert '1. **mirge3 detects more miRNAs than unitas in plasma.**' in text and 'See: Biological samples.' in text and 'Caveat: One plasma set.' in text
+    assert 'mirge3 detected (bio_merged): 640.5; unitas detected (bio_merged): 581.5.' in text
+    assert '2. **An old reading.** (stale: a cited value has moved)' in text and 'unitas detected (bio_merged): 581.5 [written as 600]' in text
+    assert '3. **From a project left out.** (unchecked: a cited value is not in this summary)' in text
+    page = summary.write(projects, tmp_path / 'summary.html', path).read_text()
+    assert '<section class="findings"><h2>Findings</h2>' in page and '<li class="finding stale">' in page
+    with pytest.raises(ValueError, match='is the findings file'):
+        summary.write(projects, tmp_path / 'findings.md', write(tmp_path / 'findings.md', yaml.safe_dump({'findings': [
+            {'claim': 'x', 'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 581.5}]}]})))
+    for bad, message in (({'findings': []}, 'needs `findings`'), ({'findings': [{'claim': 'x'}]}, 'needs `evidence`'),
+                         ({'findings': [{'claim': 'x', 'evidence': [{'project': 'p', 'metric': 'm', 'route': 'r'}]}]}, 'numeric value'),
+                         ({'findings': [{'claim': 'x', 'colour': 'red', 'evidence': []}]}, 'takes claim')):
+        with pytest.raises(ValueError, match=message):
+            findings.read(write(tmp_path / 'bad.yaml', yaml.safe_dump(bad)))
+
+
 def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
     """#534: reader-facing text without issue numbers; per route, its good and poor columns; a route with no value in any
     column is one line, not a row."""

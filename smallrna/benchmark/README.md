@@ -277,6 +277,12 @@ analysis.
    also get a table over the seeds after their section: per key metric and route the mean and the range, and how many
    pairs of the routes with a value in every seed keep their order in every seed. Two projects with one seed stop it. The seed is read from `evaluation.json`
    (`synthetic_seed`), or from the project's `benchmark/dataset.yaml` for an earlier evaluation.
+   **Findings** (#534, `--findings FILE`): curated statements of what the benchmark shows, first on the page. The file
+   (YAML, `findings.py`) lists each finding's `claim`, its `evidence` (per cited value: `project`, `metric`, `route`,
+   the `value` as written, and optionally a matched `depth` of the depth series), `see` and `caveat`. Each cited value is
+   shown as the evaluations hold it now, with its interval; a value that moved beyond its written precision marks the
+   finding stale, a project not in the summary leaves it unchecked. The file stays with its readers, outside the
+   repository.
    **At matched depth** (#519): the projects with a depth series (`benchmark/depth/depth.tsv`, step 6) are shown at the
    depths of its ladder 1M, 4M and 16M and at their own depth: per evaluated route, the miRNAs detected with at least 10
    reads and the miRNA reads (medians per sample). Within a project the routes are at the same depth already; the table

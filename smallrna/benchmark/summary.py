@@ -20,6 +20,7 @@ import sys
 import urllib.parse
 
 import de
+import findings as findings_file
 import evaluation
 import figures as summary_figures
 import imbalance as imbalance_series
@@ -491,8 +492,8 @@ def analysis_html(table):
             ['<p>{}</p>'.format(line) for line in analysis_uniform(table, html.escape) if line])
 
 
-def markdown(sections, view=None, analysis=None, matched=None):
-    lines = ['# Small-RNA benchmark summary', '', plain(INTRO)] + overview_markdown(view) + analysis_markdown(analysis)
+def markdown(sections, view=None, analysis=None, matched=None, checked=None):
+    lines = ['# Small-RNA benchmark summary', '', plain(INTRO)] + findings_markdown(checked) + overview_markdown(view) + analysis_markdown(analysis)
     for title, note, metrics, rows, seeds, variants in sections:
         header = FIXED + ['{}: {}'.format(k, m) for k, ms in metrics for m in ms]
         lines += ['', '## ' + title, '', plain(note), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
@@ -535,6 +536,10 @@ td.num { text-align: right; }
 table th.route, table td:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
 thead th.route { background: var(--head); }
 .glyph { font-weight: 600; }
+section.findings ol > li { margin: 0.6em 0; }
+section.findings p.claim { color: var(--fg); font-weight: 600; margin: 0; }
+section.findings ul.evidence, section.findings p.see, section.findings p.caveat { color: var(--muted); margin: 0.2em 0; font-size: 0.95em; }
+section.findings .flag { color: var(--poor); font-weight: 400; }
 tr.preset td { font-weight: 700; }
 section.shows { border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px; margin: 1em 0; }
 section.shows li { margin: 2px 0; }
@@ -570,6 +575,38 @@ def inline_code(text):
     text = plain(text)
     parts = html.escape(text).split('`')
     return ''.join('<code>{}</code>'.format(p) if i % 2 else p for i, p in enumerate(parts))
+
+
+FINDINGS_NOTE = ('What the benchmark shows, written by its readers. Each cited value is shown as the evaluations hold it now, '
+                 'with its 95% interval where there is one; a finding whose values have moved since it was written is marked '
+                 'stale, one whose project is not in this summary unchecked.')
+FLAG = {findings_file.STALE: ' (stale: a cited value has moved)', findings_file.UNCHECKED: ' (unchecked: a cited value is not in this summary)',
+        findings_file.CURRENT: ''}
+
+
+def findings_markdown(checked):
+    if not checked:
+        return []
+    lines = ['', '## Findings', '', FINDINGS_NOTE, '']
+    for i, (f, status, results) in enumerate(checked, 1):
+        lines.append('{}. **{}**{}'.format(i, f['claim'].strip(), FLAG[status]))
+        lines.append('   Evidence: ' + '; '.join(findings_file.evidence_text(*r) for r in results) + '.')
+        lines += ['   See: {}.'.format(f['see'].strip().rstrip('.'))] if f.get('see') else []
+        lines += ['   Caveat: {}'.format(f['caveat'].strip())] if f.get('caveat') else []
+    return lines
+
+
+def findings_html(checked):
+    if not checked:
+        return []
+    items = []
+    for f, status, results in checked:
+        evidence = ''.join('<li>{}</li>'.format(html.escape(findings_file.evidence_text(*r))) for r in results)
+        items.append('<li class="finding {}"><p class="claim">{}{}</p><ul class="evidence">{}</ul>{}{}</li>'.format(
+            status, html.escape(f['claim'].strip()), '<span class="flag">{}</span>'.format(html.escape(FLAG[status])) if FLAG[status] else '',
+            evidence, '<p class="see">See: {}.</p>'.format(html.escape(f['see'].strip().rstrip('.'))) if f.get('see') else '',
+            '<p class="caveat">Caveat: {}</p>'.format(html.escape(f['caveat'].strip())) if f.get('caveat') else ''))
+    return ['<section class="findings"><h2>Findings</h2><p>{}</p><ol>{}</ol></section>'.format(html.escape(FINDINGS_NOTE), ''.join(items))]
 
 
 def uniform_lines(view, escape):
@@ -651,8 +688,9 @@ def figures_html(figures, depth=False, heading='Figures'):
     return out
 
 
-def html_page(sections, view=None, figures=(), analysis=None, matched=None):
-    body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + overview_html(view) + analysis_html(analysis) + \
+def html_page(sections, view=None, figures=(), analysis=None, matched=None, checked=None):
+    body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + findings_html(checked) + overview_html(view) + \
+        analysis_html(analysis) + \
         figures_html(figures)
     for title, note, metrics, rows, seeds, variants in sections:
         top = ''.join('<th rowspan="2">{}</th>'.format(k) for k in FIXED)
@@ -757,8 +795,9 @@ def check_directory_identity(directory, path, *, follow_symlinks=False):
         raise ValueError(f'the summary directory moved during publication: {path}')
 
 
-def write(projects, output):
-    """Write the summary of `projects` to `output` (.md or .html)."""
+def write(projects, output, findings=None):
+    """Write the summary of `projects` to `output` (.md or .html), with the curated `findings` file first when given
+    (findings.py)."""
     # Inspect the supplied filename before Path removes trailing slashes or ".".
     name = os.path.basename(output)
     render = {'.md': markdown, '.html': html_page}.get(Path(name).suffix)
@@ -776,7 +815,13 @@ def write(projects, output):
         sections = summarize(projects, output.parent)
         # the figures only in HTML: a Markdown summary stays one text file
         extra = {'figures': summary_figures.build(projects)} if Path(name).suffix == '.html' else {}
-        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections), **extra)
+        checked = None
+        if findings:
+            if Path(findings).resolve() == output.resolve():
+                raise ValueError('--output {} is the findings file'.format(output))
+            checked = findings_file.check(findings_file.read(findings), sections)
+        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections),
+                      checked=checked, **extra)
         check_directory_identity(directory, output.parent)
         temporary = '.summary-' + secrets.token_hex(16)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=directory)
