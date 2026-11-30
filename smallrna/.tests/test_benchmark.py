@@ -421,6 +421,12 @@ def test_pool_metrics_per_abundance_stratum(tmp_path):
     assert m['good']['within_2fold.cpm_10-100'] == m['good']['within_2fold.cpm_1-10'] == 1
     assert m['off']['within_2fold.cpm_10-100'] == 0 and m['off']['within_2fold.cpm_1-10'] == 1   # off only on the abundant one
     assert math.isnan(m['off']['within_2fold.cpm_100+']) and m['off']['sequences.cpm_10-100'] == 1 and m['off']['sequences.cpm_0-1'] == 0
+    # a run without oracle reads on a stratum's sequences does not score it: the mean is over the runs that do
+    oracle['S2'] = {'TGGAATGTAAAGAAGTATGTAT': 100, 'ACAGTAGTCTGCACATTGGTTA': 0, 'TAGCTTATCAGACTGATGTTGAC': 10 ** 7 - 100}
+    common += [('good', 'S2', 'miR-1-3p', 'MIMAT0000416', 100)]
+    counts, reads = pool.method_counts(common, entries)
+    m = pool.equimolar_metrics(counts, reads, oracle, entries, ['good'], ['S1', 'S2'], strata=strata)
+    assert m['good']['within_2fold.cpm_1-10'] == 1 and m['good']['within_2fold.cpm_10-100'] == 1
 
 
 def test_abundance_strata_use_the_depth_steps_edges():

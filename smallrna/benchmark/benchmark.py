@@ -1523,7 +1523,8 @@ def evaluate_pool(args, project, bench, spec, ext_dir):
               '`{}` per abundance stratum of the scored `exact` sequences: the oracle\'s mean reads per million over the runs (per '
               'million of its reads on pool sequences), the same sequences for every method (`sequences`). Counting noise '
               'dominates the low strata.'.format(stratum_keys[0].split('.')[0]), ''] + md_table(
-        ['metric'] + rows, [[k] + [summary.get(r, {}).get(k, '') for r in rows] for k in abundance.filled(stratum_keys, pool.ABUNDANCE_COUNT, summary)])
+        ['metric'] + rows, [[k] + [blank_nan(summary.get(r, {}).get(k, '')) for r in rows]
+                            for k in abundance.filled(stratum_keys, pool.ABUNDANCE_COUNT, summary)])
     if observed:
         designs = sorted({(e['amount_a'], e['amount_b']) for e in exact}, key=lambda ab: ab[0] / ab[1])
         lines += ['', '## Median observed log2(A/B) per designed ratio', '',
@@ -1821,6 +1822,10 @@ LOSSY_SHOWN = 20
 # Human miRNAs the NEXTflex blood miRNA blockers target (#361), by accession (names change between miRBase releases:
 # miR-451a is hsa-miR-451a-5p in 23.1); reported to show whether blockers were used.
 BLOCKED = {'miR-451a': 'MIMAT0001631', 'miR-486-5p': 'MIMAT0002177', 'miR-92a-3p': 'MIMAT0000092'}
+
+
+def blank_nan(value):
+    return '' if isinstance(value, float) and math.isnan(value) else value
 
 
 def md_table(header, rows):

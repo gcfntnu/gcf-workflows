@@ -360,8 +360,17 @@ def equimolar_metrics(counts, reads, oracle_counts, pool, methods, samples, exac
                     m.update(by_stratum(exact, strata, lambda inside: {'within_2fold': against_oracle(
                         [values[i] for i in inside], [truth[i] for i in inside])['within_2fold']}))
             per_sample.append(m)
-        result[row] = {k: round(statistics.mean(m[k] for m in per_sample), 4) for k in per_sample[0]} if per_sample else {}
+        result[row] = {k: round(mean_of(k, [m[k] for m in per_sample]), 4) for k in per_sample[0]} if per_sample else {}
     return result
+
+
+def mean_of(key, values):
+    """The mean over samples; a stratum's metric (#519) over the samples that score it (a run where the oracle has none
+    of a low stratum's sequences has none), NaN when none does."""
+    if abundance.is_key(key):
+        values = [v for v in values if not math.isnan(v)]
+        return statistics.mean(values) if values else float('nan')
+    return statistics.mean(values)
 
 
 def ratio_scores(pairs):
