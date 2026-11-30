@@ -46,7 +46,7 @@ SECTIONS = [
      '`decoy_as_mirna` (#412 PR 2): in probe samples of reads of other RNA classes (tRNA, rRNA, Y RNA, snoRNA, other ncRNA, '
      'mRNA, piRNA, precursor), the share a method counts as miRNAs (control subtracted); each report has it per class and '
      'source, the miRNAs they land on, and the recovery of miRBase matures inside other-class molecules.'),
-    ('equimolar', 'Equimolar pools', ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold',
+    ('equimolar', 'Equal-amount pools (equimolar)', ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold',
                                       'shifted_isomir_recovered'],
      'Scored `exact` entries share no miRNA accession with any other exact or shifted entry. The metrics are averaged across samples: '
      '`detected` and `cv` across these entries, `within_2fold` and `spearman_vs_oracle` against '
@@ -58,7 +58,7 @@ SECTIONS = [
      '`shifted_within_2fold`: the same for isomiRs of known amount (shifted entries), also with one added read. '
      '`shifted_isomir_recovered` (#454): the share of the oracle\'s reads of the shifted sequences a method reports as that '
      'sequence on its miRNA; empty for methods without isomiR output.'),
-    ('ratiometric', 'Ratiometric pools', ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called',
+    ('ratiometric', 'Set-ratio pools (ratiometric)', ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called',
                                           'voom_called', 'voom_false_calls', 'voom_fdr', 'voom_fc_shift_vs_oracle',
                                           'voom_fc_error_vs_oracle', 'shifted_isomir_recovered'],
      'Observed log2(A/B) against the design: `median_abs_error`, `spearman_vs_design`, `called` (designed at least 2-fold '
@@ -71,7 +71,7 @@ SECTIONS = [
      'fits on the same runs (#444), `voom_fc_shift_vs_oracle` (the median difference from its log2 fold changes, from the '
      'library sizes) and `voom_fc_error_vs_oracle` (the median absolute deviation from that shift, from the counts). edgeR\'s '
      'exact and GLM tests, the normalisation arms and the tests within each lab are in each report. `shifted_isomir_recovered` as for equimolar pools.'),
-    ('biological', 'Biological samples', ['mirna_reads', 'unplaced', 'detected', 'detected_all_samples', 'top10_share', 'isomir_share',
+    ('biological', 'Biological samples and knockouts', ['mirna_reads', 'unplaced', 'detected', 'detected_all_samples', 'top10_share', 'isomir_share',
                                           'voom_null_called', 'voom_null_p05', 'detected.mirgenedb', 'detected.star', 'detected.mirbase_only',
                                           'knockout_mirna_share', 'knockout_surviving', 'knockout_surviving_expected',
                                           'knockout_surviving_unexpected', 'detected_unflagged', 'read_in_other_class'],
@@ -93,7 +93,7 @@ SECTIONS = [
      'With the other RNA classes declared (#415): `detected_unflagged`, `detected` without the miRBase entries whose mature lies '
      'inside a tRNA, rRNA, Y RNA, snoRNA or other ncRNA, and `read_in_other_class`, the share of a method\'s miRNA reads (isomiR '
      'output) whose read lies inside such a molecule.'),
-    ('mixture', 'Tissue mixtures', ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic',
+    ('mixture', 'Tissue mixture', ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic',
                                     'voom_called', 'voom_wrong_direction', 'voom_called_shared'],
      'Total RNA of two tissues of each subject mixed at known fractions (#451). No known composition: each mixture is predicted '
      'from the method\'s own counts of the subject\'s two pure samples, with a content ratio fitted per method and subject, so the scores '
@@ -431,14 +431,21 @@ def overview_markdown(view):
     if view is None:
         return []
     routes, cols, cells, _ = view
+    idle = overview_table.idle_routes(view)
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
-    lines = ['', '## Overview', '', overview_table.NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
-    for r in routes:
+    lines = ['', '## What this shows', ''] + ['- **{}**: good on {}; poor on {}.'.format(
+        markdown_cell(r), markdown_cell(', '.join(good) or 'none'), markdown_cell(', '.join(poor) or 'none'))
+        for r, good, poor in overview_table.strengths(view)] + ['', STRENGTHS_NOTE]
+    lines += ['', '## Overview', '', overview_table.NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
+    for r in [r for r in routes if r not in idle]:
         texts = []
         for j, c in enumerate(cols):
             text, tag = cells[(r, j)]
-            texts.append(text if tag in (None, text) else '{} ({})'.format(text, tag))
+            texts.append(text if tag in (None, text) else '{} {}'.format(text, overview_table.GLYPH.get(tag, '({})'.format(tag))))
         lines.append('| ' + ' | '.join(map(markdown_cell, [r] + texts)) + ' |')
+    lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor; they are fixed cut-offs, not tests of differences between routes.']
+    if idle:
+        lines += ['', 'Declared but not run: {}.'.format(markdown_cell(', '.join(idle)))]
     return lines + ['', 'Cut-offs (good / poor): ' + markdown_cell(overview_table.cutoffs(cols)) + '.']
 
 
@@ -500,10 +507,16 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
 thead th { background: var(--head); }
 td.num { text-align: right; }
-:root { --good: #2a78d6; --good-fg: #ffffff; --mid: #c6dbf5; --mid-fg: #1f2328; --poor: #f6d8c8; --poor-fg: #1f2328; --na: #eeeeee; }
+:root { --good: #cfe2f6; --good-fg: #0b3a6e; --mid: #f1f1f1; --mid-fg: #1f2328; --poor: #c2531c; --poor-fg: #ffffff; --na: #f6f6f6; }
 @media (prefers-color-scheme: dark) {
-  :root { --good: #3987e5; --good-fg: #ffffff; --mid: #2b4a70; --mid-fg: #e6edf3; --poor: #6b3a26; --poor-fg: #f6e2d8; --na: #262c32; }
+  :root { --good: #1d3b5c; --good-fg: #cfe2f6; --mid: #2a2f35; --mid-fg: #e6edf3; --poor: #d0612a; --poor-fg: #ffffff; --na: #1a1f25; }
 }
+table th.route, table td:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+thead th.route { background: var(--head); }
+.glyph { font-weight: 600; }
+section.shows { border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px; margin: 1em 0; }
+section.shows li { margin: 2px 0; }
+details summary { cursor: pointer; color: var(--muted); }
 table.overview td.good, .key.good { background: var(--good); color: var(--good-fg); }
 table.overview td.intermediate, .key.intermediate { background: var(--mid); color: var(--mid-fg); }
 table.overview td.poor, .key.poor { background: var(--poor); color: var(--poor-fg); }
@@ -533,24 +546,35 @@ def overview_html(view):
             groups[-1][1] += 1
         else:
             groups.append([c[0], 1])
-    top = '<th rowspan="2">route</th>' + ''.join('<th colspan="{}">{}</th>'.format(n, html.escape(g)) for g, n in groups)
-    sub = ''.join('<th>{} {}</th>'.format(html.escape(c[1]), overview_table.ARROW[c[2]]) for c in cols)
+    idle = overview_table.idle_routes(view)
+    top = '<th rowspan="2" class="route">route</th>' + ''.join('<th colspan="{}">{}</th>'.format(n, html.escape(g)) for g, n in groups)
+    sub = ''.join('<th title="{}">{} {}</th>'.format(html.escape('good / poor: ' + overview_table.cutoff(c)) if overview_table.cutoff(c) else '',
+                                                    html.escape(c[1].rstrip(',')), overview_table.ARROW[c[2]]) for c in cols)
     trs = []
-    for r in routes:
+    for r in [r for r in routes if r not in idle]:
         tds = []
         for j in range(len(cols)):
             text, tag = cells[(r, j)]
             css = tag if tag in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR) else 'na' if tag or text == 'n/a' else ''
-            tds.append('<td class="num {}">{}</td>'.format(css, html.escape(text)))
+            glyph = overview_table.GLYPH.get(tag)
+            tds.append('<td class="num {}">{}{}</td>'.format(css, html.escape(text), ' <span class="glyph">{}</span>'.format(glyph) if glyph else ''))
         trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(r), ''.join(tds)))
-    legend = ''.join('<span class="key {}">{}</span>'.format(k, k) for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR))
-    return ['<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
-            '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
-            '</tbody></table></div>', '<p class="legend">{}</p>'.format(legend),
-            '<p>Cut-offs (good / poor): {}.</p>'.format(html.escape(overview_table.cutoffs(cols)))]
+    legend = ''.join('<span class="key {}">{} {}</span>'.format(k, overview_table.GLYPH[k], k)
+                     for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR))
+    shows = ['<li><b>{}</b>: good on {}; poor on {}.</li>'.format(html.escape(r), html.escape(', '.join(good) or 'none'),
+                                                                 html.escape(', '.join(poor) or 'none')) for r, good, poor in overview_table.strengths(view)]
+    return (['<section class="shows"><h2>What this shows</h2><ul>'] + shows + ['</ul><p>{}</p></section>'.format(inline_code(STRENGTHS_NOTE)),
+             '<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
+             '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
+            '</tbody></table></div>', '<p class="legend">{} Fixed cut-offs, not tests of differences between routes; each '
+            'header\'s tooltip gives its cut-offs.</p>'.format(legend)] +
+            (['<p>Declared but not run: {}.</p>'.format(html.escape(', '.join(idle)))] if idle else []) +
+            ['<details><summary>Cut-offs (good / poor)</summary><p>{}.</p></details>'.format(html.escape(overview_table.cutoffs(cols)))])
 
 
 FIGURES_NOTE = 'Figures need matplotlib, which is not installed where this summary was written.'
+STRENGTHS_NOTE = ('From the overview\'s bins below, per route. A good or poor bin is a fixed cut-off on a value with its own '
+                  'uncertainty: read the values and, for close calls, the intervals in each report.')
 
 
 def figures_html(figures):

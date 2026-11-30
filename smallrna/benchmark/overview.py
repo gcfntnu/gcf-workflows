@@ -193,17 +193,17 @@ def columns(projects):
     synthetic = [p for p in usable if p.kind == 'synthetic' and p.genome and p.designed and p.has('recovered')]
     if synthetic:
         group = 'Synthetic ({} sets)'.format(len(synthetic))
-        out += [(group, 'reads on the right miRNA', UP, 0.97, 0.90, '{:.3f}', mean_metric(synthetic, 'recovered'), synthetic),
-                (group, 'counted reads that are right', UP, 0.99, 0.98, '{:.3f}', mean_metric(synthetic, 'precision'), synthetic),
-                (group, 'counts exactly right', UP, 0.5, 0.2, '{:.2f}', mean_metric(synthetic, 'exact'), synthetic),
+        out += [(group, 'share of true reads on the right miRNA', UP, 0.97, 0.90, '{:.3f}', mean_metric(synthetic, 'recovered'), synthetic),
+                (group, 'share of counted reads that are right', UP, 0.99, 0.98, '{:.3f}', mean_metric(synthetic, 'precision'), synthetic),
+                (group, 'share of counts exactly right', UP, 0.5, 0.2, '{:.2f}', mean_metric(synthetic, 'exact'), synthetic),
                 ]
         called = [p for p in synthetic if p.preset and p.value('voom_called', 'truth')]   # the preset's test (#527), a usable truth
         if called:
-            preset.append((PRESET_GROUP, 'synthetic: real changes found vs truth', UP, 0.95, 0.85, '{:.2f}',
+            preset.append((PRESET_GROUP, 'synthetic: changes found ÷ the truth\'s', UP, 0.95, 0.85, '{:.2f}',
                            mean_metric(called, 'voom_called', True), called))
     for pool, metric, label, direction, good, poor, fmt, relative in (
-            ('equimolar', 'within_2fold', 'within 2-fold', UP, 0.95, 0.80, '{:.2f}', False),
-            ('ratiometric', 'median_abs_error', 'ratio error vs exact match', DOWN, 1.05, 1.20, '{:.2f}', True)):
+            ('equimolar', 'within_2fold', 'share within 2-fold of exact matches,', UP, 0.95, 0.80, '{:.2f}', False),
+            ('ratiometric', 'median_abs_error', 'ratio error ÷ exact matches\' (1 = same),', DOWN, 1.05, 1.20, '{:.2f}', True)):
         for kit in sorted({p.kit for p in usable if p.kind == 'pool' and p.pool == pool}):
             chosen = [p for p in usable if p.kind == 'pool' and p.pool == pool and p.kit == kit and p.has(metric)]
             if not chosen:
@@ -214,21 +214,21 @@ def columns(projects):
             out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} {}'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
     mixture = [p for p in usable if p.kind == 'mixture' and p.has('linearity_error')]
     if mixture:
-        out += [('Mixture', 'off the mixing proportions', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
-                ('Mixture', 'within 1.5-fold of predicted', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
+        out += [('Tissue mixture', 'error against the mixing model (median |log2|)', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
+                ('Tissue mixture', 'share within 1.5-fold of the model', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
     knockouts = [p for p in usable if p.kind == 'biological' and p.has('knockout_surviving_unexpected')]
     if knockouts:
-        out.append(('Knockout', 'knocked-out miRNAs counted', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
+        out.append(('Knockout', 'miRNAs still counted where knocked out, not expected (n)', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
     nulls = [p for p in usable if p.kind == 'biological' and not p.lanes and p.preset and p.has('voom_null_p05')]
     if nulls:  # the preset's test (#527): limma-voom, TMMwsp factors, filterByExpr
         get = (lambda ps: lambda routes: {r: (lambda v: None if v is None else max(0.0, v - NULL_LEVEL))(mean(p.value('voom_null_p05', r) for p in ps))
                                           for r in routes})(nulls)
-        preset.append((PRESET_GROUP, 'real data: false changes above 5%', DOWN, 0.01, 0.03, '{:.3f}', get, nulls))
+        preset.append((PRESET_GROUP, 'real data: chance calls above the 5% expected', DOWN, 0.01, 0.03, '{:.3f}', get, nulls))
     out += preset
     decoy = [p for p in usable if p.kind == 'synthetic' and p.has('decoy_as_mirna')]
     typed = [p for p in decoy if (p.path / 'benchmark' / 'class_truth.tsv').is_file() and (p.path / 'benchmark' / 'class_states.tsv').is_file()]
     if decoy:
-        out.append(('Other RNA (decoys)', 'counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
+        out.append(('Other RNA (decoys)', 'share counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
     if typed:  # the right class needs the class tables, which an evaluation without class scoring lacks
         out.append(('Other RNA (decoys)', 'right RNA type (%)', UP, 90, 70, '{:.0f}', right_class(typed), typed))
     measured = [p for p in usable if p.kind == 'biological' and not p.lanes and (p.path / 'benchmark' / 'resources.tsv').is_file()]
@@ -273,13 +273,44 @@ NOTE = ('One row per route, one column per criterion; ↑ higher is better, ↓ 
         'binned as good, intermediate or poor by the cut-offs below (good at or past the first, poor past the second). '
         'Synthetic: reads simulated from known miRNAs, with changes designed between two groups, averaged over the sets. Equal-amount and set-ratio pools: synthetic miRNAs '
         'mixed in equal amounts or at set ratios; the reads that exactly match a pool sequence are the reference a route should '
-        'reproduce, and the ratio error is divided by that reference\'s own. Mixture: two tissues mixed at known proportions. '
+        'reproduce, and the ratio error is divided by that reference\'s own. Tissue mixture: two tissues mixed at known proportions. '
         'Knockout: miRNAs counted in cells where they were knocked out. DE under the preset (#527: limma-voom on edgeR\'s TMMwsp '
         'factors, the miRNAs filterByExpr keeps), for projects evaluated with it: in the synthetic sets, the real changes found, '
         'divided by the same analysis of the true counts; in real data, samples of one group split in two halves, where only '
         'about 5% of miRNAs should pass p < 0.05 by chance, and only the share above 5% counts. '
         'Other RNA: reads from known non-miRNA RNAs added to the synthetic data; right RNA type over the types a route reports. '
         'Cost is not binned. There is no overall score.')
+
+
+GLYPH = {GOOD: '✓', INTERMEDIATE: '–', POOR: '✗'}   # beside the colour: the bin reads without colour too (#534)
+
+
+def idle_routes(view):
+    """The routes with no value in any column (each cell a state such as `not run`), shown as one line, not a row."""
+    routes, cols, cells, _ = view
+    return [r for r in routes if all(cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, None) or cells[(r, j)][0] == 'n/a'
+                                     for j in range(len(cols)))]
+
+
+def strengths(view):
+    """[(route, [good columns], [poor columns])] of the routes with values: what the overview shows, per route (#534)."""
+    routes, cols, cells, _ = view
+    name = lambda c: '{} {}'.format(c[0], c[1]).rstrip(',')
+    out = []
+    for r in routes:
+        if r in idle_routes(view):
+            continue
+        tags = [cells[(r, j)][1] for j in range(len(cols))]
+        out.append((r, [name(c) for c, t in zip(cols, tags) if t == GOOD], [name(c) for c, t in zip(cols, tags) if t == POOR]))
+    return out
+
+
+def cutoff(c):
+    """One binned column's cut-offs, '≥good / <poor', or '' for a column without bins."""
+    group, label, direction, good, poor, fmt = c[:6]
+    if not direction:
+        return ''
+    return '{}{} / {}{}'.format('≥' if direction == UP else '≤', fmt.format(good), '<' if direction == UP else '>', fmt.format(poor))
 
 
 def cutoffs(cols):
