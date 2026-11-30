@@ -17,11 +17,12 @@ What it draws (all from the declaration's fixed seed):
     share (`coregulate`).
   The mu are scaled to the sample's reads (lognormal), and counts are negative binomial with dispersion
   asymptotic + extra / expected count (`dispersion`).
-- **Reads of a miRNA.** Canonical, 3' trimmed by 1-2 nt, 3' extended by 1-2 hairpin bases, a non-templated A or U, or
-  the 5' end moved by one (trimmed, or one hairpin base added). Each miRNA draws its own shares around `isomirs`. A
+- **Reads of a miRNA.** Canonical, 3' trimmed by 1-2 nt, 3' extended by 1-2 hairpin bases, a non-templated 3' tail
+  (A, U, AA, UU or AAA: adenylation and uridylation, #509), or the 5' end moved by one (trimmed, or one hairpin base
+  added). Each miRNA draws its own shares around `isomirs`. A
   class whose read would equal another mature, or a read of any class that another miRNA's loci could give, or that
-  the hairpin cannot give, is left out for that miRNA. An added A or U that any of the miRNA's hairpins has next (or
-  might have: the mature ends its hairpin) is templated, so that class is left out too.
+  the hairpin cannot give, is left out for that miRNA. A tail whose first base any of the miRNA's hairpins has next
+  (or might have: the mature ends its hairpin) is templated, so that class is left out too.
 - **Sequencing errors** (`errors`): substitutions at a per-base rate, raised at the first sequenced base (the insert's
   first base; with UMIs a UMI base, whose errors are not modelled); a substitution that would give another mature or a
   read any miRNA could give is drawn again. Base qualities (`qualities`) are binned NextSeq values, low on substituted
@@ -52,7 +53,8 @@ import numpy as np
 
 import decoys
 
-ISOMIR_CLASSES = ('3p_trim_1', '3p_trim_2', '3p_templated_1', '3p_templated_2', '3p_add_A', '3p_add_U', '5p_shift')
+ISOMIR_CLASSES = ('3p_trim_1', '3p_trim_2', '3p_templated_1', '3p_templated_2', '3p_add_A', '3p_add_U', '3p_add_AA', '3p_add_UU',
+                  '3p_add_AAA', '5p_shift')
 READ_CLASSES = ('canonical',) + ISOMIR_CLASSES
 PROBE_CLASSES = ISOMIR_CLASSES + ('errors',)
 TRUTH_COLUMNS = ('sample', 'class', 'mature_name', 'mature_id', 'sequence', 'count', 'errors', 'source', 'origin')
@@ -182,10 +184,11 @@ def variant(m, read_class, shift_sign):
         k = int(read_class[-1])
         return seq + down[:k] if down is not None and len(down) >= k else None
     if read_class.startswith('3p_add_'):
-        base = read_class[-1].replace('U', 'T')
-        # an added base that any hairpin has next is templated: not this class; nor where a hairpin's next base is unknown
+        tail = read_class[len('3p_add_'):].replace('U', 'T')
+        # a tail whose first base any hairpin has next is templated: not this class; nor where a hairpin's next base is
+        # unknown
         nexts = [f[1][:1] if f else '' for f in m['flanks']]
-        return seq + base if nexts and all(b not in ('', base) for b in nexts) else None
+        return seq + tail if nexts and all(b not in ('', tail[0]) for b in nexts) else None
     if read_class == '5p_shift':
         if shift_sign > 0:
             return seq[1:]
@@ -194,10 +197,10 @@ def variant(m, read_class, shift_sign):
 
 
 def possible_reads(m, min_length):
-    """Every read of a miRNA's classes that any of its loci could give: both 5' shifts, either added base (templated or
-    not), and each hairpin's templated bases; reads shorter than `min_length` (the filter's minimum) are none."""
+    """Every read of a miRNA's classes that any of its loci could give: both 5' shifts, every tail (templated or not),
+    and each hairpin's templated bases; reads shorter than `min_length` (the filter's minimum) are none."""
     seq = m['sequence']
-    out = {seq, seq[:-1], seq[:-2], seq[1:], seq + 'A', seq + 'T'}
+    out = {seq, seq[:-1], seq[:-2], seq[1:], seq + 'A', seq + 'T', seq + 'AA', seq + 'TT', seq + 'AAA'}
     for up, down in filter(None, m['flanks']):
         out.update(seq + down[:k] for k in (1, 2) if len(down) >= k)
         if up:
