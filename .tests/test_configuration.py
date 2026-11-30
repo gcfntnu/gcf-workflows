@@ -139,11 +139,12 @@ class ConfigurationTests(unittest.TestCase):
     def test_project_scientific_values_survive_initialization_and_defaults(self):
         config, _ = self.load_fixture('rnaseq', {
             'libprepkit': MRNA_KIT, 'read_geometry': [75, 150],
-            'quant': {'method': 'featurecounts', 'future_rule': {'levels': [2, 3]}},
+            'assembly': {'transcriptome': {'merge': {'type': 'bam'}, 'future_rule': {'levels': [2, 3]}}},
         }, initialize=True)
-        self.assertEqual(config['quant']['method'], 'featurecounts')
-        self.assertEqual(config['quant']['salmon']['index'], 'transcriptome')
-        self.assertEqual(config['quant']['future_rule']['levels'], [2, 3])
+        assembly = config['assembly']['transcriptome']
+        self.assertEqual(assembly['merge']['type'], 'bam')
+        self.assertEqual(assembly['merge']['col_id'], 'all_samples')
+        self.assertEqual(assembly['future_rule']['levels'], [2, 3])
 
     def test_smallrna_defaults_keep_kit_trimming(self):
         config, _ = self.load_fixture('smallrna')
