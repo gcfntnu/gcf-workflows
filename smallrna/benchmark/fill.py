@@ -152,6 +152,7 @@ def derive(spec, ext_dir, log=print):
         fd, name = tempfile.mkstemp(prefix='.partial-{}.'.format(path.name), dir=path.parent)
         with os.fdopen(fd, 'w') as out:
             out.write(text)
+        os.chmod(name, 0o666 & ~UMASK)  # mkstemp creates it readable by the owner only, as download() does
         os.replace(name, path)
         log('{}: {} trailers cut from {}'.format(path, text.count('>'), genome))
         done += 1
