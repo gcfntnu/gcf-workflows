@@ -434,13 +434,16 @@ def overview_markdown(view):
     """The overview's lines (overview.build), or [] without one: each cell the value and its bin."""
     if view is None:
         return []
-    routes, cols, cells, _ = view
+    routes, cols, cells = view[:3]
+    if not cols:   # every column uniform: the line alone
+        return ['', '## Overview', '', plain(overview_table.NOTE)] + uniform_lines(view, markdown_cell)
     idle = overview_table.idle_routes(view)
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
     binned = sum(1 for c in cols if c[2])
     lines = ['', '## What this shows', ''] + ['- **{}**: {}; good on {} of {} columns.'.format(
         r, 'poor on ' + '; '.join(poor).replace('|', '\\|') if poor else 'no poor column', len(good), binned)
-        for r, good, poor in overview_table.strengths(view)] + ['', plain(STRENGTHS_NOTE)]
+        for r, good, poor in overview_table.strengths(view)] + [''] + [t + ' ' for t in overview_table.trade_offs(view)][:1] + \
+        ([''] if overview_table.trade_offs(view) else []) + [plain(STRENGTHS_NOTE)]
     lines += ['', '## Overview', '', plain(overview_table.NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
     for r in [r for r in routes if r not in idle]:
         texts = []
@@ -448,7 +451,8 @@ def overview_markdown(view):
             text, tag = cells[(r, j)]
             texts.append(text if tag in (None, text) else '{} {}'.format(text, overview_table.GLYPH.get(tag, '({})'.format(tag))))
         lines.append('| ' + ' | '.join(map(markdown_cell, [r] + texts)) + ' |')
-    lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor; they are fixed cut-offs, not tests of differences between routes.']
+    lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor, ≈ the value\'s interval (or range over the sets) crosses a cut-off; '
+              'they are fixed cut-offs, not tests of differences between routes.'] + uniform_lines(view, markdown_cell)
     if idle:
         lines += ['', 'Declared but not run: {}.'.format(markdown_cell(', '.join(idle)))]
     return lines + ['', 'Cut-offs (good / poor): ' + markdown_cell(overview_table.cutoffs(cols)) + '.']
@@ -532,6 +536,8 @@ table.overview td.good, .key.good { background: var(--good); color: var(--good-f
 table.overview td.intermediate, .key.intermediate { background: var(--mid); color: var(--mid-fg); }
 table.overview td.poor, .key.poor { background: var(--poor); color: var(--poor-fg); }
 table.overview td.na { background: var(--na); color: var(--muted); }
+table.overview td.unclear, .key.unclear { background: var(--bg); color: var(--fg); outline: 1px dashed var(--line); outline-offset: -3px; }
+p.trade { color: var(--fg); }
 table.overview th.route { text-align: left; }
 .key { display: inline-block; padding: 1px 8px; margin-right: 6px; border-radius: 3px; }
 figure { margin: 1.5em 0 2.5em; }
@@ -559,11 +565,24 @@ def inline_code(text):
     return ''.join('<code>{}</code>'.format(p) if i % 2 else p for i, p in enumerate(parts))
 
 
+def uniform_lines(view, escape):
+    """The overview's uniform columns as one line (#534): no route differs on them."""
+    uniform = view[4] if len(view) > 4 else []
+    if not uniform:
+        return []
+    parts = ['{}: {} ({}; {})'.format(c[0], c[1], b, ', '.join('{} {}'.format(r, v) for r, v in values.items()))
+             for c, b, values in uniform]
+    return ['', escape('No route differs on: ' + '; '.join(parts) + '.')]
+
+
 def overview_html(view):
     """The overview's HTML (overview.build), or [] without one: each cell coloured by its bin."""
     if view is None:
         return []
-    routes, cols, cells, _ = view
+    routes, cols, cells = view[:3]
+    if not cols:
+        return ['<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE))] + \
+            ['<p>{}</p>'.format(line) for line in uniform_lines(view, html.escape) if line]
     groups = []
     for c in cols:
         if groups and groups[-1][0] == c[0]:
@@ -579,21 +598,24 @@ def overview_html(view):
         tds = []
         for j in range(len(cols)):
             text, tag = cells[(r, j)]
-            css = tag if tag in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR) else 'na' if tag or text == 'n/a' else ''
+            css = tag if tag in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR, overview_table.UNCLEAR) \
+                else 'na' if tag or text == 'n/a' else ''
             glyph = overview_table.GLYPH.get(tag)
             tds.append('<td class="num {}">{}{}</td>'.format(css, html.escape(text), ' <span class="glyph">{}</span>'.format(glyph) if glyph else ''))
         trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(r), ''.join(tds)))
     legend = ''.join('<span class="key {}">{} {}</span>'.format(k, overview_table.GLYPH[k], k)
-                     for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR))
+                     for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR, overview_table.UNCLEAR))
     binned = sum(1 for c in cols if c[2])
     shows = ['<li><b>{}</b>: {}; good on {} of {} columns.</li>'.format(html.escape(r), html.escape('poor on ' + '; '.join(poor)) if poor
                                                                          else 'no poor column', len(good), binned)
              for r, good, poor in overview_table.strengths(view)]
-    return (['<section class="shows"><h2>What this shows</h2><ul>'] + shows + ['</ul><p>{}</p></section>'.format(inline_code(STRENGTHS_NOTE)),
+    trade = ''.join('<p class="trade">{}</p>'.format(inline_code(t)) for t in overview_table.trade_offs(view))
+    return (['<section class="shows"><h2>What this shows</h2><ul>'] + shows + ['</ul>{}<p>{}</p></section>'.format(trade, inline_code(STRENGTHS_NOTE)),
              '<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
              '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
-            '</tbody></table></div>', '<p class="legend">{} Fixed cut-offs, not tests of differences between routes; each '
-            'header\'s tooltip gives its cut-offs.</p>'.format(legend)] +
+            '</tbody></table></div>', '<p class="legend">{} Fixed cut-offs, not tests of differences between routes; ≈: the '
+            'value\'s interval (or range over the sets) crosses a cut-off; each header\'s tooltip gives its cut-offs.</p>'.format(legend)] +
+            ['<p>{}</p>'.format(line) for line in uniform_lines(view, html.escape) if line] +
             (['<p>Declared but not run: {}.</p>'.format(html.escape(', '.join(idle)))] if idle else []) +
             ['<details><summary>Cut-offs (good / poor)</summary><p>{}.</p></details>'.format(html.escape(overview_table.cutoffs(cols)))])
 

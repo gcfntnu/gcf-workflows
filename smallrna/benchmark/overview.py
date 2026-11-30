@@ -25,6 +25,7 @@ import imbalance as imbalance_series
 import resources
 
 GOOD, INTERMEDIATE, POOR = 'good', 'intermediate', 'poor'
+UNCLEAR = 'unclear'   # the value's interval, or its range over the averaged sets, crosses a cut-off (#534): no bin
 UP, DOWN = 'up', 'down'
 NULL_LEVEL = 0.05  # the nominal level of the null comparisons: only calls above it count against a route
 
@@ -127,14 +128,31 @@ def mean(values):
 
 
 def mean_metric(projects, metric, relative=False):
-    """{route: mean over `projects` of `metric`}, each divided by the project's `truth` value when `relative`."""
+    """{route: mean over `projects` of `metric`}, each divided by the project's `truth` value when `relative`. Its
+    `spread` gives {route: (low, high)}: one project's bootstrap interval, or the range over several projects' values
+    (#534: a bin whose spread crosses a cut-off is unclear)."""
     def one(p, r):
         v = p.value(metric, r)
         if v is None or not relative:
             return v
         t = p.value(metric, 'truth')
         return v / t if t else None
-    return lambda routes: {r: mean(one(p, r) for p in projects) for r in routes}
+
+    def spread(routes):
+        out = {}
+        for r in routes:
+            if len(projects) == 1 and not relative:
+                ci = projects[0].intervals.get((metric, r))
+                if ci:
+                    out[r] = (ci[1], ci[2])
+            else:
+                values = [v for v in (one(p, r) for p in projects) if v is not None]
+                if len(values) > 1:
+                    out[r] = (min(values), max(values))
+        return out
+    get = lambda routes: {r: mean(one(p, r) for p in projects) for r in routes}
+    get.spread = spread
+    return get
 
 
 def right_class(projects):
@@ -241,9 +259,19 @@ def columns(projects):
     return out
 
 
+def binned(text, fmt, direction, good, poor, spread=None):
+    """A shown value's bin, UNCLEAR when its spread (low, high) reaches another bin (#534)."""
+    tag = bin_of(float(text), direction, good, poor)
+    if spread and len({bin_of(float(fmt.format(x)), direction, good, poor) for x in spread} | {tag}) > 1:
+        return UNCLEAR
+    return tag
+
+
 def build(paths):
     """(routes, [(group, label, direction, good, poor)], {(route, column index): (text, bin or state or None)}, the projects
-    each column used), or None without any column."""
+    each column used, the uniform columns), or None without any column. A bin is UNCLEAR when the value's spread crosses a
+    cut-off; a binned column whose routes all fall in one bin is not shown but listed as uniform: [(column, bin, {route:
+    text})] (#534)."""
     projects = [Project(p) for p in paths]
     cols = columns(projects)
     if not cols:
@@ -252,6 +280,7 @@ def build(paths):
     cells = {}
     for j, (group, label, direction, good, poor, fmt, get, used) in enumerate(cols):
         values = get(routes)
+        spread = get.spread(routes) if hasattr(get, 'spread') else {}
         for r in routes:
             state = next((p.status[r] for p in used if r in p.status), None)
             v = values.get(r)
@@ -259,9 +288,19 @@ def build(paths):
                 cells[(r, j)] = (state or 'n/a', state)
             else:
                 text = fmt.format(v)  # binned as shown, so a value printed at a cut-off is binned at it
-                cells[(r, j)] = (text, bin_of(float(text), direction, good, poor) if direction else None)
+                cells[(r, j)] = (text, binned(text, fmt, direction, good, poor, spread.get(r)) if direction else None)
     used = [sorted(p.path.name for p in c[7]) for c in cols]
-    return routes, [c[:6] for c in cols], cells, used
+    # a binned column whose routes with values all have one bin separates none of them: one line below the table (#534)
+    uniform, keep = [], []
+    for j, c in enumerate(cols):
+        tagged = [cells[(r, j)][1] for r in routes if cells[(r, j)][1] in (GOOD, INTERMEDIATE, POOR, UNCLEAR)]
+        tags = set(tagged)
+        if c[2] and len(tagged) > 1 and len(tags) == 1 and tags != {UNCLEAR}:   # two routes at least: one route differs from none
+            uniform.append((c[:6], tags.pop(), {r: cells[(r, j)][0] for r in routes if cells[(r, j)][1] in (GOOD, INTERMEDIATE, POOR)}))
+        else:
+            keep.append(j)
+    cells = {(r, k): cells[(r, j)] for k, j in enumerate(keep) for r in routes}
+    return routes, [cols[j][:6] for j in keep], cells, [used[j] for j in keep], uniform
 
 
 ARROW = {UP: '↑', DOWN: '↓', None: ''}
@@ -282,19 +321,19 @@ NOTE = ('One row per route, one column per criterion; ↑ higher is better, ↓ 
         'Cost is not binned. There is no overall score.')
 
 
-GLYPH = {GOOD: '✓', INTERMEDIATE: '–', POOR: '✗'}   # beside the colour: the bin reads without colour too (#534)
+GLYPH = {GOOD: '✓', INTERMEDIATE: '–', POOR: '✗', UNCLEAR: '≈'}   # beside the colour: the bin reads without colour too (#534)
 
 
 def idle_routes(view):
     """The routes with no value in any column (each cell a state such as `not run`), shown as one line, not a row."""
-    routes, cols, cells, _ = view
-    return [r for r in routes if all(cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, None) or cells[(r, j)][0] == 'n/a'
+    routes, cols, cells = view[:3]
+    return [r for r in routes if all(cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None) or cells[(r, j)][0] == 'n/a'
                                      for j in range(len(cols)))]
 
 
 def strengths(view):
     """[(route, [good columns], [poor columns])] of the routes with values: what the overview shows, per route (#534)."""
-    routes, cols, cells, _ = view
+    routes, cols, cells = view[:3]
     name = lambda c: '{}: {}'.format(c[0], c[1])
     out = []
     for r in routes:
@@ -302,6 +341,22 @@ def strengths(view):
             continue
         tags = [cells[(r, j)][1] for j in range(len(cols))]
         out.append((r, [name(c) for c, t in zip(cols, tags) if t == GOOD], [name(c) for c, t in zip(cols, tags) if t == POOR]))
+    return out
+
+
+HAIRPIN_TOLERANT = ('unitas', 'mirge3', 'smrnaseq')
+EXACT_GENOME = ('tesmall', 'tinyrna', 'biocore_htseq')
+
+
+def trade_offs(view):
+    """Fixed sentences on the overview's known trade-offs, each shown only when the bins show it (#534)."""
+    found = {r: (good, poor) for r, good, poor in strengths(view)}
+    poor_on = lambda routes, group: any(any(c.startswith(group) for c in found[r][1]) for r in routes if r in found)
+    out = []
+    if poor_on(HAIRPIN_TOLERANT, 'Equal-amount pools') and poor_on(EXACT_GENOME, 'Synthetic'):
+        out.append('Routes that count reads with a non-templated tail or an error on their miRNA (UNITAS, miRge3, smrnaseq) are '
+                   'far from the exact-match reference on the equal-amount pools but near the truth on the synthetic sets; the '
+                   'exact-match genome routes (TEsmall, tiny-count, biocore_htseq) are the reverse.')
     return out
 
 

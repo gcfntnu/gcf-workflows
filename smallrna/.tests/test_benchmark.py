@@ -1393,7 +1393,7 @@ def test_summary_across_kinds_and_method_sets(tmp_path):
     assert sorted((p, p.stat().st_mtime_ns) for project in projects for p in project.rglob('*')) == before   # nothing written into the projects
     text = output.read_text()
     assert [line for line in text.splitlines() if line.startswith('## ')] == [
-        '## What this shows', '## Overview', '## Synthetic data', '## Equal-amount pools (equimolar)', '## Set-ratio pools (ratiometric)',
+        '## Overview', '## Synthetic data', '## Equal-amount pools (equimolar)', '## Set-ratio pools (ratiometric)',
         '## Biological samples and knockouts']
     fixed = '| project | dataset | kit | samples | reads processed | reads per sample | methods |'
     # synthetic: a metric no project has (unplaced) is left out, one a method lacks is an empty cell
@@ -1467,17 +1467,29 @@ def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_proj
     assert [overview.bin_of(v, overview.DOWN, 1.05, 1.20) for v in (1.05, 1.0501, 1.20, 1.2001)] == ['good', 'intermediate', 'intermediate', 'poor']
     assert overview.kit_label('Bioo Scientific NEXTflex Small RNA-Seq Kit v3') == 'NEXTflex v3'
     projects = summary_projects(tmp_path)
-    routes, cols, cells, used = overview.build(projects)
-    # only the equimolar pools hold an overview metric here (within_2fold), one column per kit
-    assert [(c[0], c[1]) for c in cols] == [('Equal-amount pools', 'share within 2-fold of exact matches (Kit A)'), ('Equal-amount pools', 'share within 2-fold of exact matches (Kit B)')]
-    assert used == [['eq3'], ['eq2']]
-    assert routes[:3] == ['unitas', 'tesmall', 'mirge3'] and cells[('unitas', 0)] == ('0.77', 'poor') and cells[('mirge3', 1)] == ('0.85', 'intermediate')
-    assert cells[('tesmall', 0)] == ('n/a', None)   # a route the pool does not have
-    text = summary.markdown(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
-    assert '## Overview' in text and '| unitas | 0.77 ✗ | 0.86 – |' in text
-    assert 'Cut-offs (good / poor): Equal-amount pools share within 2-fold of exact matches (Kit A) ≥0.95 / &lt;0.80' in text
-    page = summary.html_page(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
-    assert '<td class="num poor">0.77 <span class="glyph">✗</span></td>' in page and '<th colspan="2">Equal-amount pools</th>' in page
+    view = overview.build(projects)
+    routes, cols, cells, used, uniform = view
+    # only the equimolar pools hold an overview metric here (within_2fold), one column per kit; in each, every route has one
+    # bin, so neither separates routes: both go to the line below the table (#534)
+    assert cols == [] and [(c[0], c[1], b) for c, b, _ in uniform] == [
+        ('Equal-amount pools', 'share within 2-fold of exact matches (Kit A)', 'poor'), ('Equal-amount pools', 'share within 2-fold of exact matches (Kit B)', 'intermediate')]
+    assert uniform[0][2] == {'unitas': '0.77', 'mirge3': '0.76', 'mirflowz': '0.74'} and routes[:3] == ['unitas', 'tesmall', 'mirge3']
+    text = summary.markdown(summary.summarize(projects, tmp_path), view)
+    assert 'No route differs on: Equal-amount pools: share within 2-fold of exact matches (Kit A) (poor; unitas 0.77, mirge3 0.76, mirflowz 0.74)' in text
+    page = summary.html_page(summary.summarize(projects, tmp_path), view)
+    assert 'No route differs on: Equal-amount pools' in page and '<table class="overview">' not in page
+    # a value whose interval (or range over the sets) reaches another bin is unclear, not binned (#534)
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80) == 'good'
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80, (0.94, 0.97)) == 'unclear'
+    assert overview.binned('0.70', '{:.2f}', overview.UP, 0.95, 0.80, (0.60, 0.79)) == 'poor'
+
+    class One:
+        def __init__(self, v, ci=None):
+            self.v, self.intervals = v, {('m', 'a'): (v, *ci)} if ci else {}
+        def value(self, metric, route):
+            return self.v
+    assert overview.mean_metric([One(0.9, (0.85, 0.95))], 'm').spread(['a']) == {'a': (0.85, 0.95)}   # one project: its interval
+    assert overview.mean_metric([One(0.9), One(0.8)], 'm').spread(['a']) == {'a': (0.8, 0.9)}          # several: their range
     assert overview.build(projects[3:4]) is None   # the ratiometric pool here has no median_abs_error: no overview
 
 
@@ -1501,7 +1513,7 @@ def test_overview_scores_only_what_was_measured(tmp_path):
     assert minutes == {'mirge3': 3.0} and gb == {}   # unitas lacks S2's job; mirge3's jobs are project-wide, over 2 samples
     project = summary_project(tmp_path / 'projects', 'dec', dict(name='d', kind='synthetic', libprepkit='Kit A', methods=['unitas']),
                               [['metric', 'unitas'], ['decoy_as_mirna', '0.0200000000001']], truth=[('S01', 10)])
-    routes, cols, cells, used = overview.build([project])
+    routes, cols, cells, used, uniform = overview.build([project])
     assert [c[1] for c in cols] == ['share counted as miRNA'] and cells[('unitas', 0)] == ('0.020', 'intermediate')
     assert figures.stratum_bounds('seen_cpm_1e-05-1', 'seen_cpm_') == ('1e-05', '1')
     assert figures.stratum_label('seen_cpm_100+', 'seen_cpm_') == '≥100 CPM'
@@ -1527,7 +1539,7 @@ def test_overview_groups_the_preset_columns_and_takes_only_preset_projects(tmp_p
                                                              synthetic={'mode': 'genome'}),
                           [['metric', 'truth', 'unitas'], ['recovered', '1.0', '0.95'], ['voom_called', '0.8', '0.6']], truth=[('S01', 10)],
                           de_analysis='preset')
-    routes, cols, cells, used = overview.build(made + [syn])
+    routes, cols, cells, used, uniform = overview.build(made + [syn])
     assert [(c[0], c[1]) for c in cols][-2:] == [('DE under the preset', "synthetic: changes found ÷ the truth's"),
                                                  ('DE under the preset', 'real data: chance calls above the 5% expected')]
     assert cells[('unitas', len(cols) - 1)][0] == '0.020' and used[-1] == ['now']   # 0.07 above 5%; the others left out
