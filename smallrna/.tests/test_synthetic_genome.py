@@ -746,8 +746,13 @@ def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
     trna = shares('tRNA-gtrnadb', lambda o: o.split(':', 1)[1])
     for part, share in decoys.TRNA_PARTS.items():
         assert sum(w for k, w in trna.items() if k.startswith(part)) == pytest.approx(share, abs=1e-9)
-    modified = sum(w for k, w in trna.items() if ':m1' in k)
-    assert modified == pytest.approx(0.3)   # each part's: here every part has fragments that cover m1A58 or m1G9
+    catalogue, weights = d.catalogue['tRNA-gtrnadb']
+    site, modified = d.site['tRNA-gtrnadb'], np.array([o.endswith((':m1G9', ':m1A58')) for _, o in catalogue])
+    for part in decoys.TRNA_PARTS:   # of each part's reads of fragments that cover a site, 0.3 carry the mismatch (#538 review)
+        idx = np.array([o.split(':')[1] == part for _, o in catalogue])
+        if (idx & site & modified).any() and (idx & site & ~modified).any():
+            assert weights[idx & site & modified].sum() / weights[idx & site].sum() == pytest.approx(0.3)
+    assert not (modified & ~site).any() and (~site).any()   # fragments without a site exist and are never modified
     assert sum(w for k, w in trna.items() if k.endswith('m1A58')) > 0
     rrna = shares('rRNA-refseq', lambda o: o.split(':')[0])
     assert rrna['5.8S_L'] == pytest.approx(0.14) and rrna['28S_5p'] == pytest.approx(0.02)
@@ -768,6 +773,9 @@ def test_decoy_parts_hold_for_reads(tmp_path, mirbase):
         if unit != 'precursor-mirbase':
             assert not any(len(f) < decoys.OVERLAP and any(f in h for h in hairpins) for f, _ in d.catalogue[unit][0])
     assert {name for name, _, _ in d.molecules['other_ncRNA-ensembl']} == {'RNU1-1'}
+    # the biological evaluation's flag reads every gene, pseudogenes too: only the decoy catalogues leave them out (#538 review)
+    ncrna = fake_decoy_sources(tmp_path / 'flag', mirbase[1])['ensembl_ncrna']
+    assert {name for name, _, _ in decoys.molecules('other_ncRNA-ensembl', ncrna)} == {'RNU1-1', 'RNU6-346P'}
     # the other ncRNA by gene family: here only U1 (RNU1-1) has a functional gene, so it holds every read
     assert d.parts['other_ncRNA-ensembl']['7SL'] == pytest.approx(0.19) and shares('other_ncRNA-ensembl', lambda o: o.split(':')[0]) == {'RNU1-1': pytest.approx(1.0)}
 
@@ -786,7 +794,7 @@ def test_decoy_declaration_is_checked(tmp_path):
                              ({'probe': {'reads': 1.5}}, 'decoys.probe.reads'), ({'modification': 2}, 'decoys.modification'),
                              ({'colour': 'red'}, 'synthetic.decoys takes'), ({'parts': {'mRNA-ensembl': {'x': 1}}}, 'decoys.parts must give'),
                              ({'parts': {'Y_RNA-ensembl': {'3p_region': 0, '5p_end': 0, 'internal': 0}}}, 'decoys.parts must give'),
-                             ({'parts': {'tRNA-gtrnadb': {'5p_half': -1}}}, 'decoys.parts must give')):
+                             ({'parts': {'tRNA-gtrnadb': {'5p_half': -1}}}, 'decoys.parts must give'), ({'parts': None}, 'decoys.parts must be a mapping')):
         with pytest.raises(SystemExit, match=re.escape(message)):
             load(**changes)
     spec = {'data': 'd', 'synthetic': {'decoys': {'sources': {'ensembl_cdna': {'url': 'https://x/cdna.all.fa.gz', 'sha256': 's'},
