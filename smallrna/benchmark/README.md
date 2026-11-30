@@ -70,6 +70,17 @@ analysis.
      false calls among each stratum's tested miRNAs.
    - **The mixture series:** `linearity_error.<stratum>` and `within_1_5fold.<stratum>`.
    - **The genome-wide synthetic set:** the strata become rows of its recovery-by-stratum table.
+   **Abundance strata** (#519): metrics on real data that depend on counting noise are also given per abundance
+   stratum, reads per million at the project's own depth with the depth step's edges (`cpm_0-1`, `cpm_1-10`,
+   `cpm_10-100`, `cpm_100+`; `abundance.py`). A stratum is the same for every route, so each route is scored over the
+   same miRNAs: the mixture's and the pools' strata get bootstrap intervals and paired differences, and a report leaves
+   empty strata out (a project at about 1M reads per sample has nothing scored below about 10 per million).
+   - **The mixture series:** `linearity_error.<stratum>` and `within_1_5fold.<stratum>` over the miRNA-sample pairs
+     every route scores, by the routes' mean predicted reads per million; `pairs.<stratum>`.
+   - **Pools:** the equimolar pools' `within_2fold.<stratum>` and the ratiometric pools' `median_abs_error.<stratum>`
+     (with the oracle's), by the oracle's mean reads per million over the runs; `sequences.<stratum>`.
+   - **Biological datasets:** per pair of routes, `median_abs_log2_ratio.<stratum>` over the miRNAs both detect, by
+     their mean CPM, and `both.<stratum>` (in `agreement.tsv`, and a table of its own in the report).
    Before scoring, it sets a method aside as `stopped` when its count table is missing or does not have exactly the
    project's samples (a missing sample would count as zero), or, for pools and biological datasets, when the method's
    `quant/<method>/reference.tsv` is missing or names another miRNA database or release than the dataset's
@@ -780,14 +791,15 @@ miRNA), `exact` (share of miRNAs counted exactly, to within 1e-6 for the fractio
   `within_2fold`, `beyond_10fold`, `spearman_vs_oracle`, and of all the reads the method reported as miRNAs, `outside`
   (the share on miRNAs of no `exact` or `shifted` sequence, i.e. assigned from foreign sequences) and `unplaced` (the
   share on names without a miRBase accession). Over the `shifted` group, with a `shifted_` prefix: `detected` and the
-  metrics against the oracle.
+  metrics against the oracle. `within_2fold.<stratum>`: per abundance stratum of the oracle (#519, step 4).
 - **Ratiometric pools**: counts per million of the group, averaged per pool, give an observed log2(A/B) per sequence,
   centred on the sequences designed 1:1. Against the design: `median_abs_error`, `spearman_vs_design`, `called`
   (designed at least 2-fold apart and observed so, in the right direction) and `false_calls` (designed less than 2-fold
   apart, observed at least 2-fold apart). A fold change cancels the per-sequence kit bias, so what differs between
   methods is quantification. The report also lists the median observed log2(A/B) per designed ratio. Over the
   `shifted` group, with a `shifted_` prefix, the same four, its sequences scaled by the `exact` group's counts and
-  centred on its 1:1 sequences, so the `exact` results do not depend on them.
+  centred on its 1:1 sequences, so the `exact` results do not depend on them. `median_abs_error.<stratum>`: per
+  abundance stratum of the oracle (#519, step 4).
 - **Differential expression on the ratiometric pools** (#414; `de:` and `evaluate --de`). Each method's counts of the
   scored `exact` sequences, rounded to whole numbers, are tested pool A against pool B with edgeR's exact test, edgeR's
   GLM likelihood-ratio test and limma-voom. Library sizes are all the miRNA reads the method reported in a sample, the
@@ -903,7 +915,8 @@ miRNA reads):
   detected isomiRs between methods (Jaccard).
 - **Between methods**, per pair (medians over samples): Spearman of log2(CPM + 1) over the miRNAs either detects
   and over those both detect, median |log2 CPM ratio| over those both detect, overlap of the 100 most abundant, and miRNAs only one detects
-  (`only_a` and `only_b` for the first and second method of the pair).
+  (`only_a` and `only_b` for the first and second method of the pair). Per abundance stratum of the pair's mean CPM
+  (#519, step 4): `median_abs_log2_ratio.<stratum>` and `both.<stratum>`.
 - **Blocked miRNAs:** CPM of miR-451a, miR-486-5p and miR-92a-3p, the targets of the NEXTflex blood miRNA blockers.
 - **Filtering:** reads through the cutadapt route's three passes (3' adapter found, 5' adapter discarded, too short,
   N, expected errors, 3' artefacts and reagent oligo reads discarded, kept), from their JSON reports, which must chain (each pass read what the
@@ -932,7 +945,8 @@ miRNA reads):
   changes k and nothing else, so the kit's bias does not enter the scores.
 - **`linearity_error`**: the median |log2(observed / predicted)| over the miRNA-sample pairs of the mixtures with at
   least 10 predicted reads; **`within_1_5fold`**: the share within 1.5-fold. The report also gives the error per
-  subject and by predicted reads.
+  subject and by predicted reads, and both metrics per abundance stratum (#519, step 4) over the pairs every method
+  scores.
 - **`monotonic`**: of the tissue-specific miRNAs (at least 4-fold apart between a subject's pure samples, 10 predicted
   reads in every mixture), the share of subject series that never move against the trend over the fractions.
 - **`replicate_error`**: the median |log2 ratio| of the proportions of technical replicates, miRNAs with at least 10
