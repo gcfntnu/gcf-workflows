@@ -310,7 +310,7 @@ def test_prepare_and_evaluate_a_mixture(tmp_path):
     out = tmp_path / 'summary.md'
     result = subprocess.run(cmd + ['summary', '--projects', str(project), '--output', str(out)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    assert '## Tissue mixture' in out.read_text() and 'linearity_error: unitas' in out.read_text()
+    assert '## Tissue mixture' in out.read_text() and '| linearity_error: error against the mixing model (median &#124;log2&#124;) |' in out.read_text()
 
 
 # Depth and imbalance on a mixture (#488): its contrasts between fractions against the expected changes

@@ -18,6 +18,8 @@ import math
 
 import yaml
 
+import overview
+
 KEYS = ('claim', 'evidence', 'see', 'caveat')
 EVIDENCE_KEYS = ('project', 'metric', 'route', 'value', 'depth')
 CURRENT, STALE, UNCHECKED = 'current', 'stale', 'unchecked'
@@ -130,6 +132,7 @@ def check(found, sections, current=lambda row: True):
 
 
 def evidence_text(e, now, why):
-    """One cited value as shown: `route metric (project[, depth]): value now`, and why it is flagged."""
+    """One cited value as shown: `route metric (project[, depth]): value now`, the route by its name (overview.ROUTE_NAMES),
+    and why it is flagged."""
     where = e['project'] + (', {}'.format(e['depth']) if e.get('depth') else '')
-    return '{} {} ({}): {}{}'.format(e['route'], e['metric'], where, now if now is not None else '—', ' [{}]'.format(why) if why else '')
+    return '{} {} ({}): {}{}'.format(overview.route_name(e['route']), e['metric'], where, now if now is not None else '—', ' [{}]'.format(why) if why else '')

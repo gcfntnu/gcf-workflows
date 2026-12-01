@@ -1395,19 +1395,68 @@ def test_summary_across_kinds_and_method_sets(tmp_path):
     assert [line for line in text.splitlines() if line.startswith('## ')] == [
         '## Overview', '## Synthetic data', '## Equal-amount pools (equimolar)', '## Set-ratio pools (ratiometric)',
         '## Biological samples and knockouts']
-    fixed = '| project | dataset | kit | samples | reads processed | reads per sample | methods |'
-    # synthetic: a metric no project has (unplaced) is left out, one a method lacks is an empty cell
-    assert fixed + ' recovered: unitas | recovered: tesmall | exact: unitas | misassigned: unitas | misassigned: tesmall |' in text
-    assert '| [syn](../projects/syn/benchmark/report.md) | synthetic_set | Kit A | 2 | 100 |  | unitas, tesmall | 1.0 | 0.9 | 1.0 | 0 | 3 |' in text
-    # equimolar: methods in order of appearance, the oracle only where it has values, missing methods and reads empty
-    assert (fixed + ' detected: oracle | detected: unitas | detected: mirge3 | detected: mirflowz | within_2fold: unitas | within_2fold: mirge3 | '
-            'within_2fold: mirflowz | shifted_within_2fold: unitas | shifted_within_2fold: mirge3 | shifted_within_2fold: mirflowz |') in text
-    assert '| eq_pool | Kit A | 2 | 2,000,000 | 1,000,000 | unitas, mirge3, mirflowz | 0.9 | 0.97 | 0.95 | 0.96 | 0.77 | 0.76 | 0.74 | 0.79 | 0.75 | 0.79 |' in text
-    assert '| eq_pool_b | Kit B | 2 |  |  | mirge3, unitas | 0.89 | 0.94 | 0.89 |  | 0.86 | 0.85 |  |  |  |  |' in text
-    assert '| ratio_pool | Kit A | 2 | 20 | 10 | unitas | 0.88 | 0.89 | 0.05 | 0.06 |' in text
-    assert '| plasma | Kit A | 3 lanes of 2 samples | 300 | 100 | unitas, mirge3 | 742128 | 714978 |  | 349.0 | 373.5 |  |' in text
-    assert '| plasma | Kit A | 2 | 300 | 150 | unitas, mirge3, mirflowz | 2966861 | 2858766 | 2861471 | 581.5 | 640.5 | 435.5 |' in text
+    # per section its projects, then per project a compact table: headline metrics as rows, routes as columns (#534)
+    assert '| project | dataset | kit | samples | reads processed | reads per sample |' in text
+    assert '| [syn](../projects/syn/benchmark/report.md) | synthetic_set | Kit A | 2 | 100 |  |' in text
+    # synthetic: headline metrics only (misassigned is in the report), one a route lacks is an empty cell
+    assert ('| [syn](../projects/syn/benchmark/report.md) | UNITAS | TEsmall |\n|---|---|---|\n'
+            '| recovered: share of true reads on the right miRNA | 1 | 0.9 |\n| exact: share of counts exactly right | 1 |  |\n') in text
+    assert 'misassigned:' not in text
+    # equimolar: routes in order of appearance, the oracle only where a headline metric has its value, reads empty without a record
+    assert '| [eq3](../projects/eq3/benchmark/report.md) | eq_pool | Kit A | 2 | 2,000,000 | 1,000,000 |' in text
+    assert '| [eq2](../projects/eq2/benchmark/report.md) | eq_pool_b | Kit B | 2 |  |  |' in text
+    assert ('| [eq3](../projects/eq3/benchmark/report.md) | UNITAS | miRge3 | mirflowz |\n|---|---|---|---|\n'
+            '| within_2fold: share within 2-fold of the exact-match count | 0.77 | 0.76 | 0.74 |\n') in text
+    assert ('| [eq2](../projects/eq2/benchmark/report.md) | UNITAS | miRge3 |\n|---|---|---|\n'
+            '| within_2fold: share within 2-fold of the exact-match count | 0.86 | 0.85 |\n') in text
+    assert '| called: designed 2-fold changes seen 2-fold in their direction | 0.88 | 0.89 |\n| false_calls: designed under 2-fold apart, seen 2-fold | 0.05 | 0.06 |' in text
+    # biological: three significant figures, halves rounded up, counts in full with thousands separators
+    assert '| [bio_lanes](../projects/bio_lanes/benchmark/report.md) | plasma | Kit A | 3 lanes of 2 samples | 300 | 100 |' in text
+    assert ('| detected: miRNAs with 10+ reads (median per sample) | 582 | 641 | 436 |\n'
+            '| mirna_reads: miRNA reads (median per sample) | 2,970,000 | 2,860,000 | 2,860,000 |') in text
     assert '## At matched depth' not in text   # no project with a depth series
+
+
+def test_summary_compact_tables_have_headline_metrics_per_route_without_intervals(tmp_path):
+    """#534: per project a compact table, its section's headline metrics as rows and its routes as columns by their names,
+    three significant figures without the intervals; a metric no route has is left out, a route not run here shows its
+    state when it ran in another project of the section; the wide HTML tables keep their first column in view."""
+    import evaluation
+    import overview
+    import summary
+    for kind, _, keys, _ in summary.SECTIONS:   # the headline metrics are of each kind's listed metrics
+        assert {k for k, _ in summary.HEADLINE[kind]} <= set(keys) and 3 <= len(summary.HEADLINE[kind]) <= 5
+    routes = ['unitas', 'mirge3', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner']
+    samples = [['sample', 'library', 'group', 'lane', 'runs', 'reads'], ['G1', 'G1', 'g', 'merged', 'SRR1', '100'], ['G2', 'G2', 'g', 'merged', 'SRR2', '100']]
+    spec = dict(libprepkit='Kit A', kind='biological', methods=routes)
+    metrics = [['metric'] + routes, ['detected', '412.5', '455.25', '301', '299.5', '410', '320', '388'],
+               ['mirna_reads', '1234567', '1199999', '987654', '980001', '1230000', '991000', '1100000'],
+               ['top10_share', '0.5', '0.5', '0.5', '0.5', '0.5', '0.5', '0.5'], ['voom_null_p05'] + [''] * 7]
+    wide = summary_project(tmp_path / 'projects', 'wide', dict(spec, name='set_a'), metrics, samples=samples)
+    evaluation.publish(wide / 'benchmark', metrics[0], metrics[1:], ['# set_a'], 200,
+                       {'metrics_ci.tsv': 'metric\trow\tvalue\tlow\thigh\ndetected\tunitas\t412.5\t400\t425\n'})
+    short = [[row[0]] + row[1:5] + row[6:] for row in metrics]   # nf-core/smrnaseq not run here
+    narrow = summary_project(tmp_path / 'projects', 'narrow', dict(spec, name='set_b'), short, samples=samples)
+    evaluation.publish(narrow / 'benchmark', short[0], short[1:], ['# set_b'], 200,
+                       {'routes.tsv': 'route\tstate\treason\nsmrnaseq\tnot run\tnot selected at prepare\n'})
+    text = summary.write([wide, narrow], tmp_path / 'summary.md').read_text()
+    names = ' | '.join(overview.route_name(r) for r in routes)
+    assert names == 'UNITAS | miRge3 | TEsmall | tiny-count | nf-core/smrnaseq | biocore HTSeq | biocore miraligner'
+    assert ('| [wide](projects/wide/benchmark/report.md) | ' + names + ' |\n|---|---|---|---|---|---|---|---|\n'
+            '| detected: miRNAs with 10+ reads (median per sample) | 413 | 455 | 301 | 300 | 410 | 320 | 388 |\n'
+            '| mirna_reads: miRNA reads (median per sample) | 1,230,000 | 1,200,000 | 988,000 | 980,000 | 1,230,000 | 991,000 | 1,100,000 |\n\n') in text
+    assert '| detected: miRNAs with 10+ reads (median per sample) | 413 | 455 | 301 | 300 | not run | 320 | 388 |' in text
+    assert '400–425' not in text and 'top10_share:' not in text and 'voom_null_p05:' not in text   # intervals and other metrics stay in the reports
+    assert summary.significant('0.00012345') == '0.000123' and summary.significant('2.0 (2–2)') == '2' and summary.significant('nan') == 'nan'
+    # #545 review: a headline row whose cells are all nan (e.g. a correlation over one sequence) is left out
+    routes, lines = summary.compact({'values': {('within_2fold', 'a'): '0.9', ('spearman_vs_oracle', 'a'): 'nan', ('cv', 'a'): 'not run'}},
+                                    [('within_2fold', 'w', ['a']), ('spearman_vs_oracle', 's', ['a']), ('cv', 'c', ['a'])])
+    assert [k for k, _, _ in lines] == ['within_2fold'] and routes == ['a']
+    page = summary.write([wide, narrow], tmp_path / 'summary.html').read_text()
+    assert ('<th><a href="projects/wide/benchmark/report.md">wide</a></th><th>UNITAS</th><th>miRge3</th>' in page
+            and '<td><code>detected</code>: miRNAs with 10+ reads (median per sample)</td><td class="num">413</td>' in page)
+    assert 'table thead tr:first-child th:first-child { background: var(--head)' in page   # the corner of a wide table stays in view
+    assert summary.plain('Each series (`benchmark.py depth`, #409) here.') == 'Each series (`benchmark.py depth`) here.'
 
 
 def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
@@ -1432,7 +1481,7 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
         benchmark.summarizer.write(projects, tmp_path / name)
     text = (tmp_path / 'summary.md').read_text()
     section = text[text.index('## At matched depth'):]
-    assert '| project | depth | unitas | mirge3 | mirflowz |' in section and 'tesmall' not in section
+    assert '| project | depth | UNITAS | miRge3 | mirflowz |' in section and 'TEsmall' not in section
     assert '| 1M | 150 (0.27M) | 160 (0.25M) |  |' in section and '500k' not in section   # 500k is not a matched depth
     assert '| full (150 per sample) | 581.5 (3M) | 640.5 (2.9M) | 435.5 (2.9M) |' in section
     html_text = (tmp_path / 'summary.html').read_text()
@@ -1456,8 +1505,8 @@ def test_summary_opens_with_curated_findings_checked_against_the_evaluations(tmp
     text = out.read_text()
     assert text.index('## Findings') < text.index('## Overview')
     assert '1. **mirge3 detects more miRNAs than unitas in plasma.**' in text and 'See: Biological samples.' in text and 'Caveat: One plasma set.' in text
-    assert 'mirge3 detected (bio_merged): 640.5; unitas detected (bio_merged): 581.5.' in text
-    assert '2. **An old reading.** (stale: a cited value has moved)' in text and 'unitas detected (bio_merged): 581.5 [written as 600]' in text
+    assert 'miRge3 detected (bio_merged): 640.5; UNITAS detected (bio_merged): 581.5.' in text   # the routes by their names (#534)
+    assert '2. **An old reading.** (stale: a cited value has moved)' in text and 'UNITAS detected (bio_merged): 581.5 [written as 600]' in text
     assert '3. **From a project left out.** (unchecked: a cited value is not in this summary)' in text
     page = summary.write(projects, tmp_path / 'summary.html', path).read_text()
     assert '<section class="findings"><h2>Findings</h2>' in page and '<li class="finding stale">' in page
@@ -1508,6 +1557,10 @@ def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
     cells = {('a', 0): ('0.95', overview.GOOD), ('a', 1): ('1.30', overview.POOR), ('b', 0): ('0.85', overview.INTERMEDIATE),
              ('b', 1): ('0.90', overview.GOOD), ('c', 0): ('not run', 'not run'), ('c', 1): ('not run', 'not run')}
     view = (['a', 'b', 'c'], cols, cells, None)
+    named = (['tinyrna'], cols, {('tinyrna', 0): ('0.95', overview.GOOD), ('tinyrna', 1): ('1.30', overview.POOR)}, None)
+    assert '| tiny-count | 0.95 ✓ | 1.30 ✗ |' in summary.overview_markdown(named) and any(   # the route by its name (#534)
+        line.startswith('- **tiny-count**') for line in summary.overview_markdown(named))
+    assert '<th class="route">tiny-count</th>' in ''.join(summary.overview_html(named)) and '<li><b>tiny-count</b>' in ''.join(summary.overview_html(named))
     assert overview.idle_routes(view) == ['c']
     assert overview.strengths(view) == [('a', ['Synthetic: share right'], ['Pools: error,']), ('b', ['Pools: error,'], [])]
     assert overview.cutoff(cols[0]) == '≥0.90 / <0.80' and overview.cutoff(cols[1]) == '≤1.00 / >1.20'
@@ -1520,7 +1573,8 @@ def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
     assert overview.idle_text({'a': {'not run'}, 'b': {'stopped'}, 'c': {'stopped', 'not run'}, 'd': set()}) == \
         'Declared but not run: a, d. Stopped (a check before scoring failed): b. Not run or stopped: c.'
     # the trade-off sentence names only routes whose bins show both sides
-    pools, syn = ('Equal-amount pools', 'within 2-fold', overview.UP, 0.95, 0.8, '{:.2f}'), ('Synthetic (2 sets)', 'right', overview.UP, 0.97, 0.9, '{:.2f}')
+    pools = (overview.KIND_NAMES['equimolar'], 'within 2-fold', overview.UP, 0.95, 0.8, '{:.2f}')
+    syn = ('Synthetic (2 sets)', 'right', overview.UP, 0.97, 0.9, '{:.2f}')
     bins = {'unitas': (overview.POOR, overview.GOOD), 'mirge3': (overview.POOR, overview.INTERMEDIATE), 'tesmall': (overview.GOOD, overview.POOR),
             'tinyrna': (overview.INTERMEDIATE, overview.POOR)}
     trade = (list(bins), [pools, syn], {(r, j): ('x', b[j]) for r, b in bins.items() for j in (0, 1)}, None)
@@ -1549,7 +1603,7 @@ def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_proj
         ('Equal-amount pools', 'share within 2-fold of exact matches (Kit A)', 'poor'), ('Equal-amount pools', 'share within 2-fold of exact matches (Kit B)', 'intermediate')]
     assert uniform[0][2] == {'unitas': '0.77', 'mirge3': '0.76', 'mirflowz': '0.74'} and routes[:3] == ['unitas', 'tesmall', 'mirge3']
     text = summary.markdown(summary.summarize(projects, tmp_path), view)
-    assert 'No route differs on: Equal-amount pools: share within 2-fold of exact matches (Kit A) (poor; unitas 0.77, mirge3 0.76, mirflowz 0.74)' in text
+    assert 'No route differs on: Equal-amount pools: share within 2-fold of exact matches (Kit A) (poor; UNITAS 0.77, miRge3 0.76, mirflowz 0.74)' in text
     page = summary.html_page(summary.summarize(projects, tmp_path), view)
     assert 'No route differs on: Equal-amount pools' in page and '<table class="overview">' not in page
     # a value whose interval (or range over the sets) reaches another bin is unclear, not binned (#534)
@@ -1688,8 +1742,8 @@ def test_summary_figures_take_projects_by_what_they_declare_and_need_matplotlib(
                 made('m2', 'mixture', 'within_1_5fold'), made('m1', 'mixture', 'within_1_5fold'),
                 made('ratio', 'pool', 'within_2fold', pool='ratiometric')]
     assert [(p.path.name, title) for p, _, title, _ in figures.interval_panels(projects)] == [
-        ('aa', 'Equal-amount pool, Kit A'), ('zz', 'Equal-amount pool, Kit B'), ('s2', 'Synthetic reads (seed 2)'),
-        ('m1', 'Mixture of known proportions (1)'), ('m2', 'Mixture of known proportions (2)')]
+        ('aa', 'Equal-amount pools, Kit A'), ('zz', 'Equal-amount pools, Kit B'), ('s2', 'Synthetic (seed 2)'),
+        ('m1', 'Tissue mixture (1)'), ('m2', 'Tissue mixture (2)')]   # the overview's names of the kinds (#534)
     paths = summary_projects(tmp_path / 'projects')
     out = tmp_path / 'out'
     out.mkdir()
@@ -1752,9 +1806,9 @@ def test_summary_html_is_self_contained_and_bad_inputs_fail(tmp_path):
     output = tmp_path / 'summary.html'
     summary.write(projects, output)
     page = output.read_text()
-    assert page.startswith('<!doctype html>') and '<th colspan="4">detected</th>' in page and '<a href="eq3/benchmark/report.md">eq3</a>' in page
+    assert page.startswith('<!doctype html>') and '<table class="compact">' in page and '<a href="eq3/benchmark/report.md">eq3</a>' in page
     assert not any(token in page for token in ('http', 'src=', '<link', '@import'))
-    assert '<td class="num">0.97</td><td class="num">0.95</td><td class="num">0.96</td>' in page
+    assert '<td class="num">0.77</td><td class="num">0.76</td><td class="num">0.74</td>' in page
     (projects[1] / 'benchmark/metrics.tsv').unlink()
     for args, message in (((projects, tmp_path / 'summary.txt'), 'must be .md or .html'),
                           ((projects, projects[0] / 'summary.md'), 'inside the project'),
@@ -3079,7 +3133,7 @@ def test_evaluate_de_adds_metrics_intervals_and_report(tmp_path):
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    assert 'voom_called: unitas' in summary_md.read_text()   # the preset's test in the summary (#527)
+    assert '| voom_called: designed changes called (limma-voom) |' in summary_md.read_text()   # the preset's test in the summary (#527)
 
 
 def test_evaluate_de_within_each_lab_scores_each_lab_and_against_the_oracle(tmp_path):
@@ -3128,7 +3182,8 @@ def test_evaluate_de_within_each_lab_scores_each_lab_and_against_the_oracle(tmp_
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    assert 'voom_fc_error_vs_oracle: unitas' in summary_md.read_text() and 'voom_fc_shift_vs_oracle: unitas' in summary_md.read_text()
+    # the DE row among the headline metrics; the comparison with the oracle's fits stays in the report (#534)
+    assert '| voom_called: designed changes called (limma-voom) |' in summary_md.read_text() and 'voom_fc_error_vs_oracle:' not in summary_md.read_text()
 
 
 @pytest.mark.parametrize('case, message', [
@@ -3612,7 +3667,7 @@ def test_evaluate_reports_null_comparisons(tmp_path):
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    assert 'voom_null_called: unitas' in summary_md.read_text()
+    assert '| voom_null_p05: null comparisons: share with p ≤ 0.05 (0.05 when calibrated) |' in summary_md.read_text()   # headline (#534)
 
 
 def test_evaluate_null_comparisons_without_a_contrast(tmp_path):
@@ -3708,11 +3763,11 @@ def test_routes_not_evaluated_get_a_state_in_the_report_and_the_summary(tmp_path
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    row = next(line for line in summary_md.read_text().splitlines() if line.startswith('| [project]'))
-    import summary
-    keys = next(keys for kind, _, keys, _ in summary.SECTIONS if kind == 'biological')
-    assert 'not run' not in row and 'stopped' not in row   # routes not run in any project of the section: one line, no columns (#534)
-    assert 'Declared but not run here: mirge3, tinyrna.' in summary_md.read_text() or 'Declared but not run here: tinyrna, mirge3.' in summary_md.read_text()
+    text = summary_md.read_text()
+    corner = next(line for line in text.splitlines() if line.startswith('| [project]') and 'UNITAS' in line)   # the compact table's header
+    # routes not run in any project of the section: one line, no columns (#534)
+    assert corner.endswith('| UNITAS |') and '| not run |' not in text and '| stopped |' not in text
+    assert 'Declared but not run here: miRge3, tiny-count.' in text or 'Declared but not run here: tiny-count, miRge3.' in text
     write(bench / 'routes.tsv', 'route\tstate\treason\nunitas\tstopped\tedited\n')   # not the published file: the summary refuses it
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)
@@ -3948,7 +4003,7 @@ def test_a_settings_variant_is_compared_with_the_defaults_in_the_summary(tmp_pat
         assert result.returncode == 0, result.stderr
     text = (tmp_path / 'summary.md').read_text()
     assert '### ko: settings against defaults' in text
-    assert '| knockout_surviving | mirge3 | quant.mirge3.db mirgenedb (other-db) | 0 | 1 | unitas 1 |' in text   # 0 < 1, then 1 = 1
+    assert '| knockout_surviving | miRge3 | quant.mirge3.db mirgenedb (other-db) | 0 | 1 | UNITAS 1 |' in text   # 0 < 1, then 1 = 1
     assert '<h3>ko: settings against defaults</h3>' in (tmp_path / 'summary.html').read_text()
     alone = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(variant), '--output', str(tmp_path / 'alone.md')],
                            capture_output=True, text=True, timeout=60)
