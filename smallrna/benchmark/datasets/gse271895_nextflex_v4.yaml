@@ -2,6 +2,9 @@
 # or LPS, in triplicate (PMID 40277349). NEXTflex Small RNA NGS Kit v4, NextSeq 2000, 51-nt reads, median 53M reads per library:
 # the deep NEXTflex v4 set of the depth analysis (#409). Reads as uploaded: raw, with the 3' adapter. One library (I2_LPS_C) has
 # only 55,677 reads. `prepare --per-group 1` takes one library per group.
+# GSM8387804 (N_DMSO_C) and GSM8387799 (W_DMSO_B) carry each other's siRNA in their reads: the control siRNA (a 21-nt
+# sequence absent from the human genome, 2-3% of the reads of the other control libraries) and the WRAP53 siRNA (reads on
+# WRAP53, about 100 per million as in the other WRAP53 libraries). Their arms are swapped here from GEO's titles.
 name: gse271895_nextflex_v4
 kind: biological
 organism: homo_sapiens
@@ -30,8 +33,8 @@ samples:
     runs:
       - {run: SRR29759875, reads: 57645958, md5: fe544fafd07a47af8c98588056f20e60, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/075/SRR29759875/SRR29759875.fastq.gz, sra: {md5: 559dbf4fd57333ca3aa3ca1d82d21f98, bytes: 937869834}}
   - sample: GSM8387804       # N_DMSO_C_VNS: Control siRNA DMSO treatment
-    group: control-DMSO
-    sirna: control
+    group: WRAP53-DMSO       # labelled control in GEO; its reads carry the WRAP53 siRNA (reads on WRAP53) and not the control siRNA: WRAP53
+    sirna: WRAP53
     drug: DMSO
     runs:
       - {run: SRR29759869, reads: 49337816, md5: b62714f010025e6275a03a35802b27f1, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/069/SRR29759869/SRR29759869.fastq.gz, sra: {md5: 4b8df4dffbed4724bd025e645163a60a, bytes: 806040192}}
@@ -132,8 +135,8 @@ samples:
     runs:
       - {run: SRR29759876, reads: 51068328, md5: c8cc0f356a5b985c9e4d47d6ec16c2cb, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/076/SRR29759876/SRR29759876.fastq.gz, sra: {md5: 7d4c00cfe66edf66dfbd39f3f93e703e, bytes: 831403415}}
   - sample: GSM8387799       # W_DMSO_B_VNS: WRAP53 siRNA with DMSO treatment
-    group: WRAP53-DMSO
-    sirna: WRAP53
+    group: control-DMSO      # labelled WRAP53 in GEO; its reads carry the control siRNA and not the WRAP53 siRNA: control
+    sirna: control
     drug: DMSO
     runs:
       - {run: SRR29759874, reads: 60278213, md5: 1915c0307d258bc0cf7b299270480e37, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/074/SRR29759874/SRR29759874.fastq.gz, sra: {md5: 592d601b1d052c789916b59977c9649b, bytes: 986774044}}
