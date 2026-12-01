@@ -497,19 +497,29 @@ def ratiometric_figure(projects, routes):
         return None
     import matplotlib.pyplot as plt
     import numpy as np
-    columns = min(4, max(sum(1 for q, *_ in panels if q is p) for p, _ in pools))
-    slots = []   # each pool starts a row
-    for p, _ in pools:
-        mine = [panel for panel in panels if panel[0] is p]
-        slots += mine + [None] * (-len(mine) % columns)
-    rows = len(slots) // columns
-    fig, axes = plt.subplots(rows, columns, figsize=(min(MAX_WIDTH, 2.45 * columns + 0.6), 2.75 * rows), sharex=True, sharey=True, squeeze=False)
+    blocks = [(p, [panel for panel in panels if panel[0] is p]) for p, _ in pools]
+    blocks = [(p, mine) for p, mine in blocks if mine]
+    columns = min(4, max(len(mine) for _, mine in blocks))
+    heights = [math.ceil(len(mine) / columns) for _, mine in blocks]
+    heading = len(blocks) > 1
+    # a subfigure per pool, its kit as the heading above its rows; the constrained layout keeps the panels square and large
+    fig = plt.figure(figsize=(min(MAX_WIDTH, 2.45 * columns + 0.6), 2.75 * sum(heights) + (0.35 * len(blocks) if heading else 0)), layout='constrained')
+    subfigures = fig.subfigures(len(blocks), 1, height_ratios=heights, squeeze=False)[:, 0] if heading else [fig]
     jitter = np.random.default_rng(0)
     values = [v for _, _, designed, observed in panels for v in list(designed.values()) + list(observed.get('oracle', {}).values())]
     spread = [v for _, r, _, observed in panels for v in observed[r].values()]
     lo, hi = around(values + list(np.percentile(spread, [1, 99])))   # a route's few extreme sequences (a zero count) sit at the edge
-    beyond, headed = False, set()
-    for ax, (p, route, designed, observed) in ((ax, slot) for ax, slot in zip(axes.flat, slots) if slot):
+    beyond = False
+    drawn = []
+    for subfigure, (p, mine), rows in zip(subfigures, blocks, heights):
+        axes = subfigure.subplots(rows, columns, sharex=True, sharey=True, squeeze=False)
+        if heading:
+            subfigure.suptitle('{} · {}'.format(overview.kit_label(p.kit), p.spec['name']), x=0.0, ha='left', fontsize=10.5, color=INK, weight='bold')
+        tidy(axes, len(mine), 'designed log2(A/B)')
+        for ax in axes[:, 0]:
+            ax.set_ylabel('observed log2(A/B)')
+        drawn += list(zip(axes.flat, mine))
+    for ax, (p, route, designed, observed) in drawn:
         ax.plot([lo, hi], [lo, hi], color=INK, lw=1, zorder=1)
         ids = list(observed[route])
         x = np.array([designed[i] for i in ids]) + jitter.uniform(-0.12, 0.12, len(ids))
@@ -531,17 +541,9 @@ def ratiometric_figure(projects, routes):
         ax.set_aspect('equal', adjustable='box')
         ax.grid(color=GRID)
         ax.set_title(label(route), loc='left', fontsize=10, color=INK, weight='bold')
-        if len(pools) > 1 and p not in headed:   # the kit once, above its pool's rows
-            headed.add(p)
-            ax.annotate('{} · {}'.format(overview.kit_label(p.kit), p.spec['name']), (0, 1), xycoords='axes fraction', xytext=(0, 24),
-                        textcoords='offset points', fontsize=10.5, color=INK, weight='bold', va='bottom')
-    tidy(axes, {k for k, slot in enumerate(slots) if slot}, 'designed log2(A/B)')
-    for ax in axes[:, 0]:
-        ax.set_ylabel('observed log2(A/B)')
     handles = [plt.Line2D([], [], color=INK, lw=1, label='observed = designed'),
                plt.Line2D([], [], color=INK2, marker='D', ms=4.5, mfc='white', lw=1, label='oracle (exact-match count): median per designed ratio')]
     fig.legend(handles=handles, loc='lower left', bbox_to_anchor=(0, 1), ncol=2, frameon=False, fontsize=8.5)
-    fig.tight_layout(h_pad=3 if len(pools) > 1 else None)
     caption = ('Each dot is one pool sequence, its observed log2(A/B) (centred on the sequences designed 1:1, as scored) against '
                'its designed ratio; look for dots on the black identity line, and compare with the grey oracle, the same reads '
                'counted by exact match, which shows how far the libraries themselves bend the ratios.{} Data: {}.').format(

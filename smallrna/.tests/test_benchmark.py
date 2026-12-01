@@ -1560,6 +1560,35 @@ def test_summary_section_figures_leave_out_routes_run_in_none_of_their_projects(
     plt.close(fig)
 
 
+def test_summary_set_ratio_figure_keeps_its_panels_large_with_two_pools(tmp_path, monkeypatch):
+    """#534: two set-ratio pools are a block of rows each under their kit, the panels about as wide as a quarter of the
+    page (not squeezed by the headings), titled by route alone."""
+    pytest.importorskip('matplotlib')
+    import shutil
+    import figures
+    import overview
+    projects = figure_projects(tmp_path / 'projects')
+    second = tmp_path / 'projects/ratio_b'
+    shutil.copytree(projects[5], second)
+    spec = yaml.safe_load((second / 'benchmark/dataset.yaml').read_text())
+    write(second / 'benchmark/dataset.yaml', yaml.safe_dump(dict(spec, name='ratio_pool_b', libprepkit='Kit B')))
+    kept = []
+    monkeypatch.setattr(figures, 'encoded', lambda fig: kept.append(fig) or '')
+    import matplotlib
+    matplotlib.use('Agg')
+    import matplotlib.pyplot as plt
+    with plt.rc_context(figures.STYLE):
+        made = figures.ratiometric_figure([overview.Project(p) for p in (projects[5], second)], ['unitas', 'mirge3', 'tesmall'])
+    assert made and len(kept) == 1
+    fig = kept[0]
+    fig.canvas.draw()
+    panels = [ax for sub in fig.subfigs for ax in sub.axes if ax.get_visible()]
+    assert len(panels) == 6 and [ax.get_title(loc='left') for ax in panels[:3]] == ['UNITAS', 'miRge3', 'TEsmall']
+    assert [sub._suptitle.get_text() for sub in fig.subfigs] == ['Kit A · ratio_pool', 'Kit B · ratio_pool_b']
+    assert min(ax.get_window_extent().width for ax in panels) / fig.dpi > 1.8   # inches; squeezed panels were a fraction of that
+    plt.close(fig)
+
+
 def test_summary_across_kinds_and_method_sets(tmp_path):
     projects = summary_projects(tmp_path / 'projects')
     before = sorted((p, p.stat().st_mtime_ns) for project in projects for p in project.rglob('*'))
