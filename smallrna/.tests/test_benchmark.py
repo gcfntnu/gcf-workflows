@@ -1471,6 +1471,33 @@ def test_summary_opens_with_curated_findings_checked_against_the_evaluations(tmp
             findings.read(write(tmp_path / 'bad.yaml', yaml.safe_dump(bad)))
 
 
+def test_findings_keep_the_written_precision_and_count_only_values_that_exist(tmp_path):
+    """#542 review: a citation's precision is the text it was written as (0.80, scientific notation); a non-finite value
+    is not a value (a citation of one is refused, an evaluation's nan leaves the finding unchecked); a depth value counts
+    only from a series of the evaluation now."""
+    import findings
+    import summary
+    cited = findings.read(write(tmp_path / 'f.yaml', 'findings:\n  - claim: x\n    evidence:\n'
+                                '      - {project: bio_merged, metric: detected, route: unitas, value: 0.80}\n'
+                                '      - {project: bio_merged, metric: detected, route: unitas, value: 5.82e+2}\n'))
+    first, second = (e['value'] for e in cited[0]['evidence'])
+    assert findings.tolerance(first) == pytest.approx(0.005) and '{}'.format(first) == '0.80'
+    assert findings.tolerance(second) == pytest.approx(0.5) and findings.tolerance(1.0e-06) == pytest.approx(5e-07)
+    assert findings.tolerance(findings.read(write(tmp_path / 'g.yaml', 'findings:\n  - claim: x\n    evidence:\n'
+                              '      - {project: p, metric: m, route: r, value: 1.0e-06}\n'))[0]['evidence'][0]['value']) == pytest.approx(5e-08)
+    row = {'project': 'p', 'values': {('m', 'a'): '0.82', ('n', 'a'): 'nan'}, 'depth': {('1M', 'a'): {'detected_10': '5'}}}
+    sections = [(None, None, None, [row])]
+    check = lambda value, metric='m', depth=None, current=lambda row: True: findings.check(
+        [{'claim': 'x', 'evidence': [dict({'project': 'p', 'metric': metric, 'route': 'a', 'value': value}, **({'depth': depth} if depth else {}))]}],
+        sections, current)[0][1]
+    assert check(findings.Written(0.8, '0.80')) == findings.STALE and check(findings.Written(0.8, '0.8')) == findings.CURRENT
+    assert check(0.5, 'n') == findings.UNCHECKED and findings.number('nan') is None
+    assert check(5, 'detected_10', '1M') == findings.CURRENT and check(5, 'detected_10', '1M', lambda row: False) == findings.UNCHECKED
+    with pytest.raises(ValueError, match='finite numeric value'):
+        findings.read(write(tmp_path / 'nan.yaml', 'findings:\n  - claim: x\n    evidence:\n      - {project: p, metric: m, route: r, value: .nan}\n'))
+    assert summary.current_depth({'values': {('detected', 'a'): '6'}, 'depth': {('full', 'a'): {'detected_10': '5'}}}) is False
+
+
 def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
     """#534: reader-facing text without issue numbers; per route, its good and poor columns; a route with no value in any
     column is one line, not a row."""
@@ -1488,6 +1515,21 @@ def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
     assert '- **a**: poor on Pools: error,; good on 1 of 2 columns.' in lines and '- **b**: no poor column; good on 1 of 2 columns.' in lines
     assert '| a | 0.95 ✓ | 1.30 ✗ |' in lines
     assert 'Declared but not run: c.' in lines and not any(line.startswith('| c |') for line in lines)
+    # #542 review: a value in a uniform column is a value; a route stopped is not called not run
+    assert overview.idle_routes(view + ([(cols[0], overview.GOOD, {'c': '0.99'})],)) == []
+    assert overview.idle_text({'a': {'not run'}, 'b': {'stopped'}, 'c': {'stopped', 'not run'}, 'd': set()}) == \
+        'Declared but not run: a, d. Stopped (a check before scoring failed): b. Not run or stopped: c.'
+    # the trade-off sentence names only routes whose bins show both sides
+    pools, syn = ('Equal-amount pools', 'within 2-fold', overview.UP, 0.95, 0.8, '{:.2f}'), ('Synthetic (2 sets)', 'right', overview.UP, 0.97, 0.9, '{:.2f}')
+    bins = {'unitas': (overview.POOR, overview.GOOD), 'mirge3': (overview.POOR, overview.INTERMEDIATE), 'tesmall': (overview.GOOD, overview.POOR),
+            'tinyrna': (overview.INTERMEDIATE, overview.POOR)}
+    trade = (list(bins), [pools, syn], {(r, j): ('x', b[j]) for r, b in bins.items() for j in (0, 1)}, None)
+    assert overview.trade_offs(trade) == ['Routes that count reads with a non-templated tail or an error on their miRNA (UNITAS) are far from '
+                                          'the exact-match reference on the equal-amount pools but near the truth on the synthetic sets; the '
+                                          'exact-match genome routes (TEsmall) are the reverse.']
+    assert overview.trade_offs((['mirge3', 'tinyrna'], [pools, syn], {k: v for k, v in trade[2].items() if k[0] in ('mirge3', 'tinyrna')}, None)) == []
+    assert summary.analysis_uniform((None, None, None, [('real data: null p ≤ 0.05', '0.050', 'bio_a, bio_b')]), str) == \
+        ['', 'The same in every row: real data: null p ≤ 0.05 0.050 (projects: bio_a, bio_b).']
 
 
 def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_projects_hold(tmp_path):
@@ -1522,6 +1564,12 @@ def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_proj
             return self.v
     assert overview.mean_metric([One(0.9, (0.85, 0.95))], 'm').spread(['a']) == {'a': (0.85, 0.95)}   # one project: its interval
     assert overview.mean_metric([One(0.9), One(0.8)], 'm').spread(['a']) == {'a': (0.8, 0.9)}          # several: their range
+    # #542 review: the projects with a value count, the spread's bounds are not rounded onto a cut-off, and the pool ratio and
+    # null columns have a range over their projects too
+    assert overview.mean_metric([One(0.9, (0.85, 0.95)), One(None)], 'm').spread(['a']) == {'a': (0.85, 0.95)}
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80, (0.946, 0.970)) == 'unclear'
+    ranged = overview.per_project([One(0.04), One(0.09)], lambda p, r: p.v, lambda v: max(0.0, v - 0.05))
+    assert ranged(['a']) == {'a': pytest.approx(0.015)} and ranged.spread(['a']) == {'a': (0.0, pytest.approx(0.04))}
     assert overview.build(projects[3:4]) is None   # the ratiometric pool here has no median_abs_error: no overview
 
 

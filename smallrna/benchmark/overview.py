@@ -141,16 +141,36 @@ def mean_metric(projects, metric, relative=False):
     def spread(routes):
         out = {}
         for r in routes:
-            if len(projects) == 1 and not relative:
-                ci = projects[0].intervals.get((metric, r))
+            given = [(p, v) for p, v in ((p, one(p, r)) for p in projects) if v is not None]   # the projects with a value
+            if len(given) == 1 and not relative:
+                ci = given[0][0].intervals.get((metric, r))
                 if ci:
                     out[r] = (ci[1], ci[2])
-            else:
-                values = [v for v in (one(p, r) for p in projects) if v is not None]
-                if len(values) > 1:
-                    out[r] = (min(values), max(values))
+            elif len(given) > 1:
+                out[r] = (min(v for _, v in given), max(v for _, v in given))
         return out
     get = lambda routes: {r: mean(one(p, r) for p in projects) for r in routes}
+    get.spread = spread
+    return get
+
+
+def per_project(projects, one, after=lambda v: v):
+    """{route: after(mean over `projects` of one(project, route))}; its `spread`, the range of after(one(project, route))
+    over the projects with a value, where there are two at least (#542 review: a mean between a good and a poor set)."""
+    def get(routes):
+        out = {}
+        for r in routes:
+            m = mean(one(p, r) for p in projects)
+            out[r] = None if m is None else after(m)
+        return out
+
+    def spread(routes):
+        out = {}
+        for r in routes:
+            values = [after(v) for v in (one(p, r) for p in projects) if v is not None]
+            if len(values) > 1:
+                out[r] = (min(values), max(values))
+        return out
     get.spread = spread
     return get
 
@@ -226,9 +246,8 @@ def columns(projects):
             chosen = [p for p in usable if p.kind == 'pool' and p.pool == pool and p.kit == kit and p.has(metric)]
             if not chosen:
                 continue
-            get = (lambda ps, m: lambda routes: {r: mean(p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
-                                                          and p.value(m, 'oracle') else None for p in ps) for r in routes})(chosen, metric) \
-                if relative else mean_metric(chosen, metric)
+            get = per_project(chosen, lambda p, r, m=metric: p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
+                              and p.value(m, 'oracle') else None) if relative else mean_metric(chosen, metric)
             out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} ({})'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
     mixture = [p for p in usable if p.kind == 'mixture' and p.has('linearity_error')]
     if mixture:
@@ -239,8 +258,7 @@ def columns(projects):
         out.append(('Knockout', 'miRNAs still counted where knocked out, not expected (n)', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
     nulls = [p for p in usable if p.kind == 'biological' and not p.lanes and p.preset and p.has('voom_null_p05')]
     if nulls:  # the preset's test (#527): limma-voom, TMMwsp factors, filterByExpr
-        get = (lambda ps: lambda routes: {r: (lambda v: None if v is None else max(0.0, v - NULL_LEVEL))(mean(p.value('voom_null_p05', r) for p in ps))
-                                          for r in routes})(nulls)
+        get = per_project(nulls, lambda p, r: p.value('voom_null_p05', r), lambda v: max(0.0, v - NULL_LEVEL))
         preset.append((PRESET_GROUP, 'real data: chance calls above the 5% expected', DOWN, 0.01, 0.03, '{:.3f}', get, nulls))
     out += preset
     decoy = [p for p in usable if p.kind == 'synthetic' and p.has('decoy_as_mirna')]
@@ -260,9 +278,10 @@ def columns(projects):
 
 
 def binned(text, fmt, direction, good, poor, spread=None):
-    """A shown value's bin, UNCLEAR when its spread (low, high) reaches another bin (#534)."""
+    """A shown value's bin, UNCLEAR when its spread (low, high) reaches another bin (#534); the value binned as shown, the
+    spread unrounded, so a bound just past a cut-off is not rounded onto it (#542 review)."""
     tag = bin_of(float(text), direction, good, poor)
-    if spread and len({bin_of(float(fmt.format(x)), direction, good, poor) for x in spread} | {tag}) > 1:
+    if spread and len({bin_of(x, direction, good, poor) for x in spread} | {tag}) > 1:
         return UNCLEAR
     return tag
 
@@ -325,10 +344,32 @@ GLYPH = {GOOD: '✓', INTERMEDIATE: '–', POOR: '✗', UNCLEAR: '≈'}   # besi
 
 
 def idle_routes(view):
-    """The routes with no value in any column (each cell a state such as `not run`), shown as one line, not a row."""
+    """The routes with no value in any column (each cell a state such as `not run`), shown as one line, not a row; a value
+    in a uniform column (view[4]) counts (#542 review)."""
     routes, cols, cells = view[:3]
-    return [r for r in routes if all(cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None) or cells[(r, j)][0] == 'n/a'
-                                     for j in range(len(cols)))]
+    in_uniform = {r for _, _, values in (view[4] if len(view) > 4 else []) for r in values}
+    return [r for r in routes if r not in in_uniform and all(
+        cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None) or cells[(r, j)][0] == 'n/a' for j in range(len(cols)))]
+
+
+def idle_states(view):
+    """{route: {its recorded states}} of the idle routes, for idle_text."""
+    routes, cols, cells = view[:3]
+    return {r: {cells[(r, j)][1] for j in range(len(cols)) if cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None)}
+            for r in idle_routes(view)}
+
+
+IDLE_LABELS = ('Declared but not run', 'Stopped (a check before scoring failed)', 'Not run or stopped')
+
+
+def idle_text(states, where=''):
+    """The routes with no value, by recorded state (#542 review): {route: {states}} -> 'Declared but not run: a. Stopped
+    (a check before scoring failed): b.'; a route stopped in some projects and not run in others, `Not run or stopped`."""
+    groups = {}
+    for r, found in states.items():
+        label = IDLE_LABELS[1] if found == {'stopped'} else IDLE_LABELS[2] if 'stopped' in found else IDLE_LABELS[0]
+        groups.setdefault(label, []).append(r)
+    return ' '.join('{}{}: {}.'.format(k, where, ', '.join(groups[k])) for k in IDLE_LABELS if k in groups)
 
 
 def strengths(view):
@@ -346,17 +387,22 @@ def strengths(view):
 
 HAIRPIN_TOLERANT = ('unitas', 'mirge3', 'smrnaseq')
 EXACT_GENOME = ('tesmall', 'tinyrna', 'biocore_htseq')
+ROUTE_NAMES = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'smrnaseq': 'smrnaseq', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count',
+               'biocore_htseq': 'biocore_htseq'}
 
 
 def trade_offs(view):
-    """Fixed sentences on the overview's known trade-offs, each shown only when the bins show it (#534)."""
+    """Fixed sentences on the overview's known trade-offs, each shown only when the bins show it (#534), naming the routes
+    whose bins show both sides: poor on one dataset and good on the other (#542 review)."""
     found = {r: (good, poor) for r, good, poor in strengths(view)}
-    poor_on = lambda routes, group: any(any(c.startswith(group) for c in found[r][1]) for r in routes if r in found)
+    on = lambda columns, group: any(c.startswith(group) for c in columns)
+    tolerant = [r for r in HAIRPIN_TOLERANT if r in found and on(found[r][1], 'Equal-amount pools') and on(found[r][0], 'Synthetic')]
+    exact = [r for r in EXACT_GENOME if r in found and on(found[r][1], 'Synthetic') and on(found[r][0], 'Equal-amount pools')]
     out = []
-    if poor_on(HAIRPIN_TOLERANT, 'Equal-amount pools') and poor_on(EXACT_GENOME, 'Synthetic'):
-        out.append('Routes that count reads with a non-templated tail or an error on their miRNA (UNITAS, miRge3, smrnaseq) are '
-                   'far from the exact-match reference on the equal-amount pools but near the truth on the synthetic sets; the '
-                   'exact-match genome routes (TEsmall, tiny-count, biocore_htseq) are the reverse.')
+    if tolerant and exact:
+        out.append('Routes that count reads with a non-templated tail or an error on their miRNA ({}) are far from the exact-match '
+                   'reference on the equal-amount pools but near the truth on the synthetic sets; the exact-match genome routes ({}) '
+                   'are the reverse.'.format(', '.join(ROUTE_NAMES[r] for r in tolerant), ', '.join(ROUTE_NAMES[r] for r in exact)))
     return out
 
 
@@ -450,7 +496,7 @@ def analysis(paths):
     keep = [i for i in range(len(columns)) if contributed[i]]
     # a column with one value in every row separates no test or normalisation: one line below the table (#534)
     same = [i for i in keep if len(rows) > 1 and len({row[2 + i] for row in rows}) == 1]
-    uniform = [(columns[i][0], rows[0][2 + i]) for i in same]
+    uniform = [(columns[i][0], rows[0][2 + i], ', '.join(p.path.name for p in columns[i][1] if p.path.name in contributed[i])) for i in same]
     keep = [i for i in keep if i not in same]
     if not keep and not uniform:
         return None

@@ -298,7 +298,8 @@ def summarize(projects, out_dir):
         idle = [m for m in methods if all(m in row['status'] or m not in row['columns'] for row in rows)]
         metrics = [(k, [m for m in methods if m not in idle and any((k, m) in row['values'] for row in rows)]) for k in keys]
         metrics = [(k, ms) for k, ms in metrics if ms]
-        note = note + (' Declared but not run here: {}.'.format(', '.join(idle)) if idle else '')
+        states = {m: {row['status'][m] for row in rows if m in row['status']} for m in idle}
+        note = note + (' ' + overview_table.idle_text(states, ' here') if idle else '')
         sections.append((title, note, metrics, rows, over_seeds(rows, metrics), settings_variants(rows, metrics)))
     return sections
 
@@ -455,7 +456,7 @@ def overview_markdown(view):
     lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor, ≈ the value\'s interval (or range over the sets) crosses a cut-off; '
               'they are fixed cut-offs, not tests of differences between routes.'] + uniform_lines(view, markdown_cell)
     if idle:
-        lines += ['', 'Declared but not run: {}.'.format(markdown_cell(', '.join(idle)))]
+        lines += ['', markdown_cell(overview_table.idle_text(overview_table.idle_states(view)))]
     return lines + ['', 'Cut-offs (good / poor): ' + markdown_cell(overview_table.cutoffs(cols)) + '.']
 
 
@@ -473,9 +474,9 @@ def analysis_markdown(table):
 
 
 def analysis_uniform(table, escape):
-    """The analysis overview's columns with one value in every row, as one line (#534)."""
+    """The analysis overview's columns with one value in every row, as one line, each with its projects (#534)."""
     uniform = table[3] if len(table) > 3 else []
-    return ['', escape('The same in every row: ' + '; '.join('{} {}'.format(h, v) for h, v in uniform) + '.')] if uniform else []
+    return ['', escape('The same in every row: ' + '; '.join('{} {} (projects: {})'.format(h, v, s) for h, v, s in uniform) + '.')] if uniform else []
 
 
 def analysis_html(table):
@@ -660,7 +661,7 @@ def overview_html(view):
             '</tbody></table></div>', '<p class="legend">{} Fixed cut-offs, not tests of differences between routes; ≈: the '
             'value\'s interval (or range over the sets) crosses a cut-off; each header\'s tooltip gives its cut-offs.</p>'.format(legend)] +
             ['<p>{}</p>'.format(line) for line in uniform_lines(view, html.escape) if line] +
-            (['<p>Declared but not run: {}.</p>'.format(html.escape(', '.join(idle)))] if idle else []) +
+            (['<p>{}</p>'.format(html.escape(overview_table.idle_text(overview_table.idle_states(view))))] if idle else []) +
             ['<details><summary>Cut-offs (good / poor)</summary><p>{}.</p></details>'.format(html.escape(overview_table.cutoffs(cols)))])
 
 
@@ -819,7 +820,7 @@ def write(projects, output, findings=None):
         if findings:
             if Path(findings).resolve() == output.resolve():
                 raise ValueError('--output {} is the findings file'.format(output))
-            checked = findings_file.check(findings_file.read(findings), sections)
+            checked = findings_file.check(findings_file.read(findings), sections, current_depth)
         text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections),
                       checked=checked, **extra)
         check_directory_identity(directory, output.parent)
