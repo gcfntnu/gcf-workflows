@@ -51,7 +51,7 @@ The QC delivery contract (one sample-specific job, copied reports, validation of
 | `db.<reference>.release` / `assembly` | Releases in `main.config` | [main.config](../main.config), project |
 | `ref_dir` / `GCF_REFDIR` | Not set; custom reference directory | Project / environment ([#240](https://github.com/gcfntnu/gcf-workflows/issues/240)) |
 
-There is no `wgs.config`; defaults come from `main.config` and the kit entry. Precedence is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
+[wgs.config](wgs.config) ships empty. WGS reads it after the project, kit and shared settings and uses it to fill missing values. A project can select its own reference database and assembly in `config.yaml`. See [configuration precedence](../docs/configuration.md#effective-precedence).
 
 ## Tests
 
