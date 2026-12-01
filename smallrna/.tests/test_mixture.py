@@ -492,6 +492,10 @@ def test_replicate_error_per_stratum_over_the_pairs_every_method_counts():
     # a bootstrap resample keeps the full set's masks
     drawn = mixture.abundance_values(scores['noisy'], mixture.abundance_masks(scores, list(scores)), features=[0, 0, 1], replicates=without)
     assert drawn['replicate_pairs.cpm_100+'] == len(PROFILE) - 1
+    # a repeated row counts twice in the resample's median (#544 review): rows 0, 0, 1 with distinct replicate errors
+    first, second = (abs(scores['noisy'].replicate[i, 0]) for i in (0, 1))
+    assert first != second and drawn['replicate_error.cpm_100+'] == pytest.approx(round(float(np.median([first, first, second])), 4))
+    assert drawn['replicate_error.cpm_100+'] == scores['noisy'].values([0, 0, 1], replicates=without['cpm_100+'])['replicate_error']
     # the stratum is the methods' mean reads per million in the pair: `rare` at 12 reads (about 60 per million) in one
     # method's replicates and 30 (about 150) in another's averages to about 105, the top stratum; 12 and 15 stay below 100
     def reads(n):

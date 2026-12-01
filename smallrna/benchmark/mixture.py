@@ -297,9 +297,11 @@ def abundance_values(score, masks, features=None, subjects=None, replicates=None
         values = score.values(features, subjects, pairs=mask)
         out.update({'{}.{}'.format(k, name): values[k] for k in ABUNDANCE_KEYS})
         out['{}.{}'.format(ABUNDANCE_COUNT, name)] = int(mask.sum())
-    for name, mask in (replicates or {}).items():
-        values = score.values(features, subjects, replicates=mask)
-        out.update({'{}.{}'.format(k, name): values[k] for k in REPLICATE_KEYS})
+    rows = np.arange(score.replicate.shape[0]) if features is None else np.asarray(features, dtype=int)
+    for name, mask in (replicates or {}).items():  # only the masked median: no full scoring per stratum (#544 review)
+        chosen = np.abs(score.replicate[rows][mask[rows]]) if len(rows) and mask.any() else np.empty(0)
+        chosen = chosen[~np.isnan(chosen)]
+        out['replicate_error.{}'.format(name)] = round(float(np.median(chosen)), 4) if chosen.size else float('nan')
         out['{}.{}'.format(REPLICATE_COUNT, name)] = int(mask.sum())
     return out
 
