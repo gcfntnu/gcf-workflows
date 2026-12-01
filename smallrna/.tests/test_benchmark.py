@@ -1531,6 +1531,35 @@ def test_summary_section_figures_are_left_out_without_their_data(tmp_path):
         assert '<figure class="section">' not in section_of(page, title)   # the section is there, without a figure
 
 
+def test_summary_section_figures_leave_out_routes_run_in_none_of_their_projects(tmp_path, monkeypatch):
+    """#534: a route declared but run in none of a figure's projects has no row or panel in it (as the overview's idle
+    routes are one line); a route run in some of them shows its state where it was not run."""
+    pytest.importorskip('matplotlib')
+    import evaluation
+    import figures
+    projects = figure_projects(tmp_path / 'projects')
+    for project in projects:   # mirflowz declared everywhere, never run; tesmall stopped in the knockout only
+        rows = [line.split('\t') for line in (project / 'benchmark/metrics.tsv').read_text().splitlines()]
+        stopped = ['tesmall'] if project.name == 'ko' else []
+        keep = [i for i, c in enumerate(rows[0]) if c not in stopped]
+        states = ''.join('{}\tevaluated\t\n'.format(c) for c in rows[0][1:] if c not in stopped + ['oracle', 'truth'])
+        states += ''.join('{}\tstopped\tchecks failed\n'.format(c) for c in stopped) + 'mirflowz\tnot run\tnot selected\n'
+        rows = [[r[i] for i in keep] for r in rows]
+        evaluation.publish(project / 'benchmark', rows[0], rows[1:], ['# x'], None, {'routes.tsv': 'route\tstate\treason\n' + states})
+    labelled, states = set(), []
+    monkeypatch.setattr(figures, 'label', lambda route: labelled.add(route) or route)
+    monkeypatch.setattr(figures, 'state', lambda ax, project, route, i: states.append((project.path.name, route, project.status.get(route))))
+    built = figures.sections(projects)
+    assert sum(len(v) for v in built.values()) == 6
+    assert 'mirflowz' not in labelled and {'unitas', 'mirge3', 'tesmall'} <= labelled
+    assert set(states) == {('ko', 'tesmall', 'stopped')}   # its row in the knockout and detection figures says so
+    import matplotlib.pyplot as plt
+    fig, axes = plt.subplots(1, 2, figsize=(8, 3))   # a subtitle wraps to its panel, not into the next one
+    text = figures.wrap(axes[0], 'a_pool_with_a_long_dataset_name: 387 sequences, each the median over the samples')
+    assert '\n' in text and max(map(len, text.split('\n'))) * 8.2 * 0.6 <= axes[0].get_position().width * 8 * 72
+    plt.close(fig)
+
+
 def test_summary_across_kinds_and_method_sets(tmp_path):
     projects = summary_projects(tmp_path / 'projects')
     before = sorted((p, p.stat().st_mtime_ns) for project in projects for p in project.rglob('*'))

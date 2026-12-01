@@ -276,7 +276,8 @@ analysis.
    stay in each `report.md`. A metric no route of the project has is left out.
    In HTML, each section has its figure (`figures.sections`, #534) between its project rows and the compact tables,
    the routes in one order and colour across all figures and named beside their marks, with a caption on what to look
-   for; a figure without its data is left out, and none without matplotlib:
+   for; a route run in none of a figure's projects is left out of it, a figure without its data is left out, and none
+   without matplotlib:
    - synthetic data: `recovered`, `precision` and `exact` per route, a point per seed of each declaration (the line
      spans the seeds; one draw shows its bootstrap interval), with the truth's value;
    - equal-amount pools: per scored exact sequence log2((route + 1) / (oracle + 1)), the median over the samples where

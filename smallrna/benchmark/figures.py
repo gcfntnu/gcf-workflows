@@ -23,6 +23,7 @@ import math
 import re
 
 import statistics
+import textwrap
 
 import abundance
 import overview
@@ -260,7 +261,7 @@ def depth_figure(project):
     ax.text(1.005, 0.9, '90%', transform=ax.get_yaxis_transform(), fontsize=7.5, color=INK2, va='center')
     if strata:
         ax.legend(frameon=False, fontsize=8.5, loc='lower right', title='abundance at full depth', title_fontsize=8.5)
-    headline(ax, 'How deep to sequence to see a miRNA', 'MiRNAs found in the full data, grouped by abundance (reads per\n'
+    headline(ax, 'How deep to sequence to see a miRNA', 'miRNAs found in the full data, grouped by abundance (reads per\n'
              'million, CPM): share still seen in fewer reads')
     ax = axes[1]
     steps = list(zip(order, order[1:]))
@@ -317,6 +318,13 @@ def around(values, low=None, high=None, pad=0.08):
     return max(lo - margin, low) if low is not None else lo - margin, min(hi + margin, high) if high is not None else hi + margin
 
 
+def wrap(ax, text, fontsize=8.2):
+    """`text` wrapped to the width of `ax` (as laid out before tight_layout, which leaves it about as wide), so a
+    subtitle does not run into the panel beside it; its own line breaks kept."""
+    chars = max(20, int(ax.get_position().width * ax.figure.get_figwidth() * 72 / (fontsize * 0.6)))
+    return '\n'.join(textwrap.fill(line, chars, break_long_words=False) for line in text.split('\n'))
+
+
 def tidy(axes, used, xlabel=None):
     """Hide the panels past `used` (or not in it, a set of positions in axes.flat), and give the lowest shown panel of
     each column its x tick labels and `xlabel`."""
@@ -346,12 +354,14 @@ def synthetic_figure(projects, routes, draws):
     if not groups:
         return None
     import matplotlib.pyplot as plt
-    shown = [r for r in routes if any(q.value(m, r) is not None or r in q.status for g in groups for q in g for m, _ in metrics)]
+    # a route without a value in any of the figure's projects (not run in all of them) has no row (#534)
+    shown = [r for r in routes if any(q.value(m, r) is not None for g in groups for q in g for m, _ in metrics)]
     fig, axes = plt.subplots(len(groups), len(metrics), figsize=(min(MAX_WIDTH, 3.2 * len(metrics) + 1.2), (0.36 * len(shown) + 1.9) * len(groups)),
                              sharey=True, squeeze=False)
     for g, group in enumerate(groups):
         seeds = [q.seed for q in group if q.seed is not None]
         about = '{}: {}'.format(group[0].spec['name'], 'seeds ' + ', '.join(map(str, seeds)) if len(group) > 1 else 'one draw')
+        subtitles = [wrap(axes[g][c], text + ('\n' + about if c == 0 else '')) for c, (_, text) in enumerate(metrics)]
         for c, (metric, text) in enumerate(metrics):
             ax = axes[g][c]
             drawn = []
@@ -376,7 +386,7 @@ def synthetic_figure(projects, routes, draws):
             if drawn:
                 ax.set_xlim(*around(drawn, 0.0, 1.02))
             ax.grid(axis='x', color=GRID)
-            headline(ax, metric, text + ('\n' + about if c == 0 else '\n'), 3)
+            headline(ax, metric, subtitles[c], max(s.count('\n') + 1 for s in subtitles))
         axes[g][-1].set_xlabel('better →', color=INK2, loc='right', fontsize=8.5)
     route_axis(axes[0][0], shown)
     fig.tight_layout(h_pad=3)
@@ -407,7 +417,7 @@ def equimolar_figure(projects, routes):
         for row in table[1]:
             if row['group'] == 'exact' and not row['shared_with'] and float(row['oracle']) > 0:
                 for r in table[0]:
-                    if row[r] != 'NA':
+                    if row[r] != 'NA' and r not in p.status:
                         ratios.setdefault(r, {}).setdefault(row['pool_id'], []).append(math.log2((float(row[r]) + 1) / (float(row['oracle']) + 1)))
         ratios = {r: [statistics.median(v) for v in by.values()] for r, by in ratios.items()}
         if ratios:
@@ -416,7 +426,7 @@ def equimolar_figure(projects, routes):
         return None
     import matplotlib.pyplot as plt
     import numpy as np
-    shown = [r for r in routes if any(r in ratios or r in p.status for p, ratios in panels)]
+    shown = [r for r in routes if any(r in ratios for _, ratios in panels)]   # a route run in none of them has no row
     columns = min(3, len(panels))
     rows = math.ceil(len(panels) / columns)
     fig, axes = plt.subplots(rows, columns, figsize=(min(MAX_WIDTH, 3.6 * columns + 1.4), (0.42 * len(shown) + 1.6) * rows),
@@ -436,9 +446,11 @@ def equimolar_figure(projects, routes):
             ax.plot([low, q1], [i, i], [q3, high], [i, i], color=INK, lw=1, zorder=3)
             ax.add_patch(plt.Rectangle((q1, i - 0.3), q3 - q1, 0.6, fill=False, ec=INK, lw=1.1, zorder=3))
             ax.plot([median, median], [i - 0.3, i + 0.3], color=INK, lw=2.2, zorder=3)
-        n = max(len(v) for v in ratios.values())
-        headline(ax, '{}, {}'.format(overview.KIND_NAMES['equimolar'], overview.kit_label(p.kit)),
-                 '{}: {} sequences, each the median\nover the samples'.format(p.spec['name'], n))
+    subtitles = [wrap(ax, '{}: {} sequences, each the median over the samples'.format(p.spec['name'], max(len(v) for v in ratios.values())))
+                 for ax, (p, ratios) in zip(axes.flat, panels)]
+    for ax, (p, _), subtitle in zip(axes.flat, panels, subtitles):
+        headline(ax, '{}, {}'.format(overview.KIND_NAMES['equimolar'], overview.kit_label(p.kit)), subtitle,
+                 max(s.count('\n') + 1 for s in subtitles))
         ax.grid(axis='x', color=GRID)
     tidy(axes, len(panels), 'log2(route / exact-match count)')
     axes[0][0].set_xlim(*around(values))
@@ -496,7 +508,7 @@ def ratiometric_figure(projects, routes):
     values = [v for _, _, designed, observed in panels for v in list(designed.values()) + list(observed.get('oracle', {}).values())]
     spread = [v for _, r, _, observed in panels for v in observed[r].values()]
     lo, hi = around(values + list(np.percentile(spread, [1, 99])))   # a route's few extreme sequences (a zero count) sit at the edge
-    beyond = False
+    beyond, headed = False, set()
     for ax, (p, route, designed, observed) in ((ax, slot) for ax, slot in zip(axes.flat, slots) if slot):
         ax.plot([lo, hi], [lo, hi], color=INK, lw=1, zorder=1)
         ids = list(observed[route])
@@ -505,8 +517,9 @@ def ratiometric_figure(projects, routes):
         inside = (y >= lo) & (y <= hi)
         color = ROUTE_COLOR.get(route, OTHER)
         ax.scatter(x[inside], y[inside], s=10, color=color, alpha=0.55, lw=0, zorder=2)
-        if not inside.all():   # hollow at the edge
-            ax.scatter(x[~inside], np.clip(y[~inside], lo, hi), s=14, facecolors='none', edgecolors=color, lw=1, zorder=2, clip_on=False)
+        if not inside.all():   # hollow, just inside the frame
+            edge = (hi - lo) * 0.025
+            ax.scatter(x[~inside], np.clip(y[~inside], lo + edge, hi - edge), s=14, facecolors='none', edgecolors=color, lw=1, zorder=2)
             beyond = True
         levels = sorted(set(designed.values()))
         medians = [(d, statistics.median(o for i, o in observed.get('oracle', {}).items() if designed[i] == d)) for d in levels
@@ -517,15 +530,18 @@ def ratiometric_figure(projects, routes):
         ax.set_ylim(lo, hi)
         ax.set_aspect('equal', adjustable='box')
         ax.grid(color=GRID)
-        ax.set_title(label(route) + (' · {}'.format(overview.kit_label(p.kit)) if len(pools) > 1 else ''), loc='left', fontsize=10, color=INK,
-                     weight='bold')
+        ax.set_title(label(route), loc='left', fontsize=10, color=INK, weight='bold')
+        if len(pools) > 1 and p not in headed:   # the kit once, above its pool's rows
+            headed.add(p)
+            ax.annotate('{} · {}'.format(overview.kit_label(p.kit), p.spec['name']), (0, 1), xycoords='axes fraction', xytext=(0, 24),
+                        textcoords='offset points', fontsize=10.5, color=INK, weight='bold', va='bottom')
     tidy(axes, {k for k, slot in enumerate(slots) if slot}, 'designed log2(A/B)')
     for ax in axes[:, 0]:
         ax.set_ylabel('observed log2(A/B)')
     handles = [plt.Line2D([], [], color=INK, lw=1, label='observed = designed'),
                plt.Line2D([], [], color=INK2, marker='D', ms=4.5, mfc='white', lw=1, label='oracle (exact-match count): median per designed ratio')]
     fig.legend(handles=handles, loc='lower left', bbox_to_anchor=(0, 1), ncol=2, frameon=False, fontsize=8.5)
-    fig.tight_layout()
+    fig.tight_layout(h_pad=3 if len(pools) > 1 else None)
     caption = ('Each dot is one pool sequence, its observed log2(A/B) (centred on the sequences designed 1:1, as scored) against '
                'its designed ratio; look for dots on the black identity line, and compare with the grey oracle, the same reads '
                'counted by exact match, which shows how far the libraries themselves bend the ratios.{} Data: {}.').format(
@@ -547,7 +563,7 @@ def mixture_figure(projects, routes):
         return None
     import matplotlib.pyplot as plt
     strata = [s for s in abundance.NAMES if any(p.has('linearity_error.' + s) for p in mixtures)]
-    shown = [r for r in routes if any(p.value('linearity_error.' + s, r) is not None or r in p.status for p in mixtures for s in strata)]
+    shown = [r for r in routes if any(p.value('linearity_error.' + s, r) is not None for p in mixtures for s in strata)]   # not idle routes
     values = [v for p in mixtures for r in shown for s in strata for k in ('linearity_error.', 'replicate_error.') for v in [p.value(k + s, r)]
               if v is not None]
     fig, axes = plt.subplots(len(mixtures), len(strata), figsize=(min(MAX_WIDTH, 2.3 * len(strata) + 1.4), (0.36 * len(shown) + 1.7) * len(mixtures)),
@@ -610,7 +626,7 @@ def biological_figure(projects, routes):
     from matplotlib.colors import LinearSegmentedColormap
     cmap = LinearSegmentedColormap.from_list('agreement', HEAT)
     top = max([v for _, pairs in shown_projects for v in pairs.values()] + [0.1])
-    shown = [r for r in routes if any(p.value('detected', r) is not None or r in p.status or any(r in k for k in pairs) for p, pairs in shown_projects)]
+    shown = [r for r in routes if any(p.value('detected', r) is not None or any(r in k for k in pairs) for p, pairs in shown_projects)]   # not idle routes
     heat = any(pairs for _, pairs in shown_projects)
     most = max([v for p, _ in shown_projects for r in shown for v in [p.value('detected', r)] if v is not None] + [1])
     fig, axes = plt.subplots(len(shown_projects), 2 if heat else 1, squeeze=False, gridspec_kw={'width_ratios': [1, 1.15]} if heat else None,
@@ -630,7 +646,7 @@ def biological_figure(projects, routes):
         ax.grid(axis='x', color=GRID)
         ax.set_axisbelow(True)
         ax.set_xlabel('miRNAs with 10+ reads (median per sample)')
-        headline(ax, project.spec['name'], 'MiRNAs each route detects', 2 if heat else None)
+        headline(ax, project.spec['name'], wrap(ax, 'miRNAs each route detects'), 2 if heat else None)
         if not heat:
             continue
         ax = axes[n][1]
@@ -669,7 +685,7 @@ def knockout_figure(projects, routes):
     if not knockouts:
         return None
     import matplotlib.pyplot as plt
-    shown = [r for r in routes if any(p.value('knockout_surviving', r) is not None or r in p.status for p in knockouts)]
+    shown = [r for r in routes if any(p.value('knockout_surviving', r) is not None for p in knockouts)]   # not idle routes
     split = any(p.has('knockout_surviving_unexpected') for p in knockouts)
     fig, axes = plt.subplots(len(knockouts), 1, figsize=(7.5, (0.36 * len(shown) + 1.7) * len(knockouts)), squeeze=False, sharex=True)
     top = max(v for p in knockouts for r in shown for v in [p.value('knockout_surviving', r)] if v is not None)
@@ -694,8 +710,8 @@ def knockout_figure(projects, routes):
         ax.set_xlim(0, top * 1.45 if split else top * 1.15)
         ax.grid(axis='x', color=GRID)
         ax.set_axisbelow(True)
-        headline(ax, project.spec['name'], 'MiRNAs keeping more than 25% of their reads per million in the knockout of\n'
-                 'miRNA processing (DROSHA) against the control cells')
+        headline(ax, project.spec['name'], wrap(ax, 'miRNAs keeping more than 25% of their reads per million in the knockout of '
+                                                    'miRNA processing (DROSHA) against the control cells'))
     axes[-1][0].set_xlabel('miRNAs surviving the knockout')
     if split:
         handles = [plt.Rectangle((0, 0), 1, 1, color=INK2, label='not expected to survive'),
