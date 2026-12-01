@@ -1409,7 +1409,7 @@ def test_summary_across_kinds_and_method_sets(tmp_path):
             '| within_2fold: share within 2-fold of the exact-match count | 0.77 | 0.76 | 0.74 |\n') in text
     assert ('| [eq2](../projects/eq2/benchmark/report.md) | UNITAS | miRge3 |\n|---|---|---|\n'
             '| within_2fold: share within 2-fold of the exact-match count | 0.86 | 0.85 |\n') in text
-    assert '| called: designed changes seen 2-fold | 0.88 | 0.89 |\n| false_calls: unchanged sequences seen 2-fold | 0.05 | 0.06 |' in text
+    assert '| called: designed 2-fold changes seen 2-fold in their direction | 0.88 | 0.89 |\n| false_calls: designed under 2-fold apart, seen 2-fold | 0.05 | 0.06 |' in text
     # biological: three significant figures, halves rounded up, counts in full with thousands separators
     assert '| [bio_lanes](../projects/bio_lanes/benchmark/report.md) | plasma | Kit A | 3 lanes of 2 samples | 300 | 100 |' in text
     assert ('| detected: miRNAs with 10+ reads (median per sample) | 582 | 641 | 436 |\n'
@@ -1448,6 +1448,10 @@ def test_summary_compact_tables_have_headline_metrics_per_route_without_interval
     assert '| detected: miRNAs with 10+ reads (median per sample) | 413 | 455 | 301 | 300 | not run | 320 | 388 |' in text
     assert '400–425' not in text and 'top10_share:' not in text and 'voom_null_p05:' not in text   # intervals and other metrics stay in the reports
     assert summary.significant('0.00012345') == '0.000123' and summary.significant('2.0 (2–2)') == '2' and summary.significant('nan') == 'nan'
+    # #545 review: a headline row whose cells are all nan (e.g. a correlation over one sequence) is left out
+    routes, lines = summary.compact({'values': {('within_2fold', 'a'): '0.9', ('spearman_vs_oracle', 'a'): 'nan', ('cv', 'a'): 'not run'}},
+                                    [('within_2fold', 'w', ['a']), ('spearman_vs_oracle', 's', ['a']), ('cv', 'c', ['a'])])
+    assert [k for k, _, _ in lines] == ['within_2fold'] and routes == ['a']
     page = summary.write([wide, narrow], tmp_path / 'summary.html').read_text()
     assert ('<th><a href="projects/wide/benchmark/report.md">wide</a></th><th>UNITAS</th><th>miRge3</th>' in page
             and '<td><code>detected</code>: miRNAs with 10+ reads (median per sample)</td><td class="num">413</td>' in page)

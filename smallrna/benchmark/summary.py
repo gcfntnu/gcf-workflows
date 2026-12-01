@@ -118,12 +118,13 @@ HEADLINE = {
                   ('exact', 'share of counts exactly right'), ('voom_called', 'designed changes called (limma-voom)'),
                   ('decoy_as_mirna', 'share of other-RNA reads counted as miRNA')],
     'equimolar': [('within_2fold', 'share within 2-fold of the exact-match count'), ('spearman_vs_oracle', 'rank correlation with the exact-match count'),
-                  ('cv', 'spread over equal amounts (CV)'), ('outside', 'share of reads on miRNAs not in the pool')],
+                  ('cv', 'spread over equal amounts (CV)'), ('outside', 'share of its miRNA reads on miRNAs not in the pool')],
     'ratiometric': [('median_abs_error', 'ratio error (median |log2|)'), ('spearman_vs_design', 'rank correlation with the designed ratios'),
-                    ('called', 'designed changes seen 2-fold'), ('false_calls', 'unchanged sequences seen 2-fold'),
+                    ('called', 'designed 2-fold changes seen 2-fold in their direction'),
+                    ('false_calls', 'designed under 2-fold apart, seen 2-fold'),
                     ('voom_called', 'designed changes called (limma-voom)')],
     'biological': [('detected', 'miRNAs with 10+ reads (median per sample)'), ('mirna_reads', 'miRNA reads (median per sample)'),
-                   ('unplaced', 'share of reads on names without a miRBase accession'),
+                   ('unplaced', 'share of its miRNA reads on names without a miRBase accession'),
                    ('voom_null_p05', 'null comparisons: share with p ≤ 0.05 (0.05 when calibrated)'),
                    ('knockout_surviving_unexpected', 'miRNAs surviving the knockout, not expected (n)')],
     'mixture': [('linearity_error', 'error against the mixing model (median |log2|)'), ('within_1_5fold', 'share within 1.5-fold of the model'),
@@ -356,7 +357,8 @@ def significant(value):
 def compact(row, headline):
     """A project's compact table (#534): (its routes, [(metric, label, [cell per route])]) of the section's headline
     metrics, the rows without a value left out and the routes with a cell in none of the rest."""
-    lines = [(k, label, ms) for k, label, ms in headline if any(number(row['values'].get((k, m))) is not None for m in ms)]
+    finite = lambda v: number(v) is not None and math.isfinite(number(v))   # nan (e.g. a correlation over one sequence) is no value
+    lines = [(k, label, ms) for k, label, ms in headline if any(finite(row['values'].get((k, m))) for m in ms)]
     routes = [m for m in dict.fromkeys(m for _, _, ms in lines for m in ms) if any((k, m) in row['values'] for k, _, _ in lines)]
     return routes, [(k, label, [significant(row['values'].get((k, m), '')) for m in routes]) for k, label, _ in lines]
 
@@ -592,7 +594,9 @@ table.compact td:first-child { white-space: normal; min-width: 18em; max-width: 
 @media (prefers-color-scheme: dark) {
   :root { --good: #1d3b5c; --good-fg: #cfe2f6; --mid: #2a2f35; --mid-fg: #e6edf3; --poor: #d0612a; --poor-fg: #ffffff; --na: #1a1f25; }
 }
-table th.route, table td:first-child, table thead tr:first-child th:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+@media (min-width: 640px) {  /* on a narrow screen a sticky first column would leave no room for the values */
+  table th.route, table td:first-child, table thead tr:first-child th:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+}
 table thead tr:first-child th:first-child { background: var(--head); z-index: 2; }
 thead th.route { background: var(--head); }
 .glyph { font-weight: 600; }
