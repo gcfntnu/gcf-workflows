@@ -26,7 +26,7 @@ samples:
       - {run: SRR29759875, reads: 57645958, md5: fe544fafd07a47af8c98588056f20e60, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/075/SRR29759875/SRR29759875.fastq.gz, sra: {md5: 559dbf4fd57333ca3aa3ca1d82d21f98, bytes: 937869834}}
   - sample: GSM8387804       # N_DMSO_C_VNS: Control siRNA DMSO treatment
     group: DMSO
-    sirna: control
+    sirna: WRAP53            # labelled control in GEO; its reads carry the WRAP53 siRNA (reads on WRAP53) and not the control siRNA: WRAP53
     drug: DMSO
     runs:
       - {run: SRR29759869, reads: 49337816, md5: b62714f010025e6275a03a35802b27f1, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/069/SRR29759869/SRR29759869.fastq.gz, sra: {md5: 4b8df4dffbed4724bd025e645163a60a, bytes: 806040192}}
@@ -122,7 +122,7 @@ samples:
       - {run: SRR29759876, reads: 51068328, md5: c8cc0f356a5b985c9e4d47d6ec16c2cb, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/076/SRR29759876/SRR29759876.fastq.gz, sra: {md5: 7d4c00cfe66edf66dfbd39f3f93e703e, bytes: 831403415}}
   - sample: GSM8387799       # W_DMSO_B_VNS: WRAP53 siRNA with DMSO treatment
     group: DMSO
-    sirna: WRAP53
+    sirna: control           # labelled WRAP53 in GEO; its reads carry the control siRNA and not the WRAP53 siRNA: control
     drug: DMSO
     runs:
       - {run: SRR29759874, reads: 60278213, md5: 1915c0307d258bc0cf7b299270480e37, url: https://ftp.sra.ebi.ac.uk/vol1/fastq/SRR297/074/SRR29759874/SRR29759874.fastq.gz, sra: {md5: 592d601b1d052c789916b59977c9649b, bytes: 986774044}}
