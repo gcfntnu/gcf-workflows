@@ -754,7 +754,15 @@ def figures_html(figures, depth=False, heading='Figures'):
     return out
 
 
-def html_page(sections, view=None, figures=(), analysis=None, matched=None, checked=None):
+KIND_OF = {title: kind for kind, title, _, _ in SECTIONS}
+
+
+def section_figures_html(figures):
+    return ['<figure class="section"><img src="data:image/png;base64,{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
+        png, html.escape(title), inline_code(caption)) for title, png, caption in figures]
+
+
+def html_page(sections, view=None, figures=(), analysis=None, matched=None, checked=None, section_figures=None):
     body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + findings_html(checked) + overview_html(view) + \
         analysis_html(analysis) + \
         figures_html(figures)
@@ -766,6 +774,7 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None, chec
                                                                   for k in FIXED[1:])) for row in rows]
         body += ['<h2>{}</h2>'.format(html.escape(title)), '<details><summary>What the metrics mean</summary><p>{}</p></details>'.format(inline_code(note)),
                  '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
+        body += section_figures_html((section_figures or {}).get(KIND_OF[title], []))   # the section's figure, before its projects' tables (#534)
         for row in rows:   # per project its headline metrics, the project's link in the corner (#534)
             routes, table = compact(row, headline)
             if table:
@@ -832,6 +841,7 @@ def validate_destination(projects, entry, directory, directory_links):
                 raise ValueError(f'the output {entry} is inside the project {project}')
         sources = [project / 'config.yaml', *(bench / name for name in
                    ('dataset.yaml', 'metrics.tsv', 'report.md', '.evaluation.lock', 'evaluation.json', 'truth.tsv', 'samples.tsv',
+                    'pool.tsv', 'per_sequence.tsv', 'agreement.tsv',
                     *evaluation.EXTRA_FILES, *('imbalance/' + name for name in imbalance_series.FILES), 'depth/depth.tsv'))]
         inputs = set()
         for source in sources:
@@ -883,7 +893,9 @@ def write(projects, output, findings=None):
         validate_destination(projects, output, directory, links)
         sections = summarize(projects, output.parent)
         # the figures only in HTML: a Markdown summary stays one text file
-        extra = {'figures': summary_figures.build(projects)} if Path(name).suffix == '.html' else {}
+        draws = {row['project']: (row['declaration'], row['seed']) for section in sections for row in section[3]}   # one point per seed (#534)
+        extra = {'figures': summary_figures.build(projects), 'section_figures': summary_figures.sections(projects, draws)} \
+            if Path(name).suffix == '.html' else {}
         checked = None
         if findings:
             if Path(findings).resolve() == output.resolve():
