@@ -183,6 +183,19 @@ class ConfigurationTests(unittest.TestCase):
                 output = self.load_fixture('rnaseq', {'libprepkit': name, 'read_geometry': [75, 150]}, success=False)
                 self.assertIn(message, output)
 
+    def test_project_workflow_is_independent_of_recorded_kit_default(self):
+        kit = 'WGS Custom'
+        reads = [151, 151]
+        recorded = LibprepConfig.load(ROOT / 'libprep.config').select(kit, reads).diagnostics()
+        self.assertEqual(recorded['workflow'], 'wgs')
+        config, _ = self.load_fixture('metagenome', {
+            'workflow': 'metagenome', 'libprepkit': kit, 'libprep_selection': recorded,
+            'read_geometry': reads, 'db': {'reference_db': 'langmead'},
+        })
+        self.assertEqual(config['workflow'], 'metagenome')
+        self.assertEqual(config['libprep_selection']['workflow'], 'wgs')
+        self.assertEqual(config['db']['reference_db'], 'langmead')
+
     def test_recorded_selection_mismatch_fails(self):
         selection = LibprepConfig.load(ROOT / 'libprep.config').select(MRNA_KIT, [75, 150]).diagnostics()
         for field, value in (('entry', 'Custom PE'), ('read_geometry', [50, 50]), ('workflow', 'default')):

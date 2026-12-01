@@ -258,3 +258,9 @@ protected descendant. ConfigMaker packages an exact copy of the reviewed policy
 for offline intake and adds its generated metadata protections. Changes to this
 file require a coordinated gcf-tools policy refresh. Existing operator-authored
 configs continue through the normal workflow loader.
+
+A project may select another analysis workflow for the same kit. For example,
+`workflow: metagenome` selects the metagenome Snakefile for a WGS Custom
+project. The protected `libprep_selection.workflow` still identifies the kit's
+default (`wgs`). The project owner chooses any different reference database
+explicitly. Workflow selection does not change the kit or its database defaults.
