@@ -3122,7 +3122,7 @@ def fill(args):
 
 def summary(args):
     try:
-        output = summarizer.write(args.projects, args.output)
+        output = summarizer.write(args.projects, args.output, args.findings)
     except (OSError, ValueError) as error:
         fail(str(error))
     print(output)
@@ -3175,6 +3175,8 @@ def main():
     s = sub.add_parser('summary', help='one overview of several evaluated projects (Markdown or HTML by the extension)')
     s.add_argument('--projects', nargs='+', required=True)
     s.add_argument('--output', required=True, help='.md or .html; written outside the projects')
+    s.add_argument('--findings', help='a YAML file of curated findings (claim, evidence, see, caveat; findings.py), shown first, '
+                   'each cited value checked against the evaluations')
     d = sub.add_parser('depth', help='sequencing-depth curves of an evaluated biological project, by thinning its count tables (#409)')
     d.add_argument('--project', required=True)
     d.add_argument('--output', help='directory for depth.tsv, depth_agreement.tsv and depth.md (default benchmark/depth/ in the project)')

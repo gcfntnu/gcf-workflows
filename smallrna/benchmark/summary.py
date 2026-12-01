@@ -20,6 +20,7 @@ import sys
 import urllib.parse
 
 import de
+import findings as findings_file
 import evaluation
 import figures as summary_figures
 import imbalance as imbalance_series
@@ -46,7 +47,7 @@ SECTIONS = [
      '`decoy_as_mirna` (#412 PR 2): in probe samples of reads of other RNA classes (tRNA, rRNA, Y RNA, snoRNA, other ncRNA, '
      'mRNA, piRNA, precursor), the share a method counts as miRNAs (control subtracted); each report has it per class and '
      'source, the miRNAs they land on, and the recovery of miRBase matures inside other-class molecules.'),
-    ('equimolar', 'Equimolar pools', ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold',
+    ('equimolar', 'Equal-amount pools (equimolar)', ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold',
                                       'shifted_isomir_recovered'],
      'Scored `exact` entries share no miRNA accession with any other exact or shifted entry. The metrics are averaged across samples: '
      '`detected` and `cv` across these entries, `within_2fold` and `spearman_vs_oracle` against '
@@ -58,7 +59,7 @@ SECTIONS = [
      '`shifted_within_2fold`: the same for isomiRs of known amount (shifted entries), also with one added read. '
      '`shifted_isomir_recovered` (#454): the share of the oracle\'s reads of the shifted sequences a method reports as that '
      'sequence on its miRNA; empty for methods without isomiR output.'),
-    ('ratiometric', 'Ratiometric pools', ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called',
+    ('ratiometric', 'Set-ratio pools (ratiometric)', ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called',
                                           'voom_called', 'voom_false_calls', 'voom_fdr', 'voom_fc_shift_vs_oracle',
                                           'voom_fc_error_vs_oracle', 'shifted_isomir_recovered'],
      'Observed log2(A/B) against the design: `median_abs_error`, `spearman_vs_design`, `called` (designed at least 2-fold '
@@ -71,7 +72,7 @@ SECTIONS = [
      'fits on the same runs (#444), `voom_fc_shift_vs_oracle` (the median difference from its log2 fold changes, from the '
      'library sizes) and `voom_fc_error_vs_oracle` (the median absolute deviation from that shift, from the counts). edgeR\'s '
      'exact and GLM tests, the normalisation arms and the tests within each lab are in each report. `shifted_isomir_recovered` as for equimolar pools.'),
-    ('biological', 'Biological samples', ['mirna_reads', 'unplaced', 'detected', 'detected_all_samples', 'top10_share', 'isomir_share',
+    ('biological', 'Biological samples and knockouts', ['mirna_reads', 'unplaced', 'detected', 'detected_all_samples', 'top10_share', 'isomir_share',
                                           'voom_null_called', 'voom_null_p05', 'detected.mirgenedb', 'detected.star', 'detected.mirbase_only',
                                           'knockout_mirna_share', 'knockout_surviving', 'knockout_surviving_expected',
                                           'knockout_surviving_unexpected', 'detected_unflagged', 'read_in_other_class'],
@@ -93,7 +94,7 @@ SECTIONS = [
      'With the other RNA classes declared (#415): `detected_unflagged`, `detected` without the miRBase entries whose mature lies '
      'inside a tRNA, rRNA, Y RNA, snoRNA or other ncRNA, and `read_in_other_class`, the share of a method\'s miRNA reads (isomiR '
      'output) whose read lies inside such a molecule.'),
-    ('mixture', 'Tissue mixtures', ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic',
+    ('mixture', 'Tissue mixture', ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic',
                                     'voom_called', 'voom_wrong_direction', 'voom_called_shared'],
      'Total RNA of two tissues of each subject mixed at known fractions (#451). No known composition: each mixture is predicted '
      'from the method\'s own counts of the subject\'s two pure samples, with a content ratio fitted per method and subject, so the scores '
@@ -235,7 +236,7 @@ def matched_markdown(matched):
     methods, table = matched or ([], [])
     if not table:
         return []
-    lines = ['', '## At matched depth (#519)', '', MATCHED_NOTE, '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
+    lines = ['', '## At matched depth', '', plain(MATCHED_NOTE), '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
              '|---' * (len(methods) + 2) + '|']
     return lines + ['| [{}]({}) | {} | '.format(markdown_cell(p), link, markdown_cell(d)) + ' | '.join(markdown_cell(cells.get(m, '')) for m in methods) + ' |'
                     for p, link, d, cells in table]
@@ -248,7 +249,7 @@ def matched_html(matched):
     head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in ['project', 'depth'] + methods)
     trs = ['<tr><td><a href="{}">{}</a></td><td>{}</td>{}</tr>'.format(html.escape(link), html.escape(p), html.escape(d), ''.join(
         '<td class="num">{}</td>'.format(html.escape(cells.get(m, ''))) for m in methods)) for p, link, d, cells in table]
-    return ['<h2>At matched depth (#519)</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
+    return ['<h2>At matched depth</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
 
 
@@ -293,8 +294,12 @@ def summarize(projects, out_dir):
         present = {k for row in rows for k, _ in row['values']}  # the strata metrics (#493) get route states only where evaluated
         for row in rows:
             row['values'].update({(k, m): state for k in keys if k in present or k not in OPTIONAL for m, state in row['status'].items()})
-        metrics = [(k, [m for m in methods if any((k, m) in row['values'] for row in rows)]) for k in keys]
+        # a route not run in any of the section's projects is one line, not columns of states (#534)
+        idle = [m for m in methods if all(m in row['status'] or m not in row['columns'] for row in rows)]
+        metrics = [(k, [m for m in methods if m not in idle and any((k, m) in row['values'] for row in rows)]) for k in keys]
         metrics = [(k, ms) for k, ms in metrics if ms]
+        states = {m: {row['status'][m] for row in rows if m in row['status']} for m in idle}
+        note = note + (' ' + overview_table.idle_text(states, ' here') if idle else '')
         sections.append((title, note, metrics, rows, over_seeds(rows, metrics), settings_variants(rows, metrics)))
     return sections
 
@@ -336,7 +341,8 @@ def over_seeds(rows, metrics):
             sign = lambda x: (x > 0) - (x < 0)
             pairs = [(a, b) for i, a in enumerate(complete) for b in list(complete)[i + 1:]]
             kept = sum(len({sign(complete[a][i] - complete[b][i]) for i in range(len(members))}) == 1 for a, b in pairs)
-            lines.append((k, spread, '{} of {} pairs'.format(kept, len(pairs)) if pairs else ''))
+            if spread:   # a metric no route has in every seed (e.g. the probe metrics of the one seed with probes) is left out
+                lines.append((k, spread, '{} of {} pairs'.format(kept, len(pairs)) if pairs else ''))
         out.append((members[0]['dataset'], seeds, lines))
     return out
 
@@ -430,15 +436,27 @@ def overview_markdown(view):
     """The overview's lines (overview.build), or [] without one: each cell the value and its bin."""
     if view is None:
         return []
-    routes, cols, cells, _ = view
+    routes, cols, cells = view[:3]
+    if not cols:   # every column uniform: the line alone
+        return ['', '## Overview', '', plain(overview_table.NOTE)] + uniform_lines(view, markdown_cell)
+    idle = overview_table.idle_routes(view)
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
-    lines = ['', '## Overview', '', overview_table.NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
-    for r in routes:
+    binned = sum(1 for c in cols if c[2])
+    lines = ['', '## What this shows', ''] + ['- **{}**: {}; good on {} of {} columns.'.format(
+        r, 'poor on ' + '; '.join(poor).replace('|', '\\|') if poor else 'no poor column', len(good), binned)
+        for r, good, poor in overview_table.strengths(view)] + [''] + [t + ' ' for t in overview_table.trade_offs(view)][:1] + \
+        ([''] if overview_table.trade_offs(view) else []) + [plain(STRENGTHS_NOTE)]
+    lines += ['', '## Overview', '', plain(overview_table.NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
+    for r in [r for r in routes if r not in idle]:
         texts = []
         for j, c in enumerate(cols):
             text, tag = cells[(r, j)]
-            texts.append(text if tag in (None, text) else '{} ({})'.format(text, tag))
+            texts.append(text if tag in (None, text) else '{} {}'.format(text, overview_table.GLYPH.get(tag, '({})'.format(tag))))
         lines.append('| ' + ' | '.join(map(markdown_cell, [r] + texts)) + ' |')
+    lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor, ≈ the value\'s interval (or range over the sets) crosses a cut-off; '
+              'they are fixed cut-offs, not tests of differences between routes.'] + uniform_lines(view, markdown_cell)
+    if idle:
+        lines += ['', markdown_cell(overview_table.idle_text(overview_table.idle_states(view)))]
     return lines + ['', 'Cut-offs (good / poor): ' + markdown_cell(overview_table.cutoffs(cols)) + '.']
 
 
@@ -446,39 +464,51 @@ def analysis_markdown(table):
     """The analysis overview (#527): tests × normalisations, not binned."""
     if not table:
         return []
-    header, rows, sources = table
-    return (['', '## Analysis overview', '', overview_table.ANALYSIS_NOTE, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |',
-             '|---' * len(header) + '|'] + ['| ' + ' | '.join(map(markdown_cell, row)) + ' |' for row in rows] +
-            ['| projects | | ' + ' | '.join(map(markdown_cell, sources)) + ' |'])
+    header, rows, sources = table[:3]
+    mark = lambda row: ['**{}**'.format(markdown_cell(c)) if c else c for c in row[:2]] + [markdown_cell(c) for c in row[2:]] \
+        if overview_table.is_preset(row) else list(map(markdown_cell, row))
+    return (['', '## Analysis overview', '', plain(overview_table.ANALYSIS_NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |',
+             '|---' * len(header) + '|'] + ['| ' + ' | '.join(mark(row)) + ' |' for row in rows] +
+            ['', 'The preset is in bold. Projects: ' + '; '.join('{}: {}'.format(markdown_cell(h), markdown_cell(s))
+                                                                for h, s in zip(header[2:], sources)) + '.'] + analysis_uniform(table, markdown_cell))
+
+
+def analysis_uniform(table, escape):
+    """The analysis overview's columns with one value in every row, as one line, each with its projects (#534)."""
+    uniform = table[3] if len(table) > 3 else []
+    return ['', escape('The same in every row: ' + '; '.join('{} {} (projects: {})'.format(h, v, s) for h, v, s in uniform) + '.')] if uniform else []
 
 
 def analysis_html(table):
     if not table:
         return []
-    header, rows, sources = table
+    header, rows, sources = table[:3]
     head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in header)
-    trs = ['<tr>{}</tr>'.format(''.join('<td{}>{}</td>'.format(' class="num"' if i > 1 else '', html.escape(c)) for i, c in enumerate(row)))
-           for row in rows + [['projects', ''] + sources]]
+    trs = ['<tr{}>{}</tr>'.format(' class="preset"' if overview_table.is_preset(row) else '', ''.join(
+        '<td{}>{}</td>'.format(' class="num"' if i > 1 else '', html.escape(c)) for i, c in enumerate(row))) for row in rows]
+    projects = ''.join('<li>{}: {}</li>'.format(html.escape(h), html.escape(s)) for h, s in zip(header[2:], sources))
     return (['<h2>Analysis overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.ANALYSIS_NOTE)),
-             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>'])
+             '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>',
+             '<p>The preset is in bold.</p><details><summary>The projects behind each column</summary><ul>{}</ul></details>'.format(projects)] +
+            ['<p>{}</p>'.format(line) for line in analysis_uniform(table, html.escape) if line])
 
 
-def markdown(sections, view=None, analysis=None, matched=None):
-    lines = ['# Small-RNA benchmark summary', '', INTRO] + overview_markdown(view) + analysis_markdown(analysis)
+def markdown(sections, view=None, analysis=None, matched=None, checked=None):
+    lines = ['# Small-RNA benchmark summary', '', plain(INTRO)] + findings_markdown(checked) + overview_markdown(view) + analysis_markdown(analysis)
     for title, note, metrics, rows, seeds, variants in sections:
         header = FIXED + ['{}: {}'.format(k, m) for k, ms in metrics for m in ms]
-        lines += ['', '## ' + title, '', note, '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
+        lines += ['', '## ' + title, '', plain(note), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
         for row in rows:
             cells = ['[{}]({})'.format(markdown_cell(row['project']), row['link'])] + [markdown_cell(row[k]) for k in FIXED[1:]]
             lines.append('| ' + ' | '.join(cells + [markdown_cell(row['values'].get((k, m), '')) for k, ms in metrics for m in ms]) + ' |')
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))
-            lines += ['', '### {} over seeds {}'.format(markdown_cell(dataset), ', '.join(map(str, used))), '', SEEDS_NOTE, '',
+            lines += ['', '### {} over seeds {}'.format(markdown_cell(dataset), ', '.join(map(str, used))), '', plain(SEEDS_NOTE), '',
                       '| metric | ' + ' | '.join(map(markdown_cell, methods)) + ' | order |', '|---' * (len(methods) + 2) + '|']
             lines += ['| ' + ' | '.join([markdown_cell(k)] + [markdown_cell(seed_cell(spread.get(m))) for m in methods] + [order]) + ' |'
                       for k, spread, order in table]
         for dataset, project, entries in variants:
-            lines += ['', '### {}: settings against {}'.format(markdown_cell(dataset), markdown_cell(project)), '', VARIANTS_NOTE, '',
+            lines += ['', '### {}: settings against {}'.format(markdown_cell(dataset), markdown_cell(project)), '', plain(VARIANTS_NOTE), '',
                       '| metric | route | setting (project) | default | setting | order changed against |', '|---' * 6 + '|']
             lines += ['| ' + ' | '.join(map(markdown_cell, cells)) + ' |' for cells in variant_rows(entries)]
     lines += matched_markdown(matched)
@@ -500,14 +530,27 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
 thead th { background: var(--head); }
 td.num { text-align: right; }
-:root { --good: #2a78d6; --good-fg: #ffffff; --mid: #c6dbf5; --mid-fg: #1f2328; --poor: #f6d8c8; --poor-fg: #1f2328; --na: #eeeeee; }
+:root { --good: #cfe2f6; --good-fg: #0b3a6e; --mid: #f1f1f1; --mid-fg: #1f2328; --poor: #c2531c; --poor-fg: #ffffff; --na: #f6f6f6; }
 @media (prefers-color-scheme: dark) {
-  :root { --good: #3987e5; --good-fg: #ffffff; --mid: #2b4a70; --mid-fg: #e6edf3; --poor: #6b3a26; --poor-fg: #f6e2d8; --na: #262c32; }
+  :root { --good: #1d3b5c; --good-fg: #cfe2f6; --mid: #2a2f35; --mid-fg: #e6edf3; --poor: #d0612a; --poor-fg: #ffffff; --na: #1a1f25; }
 }
+table th.route, table td:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+thead th.route { background: var(--head); }
+.glyph { font-weight: 600; }
+section.findings ol > li { margin: 0.6em 0; }
+section.findings p.claim { color: var(--fg); font-weight: 600; margin: 0; }
+section.findings ul.evidence, section.findings p.see, section.findings p.caveat { color: var(--muted); margin: 0.2em 0; font-size: 0.95em; }
+section.findings .flag { color: var(--poor); font-weight: 400; }
+tr.preset td { font-weight: 700; }
+section.shows { border: 1px solid var(--line); border-radius: 6px; padding: 4px 16px; margin: 1em 0; }
+section.shows li { margin: 2px 0; }
+details summary { cursor: pointer; color: var(--muted); }
 table.overview td.good, .key.good { background: var(--good); color: var(--good-fg); }
 table.overview td.intermediate, .key.intermediate { background: var(--mid); color: var(--mid-fg); }
 table.overview td.poor, .key.poor { background: var(--poor); color: var(--poor-fg); }
 table.overview td.na { background: var(--na); color: var(--muted); }
+table.overview td.unclear, .key.unclear { background: var(--bg); color: var(--fg); outline: 1px dashed var(--line); outline-offset: -3px; }
+p.trade { color: var(--fg); }
 table.overview th.route { text-align: left; }
 .key { display: inline-block; padding: 1px 8px; margin-right: 6px; border-radius: 3px; }
 figure { margin: 1.5em 0 2.5em; }
@@ -516,58 +559,139 @@ figcaption { color: var(--muted); max-width: 70em; margin-top: 0.5em; }
 '''
 
 
+ISSUE = (re.compile(r'\s*\(#\d+(?: PR \d+)?\)'), re.compile(r'\(#\d+(?: PR \d+)?[,;:]\s*'), re.compile(r'#\d+(?: PR \d+)?[:,]\s+'),
+         re.compile(r'\s*#\d+\b'))
+
+
+def plain(text):
+    """Reader-facing text without issue numbers (#534): `(#412)` and `#412 PR 2` go, `(#527: limma-voom` keeps its words."""
+    text = ISSUE[0].sub('', text)
+    text = ISSUE[1].sub('(', text)
+    text = ISSUE[2].sub('', text)
+    return ISSUE[3].sub('', text)
+
+
 def inline_code(text):
-    """Escaped text with `code` spans as <code>."""
+    """Escaped text with `code` spans as <code>, without issue numbers."""
+    text = plain(text)
     parts = html.escape(text).split('`')
     return ''.join('<code>{}</code>'.format(p) if i % 2 else p for i, p in enumerate(parts))
+
+
+FINDINGS_NOTE = ('What the benchmark shows, written by its readers. Each cited value is shown as the evaluations hold it now, '
+                 'with its 95% interval where there is one; a finding whose values have moved since it was written is marked '
+                 'stale, one whose project is not in this summary unchecked.')
+FLAG = {findings_file.STALE: ' (stale: a cited value has moved)', findings_file.UNCHECKED: ' (unchecked: a cited value is not in this summary)',
+        findings_file.CURRENT: ''}
+
+
+def findings_markdown(checked):
+    if not checked:
+        return []
+    lines = ['', '## Findings', '', FINDINGS_NOTE, '']
+    for i, (f, status, results) in enumerate(checked, 1):
+        lines.append('{}. **{}**{}'.format(i, f['claim'].strip(), FLAG[status]))
+        lines.append('   Evidence: ' + '; '.join(findings_file.evidence_text(*r) for r in results) + '.')
+        lines += ['   See: {}.'.format(f['see'].strip().rstrip('.'))] if f.get('see') else []
+        lines += ['   Caveat: {}'.format(f['caveat'].strip())] if f.get('caveat') else []
+    return lines
+
+
+def findings_html(checked):
+    if not checked:
+        return []
+    items = []
+    for f, status, results in checked:
+        evidence = ''.join('<li>{}</li>'.format(html.escape(findings_file.evidence_text(*r))) for r in results)
+        items.append('<li class="finding {}"><p class="claim">{}{}</p><ul class="evidence">{}</ul>{}{}</li>'.format(
+            status, html.escape(f['claim'].strip()), '<span class="flag">{}</span>'.format(html.escape(FLAG[status])) if FLAG[status] else '',
+            evidence, '<p class="see">See: {}.</p>'.format(html.escape(f['see'].strip().rstrip('.'))) if f.get('see') else '',
+            '<p class="caveat">Caveat: {}</p>'.format(html.escape(f['caveat'].strip())) if f.get('caveat') else ''))
+    return ['<section class="findings"><h2>Findings</h2><p>{}</p><ol>{}</ol></section>'.format(html.escape(FINDINGS_NOTE), ''.join(items))]
+
+
+def uniform_lines(view, escape):
+    """The overview's uniform columns as one line (#534): no route differs on them."""
+    uniform = view[4] if len(view) > 4 else []
+    if not uniform:
+        return []
+    parts = ['{}: {} ({}; {})'.format(c[0], c[1], b, ', '.join('{} {}'.format(r, v) for r, v in values.items()))
+             for c, b, values in uniform]
+    return ['', escape('No route differs on: ' + '; '.join(parts) + '.')]
 
 
 def overview_html(view):
     """The overview's HTML (overview.build), or [] without one: each cell coloured by its bin."""
     if view is None:
         return []
-    routes, cols, cells, _ = view
+    routes, cols, cells = view[:3]
+    if not cols:
+        return ['<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE))] + \
+            ['<p>{}</p>'.format(line) for line in uniform_lines(view, html.escape) if line]
     groups = []
     for c in cols:
         if groups and groups[-1][0] == c[0]:
             groups[-1][1] += 1
         else:
             groups.append([c[0], 1])
-    top = '<th rowspan="2">route</th>' + ''.join('<th colspan="{}">{}</th>'.format(n, html.escape(g)) for g, n in groups)
-    sub = ''.join('<th>{} {}</th>'.format(html.escape(c[1]), overview_table.ARROW[c[2]]) for c in cols)
+    idle = overview_table.idle_routes(view)
+    top = '<th rowspan="2" class="route">route</th>' + ''.join('<th colspan="{}">{}</th>'.format(n, html.escape(g)) for g, n in groups)
+    sub = ''.join('<th title="{}">{} {}</th>'.format(html.escape('good / poor: ' + overview_table.cutoff(c)) if overview_table.cutoff(c) else '',
+                                                    html.escape(c[1]), overview_table.ARROW[c[2]]) for c in cols)
     trs = []
-    for r in routes:
+    for r in [r for r in routes if r not in idle]:
         tds = []
         for j in range(len(cols)):
             text, tag = cells[(r, j)]
-            css = tag if tag in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR) else 'na' if tag or text == 'n/a' else ''
-            tds.append('<td class="num {}">{}</td>'.format(css, html.escape(text)))
+            css = tag if tag in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR, overview_table.UNCLEAR) \
+                else 'na' if tag or text == 'n/a' else ''
+            glyph = overview_table.GLYPH.get(tag)
+            tds.append('<td class="num {}">{}{}</td>'.format(css, html.escape(text), ' <span class="glyph">{}</span>'.format(glyph) if glyph else ''))
         trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(r), ''.join(tds)))
-    legend = ''.join('<span class="key {}">{}</span>'.format(k, k) for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR))
-    return ['<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
-            '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
-            '</tbody></table></div>', '<p class="legend">{}</p>'.format(legend),
-            '<p>Cut-offs (good / poor): {}.</p>'.format(html.escape(overview_table.cutoffs(cols)))]
+    legend = ''.join('<span class="key {}">{} {}</span>'.format(k, overview_table.GLYPH[k], k)
+                     for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR, overview_table.UNCLEAR))
+    binned = sum(1 for c in cols if c[2])
+    shows = ['<li><b>{}</b>: {}; good on {} of {} columns.</li>'.format(html.escape(r), html.escape('poor on ' + '; '.join(poor)) if poor
+                                                                         else 'no poor column', len(good), binned)
+             for r, good, poor in overview_table.strengths(view)]
+    trade = ''.join('<p class="trade">{}</p>'.format(inline_code(t)) for t in overview_table.trade_offs(view))
+    return (['<section class="shows"><h2>What this shows</h2><ul>'] + shows + ['</ul>{}<p>{}</p></section>'.format(trade, inline_code(STRENGTHS_NOTE)),
+             '<h2>Overview</h2>', '<p>{}</p>'.format(inline_code(overview_table.NOTE)),
+             '<div class="scroll"><table class="overview"><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + [
+            '</tbody></table></div>', '<p class="legend">{} Fixed cut-offs, not tests of differences between routes; ≈: the '
+            'value\'s interval (or range over the sets) crosses a cut-off; each header\'s tooltip gives its cut-offs.</p>'.format(legend)] +
+            ['<p>{}</p>'.format(line) for line in uniform_lines(view, html.escape) if line] +
+            (['<p>{}</p>'.format(html.escape(overview_table.idle_text(overview_table.idle_states(view))))] if idle else []) +
+            ['<details><summary>Cut-offs (good / poor)</summary><p>{}.</p></details>'.format(html.escape(overview_table.cutoffs(cols)))])
 
 
 FIGURES_NOTE = 'Figures need matplotlib, which is not installed where this summary was written.'
+STRENGTHS_NOTE = ('From the overview\'s bins below, per route: its poor columns, and how many of the binned columns it is good on. '
+                  'A bin is a fixed cut-off on a value with its own uncertainty: read the values and, for close calls, the intervals '
+                  'in each report.')
 
 
-def figures_html(figures):
-    """The figures' HTML (figures.build): each an embedded PNG with its caption; a note when matplotlib was missing (None)."""
+DEPTH_FIGURE = 'Sequencing depth'   # depth figures sit with the matched-depth table, not among the route comparisons (#534)
+
+
+def figures_html(figures, depth=False, heading='Figures'):
+    """The figures' HTML (figures.build): each an embedded PNG with its caption; a note when matplotlib was missing (None).
+    `depth`: the depth figures alone, else the others."""
     if figures is None:
-        return ['<h2>Figures</h2>', '<p>{}</p>'.format(FIGURES_NOTE)]
+        return [] if depth else ['<h2>{}</h2>'.format(heading), '<p>{}</p>'.format(FIGURES_NOTE)]
+    figures = [f for f in figures if f[0].startswith(DEPTH_FIGURE) == depth]
     if not figures:
         return []
-    out = ['<h2>Figures</h2>']
+    out = [] if depth else ['<h2>{}</h2>'.format(heading)]
     for title, png, caption in figures:
         out.append('<figure><img src="data:image/png;base64,{}" alt="{}"><figcaption>{}</figcaption></figure>'.format(
             png, html.escape(title), inline_code(caption)))
     return out
 
 
-def html_page(sections, view=None, figures=(), analysis=None, matched=None):
-    body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + overview_html(view) + analysis_html(analysis) + \
+def html_page(sections, view=None, figures=(), analysis=None, matched=None, checked=None):
+    body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + findings_html(checked) + overview_html(view) + \
+        analysis_html(analysis) + \
         figures_html(figures)
     for title, note, metrics, rows, seeds, variants in sections:
         top = ''.join('<th rowspan="2">{}</th>'.format(k) for k in FIXED)
@@ -579,7 +703,7 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None):
             cells += ['<td{}>{}</td>'.format(' class="num"' if k in NUMERIC else '', html.escape(str(row[k]))) for k in FIXED[1:]]
             cells += ['<td class="num">{}</td>'.format(html.escape(row['values'].get((k, m), ''))) for k, ms in metrics for m in ms]
             trs.append('<tr>{}</tr>'.format(''.join(cells)))
-        body += ['<h2>{}</h2>'.format(html.escape(title)), '<p>{}</p>'.format(inline_code(note)),
+        body += ['<h2>{}</h2>'.format(html.escape(title)), '<details><summary>What the columns mean</summary><p>{}</p></details>'.format(inline_code(note)),
                  '<div class="scroll"><table><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + ['</tbody></table></div>']
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))
@@ -595,7 +719,7 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None):
                    for cells in variant_rows(entries)]
             body += ['<h3>{}: settings against {}</h3>'.format(html.escape(dataset), html.escape(project)), '<p>{}</p>'.format(inline_code(VARIANTS_NOTE)),
                      '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
-    body += matched_html(matched)
+    body += matched_html(matched) + figures_html(figures, depth=True)
     return ('<!doctype html>\n<html lang="en">\n<head>\n<meta charset="utf-8">\n'
             '<meta name="viewport" content="width=device-width, initial-scale=1">\n<title>Small-RNA benchmark summary</title>\n'
             '<style>{}</style>\n</head>\n<body>\n{}\n</body>\n</html>\n'.format(STYLE, '\n'.join(body)))
@@ -672,8 +796,9 @@ def check_directory_identity(directory, path, *, follow_symlinks=False):
         raise ValueError(f'the summary directory moved during publication: {path}')
 
 
-def write(projects, output):
-    """Write the summary of `projects` to `output` (.md or .html)."""
+def write(projects, output, findings=None):
+    """Write the summary of `projects` to `output` (.md or .html), with the curated `findings` file first when given
+    (findings.py)."""
     # Inspect the supplied filename before Path removes trailing slashes or ".".
     name = os.path.basename(output)
     render = {'.md': markdown, '.html': html_page}.get(Path(name).suffix)
@@ -691,7 +816,13 @@ def write(projects, output):
         sections = summarize(projects, output.parent)
         # the figures only in HTML: a Markdown summary stays one text file
         extra = {'figures': summary_figures.build(projects)} if Path(name).suffix == '.html' else {}
-        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections), **extra)
+        checked = None
+        if findings:
+            if Path(findings).resolve() == output.resolve():
+                raise ValueError('--output {} is the findings file'.format(output))
+            checked = findings_file.check(findings_file.read(findings), sections, current_depth)
+        text = render(sections, overview_table.build(projects), analysis=overview_table.analysis(projects), matched=matched_depth(sections),
+                      checked=checked, **extra)
         check_directory_identity(directory, output.parent)
         temporary = '.summary-' + secrets.token_hex(16)
         fd = os.open(temporary, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666, dir_fd=directory)

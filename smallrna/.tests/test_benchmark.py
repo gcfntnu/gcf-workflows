@@ -1393,7 +1393,8 @@ def test_summary_across_kinds_and_method_sets(tmp_path):
     assert sorted((p, p.stat().st_mtime_ns) for project in projects for p in project.rglob('*')) == before   # nothing written into the projects
     text = output.read_text()
     assert [line for line in text.splitlines() if line.startswith('## ')] == [
-        '## Overview', '## Synthetic data', '## Equimolar pools', '## Ratiometric pools', '## Biological samples']
+        '## Overview', '## Synthetic data', '## Equal-amount pools (equimolar)', '## Set-ratio pools (ratiometric)',
+        '## Biological samples and knockouts']
     fixed = '| project | dataset | kit | samples | reads processed | reads per sample | methods |'
     # synthetic: a metric no project has (unplaced) is left out, one a method lacks is an empty cell
     assert fixed + ' recovered: unitas | recovered: tesmall | exact: unitas | misassigned: unitas | misassigned: tesmall |' in text
@@ -1430,12 +1431,105 @@ def test_summary_shows_projects_with_a_depth_series_at_matched_depths(tmp_path):
     for name in ('summary.md', 'summary.html'):
         benchmark.summarizer.write(projects, tmp_path / name)
     text = (tmp_path / 'summary.md').read_text()
-    section = text[text.index('## At matched depth (#519)'):]
+    section = text[text.index('## At matched depth'):]
     assert '| project | depth | unitas | mirge3 | mirflowz |' in section and 'tesmall' not in section
     assert '| 1M | 150 (0.27M) | 160 (0.25M) |  |' in section and '500k' not in section   # 500k is not a matched depth
     assert '| full (150 per sample) | 581.5 (3M) | 640.5 (2.9M) | 435.5 (2.9M) |' in section
     html_text = (tmp_path / 'summary.html').read_text()
-    assert '<h2>At matched depth (#519)</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
+    assert '<h2>At matched depth</h2>' in html_text and '<td class="num">150 (0.27M)</td>' in html_text
+
+
+def test_summary_opens_with_curated_findings_checked_against_the_evaluations(tmp_path):
+    """#534: findings from a file, first on the page, each cited value shown as the evaluations hold it now; a value moved
+    beyond its written precision marks the finding stale, a project not in the summary leaves it unchecked."""
+    import findings
+    import summary
+    assert findings.tolerance(0.153) == pytest.approx(0.0005) and findings.tolerance(763) == 0.5 and findings.tolerance(581.5) == pytest.approx(0.05)
+    projects = summary_projects(tmp_path / 'projects')
+    path = write(tmp_path / 'findings.yaml', yaml.safe_dump({'findings': [
+        {'claim': 'mirge3 detects more miRNAs than unitas in plasma.', 'see': 'Biological samples', 'caveat': 'One plasma set.',
+         'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'mirge3', 'value': 640.5},
+                      {'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 581.5}]},
+        {'claim': 'An old reading.', 'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 600}]},
+        {'claim': 'From a project left out.', 'evidence': [{'project': 'elsewhere', 'metric': 'detected', 'route': 'unitas', 'value': 1}]}]}))
+    out = summary.write(projects, tmp_path / 'summary.md', path)
+    text = out.read_text()
+    assert text.index('## Findings') < text.index('## Overview')
+    assert '1. **mirge3 detects more miRNAs than unitas in plasma.**' in text and 'See: Biological samples.' in text and 'Caveat: One plasma set.' in text
+    assert 'mirge3 detected (bio_merged): 640.5; unitas detected (bio_merged): 581.5.' in text
+    assert '2. **An old reading.** (stale: a cited value has moved)' in text and 'unitas detected (bio_merged): 581.5 [written as 600]' in text
+    assert '3. **From a project left out.** (unchecked: a cited value is not in this summary)' in text
+    page = summary.write(projects, tmp_path / 'summary.html', path).read_text()
+    assert '<section class="findings"><h2>Findings</h2>' in page and '<li class="finding stale">' in page
+    with pytest.raises(ValueError, match='is the findings file'):
+        summary.write(projects, tmp_path / 'findings.md', write(tmp_path / 'findings.md', yaml.safe_dump({'findings': [
+            {'claim': 'x', 'evidence': [{'project': 'bio_merged', 'metric': 'detected', 'route': 'unitas', 'value': 581.5}]}]})))
+    for bad, message in (({'findings': []}, 'needs `findings`'), ({'findings': [{'claim': 'x'}]}, 'needs `evidence`'),
+                         ({'findings': [{'claim': 'x', 'evidence': [{'project': 'p', 'metric': 'm', 'route': 'r'}]}]}, 'numeric value'),
+                         ({'findings': [{'claim': 'x', 'colour': 'red', 'evidence': []}]}, 'takes claim')):
+        with pytest.raises(ValueError, match=message):
+            findings.read(write(tmp_path / 'bad.yaml', yaml.safe_dump(bad)))
+
+
+def test_findings_keep_the_written_precision_and_count_only_values_that_exist(tmp_path):
+    """#542 review: a citation's precision is the text it was written as (0.80, scientific notation); a non-finite value
+    is not a value (a citation of one is refused, an evaluation's nan leaves the finding unchecked); a depth value counts
+    only from a series of the evaluation now."""
+    import findings
+    import summary
+    cited = findings.read(write(tmp_path / 'f.yaml', 'findings:\n  - claim: x\n    evidence:\n'
+                                '      - {project: bio_merged, metric: detected, route: unitas, value: 0.80}\n'
+                                '      - {project: bio_merged, metric: detected, route: unitas, value: 5.82e+2}\n'))
+    first, second = (e['value'] for e in cited[0]['evidence'])
+    assert findings.tolerance(first) == pytest.approx(0.005) and '{}'.format(first) == '0.80'
+    assert findings.tolerance(second) == pytest.approx(0.5) and findings.tolerance(1.0e-06) == pytest.approx(5e-07)
+    assert findings.tolerance(findings.read(write(tmp_path / 'g.yaml', 'findings:\n  - claim: x\n    evidence:\n'
+                              '      - {project: p, metric: m, route: r, value: 1.0e-06}\n'))[0]['evidence'][0]['value']) == pytest.approx(5e-08)
+    row = {'project': 'p', 'values': {('m', 'a'): '0.82', ('n', 'a'): 'nan'}, 'depth': {('1M', 'a'): {'detected_10': '5'}}}
+    sections = [(None, None, None, [row])]
+    check = lambda value, metric='m', depth=None, current=lambda row: True: findings.check(
+        [{'claim': 'x', 'evidence': [dict({'project': 'p', 'metric': metric, 'route': 'a', 'value': value}, **({'depth': depth} if depth else {}))]}],
+        sections, current)[0][1]
+    assert check(findings.Written(0.8, '0.80')) == findings.STALE and check(findings.Written(0.8, '0.8')) == findings.CURRENT
+    assert check(0.5, 'n') == findings.UNCHECKED and findings.number('nan') is None
+    assert check(5, 'detected_10', '1M') == findings.CURRENT and check(5, 'detected_10', '1M', lambda row: False) == findings.UNCHECKED
+    with pytest.raises(ValueError, match='finite numeric value'):
+        findings.read(write(tmp_path / 'nan.yaml', 'findings:\n  - claim: x\n    evidence:\n      - {project: p, metric: m, route: r, value: .nan}\n'))
+    assert summary.current_depth({'values': {('detected', 'a'): '6'}, 'depth': {('full', 'a'): {'detected_10': '5'}}}) is False
+
+
+def test_summary_reads_without_issue_numbers_and_says_what_the_overview_shows():
+    """#534: reader-facing text without issue numbers; per route, its good and poor columns; a route with no value in any
+    column is one line, not a row."""
+    import summary
+    assert summary.plain('Decoys (#412 PR 2, `x`): a (#527: limma-voom) and #449, b (#453).') == 'Decoys (`x`): a (limma-voom) and b.'
+    import overview
+    cols = [('Synthetic', 'share right', overview.UP, 0.9, 0.8, '{:.2f}'), ('Pools', 'error,', overview.DOWN, 1.0, 1.2, '{:.2f}')]
+    cells = {('a', 0): ('0.95', overview.GOOD), ('a', 1): ('1.30', overview.POOR), ('b', 0): ('0.85', overview.INTERMEDIATE),
+             ('b', 1): ('0.90', overview.GOOD), ('c', 0): ('not run', 'not run'), ('c', 1): ('not run', 'not run')}
+    view = (['a', 'b', 'c'], cols, cells, None)
+    assert overview.idle_routes(view) == ['c']
+    assert overview.strengths(view) == [('a', ['Synthetic: share right'], ['Pools: error,']), ('b', ['Pools: error,'], [])]
+    assert overview.cutoff(cols[0]) == '≥0.90 / <0.80' and overview.cutoff(cols[1]) == '≤1.00 / >1.20'
+    lines = summary.overview_markdown(view)
+    assert '- **a**: poor on Pools: error,; good on 1 of 2 columns.' in lines and '- **b**: no poor column; good on 1 of 2 columns.' in lines
+    assert '| a | 0.95 ✓ | 1.30 ✗ |' in lines
+    assert 'Declared but not run: c.' in lines and not any(line.startswith('| c |') for line in lines)
+    # #542 review: a value in a uniform column is a value; a route stopped is not called not run
+    assert overview.idle_routes(view + ([(cols[0], overview.GOOD, {'c': '0.99'})],)) == []
+    assert overview.idle_text({'a': {'not run'}, 'b': {'stopped'}, 'c': {'stopped', 'not run'}, 'd': set()}) == \
+        'Declared but not run: a, d. Stopped (a check before scoring failed): b. Not run or stopped: c.'
+    # the trade-off sentence names only routes whose bins show both sides
+    pools, syn = ('Equal-amount pools', 'within 2-fold', overview.UP, 0.95, 0.8, '{:.2f}'), ('Synthetic (2 sets)', 'right', overview.UP, 0.97, 0.9, '{:.2f}')
+    bins = {'unitas': (overview.POOR, overview.GOOD), 'mirge3': (overview.POOR, overview.INTERMEDIATE), 'tesmall': (overview.GOOD, overview.POOR),
+            'tinyrna': (overview.INTERMEDIATE, overview.POOR)}
+    trade = (list(bins), [pools, syn], {(r, j): ('x', b[j]) for r, b in bins.items() for j in (0, 1)}, None)
+    assert overview.trade_offs(trade) == ['Routes that count reads with a non-templated tail or an error on their miRNA (UNITAS) are far from '
+                                          'the exact-match reference on the equal-amount pools but near the truth on the synthetic sets; the '
+                                          'exact-match genome routes (TEsmall) are the reverse.']
+    assert overview.trade_offs((['mirge3', 'tinyrna'], [pools, syn], {k: v for k, v in trade[2].items() if k[0] in ('mirge3', 'tinyrna')}, None)) == []
+    assert summary.analysis_uniform((None, None, None, [('real data: null p ≤ 0.05', '0.050', 'bio_a, bio_b')]), str) == \
+        ['', 'The same in every row: real data: null p ≤ 0.05 0.050 (projects: bio_a, bio_b).']
 
 
 def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_projects_hold(tmp_path):
@@ -1447,17 +1541,35 @@ def test_overview_bins_values_by_fixed_cut_offs_and_takes_columns_from_what_proj
     assert [overview.bin_of(v, overview.DOWN, 1.05, 1.20) for v in (1.05, 1.0501, 1.20, 1.2001)] == ['good', 'intermediate', 'intermediate', 'poor']
     assert overview.kit_label('Bioo Scientific NEXTflex Small RNA-Seq Kit v3') == 'NEXTflex v3'
     projects = summary_projects(tmp_path)
-    routes, cols, cells, used = overview.build(projects)
-    # only the equimolar pools hold an overview metric here (within_2fold), one column per kit
-    assert [(c[0], c[1]) for c in cols] == [('Equal-amount pools', 'within 2-fold Kit A'), ('Equal-amount pools', 'within 2-fold Kit B')]
-    assert used == [['eq3'], ['eq2']]
-    assert routes[:3] == ['unitas', 'tesmall', 'mirge3'] and cells[('unitas', 0)] == ('0.77', 'poor') and cells[('mirge3', 1)] == ('0.85', 'intermediate')
-    assert cells[('tesmall', 0)] == ('n/a', None)   # a route the pool does not have
-    text = summary.markdown(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
-    assert '## Overview' in text and '| unitas | 0.77 (poor) | 0.86 (intermediate) |' in text
-    assert 'Cut-offs (good / poor): Equal-amount pools within 2-fold Kit A ≥0.95 / &lt;0.80' in text
-    page = summary.html_page(summary.summarize(projects, tmp_path), (routes, cols, cells, used))
-    assert '<td class="num poor">0.77</td>' in page and '<th colspan="2">Equal-amount pools</th>' in page
+    view = overview.build(projects)
+    routes, cols, cells, used, uniform = view
+    # only the equimolar pools hold an overview metric here (within_2fold), one column per kit; in each, every route has one
+    # bin, so neither separates routes: both go to the line below the table (#534)
+    assert cols == [] and [(c[0], c[1], b) for c, b, _ in uniform] == [
+        ('Equal-amount pools', 'share within 2-fold of exact matches (Kit A)', 'poor'), ('Equal-amount pools', 'share within 2-fold of exact matches (Kit B)', 'intermediate')]
+    assert uniform[0][2] == {'unitas': '0.77', 'mirge3': '0.76', 'mirflowz': '0.74'} and routes[:3] == ['unitas', 'tesmall', 'mirge3']
+    text = summary.markdown(summary.summarize(projects, tmp_path), view)
+    assert 'No route differs on: Equal-amount pools: share within 2-fold of exact matches (Kit A) (poor; unitas 0.77, mirge3 0.76, mirflowz 0.74)' in text
+    page = summary.html_page(summary.summarize(projects, tmp_path), view)
+    assert 'No route differs on: Equal-amount pools' in page and '<table class="overview">' not in page
+    # a value whose interval (or range over the sets) reaches another bin is unclear, not binned (#534)
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80) == 'good'
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80, (0.94, 0.97)) == 'unclear'
+    assert overview.binned('0.70', '{:.2f}', overview.UP, 0.95, 0.80, (0.60, 0.79)) == 'poor'
+
+    class One:
+        def __init__(self, v, ci=None):
+            self.v, self.intervals = v, {('m', 'a'): (v, *ci)} if ci else {}
+        def value(self, metric, route):
+            return self.v
+    assert overview.mean_metric([One(0.9, (0.85, 0.95))], 'm').spread(['a']) == {'a': (0.85, 0.95)}   # one project: its interval
+    assert overview.mean_metric([One(0.9), One(0.8)], 'm').spread(['a']) == {'a': (0.8, 0.9)}          # several: their range
+    # #542 review: the projects with a value count, the spread's bounds are not rounded onto a cut-off, and the pool ratio and
+    # null columns have a range over their projects too
+    assert overview.mean_metric([One(0.9, (0.85, 0.95)), One(None)], 'm').spread(['a']) == {'a': (0.85, 0.95)}
+    assert overview.binned('0.96', '{:.2f}', overview.UP, 0.95, 0.80, (0.946, 0.970)) == 'unclear'
+    ranged = overview.per_project([One(0.04), One(0.09)], lambda p, r: p.v, lambda v: max(0.0, v - 0.05))
+    assert ranged(['a']) == {'a': pytest.approx(0.015)} and ranged.spread(['a']) == {'a': (0.0, pytest.approx(0.04))}
     assert overview.build(projects[3:4]) is None   # the ratiometric pool here has no median_abs_error: no overview
 
 
@@ -1481,8 +1593,8 @@ def test_overview_scores_only_what_was_measured(tmp_path):
     assert minutes == {'mirge3': 3.0} and gb == {}   # unitas lacks S2's job; mirge3's jobs are project-wide, over 2 samples
     project = summary_project(tmp_path / 'projects', 'dec', dict(name='d', kind='synthetic', libprepkit='Kit A', methods=['unitas']),
                               [['metric', 'unitas'], ['decoy_as_mirna', '0.0200000000001']], truth=[('S01', 10)])
-    routes, cols, cells, used = overview.build([project])
-    assert [c[1] for c in cols] == ['counted as miRNA'] and cells[('unitas', 0)] == ('0.020', 'intermediate')
+    routes, cols, cells, used, uniform = overview.build([project])
+    assert [c[1] for c in cols] == ['share counted as miRNA'] and cells[('unitas', 0)] == ('0.020', 'intermediate')
     assert figures.stratum_bounds('seen_cpm_1e-05-1', 'seen_cpm_') == ('1e-05', '1')
     assert figures.stratum_label('seen_cpm_100+', 'seen_cpm_') == '≥100 CPM'
 
@@ -1507,9 +1619,9 @@ def test_overview_groups_the_preset_columns_and_takes_only_preset_projects(tmp_p
                                                              synthetic={'mode': 'genome'}),
                           [['metric', 'truth', 'unitas'], ['recovered', '1.0', '0.95'], ['voom_called', '0.8', '0.6']], truth=[('S01', 10)],
                           de_analysis='preset')
-    routes, cols, cells, used = overview.build(made + [syn])
-    assert [(c[0], c[1]) for c in cols][-2:] == [('DE under the preset', 'synthetic: real changes found vs truth'),
-                                                 ('DE under the preset', 'real data: false changes above 5%')]
+    routes, cols, cells, used, uniform = overview.build(made + [syn])
+    assert [(c[0], c[1]) for c in cols][-2:] == [('DE under the preset', "synthetic: changes found ÷ the truth's"),
+                                                 ('DE under the preset', 'real data: chance calls above the 5% expected')]
     assert cells[('unitas', len(cols) - 1)][0] == '0.020' and used[-1] == ['now']   # 0.07 above 5%; the others left out
     assert cells[('unitas', len(cols) - 2)][0] == '0.75'   # 0.6 of the truth's 0.8
 
@@ -1547,12 +1659,13 @@ def test_analysis_overview_per_test_and_normalisation(tmp_path):
     other = summary_project(tmp_path / 'projects', 'older', dict(name='o', kind='biological', libprepkit='Kit A', methods=['unitas']),
                             [['metric', 'unitas'], ['detected', '300']], samples=samples)
     imbalance_scores(other, [('unitas', 'none', 'workflow', 'null', 'voom_null_p05', '0.50')], analysis='other')
-    header, rows, sources = overview.analysis([syn, quiet, bio, plain, stale, other])
+    header, rows, sources, uniform = overview.analysis([syn, quiet, bio, plain, stale, other])
     assert header == ['test', 'normalisation', 'synthetic: changes called', 'synthetic: FDR', 'real data: null p ≤ 0.05']
     table = {(r[0], r[1]): r[2:] for r in rows}
     assert table[('limma-voom', 'tmmwsp')] == ['0.625', '0.200', '0.050'] and table[('limma-voom', 'workflow')] == ['0.450', '', '0.080']
     assert sources == ['syn, quiet', 'syn', 'bio, plain'] and ('edgeR exact', 'tmmwsp') not in table   # rows without any value are left out
-    assert overview.analysis([quiet, stale, other]) == (['test', 'normalisation', 'synthetic: changes called'], [['limma-voom', 'tmmwsp', '0.600']], ['quiet'])
+    assert uniform == []   # every column differs between rows here
+    assert overview.analysis([quiet, stale, other]) == (['test', 'normalisation', 'synthetic: changes called'], [['limma-voom', 'tmmwsp', '0.600']], ['quiet'], [])
 
 
 def test_summary_figures_take_projects_by_what_they_declare_and_need_matplotlib(tmp_path, monkeypatch):
@@ -1621,7 +1734,7 @@ def test_summary_html_embeds_figures_of_what_projects_hold(tmp_path):
                          '{}\t{}\tgain_doubling_detected_10\t'.format(method, label)]   # empty: no bar
     (depth / 'depth.tsv').write_text('\n'.join(rows) + '\n')
     built = figures.build(projects)
-    assert [title for title, _, _ in built] == ['How sure are the results?', 'Changes called where there are none', 'Sequencing depth']
+    assert [title for title, _, _ in built] == ['How sure are the results?', 'Changes called where there are none', 'Sequencing depth: plasma']
     assert '(10 resamples)' in built[0][2] and 'Data: `eq_pool`' in built[0][2]
     assert '2 common tests' in built[1][2] and 'Data: `plasma`' in built[1][2]
     assert 'counted with UNITAS' in built[2][2]   # the first declared route the depth series has
@@ -3598,7 +3711,8 @@ def test_routes_not_evaluated_get_a_state_in_the_report_and_the_summary(tmp_path
     row = next(line for line in summary_md.read_text().splitlines() if line.startswith('| [project]'))
     import summary
     keys = next(keys for kind, _, keys, _ in summary.SECTIONS if kind == 'biological')
-    assert row.count('not run') == 2 * len([k for k in keys if k not in summary.OPTIONAL]) and 'stopped' not in row   # mirge3 and tinyrna in each key metric, but the MirGeneDB strata, which this evaluation lacks (#493)
+    assert 'not run' not in row and 'stopped' not in row   # routes not run in any project of the section: one line, no columns (#534)
+    assert 'Declared but not run here: mirge3, tinyrna.' in summary_md.read_text() or 'Declared but not run here: tinyrna, mirge3.' in summary_md.read_text()
     write(bench / 'routes.tsv', 'route\tstate\treason\nunitas\tstopped\tedited\n')   # not the published file: the summary refuses it
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(summary_md)],
                             capture_output=True, text=True, timeout=60)

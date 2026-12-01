@@ -151,8 +151,13 @@ def null_figure(projects, routes):
         return None
     import matplotlib.pyplot as plt
     tests = [(k, t, name) for k, (t, name) in enumerate(NULL_TESTS) if any(p.has(t + '_null_p05') for p in nulls)]
-    fig, axes = plt.subplots(1, len(nulls), figsize=(8.5 * len(nulls), 0.5 * len(routes) + 1.2), sharex=True, sharey=True, squeeze=False)
-    for n, (ax, project) in enumerate(zip(axes[0], nulls)):
+    routes = [r for r in routes if any(p.value(t + '_null_p05', r) is not None for p in nulls for _, t, _ in tests)]   # no idle rows (#534)
+    # one panel per dataset, stacked, so the figure keeps its size at page width (#534); the axis around the data and the line
+    values = [v for p in nulls for r in routes for _, t, _ in tests for v in [p.value(t + '_null_p05', r)] if v is not None]
+    low, high = min(values + [overview.NULL_LEVEL]), max(values + [overview.NULL_LEVEL])
+    pad = max(0.005, (high - low) * 0.15)
+    fig, axes = plt.subplots(len(nulls), 1, figsize=(8.5, (0.42 * len(routes) + 1.6) * len(nulls)), sharex=True, squeeze=False)
+    for n, (ax, project) in enumerate(zip(axes[:, 0], nulls)):
         for i, route in enumerate(routes):
             shown = False
             for k, test, _ in tests:  # a test keeps its marker and place when another is missing
@@ -165,17 +170,18 @@ def null_figure(projects, routes):
                         color=INK2, style='italic')
         ax.axvline(overview.NULL_LEVEL, color=INK, lw=1.2)
         ax.text(overview.NULL_LEVEL, -0.75, ' 5%: expected by chance', fontsize=8, color=INK)
-        ax.set_xlim(left=0)
-        ax.set_xlabel('share of tested miRNAs with p ≤ 0.05        better: at or left of the line ←', fontsize=8.5)
+        ax.set_xlim(max(0.0, low - pad), high + pad)
         splits = ((project.spec.get('de') or {}).get('null') or {}).get('splits')
-        headline(ax, 'Changes called where there are none' + (' ({})'.format(n + 1) if len(nulls) > 1 else ''),
-                 'The samples of each group split into two random halves{}: no real differences,\n'
+        headline(ax, project.spec['name'], 'The samples of each group split into two random halves{}: no real differences,\n'
                  'so about 5% of miRNAs pass p ≤ 0.05 by chance'.format(', {} times'.format(splits) if splits else ''))
         ax.grid(axis='x', color=GRID)
-        handles = [plt.Line2D([], [], marker='osD'[k], ls='', color=INK2, label=name) for k, _, name in tests]
+        drawn = [(k, t, name) for k, t, name in tests if project.has(t + '_null_p05')]   # only the tests this panel shows
+        handles = [plt.Line2D([], [], marker='osD'[k], ls='', color=INK2, label=name) for k, _, name in drawn]
         ax.legend(handles=handles, fontsize=8, frameon=False, loc='lower right', title='test', title_fontsize=8)
-    axes[0][0].set_yticks(range(len(routes)), [label(r) for r in routes])
-    axes[0][0].set_ylim(len(routes) - 0.5, -1.0)
+        ax.set_yticks(range(len(routes)), [label(r) for r in routes])
+        ax.set_ylim(len(routes) - 0.5, -1.0)
+    axes[-1][0].set_xlabel('share of tested miRNAs with p ≤ 0.05: closer to the 5% line is better (calibrated)', fontsize=8.5)
+    fig.tight_layout()
     caption = ('Each mark: the share of the tested miRNAs with p at most 0.05, pooled over all splits, for {} of differential '
                'expression. Right of the line: more changes called than chance gives. Data: {}.').format(
         'one test' if len(tests) == 1 else '{} common tests'.format(len(tests)),
@@ -254,7 +260,8 @@ def depth_figure(project):
         heights = [values.get((high, metric)) for _, high in steps]
         bars = ax.bar([k + offset for k in range(len(steps))], [math.nan if h is None else h for h in heights], width=0.38,
                       color=color, label=name)
-        if steps[-1][1] == depth_series.FULL:
+        if steps[-1][1] == depth_series.FULL:  # approximate where the samples differ in depth: drawn lighter, not the boldest bar
+            bars[-1].set_alpha(0.35)
             bars[-1].set_hatch('///')
             bars[-1].set_edgecolor('white')
     ax.axhline(0, color=INK2, lw=0.8)
@@ -267,8 +274,8 @@ def depth_figure(project):
     fig.tight_layout()
     caption = ('Data: `{}` ({} samples), counted with {}; the other routes are in its depth.md. Fewer reads are simulated by '
                'dropping reads at random from the full data. Full: each sample\'s whole data; where the samples differ in depth, the '
-               'last step (hatched) is approximate.').format(project.spec['name'], project.samples, label(route))
-    return ('Sequencing depth', encoded(fig), caption)
+               'last step (light, hatched) is approximate.').format(project.spec['name'], project.samples, label(route))
+    return ('Sequencing depth: {}'.format(project.spec['name']), encoded(fig), caption)
 
 
 def build(paths):

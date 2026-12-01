@@ -25,6 +25,7 @@ import imbalance as imbalance_series
 import resources
 
 GOOD, INTERMEDIATE, POOR = 'good', 'intermediate', 'poor'
+UNCLEAR = 'unclear'   # the value's interval, or its range over the averaged sets, crosses a cut-off (#534): no bin
 UP, DOWN = 'up', 'down'
 NULL_LEVEL = 0.05  # the nominal level of the null comparisons: only calls above it count against a route
 
@@ -127,14 +128,51 @@ def mean(values):
 
 
 def mean_metric(projects, metric, relative=False):
-    """{route: mean over `projects` of `metric`}, each divided by the project's `truth` value when `relative`."""
+    """{route: mean over `projects` of `metric`}, each divided by the project's `truth` value when `relative`. Its
+    `spread` gives {route: (low, high)}: one project's bootstrap interval, or the range over several projects' values
+    (#534: a bin whose spread crosses a cut-off is unclear)."""
     def one(p, r):
         v = p.value(metric, r)
         if v is None or not relative:
             return v
         t = p.value(metric, 'truth')
         return v / t if t else None
-    return lambda routes: {r: mean(one(p, r) for p in projects) for r in routes}
+
+    def spread(routes):
+        out = {}
+        for r in routes:
+            given = [(p, v) for p, v in ((p, one(p, r)) for p in projects) if v is not None]   # the projects with a value
+            if len(given) == 1 and not relative:
+                ci = given[0][0].intervals.get((metric, r))
+                if ci:
+                    out[r] = (ci[1], ci[2])
+            elif len(given) > 1:
+                out[r] = (min(v for _, v in given), max(v for _, v in given))
+        return out
+    get = lambda routes: {r: mean(one(p, r) for p in projects) for r in routes}
+    get.spread = spread
+    return get
+
+
+def per_project(projects, one, after=lambda v: v):
+    """{route: after(mean over `projects` of one(project, route))}; its `spread`, the range of after(one(project, route))
+    over the projects with a value, where there are two at least (#542 review: a mean between a good and a poor set)."""
+    def get(routes):
+        out = {}
+        for r in routes:
+            m = mean(one(p, r) for p in projects)
+            out[r] = None if m is None else after(m)
+        return out
+
+    def spread(routes):
+        out = {}
+        for r in routes:
+            values = [after(v) for v in (one(p, r) for p in projects) if v is not None]
+            if len(values) > 1:
+                out[r] = (min(values), max(values))
+        return out
+    get.spread = spread
+    return get
 
 
 def right_class(projects):
@@ -193,42 +231,40 @@ def columns(projects):
     synthetic = [p for p in usable if p.kind == 'synthetic' and p.genome and p.designed and p.has('recovered')]
     if synthetic:
         group = 'Synthetic ({} sets)'.format(len(synthetic))
-        out += [(group, 'reads on the right miRNA', UP, 0.97, 0.90, '{:.3f}', mean_metric(synthetic, 'recovered'), synthetic),
-                (group, 'counted reads that are right', UP, 0.99, 0.98, '{:.3f}', mean_metric(synthetic, 'precision'), synthetic),
-                (group, 'counts exactly right', UP, 0.5, 0.2, '{:.2f}', mean_metric(synthetic, 'exact'), synthetic),
+        out += [(group, 'share of true reads on the right miRNA', UP, 0.97, 0.90, '{:.3f}', mean_metric(synthetic, 'recovered'), synthetic),
+                (group, 'share of counted reads that are right', UP, 0.99, 0.98, '{:.3f}', mean_metric(synthetic, 'precision'), synthetic),
+                (group, 'share of counts exactly right', UP, 0.5, 0.2, '{:.2f}', mean_metric(synthetic, 'exact'), synthetic),
                 ]
         called = [p for p in synthetic if p.preset and p.value('voom_called', 'truth')]   # the preset's test (#527), a usable truth
         if called:
-            preset.append((PRESET_GROUP, 'synthetic: real changes found vs truth', UP, 0.95, 0.85, '{:.2f}',
+            preset.append((PRESET_GROUP, 'synthetic: changes found ÷ the truth\'s', UP, 0.95, 0.85, '{:.2f}',
                            mean_metric(called, 'voom_called', True), called))
     for pool, metric, label, direction, good, poor, fmt, relative in (
-            ('equimolar', 'within_2fold', 'within 2-fold', UP, 0.95, 0.80, '{:.2f}', False),
-            ('ratiometric', 'median_abs_error', 'ratio error vs exact match', DOWN, 1.05, 1.20, '{:.2f}', True)):
+            ('equimolar', 'within_2fold', 'share within 2-fold of exact matches', UP, 0.95, 0.80, '{:.2f}', False),
+            ('ratiometric', 'median_abs_error', 'ratio error ÷ exact matches\' (1 = same)', DOWN, 1.05, 1.20, '{:.2f}', True)):
         for kit in sorted({p.kit for p in usable if p.kind == 'pool' and p.pool == pool}):
             chosen = [p for p in usable if p.kind == 'pool' and p.pool == pool and p.kit == kit and p.has(metric)]
             if not chosen:
                 continue
-            get = (lambda ps, m: lambda routes: {r: mean(p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
-                                                          and p.value(m, 'oracle') else None for p in ps) for r in routes})(chosen, metric) \
-                if relative else mean_metric(chosen, metric)
-            out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} {}'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
+            get = per_project(chosen, lambda p, r, m=metric: p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
+                              and p.value(m, 'oracle') else None) if relative else mean_metric(chosen, metric)
+            out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} ({})'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
     mixture = [p for p in usable if p.kind == 'mixture' and p.has('linearity_error')]
     if mixture:
-        out += [('Mixture', 'off the mixing proportions', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
-                ('Mixture', 'within 1.5-fold of predicted', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
+        out += [('Tissue mixture', 'error against the mixing model (median |log2|)', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
+                ('Tissue mixture', 'share within 1.5-fold of the model', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
     knockouts = [p for p in usable if p.kind == 'biological' and p.has('knockout_surviving_unexpected')]
     if knockouts:
-        out.append(('Knockout', 'knocked-out miRNAs counted', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
+        out.append(('Knockout', 'miRNAs still counted where knocked out, not expected (n)', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
     nulls = [p for p in usable if p.kind == 'biological' and not p.lanes and p.preset and p.has('voom_null_p05')]
     if nulls:  # the preset's test (#527): limma-voom, TMMwsp factors, filterByExpr
-        get = (lambda ps: lambda routes: {r: (lambda v: None if v is None else max(0.0, v - NULL_LEVEL))(mean(p.value('voom_null_p05', r) for p in ps))
-                                          for r in routes})(nulls)
-        preset.append((PRESET_GROUP, 'real data: false changes above 5%', DOWN, 0.01, 0.03, '{:.3f}', get, nulls))
+        get = per_project(nulls, lambda p, r: p.value('voom_null_p05', r), lambda v: max(0.0, v - NULL_LEVEL))
+        preset.append((PRESET_GROUP, 'real data: chance calls above the 5% expected', DOWN, 0.01, 0.03, '{:.3f}', get, nulls))
     out += preset
     decoy = [p for p in usable if p.kind == 'synthetic' and p.has('decoy_as_mirna')]
     typed = [p for p in decoy if (p.path / 'benchmark' / 'class_truth.tsv').is_file() and (p.path / 'benchmark' / 'class_states.tsv').is_file()]
     if decoy:
-        out.append(('Other RNA (decoys)', 'counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
+        out.append(('Other RNA (decoys)', 'share counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
     if typed:  # the right class needs the class tables, which an evaluation without class scoring lacks
         out.append(('Other RNA (decoys)', 'right RNA type (%)', UP, 90, 70, '{:.0f}', right_class(typed), typed))
     measured = [p for p in usable if p.kind == 'biological' and not p.lanes and (p.path / 'benchmark' / 'resources.tsv').is_file()]
@@ -241,9 +277,20 @@ def columns(projects):
     return out
 
 
+def binned(text, fmt, direction, good, poor, spread=None):
+    """A shown value's bin, UNCLEAR when its spread (low, high) reaches another bin (#534); the value binned as shown, the
+    spread unrounded, so a bound just past a cut-off is not rounded onto it (#542 review)."""
+    tag = bin_of(float(text), direction, good, poor)
+    if spread and len({bin_of(x, direction, good, poor) for x in spread} | {tag}) > 1:
+        return UNCLEAR
+    return tag
+
+
 def build(paths):
     """(routes, [(group, label, direction, good, poor)], {(route, column index): (text, bin or state or None)}, the projects
-    each column used), or None without any column."""
+    each column used, the uniform columns), or None without any column. A bin is UNCLEAR when the value's spread crosses a
+    cut-off; a binned column whose routes all fall in one bin is not shown but listed as uniform: [(column, bin, {route:
+    text})] (#534)."""
     projects = [Project(p) for p in paths]
     cols = columns(projects)
     if not cols:
@@ -252,6 +299,7 @@ def build(paths):
     cells = {}
     for j, (group, label, direction, good, poor, fmt, get, used) in enumerate(cols):
         values = get(routes)
+        spread = get.spread(routes) if hasattr(get, 'spread') else {}
         for r in routes:
             state = next((p.status[r] for p in used if r in p.status), None)
             v = values.get(r)
@@ -259,9 +307,19 @@ def build(paths):
                 cells[(r, j)] = (state or 'n/a', state)
             else:
                 text = fmt.format(v)  # binned as shown, so a value printed at a cut-off is binned at it
-                cells[(r, j)] = (text, bin_of(float(text), direction, good, poor) if direction else None)
+                cells[(r, j)] = (text, binned(text, fmt, direction, good, poor, spread.get(r)) if direction else None)
     used = [sorted(p.path.name for p in c[7]) for c in cols]
-    return routes, [c[:6] for c in cols], cells, used
+    # a binned column whose routes with values all have one bin separates none of them: one line below the table (#534)
+    uniform, keep = [], []
+    for j, c in enumerate(cols):
+        tagged = [cells[(r, j)][1] for r in routes if cells[(r, j)][1] in (GOOD, INTERMEDIATE, POOR, UNCLEAR)]
+        tags = set(tagged)
+        if c[2] and len(tagged) > 1 and len(tags) == 1 and tags != {UNCLEAR}:   # two routes at least: one route differs from none
+            uniform.append((c[:6], tags.pop(), {r: cells[(r, j)][0] for r in routes if cells[(r, j)][1] in (GOOD, INTERMEDIATE, POOR)}))
+        else:
+            keep.append(j)
+    cells = {(r, k): cells[(r, j)] for k, j in enumerate(keep) for r in routes}
+    return routes, [cols[j][:6] for j in keep], cells, [used[j] for j in keep], uniform
 
 
 ARROW = {UP: '↑', DOWN: '↓', None: ''}
@@ -273,13 +331,87 @@ NOTE = ('One row per route, one column per criterion; ↑ higher is better, ↓ 
         'binned as good, intermediate or poor by the cut-offs below (good at or past the first, poor past the second). '
         'Synthetic: reads simulated from known miRNAs, with changes designed between two groups, averaged over the sets. Equal-amount and set-ratio pools: synthetic miRNAs '
         'mixed in equal amounts or at set ratios; the reads that exactly match a pool sequence are the reference a route should '
-        'reproduce, and the ratio error is divided by that reference\'s own. Mixture: two tissues mixed at known proportions. '
+        'reproduce, and the ratio error is divided by that reference\'s own. Tissue mixture: two tissues mixed at known proportions. '
         'Knockout: miRNAs counted in cells where they were knocked out. DE under the preset (#527: limma-voom on edgeR\'s TMMwsp '
         'factors, the miRNAs filterByExpr keeps), for projects evaluated with it: in the synthetic sets, the real changes found, '
         'divided by the same analysis of the true counts; in real data, samples of one group split in two halves, where only '
         'about 5% of miRNAs should pass p < 0.05 by chance, and only the share above 5% counts. '
         'Other RNA: reads from known non-miRNA RNAs added to the synthetic data; right RNA type over the types a route reports. '
         'Cost is not binned. There is no overall score.')
+
+
+GLYPH = {GOOD: '✓', INTERMEDIATE: '–', POOR: '✗', UNCLEAR: '≈'}   # beside the colour: the bin reads without colour too (#534)
+
+
+def idle_routes(view):
+    """The routes with no value in any column (each cell a state such as `not run`), shown as one line, not a row; a value
+    in a uniform column (view[4]) counts (#542 review)."""
+    routes, cols, cells = view[:3]
+    in_uniform = {r for _, _, values in (view[4] if len(view) > 4 else []) for r in values}
+    return [r for r in routes if r not in in_uniform and all(
+        cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None) or cells[(r, j)][0] == 'n/a' for j in range(len(cols)))]
+
+
+def idle_states(view):
+    """{route: {its recorded states}} of the idle routes, for idle_text."""
+    routes, cols, cells = view[:3]
+    return {r: {cells[(r, j)][1] for j in range(len(cols)) if cells[(r, j)][1] not in (GOOD, INTERMEDIATE, POOR, UNCLEAR, None)}
+            for r in idle_routes(view)}
+
+
+IDLE_LABELS = ('Declared but not run', 'Stopped (a check before scoring failed)', 'Not run or stopped')
+
+
+def idle_text(states, where=''):
+    """The routes with no value, by recorded state (#542 review): {route: {states}} -> 'Declared but not run: a. Stopped
+    (a check before scoring failed): b.'; a route stopped in some projects and not run in others, `Not run or stopped`."""
+    groups = {}
+    for r, found in states.items():
+        label = IDLE_LABELS[1] if found == {'stopped'} else IDLE_LABELS[2] if 'stopped' in found else IDLE_LABELS[0]
+        groups.setdefault(label, []).append(r)
+    return ' '.join('{}{}: {}.'.format(k, where, ', '.join(groups[k])) for k in IDLE_LABELS if k in groups)
+
+
+def strengths(view):
+    """[(route, [good columns], [poor columns])] of the routes with values: what the overview shows, per route (#534)."""
+    routes, cols, cells = view[:3]
+    name = lambda c: '{}: {}'.format(c[0], c[1])
+    out = []
+    for r in routes:
+        if r in idle_routes(view):
+            continue
+        tags = [cells[(r, j)][1] for j in range(len(cols))]
+        out.append((r, [name(c) for c, t in zip(cols, tags) if t == GOOD], [name(c) for c, t in zip(cols, tags) if t == POOR]))
+    return out
+
+
+HAIRPIN_TOLERANT = ('unitas', 'mirge3', 'smrnaseq')
+EXACT_GENOME = ('tesmall', 'tinyrna', 'biocore_htseq')
+ROUTE_NAMES = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'smrnaseq': 'smrnaseq', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count',
+               'biocore_htseq': 'biocore_htseq'}
+
+
+def trade_offs(view):
+    """Fixed sentences on the overview's known trade-offs, each shown only when the bins show it (#534), naming the routes
+    whose bins show both sides: poor on one dataset and good on the other (#542 review)."""
+    found = {r: (good, poor) for r, good, poor in strengths(view)}
+    on = lambda columns, group: any(c.startswith(group) for c in columns)
+    tolerant = [r for r in HAIRPIN_TOLERANT if r in found and on(found[r][1], 'Equal-amount pools') and on(found[r][0], 'Synthetic')]
+    exact = [r for r in EXACT_GENOME if r in found and on(found[r][1], 'Synthetic') and on(found[r][0], 'Equal-amount pools')]
+    out = []
+    if tolerant and exact:
+        out.append('Routes that count reads with a non-templated tail or an error on their miRNA ({}) are far from the exact-match '
+                   'reference on the equal-amount pools but near the truth on the synthetic sets; the exact-match genome routes ({}) '
+                   'are the reverse.'.format(', '.join(ROUTE_NAMES[r] for r in tolerant), ', '.join(ROUTE_NAMES[r] for r in exact)))
+    return out
+
+
+def cutoff(c):
+    """One binned column's cut-offs, '≥good / <poor', or '' for a column without bins."""
+    group, label, direction, good, poor, fmt = c[:6]
+    if not direction:
+        return ''
+    return '{}{} / {}{}'.format('≥' if direction == UP else '≤', fmt.format(good), '<' if direction == UP else '>', fmt.format(poor))
 
 
 def cutoffs(cols):
@@ -301,6 +433,11 @@ ANALYSIS_NOTE = ('The downstream layer (#527): each test with each normalisation
                  'changes go one way, the unchanged miRNAs called against them. Set-ratio pools: the median log2 fold change of the 1:1 '
                  'sequences (`offset`, 0 when the normalisation is right). Real data: the share of p-values of at most 0.05 in the null '
                  'comparisons (0.05 when calibrated), from `imbalance --ratios none` where a project has it, else the preset alone.')
+
+
+def is_preset(row):
+    """Whether an analysis overview row (test, normalisation, ...) is the preset's: limma-voom on TMMwsp factors (#527)."""
+    return row[0] == TEST_LABELS['voom'] and row[1] == 'tmmwsp'
 
 
 def analysis(paths):
@@ -357,8 +494,12 @@ def analysis(paths):
             if any(cells):
                 rows.append([TEST_LABELS[test], norm] + cells)
     keep = [i for i in range(len(columns)) if contributed[i]]
-    if not keep:
+    # a column with one value in every row separates no test or normalisation: one line below the table (#534)
+    same = [i for i in keep if len(rows) > 1 and len({row[2 + i] for row in rows}) == 1]
+    uniform = [(columns[i][0], rows[0][2 + i], ', '.join(p.path.name for p in columns[i][1] if p.path.name in contributed[i])) for i in same]
+    keep = [i for i in keep if i not in same]
+    if not keep and not uniform:
         return None
     rows = [row[:2] + [row[2 + i] for i in keep] for row in rows]
     sources = [', '.join(p.path.name for p in columns[i][1] if p.path.name in contributed[i]) for i in keep]
-    return ['test', 'normalisation'] + [columns[i][0] for i in keep], rows, sources
+    return ['test', 'normalisation'] + [columns[i][0] for i in keep], rows, sources, uniform
