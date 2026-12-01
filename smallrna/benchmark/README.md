@@ -274,6 +274,20 @@ analysis.
    kind's headline metrics (`summary.HEADLINE`, 3 to 5 of the section's metrics) as rows and its routes (and the oracle
    or truth, where they have values) as columns, to three significant figures; the intervals and the other metrics
    stay in each `report.md`. A metric no route of the project has is left out.
+   In HTML, each section has its figure (`figures.sections`, #534) between its project rows and the compact tables,
+   the routes in one order and colour across all figures and named beside their marks, with a caption on what to look
+   for; a figure without its data is left out, and none without matplotlib:
+   - synthetic data: `recovered`, `precision` and `exact` per route, a point per seed of each declaration (the line
+     spans the seeds; one draw shows its bootstrap interval), with the truth's value;
+   - equal-amount pools: per scored exact sequence log2((route + 1) / (oracle + 1)), the median over the samples where
+     the oracle counts it, a panel per kit, from `benchmark/per_sequence.tsv`;
+   - set-ratio pools: observed against designed log2(A/B) of the scored exact sequences, a panel per route with the
+     identity line and the oracle's median per designed ratio, scored from `per_sequence.tsv`, `pool.tsv` and
+     `samples.tsv` as the evaluation scores them (`pool.ratiometric_metrics`);
+   - tissue mixture: `linearity_error.<stratum>` per route, from `replicate_error.<stratum>` (its floor);
+   - biological samples (merged lanes): `detected` per route and project, and the routes' pairwise
+     `median_abs_log2_ratio` from `benchmark/agreement.tsv` as a heatmap; knockouts: `knockout_surviving` per route,
+     split into `knockout_surviving_unexpected` and `knockout_surviving_expected` where declared.
    A declared route that was not evaluated shows its state, `not run` or `stopped` (#448); a metric missing from a
    project's table is an empty cell. Routes and dataset kinds carry one set of names in the tables and figures
    (`overview.ROUTE_NAMES`, `overview.KIND_NAMES`); the data keep the machine keys.

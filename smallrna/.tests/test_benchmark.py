@@ -1382,6 +1382,155 @@ def summary_projects(root, published=True):
     ]
 
 
+def figure_projects(root):
+    """Projects with the data of every section figure (#534), written with the evaluation's own writers: three seeds of
+    one synthetic declaration, equal-amount pools of two kits and a set-ratio pool (pool.tsv, per_sequence.tsv), a
+    mixture with linearity and replicate error per stratum, a biological project with agreement.tsv and a knockout."""
+    import abundance
+    import mixture
+    rng = random.Random(7)
+    routes = ['unitas', 'mirge3', 'tesmall']
+    made = []
+    for seed in (1, 2, 3):
+        made.append(summary_project(root, 'syn{}'.format(seed), dict(name='synthetic_set', kind='synthetic', libprepkit='Kit A', methods=routes,
+                                                                    synthetic={'mirnas': 50, 'seed': seed}),
+                                    [['metric', 'truth'] + routes] + [[m, '1.0'] + ['{:.3f}'.format(base - 0.02 * seed * k) for k, base in enumerate(values)]
+                                                                     for m, values in (('recovered', (0.95, 0.9, 0.8)), ('precision', (0.97, 0.93, 0.85)),
+                                                                                       ('exact', (0.6, 0.5, 0.4)))],
+                                    truth=[('S01', 60), ('S02', 40)]))
+    samples = {'equimolar': [('R1', 'EQ'), ('R2', 'EQ'), ('R3', 'EQ')], 'ratiometric': [('A1', 'A'), ('A2', 'A'), ('B1', 'B'), ('B2', 'B')]}
+    for name, kind, kit in (('eqA', 'equimolar', 'Kit A'), ('eqB', 'equimolar', 'Kit B'), ('ratio', 'ratiometric', 'Kit A')):
+        designs = [(1, 1)] * 12 + [(2, 1), (1, 2), (4, 1), (1, 4), (8, 1), (1, 8)] * 3 if kind == 'ratiometric' else [(1, 1)] * 40
+        entries = [{'pool_id': 'P{}'.format(i), 'sequence': 'ACGU' * 5 + 'ACGU'[i % 4] * (i // 4 + 1), 'group': 'exact', 'mature_ids': ['MIMAT{}'.format(i)],
+                    'amount_a': float(a), 'amount_b': float(b)} for i, (a, b) in enumerate(designs)]
+        entries += [{'pool_id': 'S0', 'sequence': 'UUUU', 'group': 'shifted', 'mature_ids': ['MIMAT0'], 'amount_a': 1.0, 'amount_b': 1.0}]  # shares MIMAT0
+        oracle, counts = {}, {}
+        for sample, group in samples[kind]:
+            for e in entries:
+                amount = e['amount_a'] if group in ('A', 'EQ') else e['amount_b']
+                true = amount * 400 * rng.uniform(0.3, 3)
+                oracle.setdefault(sample, {})[e['sequence']] = round(true)
+                for k, m in enumerate(routes):
+                    lost = k == 2 and e['pool_id'] == 'P3'   # one sequence the third route loses
+                    counts[(m, sample, e['pool_id'])] = 0 if lost else round(true * (1 + 0.3 * k) ** (1 if group != 'B' else -1) * rng.uniform(0.8, 1.25))
+        metrics = [['metric', 'oracle'] + routes]
+        if kind == 'ratiometric':
+            scores, _ = pool.ratiometric_metrics(counts, oracle, entries, routes, samples[kind])
+            metrics += [[k, str(scores['oracle'][k])] + [str(scores[m][k]) for m in routes] for k in ('median_abs_error', 'called')]
+        else:
+            metrics += [['within_2fold', ''] + ['0.9', '0.8', '0.7']]
+        project = summary_project(root, name, dict(name=name + '_pool', kind='pool', pool=kind, libprepkit=kit, methods=routes), metrics,
+                                  samples=[POOL_SAMPLES] + [[s, g, 'Lab1', '1000'] for s, g in samples[kind]])
+        pool.write_pool(project / 'benchmark/pool.tsv', [[e['pool_id'], e['sequence'], e['group'], ','.join(e['mature_ids']),
+                                                          '{:g}'.format(e['amount_a']), '{:g}'.format(e['amount_b'])] for e in entries])
+        rows = pool.per_sequence(counts, oracle, entries, routes, [s for s, _ in samples[kind]], {})
+        write(project / 'benchmark/per_sequence.tsv', '\t'.join(pool.PER_SEQUENCE + routes) + '\n' + ''.join('\t'.join(map(str, r)) + '\n' for r in rows))
+        made.append(project)
+    def stratum(key):   # the lowest stratum empty, as at about 1M reads per sample; errors falling with abundance, replicates below
+        metric, name = key.rsplit('.', 1)
+        if name == 'cpm_0-1':
+            return ['', '', '']
+        if metric in ('pairs', 'replicate_pairs'):
+            return ['250'] * 3
+        error = 0.2 + 0.6 / (1 + abundance.NAMES.index(name))
+        return ['{:.3f}'.format((error + 0.05 * j) * (0.6 if metric == 'replicate_error' else 1)) for j in range(3)]
+    values = {k: stratum(k) for k in mixture.abundance_keys()}
+    made.append(summary_project(root, 'mix', dict(name='mixture_set', kind='mixture', libprepkit='Kit A', methods=routes),
+                                [['metric'] + routes, ['linearity_error', '0.3', '0.35', '0.4']] + [[k] + v for k, v in values.items()],
+                                samples=[['sample', 'reads'], ['M1', ''], ['M2', '']]))
+    bio_samples = [['sample', 'library', 'group', 'lane', 'runs', 'reads'], ['G1', 'G1', 'g', 'merged', 'SRR1', '100'],
+                   ['G2', 'G2', 'g', 'merged', 'SRR2', '100']]
+    bio = summary_project(root, 'bio', dict(name='plasma', kind='biological', libprepkit='Kit A', methods=routes),
+                          [['metric'] + routes, ['detected', '350', '410', '290']], samples=bio_samples)
+    common = [(m, s, 'miR-{}'.format(i), 'MIMAT{}'.format(i), 20 + i * 10 * (1 + 0.4 * k) * rng.uniform(0.7, 1.4))
+              for k, m in enumerate(routes) for s in ('G1', 'G2') for i in range(30)]
+    pairs = biological.agreement(common, routes, ['G1', 'G2'])
+    keys = list(next(iter(pairs.values())))
+    write(bio / 'benchmark/agreement.tsv', '\t'.join(['method_a', 'method_b'] + keys) + '\n' + ''.join(
+        '\t'.join([a, b] + [str(v[k]) for k in keys]) + '\n' for (a, b), v in pairs.items()))
+    made.append(bio)
+    made.append(summary_project(root, 'ko', dict(name='knockout_cells', kind='biological', libprepkit='Kit A', methods=routes),
+                                [['metric'] + routes, ['detected', '300', '320', '280'], ['knockout_surviving', '12', '20', '9'],
+                                 ['knockout_surviving_expected', '8', '9', '7'], ['knockout_surviving_unexpected', '4', '11', '2']], samples=bio_samples))
+    return made
+
+
+def section_of(page, title):
+    """The HTML of a page's section, from its heading to the next one."""
+    start = page.index('<h2>{}</h2>'.format(title))
+    end = page.find('<h2>', start + 1)
+    return page[start:end if end > 0 else len(page)]
+
+
+def test_summary_html_has_one_figure_per_section(tmp_path):
+    """#534: each section of the HTML page has its figure, after its projects' list and before their compact tables:
+    synthetic seeds, equal-amount pools per kit, set-ratio pools per route, the mixture by stratum, biological detection
+    and agreement, and knockouts; the set-ratio figure's ratios are the evaluation's; Markdown has none."""
+    pytest.importorskip('matplotlib')
+    import figures
+    import overview
+    import summary
+    projects = figure_projects(tmp_path / 'projects')
+    out = tmp_path / 'out'
+    out.mkdir()
+    summary.write(projects, out / 'summary.html')
+    page = (out / 'summary.html').read_text()
+    expected = {'Synthetic data': ['Synthetic data per seed'], 'Equal-amount pools (equimolar)': ['Equal-amount pools per sequence'],
+                'Set-ratio pools (ratiometric)': ['Set-ratio pools: observed against designed'], 'Tissue mixture': ['Tissue mixture by abundance'],
+                'Biological samples and knockouts': ['Biological samples: detection and agreement', 'Knockouts: miRNAs that survive']}
+    for title, names in expected.items():
+        section = section_of(page, title)
+        assert [section.count('<figure class="section"><img src="data:image/png;base64,') for _ in names] == [len(names)] * len(names)
+        assert all('alt="{}"'.format(name) in section for name in names)
+        assert section.index('<figure class="section">') < section.index('<table class="compact">')   # before the projects' tables
+    assert page.count('<figure class="section">') == 6
+    # the set-ratio figure scores the counts of per_sequence.tsv as the evaluation did: its error is metrics.tsv's
+    ratio = overview.Project(projects[5])
+    designed, observed = figures.ratiometric_ratios(ratio)
+    for row in ('oracle', 'unitas', 'mirge3', 'tesmall'):
+        error = pool.ratio_scores([(observed[row][i], designed[i]) for i in observed[row]])['median_abs_error']
+        assert error == pytest.approx(ratio.value('median_abs_error', row), abs=1e-4)
+    assert len(designed) == 29 and not {'S0', 'P0'} & set(designed)   # the shifted sequence and the exact one sharing its miRNA are not scored
+    built = figures.sections(projects, {p.name: ('one', i + 1) for i, p in enumerate(projects[:3])})
+    assert 'Data: `synthetic_set`' in built['synthetic'][0][2] and 'Data: `eqA_pool`, `eqB_pool`' in built['equimolar'][0][2]
+    summary.write(projects, out / 'summary.md')
+    assert 'data:image' not in (out / 'summary.md').read_text()
+
+
+def test_summary_section_figures_are_left_out_without_their_data(tmp_path):
+    """#534: a section figure needs its data: without per_sequence.tsv no pool figure, without agreement.tsv the
+    biological figure shows detection alone, without the key metrics no synthetic figure, without the strata no mixture
+    figure, without knockout metrics no knockout figure; the sections and the page render with what is left."""
+    pytest.importorskip('matplotlib')
+    import evaluation
+    import figures
+    import overview
+    import summary
+    projects = figure_projects(tmp_path / 'projects')
+    names = [p.name for p in projects]
+    for project in projects[3:6]:
+        (project / 'benchmark/per_sequence.tsv').unlink()
+    (projects[names.index('bio')] / 'benchmark/agreement.tsv').unlink()
+    dropped = {'syn': ('recovered', 'precision', 'exact'), 'mix': ('linearity_error.',), 'ko': ('knockout_',)}
+    for project in projects:   # evaluated without the metrics a figure draws
+        prefixes = dropped.get(project.name.rstrip('123'))
+        if prefixes:
+            rows = [line.split('\t') for line in (project / 'benchmark/metrics.tsv').read_text().splitlines()]
+            rows = [rows[0]] + [r for r in rows[1:] if not r[0].startswith(prefixes)] + [['misassigned'] + ['0'] * (len(rows[0]) - 1)]
+            evaluation.publish(project / 'benchmark', rows[0], rows[1:], ['# x'], None)
+    built = figures.sections(projects)
+    assert sorted(built) == ['biological'] and [t for t, _, _ in built['biological']] == ['Biological samples: detection and agreement']
+    assert figures.agreement(overview.Project(projects[names.index('bio')])) == {}
+    assert figures.ratiometric_ratios(overview.Project(projects[names.index('ratio')])) is None
+    out = tmp_path / 'out'
+    out.mkdir()
+    summary.write(projects, out / 'summary.html')
+    page = (out / 'summary.html').read_text()
+    assert page.count('<figure class="section">') == 1
+    for title in ('Synthetic data', 'Equal-amount pools (equimolar)', 'Set-ratio pools (ratiometric)', 'Tissue mixture'):
+        assert '<figure class="section">' not in section_of(page, title)   # the section is there, without a figure
+
+
 def test_summary_across_kinds_and_method_sets(tmp_path):
     projects = summary_projects(tmp_path / 'projects')
     before = sorted((p, p.stat().st_mtime_ns) for project in projects for p in project.rglob('*'))
@@ -1748,8 +1897,10 @@ def test_summary_figures_take_projects_by_what_they_declare_and_need_matplotlib(
     out = tmp_path / 'out'
     out.mkdir()
     monkeypatch.setattr(figures, 'available', lambda: False)
+    assert figures.sections(paths) is None   # the section figures (#534) too
     summary.write(paths, out / 'summary.html')
-    assert summary.FIGURES_NOTE in (out / 'summary.html').read_text()
+    page = (out / 'summary.html').read_text()
+    assert page.count(summary.FIGURES_NOTE) == 1 and '<figure' not in page
     summary.write(paths, out / 'summary.md')
     assert summary.FIGURES_NOTE not in (out / 'summary.md').read_text() and 'Figures' not in (out / 'summary.md').read_text()
 
@@ -1794,7 +1945,8 @@ def test_summary_html_embeds_figures_of_what_projects_hold(tmp_path):
     assert 'counted with UNITAS' in built[2][2]   # the first declared route the depth series has
     summary.write(projects, out / 'summary.html')
     page = (out / 'summary.html').read_text()
-    assert page.count('<img src="data:image/png;base64,') == 3 and page.index('<h2>Overview</h2>') < page.index('<h2>Figures</h2>')
+    assert page.count('<img src="data:image/png;base64,') == 4 and page.index('<h2>Overview</h2>') < page.index('<h2>Figures</h2>')
+    assert page.count('<figure class="section">') == 1 and 'alt="Synthetic data per seed"' in page   # the biological project has no detection now
     assert not any(token in page for token in ('http', '<link', '@import'))
     summary.write(projects, out / 'summary.md')
     assert 'data:image' not in (out / 'summary.md').read_text()
@@ -1807,7 +1959,8 @@ def test_summary_html_is_self_contained_and_bad_inputs_fail(tmp_path):
     summary.write(projects, output)
     page = output.read_text()
     assert page.startswith('<!doctype html>') and '<table class="compact">' in page and '<a href="eq3/benchmark/report.md">eq3</a>' in page
-    assert not any(token in page for token in ('http', 'src=', '<link', '@import'))
+    assert not any(token in page for token in ('http', '<link', '@import'))
+    assert all(src.startswith('data:image/png;base64,') for src in re.findall(r'src="([^"]*)"', page))   # figures embedded (#534)
     assert '<td class="num">0.77</td><td class="num">0.76</td><td class="num">0.74</td>' in page
     (projects[1] / 'benchmark/metrics.tsv').unlink()
     for args, message in (((projects, tmp_path / 'summary.txt'), 'must be .md or .html'),
