@@ -396,13 +396,28 @@ def synthetic_figure(projects, routes, draws):
     return ('Synthetic data per seed', encoded(fig), caption)
 
 
+def published(project, name):
+    """A figure input of the project's evaluation, or None: the evaluation writes it before evaluation.json, its completion
+    record (installed last), so one newer than the record is from an attempt that did not complete (#547 review)."""
+    path, record = project.bench / name, project.bench / 'evaluation.json'
+    if not path.is_file() or (record.is_file() and path.stat().st_mtime_ns > record.stat().st_mtime_ns):
+        return None
+    return path
+
+
 def per_sequence(project):
-    """(routes, rows) of a pool project's benchmark/per_sequence.tsv, or None without it."""
-    path = project.bench / 'per_sequence.tsv'
-    if not path.is_file():
+    """(routes, rows) of a pool project's benchmark/per_sequence.tsv, or None without it, from an evaluation that did not
+    complete (published), or incomplete: every sample needs a row for each sequence any sample has (#547 review)."""
+    path = published(project, 'per_sequence.tsv')
+    if path is None:
         return None
     rows = overview.read_tsv(path)
-    return [c for c in (list(rows[0]) if rows else []) if c not in pool.PER_SEQUENCE], rows
+    by_sample = {}
+    for row in rows:
+        by_sample.setdefault(row['sample'], set()).add(row['pool_id'])
+    if not rows or len({frozenset(ids) for ids in by_sample.values()}) != 1:
+        return None
+    return [c for c in list(rows[0]) if c not in pool.PER_SEQUENCE], rows
 
 
 def equimolar_figure(projects, routes):
@@ -468,7 +483,7 @@ def ratiometric_ratios(project):
     {row: {pool_id: observed log2(A/B)}} for the oracle and the routes, as the evaluation scores them
     (pool.ratiometric_metrics on the counts of per_sequence.tsv); None without the tables."""
     table = per_sequence(project)
-    if not table or not (project.bench / 'pool.tsv').is_file() or not (project.bench / 'samples.tsv').is_file():
+    if not table or not published(project, 'pool.tsv') or not published(project, 'samples.tsv'):
         return None
     entries = pool.read_pool(project.bench / 'pool.tsv')
     sequence = {e['pool_id']: e['sequence'] for e in entries}
@@ -610,8 +625,8 @@ def mixture_figure(projects, routes):
 
 def agreement(project):
     """{(route a, route b): median |log2 CPM ratio|} of a biological project's benchmark/agreement.tsv, {} without it."""
-    path = project.bench / 'agreement.tsv'
-    if not path.is_file():
+    path = published(project, 'agreement.tsv')
+    if path is None:
         return {}
     rows = overview.read_tsv(path)
     return {(row['method_a'], row['method_b']): v for row in rows for v in [overview.number(row.get('median_abs_log2_ratio'))] if v is not None}
@@ -673,10 +688,13 @@ def biological_figure(projects, routes):
         headline(ax, 'How far apart the routes count', 'Median |log2 ratio| of reads per million over the\nmiRNAs both detect '
                  '(0: the same; darker: further apart)')
     fig.tight_layout(h_pad=3)
+    data = ', '.join('`{}`'.format(p.spec['name']) for p, _ in shown_projects)
+    if not heat:   # no agreement table: detection only (#547 review)
+        return ('Biological samples: detection', encoded(fig), 'The miRNAs each route detects. Detection without known '
+                'composition is not accuracy. Data: {}.'.format(data))
     caption = ('Left, the miRNAs each route detects; right, how far apart two routes put the same miRNAs (darker = further apart): '
                'look for a route that detects many miRNAs and sits close to the others, and for one whose row is dark against all of '
-               'them. Detection without known composition is not accuracy. Data: {}.').format(
-        ', '.join('`{}`'.format(p.spec['name']) for p, _ in shown_projects))
+               'them. Detection without known composition is not accuracy. Data: {}.').format(data)
     return ('Biological samples: detection and agreement', encoded(fig), caption)
 
 

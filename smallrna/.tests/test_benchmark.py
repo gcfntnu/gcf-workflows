@@ -1452,6 +1452,11 @@ def figure_projects(root):
     made.append(summary_project(root, 'ko', dict(name='knockout_cells', kind='biological', libprepkit='Kit A', methods=routes),
                                 [['metric'] + routes, ['detected', '300', '320', '280'], ['knockout_surviving', '12', '20', '9'],
                                  ['knockout_surviving_expected', '8', '9', '7'], ['knockout_surviving_unexpected', '4', '11', '2']], samples=bio_samples))
+    for project in made:   # as the evaluation writes them: the tables before evaluation.json, its completion record (#547 review)
+        record = (project / 'benchmark/evaluation.json').stat().st_mtime_ns
+        for name in ('per_sequence.tsv', 'pool.tsv', 'samples.tsv', 'agreement.tsv'):
+            if (project / 'benchmark' / name).is_file():
+                os.utime(project / 'benchmark' / name, ns=(record - 10**9, record - 10**9))
     return made
 
 
@@ -1497,6 +1502,27 @@ def test_summary_html_has_one_figure_per_section(tmp_path):
     assert 'data:image' not in (out / 'summary.md').read_text()
 
 
+def test_section_figures_read_only_inputs_of_a_completed_evaluation(tmp_path):
+    """#547 review: a figure input newer than evaluation.json (an evaluation that did not complete) or a per_sequence.tsv
+    with a sample missing rows is not read; the figure is left out."""
+    import figures
+    import overview
+    projects = figure_projects(tmp_path / 'projects')
+    names = [p.name for p in projects]
+    ratio, bio = (overview.Project(projects[names.index(n)]) for n in ('ratio', 'bio'))
+    assert figures.ratiometric_ratios(ratio) is not None and figures.agreement(bio)
+    for project, name in ((ratio, 'per_sequence.tsv'), (bio, 'agreement.tsv')):
+        record = (project.bench / 'evaluation.json').stat().st_mtime_ns
+        os.utime(project.bench / name, ns=(record + 10**9, record + 10**9))   # rewritten after the completion record
+    assert figures.ratiometric_ratios(ratio) is None and figures.agreement(bio) == {}
+    record = (ratio.bench / 'evaluation.json').stat().st_mtime_ns
+    path = ratio.bench / 'per_sequence.tsv'
+    lines = path.read_text().splitlines()
+    path.write_text('\n'.join(lines[:-1]) + '\n')   # the last sample one row short
+    os.utime(path, ns=(record, record))
+    assert figures.per_sequence(ratio) is None and figures.ratiometric_ratios(ratio) is None
+
+
 def test_summary_section_figures_are_left_out_without_their_data(tmp_path):
     """#534: a section figure needs its data: without per_sequence.tsv no pool figure, without agreement.tsv the
     biological figure shows detection alone, without the key metrics no synthetic figure, without the strata no mixture
@@ -1519,7 +1545,8 @@ def test_summary_section_figures_are_left_out_without_their_data(tmp_path):
             rows = [rows[0]] + [r for r in rows[1:] if not r[0].startswith(prefixes)] + [['misassigned'] + ['0'] * (len(rows[0]) - 1)]
             evaluation.publish(project / 'benchmark', rows[0], rows[1:], ['# x'], None)
     built = figures.sections(projects)
-    assert sorted(built) == ['biological'] and [t for t, _, _ in built['biological']] == ['Biological samples: detection and agreement']
+    assert sorted(built) == ['biological'] and [t for t, _, _ in built['biological']] == ['Biological samples: detection']   # no heatmap: detection only
+    assert 'heatmap' not in built['biological'][0][2] and 'right,' not in built['biological'][0][2]
     assert figures.agreement(overview.Project(projects[names.index('bio')])) == {}
     assert figures.ratiometric_ratios(overview.Project(projects[names.index('ratio')])) is None
     out = tmp_path / 'out'
