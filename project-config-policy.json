@@ -1,0 +1,15 @@
+{
+  "version": 1,
+  "branches": {
+    "docker": "Tool images are chosen by the installed workflow suite.",
+    "bclconvert": "Conversion settings belong to the selected assay profile.",
+    "bcl2fastq": "Conversion settings belong to the selected assay profile."
+  },
+  "leaves": {
+    "interim_dir": "Controls where workflow intermediates are written.",
+    "ext_dir": "Controls the shared reference and download cache.",
+    "fastq_dir": "Locates input FASTQs selected by ConfigMaker.",
+    "ref_dir": "Selects the filesystem root for reference preparation.",
+    "base_ref_dir": "Resolved by the workflow during reference preparation."
+  }
+}
