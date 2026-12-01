@@ -208,18 +208,21 @@ class Scores:
             steps = np.diff(series, axis=1) * np.sign(direction)[:, None]
             trend.append(np.where(eligible, (steps >= 0).all(axis=1).astype(float), np.nan))
         self.trend = np.column_stack(trend)   # miRNA x subject: 1 monotonic, 0 not, nan not tissue-specific or too few reads
-        pairs = []
+        pairs, replicate_cpm = [], []
         for a, b in design.replicates:
             ca, cb = counts.matrix[:, counts.column[a]], counts.matrix[:, counts.column[b]]
             ta, tb = counts.total[counts.column[a]], counts.total[counts.column[b]]
             with np.errstate(invalid='ignore', divide='ignore'):
                 ratio = np.log2((ca + 0.5) / ta) - np.log2((cb + 0.5) / tb) if ta > 0 and tb > 0 else np.full(n, np.nan)
             pairs.append(np.where((ca + cb) / 2 >= MIN_READS, ratio, np.nan))
+            replicate_cpm.append((ca / ta if ta > 0 else np.zeros(n)) * 5e5 + (cb / tb if tb > 0 else np.zeros(n)) * 5e5)
         self.replicate = np.column_stack(pairs) if pairs else np.empty((n, 0))   # miRNA x replicate pair
+        self.replicate_cpm = np.column_stack(replicate_cpm) if pairs else np.empty((n, 0))   # the pair's mean reads per million (#543)
 
-    def values(self, features=None, subjects=None, pairs=None):
+    def values(self, features=None, subjects=None, pairs=None, replicates=None):
         """{metric: value} over the miRNAs (row indices; a resample repeats some) and subjects given; all by default.
-        `pairs`: a mask of the miRNA-sample pairs (as `residual`) the linearity metrics are limited to."""
+        `pairs`: a mask of the miRNA-sample pairs (as `residual`) the linearity metrics are limited to; `replicates`: a
+        mask of the miRNA-replicate pairs (as `replicate`) `replicate_error` is limited to (#543)."""
         rows = np.arange(self.residual.shape[0]) if features is None else np.asarray(features, dtype=int)
         subjects = self.subjects if subjects is None else subjects
         columns = [j for subject in subjects for j, owner in enumerate(self.owner) if owner == subject]
@@ -230,6 +233,8 @@ class Scores:
         trend = self.trend[np.ix_(rows, [self.subjects.index(s) for s in subjects])] if len(rows) else np.empty(0)
         trend = trend[~np.isnan(trend)]
         replicate = np.abs(self.replicate[rows]) if len(rows) else np.empty(0)
+        if replicates is not None and replicate.size:
+            replicate = np.where(replicates[rows], replicate, np.nan)
         replicate = replicate[~np.isnan(replicate)]
         tidy = lambda value: round(float(value), 4)
         return {'linearity_error': tidy(np.median(residual)) if residual.size else float('nan'),
@@ -252,6 +257,8 @@ class Scores:
 
 ABUNDANCE_KEYS = ('linearity_error', 'within_1_5fold')
 ABUNDANCE_COUNT = 'pairs'
+REPLICATE_KEYS = ('replicate_error',)   # #543: over the replicate pairs every method counts
+REPLICATE_COUNT = 'replicate_pairs'
 
 
 def abundance_masks(scores, methods):
@@ -264,19 +271,36 @@ def abundance_masks(scores, methods):
     return {name: scored & (index == i) for i, name in enumerate(abundance.NAMES)}
 
 
+def replicate_masks(scores, methods):
+    """{stratum: mask of the miRNA-replicate pairs} (#543): the pairs every method counts with at least MIN_READS on
+    average, by the methods' mean reads per million in the pair, so each method's `replicate_error` is over the same
+    miRNAs: over its own, a method that detects more miRNAs adds low-count ones, noisy for every method."""
+    counted = np.logical_and.reduce([~np.isnan(scores[m].replicate) for m in methods])
+    with np.errstate(invalid='ignore'):
+        mean = np.mean(np.stack([scores[m].replicate_cpm for m in methods]), axis=0) if counted.size else np.empty(counted.shape)
+        index = sum((mean >= e).astype(int) for e in abundance.EDGES) if counted.size else np.zeros(counted.shape, dtype=int)
+    return {name: counted & (index == i) for i, name in enumerate(abundance.NAMES)}
+
+
 def abundance_keys():
-    """The linearity metrics per abundance stratum, `<metric>.<stratum>`, and `pairs.<stratum>`."""
-    return abundance.keys(ABUNDANCE_KEYS, ABUNDANCE_COUNT)
+    """The linearity metrics per abundance stratum, `<metric>.<stratum>`, and `pairs.<stratum>`; then `replicate_error`
+    per stratum and `replicate_pairs.<stratum>` (#543)."""
+    return abundance.keys(ABUNDANCE_KEYS, ABUNDANCE_COUNT) + abundance.keys(REPLICATE_KEYS, REPLICATE_COUNT)
 
 
-def abundance_values(score, masks, features=None, subjects=None):
+def abundance_values(score, masks, features=None, subjects=None, replicates=None):
     """{`<metric>.<stratum>`: value} of one method's Scores over each stratum's pairs (NaN for an empty stratum), and the
-    pairs per stratum (the full set's: a resample's values only)."""
+    pairs per stratum (the full set's: a resample's values only); with `replicates` (replicate_masks), `replicate_error`
+    per stratum and its pairs too."""
     out = {}
     for name, mask in masks.items():
         values = score.values(features, subjects, pairs=mask)
         out.update({'{}.{}'.format(k, name): values[k] for k in ABUNDANCE_KEYS})
         out['{}.{}'.format(ABUNDANCE_COUNT, name)] = int(mask.sum())
+    for name, mask in (replicates or {}).items():
+        values = score.values(features, subjects, replicates=mask)
+        out.update({'{}.{}'.format(k, name): values[k] for k in REPLICATE_KEYS})
+        out['{}.{}'.format(REPLICATE_COUNT, name)] = int(mask.sum())
     return out
 
 

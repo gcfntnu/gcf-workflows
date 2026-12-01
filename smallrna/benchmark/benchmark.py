@@ -2627,8 +2627,9 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
     point = {m: dict(mirna_reads=described[m]['mirna_reads'], detected=described[m]['detected'], **scores[m].values()) for m in methods}
     keys = ['mirna_reads', 'detected'] + list(mixture.KEYS)
     masks = mixture.abundance_masks(scores, methods)  # #519: the linearity per abundance stratum, over the pairs every method scores
+    replicates = mixture.replicate_masks(scores, methods)  # #543: replicate_error likewise, over the replicate pairs every method counts
     for m in methods:
-        point[m].update(mixture.abundance_values(scores[m], masks))
+        point[m].update(mixture.abundance_values(scores[m], masks, replicates=replicates))
     keys += mixture.abundance_keys()
     rnd = lambda v: '' if isinstance(v, float) and math.isnan(v) else v
 
@@ -2711,8 +2712,14 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
               '`linearity_error` and `within_1_5fold` per abundance stratum: the miRNA-sample pairs every method scores, by the '
               'methods\' mean predicted reads per million (`{}`), so each method is scored over the same pairs (`pairs`). The '
               'table by predicted reads above has each method\'s own pairs. Counting noise dominates the low strata; a project '
-              'at about 1M reads per sample has no scored pair below about 10 per million.'.format('`, `'.join(abundance.NAMES)), ''] + md_table(
-        ['metric'] + methods, [row for row in metric_rows if row[0] in abundance.filled(mixture.abundance_keys(), mixture.ABUNDANCE_COUNT, point)])
+              'at about 1M reads per sample has no scored pair below about 10 per million. `replicate_error` per stratum (#543) '
+              'is over the miRNA-replicate pairs every method counts with at least {} reads on average, by the methods\' mean '
+              'reads per million in the pair (`replicate_pairs`); the overall `replicate_error` is over each method\'s own '
+              'miRNAs, so a method that detects more miRNAs adds low-count ones and its value rises without noisier '
+              'counting.'.format('`, `'.join(abundance.NAMES), mixture.MIN_READS), ''] + md_table(
+        ['metric'] + methods, [row for row in metric_rows if row[0] in
+                               abundance.filled(abundance.keys(mixture.ABUNDANCE_KEYS, mixture.ABUNDANCE_COUNT), mixture.ABUNDANCE_COUNT, point) +
+                               abundance.filled(abundance.keys(mixture.REPLICATE_KEYS, mixture.REPLICATE_COUNT), mixture.REPLICATE_COUNT, point)])
     stratum, source = mirgenedb_strata(args, groups)
     if stratum:  # #493: the linearity per MirGeneDB stratum
         strata_values = mirgenedb.mixture_values(scores, counts, methods, stratum)
@@ -2731,10 +2738,10 @@ def evaluate_mixture(args, project, bench, spec, ext_dir):
     subjects = sorted(design.series)
     extra, record, ci_lines = bootstrap(
         args, {m: {k: rnd(v) for k, v in point[m].items()} for m in methods},
-        lambda drawn, people: {m: {**scores[m].values(drawn, people), **mixture.abundance_values(scores[m], masks, drawn, people)}
+        lambda drawn, people: {m: {**scores[m].values(drawn, people), **mixture.abundance_values(scores[m], masks, drawn, people, replicates)}
                                for m in methods},
         lambda rng: (uncertainty.resample(rng, index), uncertainty.resample(rng, subjects)), methods,
-        list(mixture.SCORE_KEYS) + abundance.keys(mixture.ABUNDANCE_KEYS),
+        list(mixture.SCORE_KEYS) + abundance.keys(mixture.ABUNDANCE_KEYS) + abundance.keys(mixture.REPLICATE_KEYS),
         'the miRNAs and the subjects, on the fitted content ratios (`replicate_error` resamples the miRNAs only; the '
         'differential-expression metrics have no interval)')
     if de_lines:  # the downstream layer's own document (#527)
