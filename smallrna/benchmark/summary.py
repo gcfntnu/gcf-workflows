@@ -1,6 +1,7 @@
-"""Summary across evaluated benchmark projects: one section per dataset kind, a row per project and the kind's key
-metrics per method, read from each project's `benchmark/metrics.tsv` and its configuration (`benchmark/dataset.yaml`,
-`config.yaml`; lanes from `benchmark/samples.tsv`), with the reads its run processed as recorded by the evaluation.
+"""Summary across evaluated benchmark projects: one section per dataset kind, a row per project, and per project a compact
+table of the kind's headline metrics (rows) per method (columns), read from each project's `benchmark/metrics.tsv` and its
+configuration (`benchmark/dataset.yaml`, `config.yaml`; lanes from `benchmark/samples.tsv`), with the reads its run
+processed as recorded by the evaluation.
 Written as Markdown or as one self-contained HTML file, by the output's extension; nothing is written into the
 projects.
 
@@ -9,8 +10,10 @@ Datasets have different methods, and a metric may be missing from a project's ta
 from collections import deque
 from contextlib import contextmanager
 import csv
+import decimal
 import html
 import json
+import math
 import os
 from pathlib import Path
 import re
@@ -47,8 +50,8 @@ SECTIONS = [
      '`decoy_as_mirna` (#412 PR 2): in probe samples of reads of other RNA classes (tRNA, rRNA, Y RNA, snoRNA, other ncRNA, '
      'mRNA, piRNA, precursor), the share a method counts as miRNAs (control subtracted); each report has it per class and '
      'source, the miRNAs they land on, and the recovery of miRBase matures inside other-class molecules.'),
-    ('equimolar', 'Equal-amount pools (equimolar)', ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold',
-                                      'shifted_isomir_recovered'],
+    ('equimolar', overview_table.KIND_NAMES['equimolar'] + ' (equimolar)',
+     ['detected', 'cv', 'within_2fold', 'spearman_vs_oracle', 'outside', 'unplaced', 'shifted_within_2fold', 'shifted_isomir_recovered'],
      'Scored `exact` entries share no miRNA accession with any other exact or shifted entry. The metrics are averaged across samples: '
      '`detected` and `cv` across these entries, `within_2fold` and `spearman_vs_oracle` against '
      'the oracle (the filtered reads counted by exact match to the pool sequences), over the entries the oracle counts in '
@@ -59,9 +62,9 @@ SECTIONS = [
      '`shifted_within_2fold`: the same for isomiRs of known amount (shifted entries), also with one added read. '
      '`shifted_isomir_recovered` (#454): the share of the oracle\'s reads of the shifted sequences a method reports as that '
      'sequence on its miRNA; empty for methods without isomiR output.'),
-    ('ratiometric', 'Set-ratio pools (ratiometric)', ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called',
-                                          'voom_called', 'voom_false_calls', 'voom_fdr', 'voom_fc_shift_vs_oracle',
-                                          'voom_fc_error_vs_oracle', 'shifted_isomir_recovered'],
+    ('ratiometric', overview_table.KIND_NAMES['ratiometric'] + ' (ratiometric)',
+     ['median_abs_error', 'spearman_vs_design', 'called', 'false_calls', 'shifted_called', 'voom_called', 'voom_false_calls', 'voom_fdr',
+      'voom_fc_shift_vs_oracle', 'voom_fc_error_vs_oracle', 'shifted_isomir_recovered'],
      'Observed log2(A/B) against the design: `median_abs_error`, `spearman_vs_design`, `called` (designed at least 2-fold '
      'apart and observed at least 2-fold in the designed direction), `false_calls` (designed less than 2-fold apart, '
      'observed at least 2-fold); `shifted_called` applies the same direction requirement to shifted sequences. '
@@ -94,8 +97,9 @@ SECTIONS = [
      'With the other RNA classes declared (#415): `detected_unflagged`, `detected` without the miRBase entries whose mature lies '
      'inside a tRNA, rRNA, Y RNA, snoRNA or other ncRNA, and `read_in_other_class`, the share of a method\'s miRNA reads (isomiR '
      'output) whose read lies inside such a molecule.'),
-    ('mixture', 'Tissue mixture', ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic',
-                                    'voom_called', 'voom_wrong_direction', 'voom_called_shared'],
+    ('mixture', overview_table.KIND_NAMES['mixture'],
+     ['mirna_reads', 'detected', 'linearity_error', 'replicate_error', 'within_1_5fold', 'monotonic', 'voom_called', 'voom_wrong_direction',
+      'voom_called_shared'],
      'Total RNA of two tissues of each subject mixed at known fractions (#451). No known composition: each mixture is predicted '
      'from the method\'s own counts of the subject\'s two pure samples, with a content ratio fitted per method and subject, so the scores '
      'show linear and consistent counting, not correct assignment. `linearity_error` is the median |log2(observed / predicted)| '
@@ -107,7 +111,26 @@ SECTIONS = [
      '`voom_wrong_direction` (the share of its calls against the expected direction) and `voom_called_shared` (`called` over '
      'the miRNAs every method expects at least 2-fold apart). edgeR\'s tests are in each report.'),
 ]
-FIXED = ['project', 'dataset', 'kit', 'samples', 'reads processed', 'reads per sample', 'methods']
+# the headline metrics of each kind's compact tables (#534), of its SECTIONS metrics, led by those the overview bins and
+# findings cite: (metric, what it shows); the rest are in each project's report
+HEADLINE = {
+    'synthetic': [('recovered', 'share of true reads on the right miRNA'), ('precision', 'share of counted reads that are right'),
+                  ('exact', 'share of counts exactly right'), ('voom_called', 'designed changes called (limma-voom)'),
+                  ('decoy_as_mirna', 'share of other-RNA reads counted as miRNA')],
+    'equimolar': [('within_2fold', 'share within 2-fold of the exact-match count'), ('spearman_vs_oracle', 'rank correlation with the exact-match count'),
+                  ('cv', 'spread over equal amounts (CV)'), ('outside', 'share of reads on miRNAs not in the pool')],
+    'ratiometric': [('median_abs_error', 'ratio error (median |log2|)'), ('spearman_vs_design', 'rank correlation with the designed ratios'),
+                    ('called', 'designed changes seen 2-fold'), ('false_calls', 'unchanged sequences seen 2-fold'),
+                    ('voom_called', 'designed changes called (limma-voom)')],
+    'biological': [('detected', 'miRNAs with 10+ reads (median per sample)'), ('mirna_reads', 'miRNA reads (median per sample)'),
+                   ('unplaced', 'share of reads on names without a miRBase accession'),
+                   ('voom_null_p05', 'null comparisons: share with p ≤ 0.05 (0.05 when calibrated)'),
+                   ('knockout_surviving_unexpected', 'miRNAs surviving the knockout, not expected (n)')],
+    'mixture': [('linearity_error', 'error against the mixing model (median |log2|)'), ('within_1_5fold', 'share within 1.5-fold of the model'),
+                ('replicate_error', 'error between replicates (median |log2|), the floor'),
+                ('detected', 'miRNAs with 10+ reads (median per sample)'), ('voom_called', 'expected changes called (limma-voom)')],
+}
+FIXED = ['project', 'dataset', 'kit', 'samples', 'reads processed', 'reads per sample']
 NUMERIC = ('samples', 'reads processed', 'reads per sample')
 REAL = ('equimolar', 'ratiometric', 'biological', 'mixture')   # real reads: the reads per sample are the project's depth (#519)
 MATCHED_DEPTHS = ('1M', '4M', '16M', 'full')   # depth's ladder (#409): the depths a matched-depth row is shown at (#519)
@@ -172,7 +195,7 @@ def read_project(project, out_dir):
     return kind, {'project': project.resolve().name, 'link': urllib.parse.quote(report), 'dataset': spec['name'], 'kit': spec['libprepkit'],
                   'samples': samples, 'reads processed': '' if reads is None else '{:,}'.format(reads), 'reads per sample': per_sample,
                   'depth': read_depth(bench / 'depth' / 'depth.tsv', columns),
-                  'methods': ', '.join(c for c in columns if c not in ('oracle', 'truth')), 'columns': columns, 'values': values,
+                  'columns': columns, 'values': values,
                   'status': status, 'seed': seed, 'declaration': declaration, 'variant': spec.get('variant') or {}, 'identity': identity}
 
 
@@ -236,7 +259,8 @@ def matched_markdown(matched):
     methods, table = matched or ([], [])
     if not table:
         return []
-    lines = ['', '## At matched depth', '', plain(MATCHED_NOTE), '', '| project | depth | ' + ' | '.join(map(markdown_cell, methods)) + ' |',
+    lines = ['', '## At matched depth', '', plain(MATCHED_NOTE), '',
+             '| project | depth | ' + ' | '.join(markdown_cell(overview_table.route_name(m)) for m in methods) + ' |',
              '|---' * (len(methods) + 2) + '|']
     return lines + ['| [{}]({}) | {} | '.format(markdown_cell(p), link, markdown_cell(d)) + ' | '.join(markdown_cell(cells.get(m, '')) for m in methods) + ' |'
                     for p, link, d, cells in table]
@@ -246,7 +270,7 @@ def matched_html(matched):
     methods, table = matched or ([], [])
     if not table:
         return []
-    head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in ['project', 'depth'] + methods)
+    head = ''.join('<th>{}</th>'.format(html.escape(h)) for h in ['project', 'depth'] + list(map(overview_table.route_name, methods)))
     trs = ['<tr><td><a href="{}">{}</a></td><td>{}</td>{}</tr>'.format(html.escape(link), html.escape(p), html.escape(d), ''.join(
         '<td class="num">{}</td>'.format(html.escape(cells.get(m, ''))) for m in methods)) for p, link, d, cells in table]
     return ['<h2>At matched depth</h2>', '<p>{}</p>'.format(inline_code(MATCHED_NOTE)),
@@ -300,7 +324,9 @@ def summarize(projects, out_dir):
         metrics = [(k, ms) for k, ms in metrics if ms]
         states = {m: {row['status'][m] for row in rows if m in row['status']} for m in idle}
         note = note + (' ' + overview_table.idle_text(states, ' here') if idle else '')
-        sections.append((title, note, metrics, rows, over_seeds(rows, metrics), settings_variants(rows, metrics)))
+        listed = dict(metrics)
+        headline = [(k, label, listed[k]) for k, label in HEADLINE[kind] if k in listed]
+        sections.append((title, note, metrics, rows, over_seeds(rows, metrics), settings_variants(rows, metrics), headline))
     return sections
 
 
@@ -313,6 +339,26 @@ def number(value):
         return float(str(value).split(' ')[0])
     except ValueError:
         return None
+
+
+def significant(value):
+    """A compact table's cell (#534): the value to three significant figures without its interval, halves rounded up
+    (640.5 -> 641), in full with thousands separators from 1,000 on (2,970,000, not 2.97e+06); a route state or a value
+    that is not finite as it is."""
+    x = number(value)
+    if x is None or not math.isfinite(x):
+        return str(value)
+    d = decimal.Decimal(repr(x))
+    d = d.quantize(decimal.Decimal(1).scaleb(d.adjusted() - 2), rounding=decimal.ROUND_HALF_UP).normalize() if d else decimal.Decimal(0)
+    return format(d, ',f' if abs(d) >= 1000 else 'f')
+
+
+def compact(row, headline):
+    """A project's compact table (#534): (its routes, [(metric, label, [cell per route])]) of the section's headline
+    metrics, the rows without a value left out and the routes with a cell in none of the rest."""
+    lines = [(k, label, ms) for k, label, ms in headline if any(number(row['values'].get((k, m))) is not None for m in ms)]
+    routes = [m for m in dict.fromkeys(m for _, _, ms in lines for m in ms) if any((k, m) in row['values'] for k, _, _ in lines)]
+    return routes, [(k, label, [significant(row['values'].get((k, m), '')) for m in routes]) for k, label, _ in lines]
 
 
 def over_seeds(rows, metrics):
@@ -394,8 +440,9 @@ VARIANTS_NOTE = ('Projects run with route settings changed (#417, `prepare --set
 
 def variant_rows(entries):
     """[metric, route, setting, default, variant, order changed against] of settings_variants() entries."""
-    return [[k, route, '{} ({})'.format(setting, project), '{:.4g}'.format(default), '{:.4g}'.format(changed),
-             ', '.join('{} {:.4g}'.format(m, x) for m, x in flipped)]
+    name = overview_table.route_name
+    return [[k, name(route), '{} ({})'.format(setting, project), '{:.4g}'.format(default), '{:.4g}'.format(changed),
+             ', '.join('{} {:.4g}'.format(name(m), x) for m, x in flipped)]
             for project, setting, route, lines in entries for k, default, changed, flipped in lines]
 
 
@@ -403,17 +450,18 @@ def seed_cell(spread):
     return '' if spread is None else '{:.4g} ({:.4g}–{:.4g})'.format(*spread)
 
 
-INTRO = ('Key metrics of each evaluated project, from its `metrics.tsv`; its `report.md` has them all, and '
+INTRO = ('Headline metrics of each evaluated project, from its `metrics.tsv`: per section its projects, then per project a '
+         'table of the metrics (rows) per route (columns), to three significant figures. Each project\'s `report.md` has all '
+         'its metrics with their 95% bootstrap intervals and the differences between methods, and '
          '`smallrna/benchmark/README.md` defines them. `reads processed` is the reads the evaluated run filtered, from '
          'its cutadapt reports as recorded by `evaluate` (empty for another filter route, without the reports, or for an '
          'evaluation older than this record); `reads per sample`, its mean over the samples, is a real-data project\'s depth (#519). '
          '`not run` or `stopped` in a metric cell: a route the dataset declares that '
          'was not selected or not run (`benchmark/not_run.tsv`), or whose checks failed; the report\'s Routes section has '
-         'the reason (#448). An empty metric cell: the metric is not in the project\'s table, the method is not declared '
-         'there, or the evaluation predates the route states. `oracle` is the pool reads counted by exact '
-         'match, the reference for the methods; `truth` (genome-wide synthetic data) is the true counts analysed as a '
-         'method, the best its design allows. A value with a range in parentheses has its 95% bootstrap interval, '
-         'from the evaluation (`metrics_ci.tsv`; differences between methods are in each report).')
+         'the reason (#448). An empty metric cell: the metric is not in the project\'s table, the method lacks it, or the '
+         'evaluation predates the route states; a metric no route of the project has is left out. `oracle` is the pool '
+         'reads counted by exact match, the reference for the methods; `truth` (genome-wide synthetic data) is the true '
+         'counts analysed as a method, the best its design allows.')
 
 
 SEEDS_NOTE = ('The projects of this synthetic declaration that differ only by the seed of the draw (#455): per key metric '
@@ -443,7 +491,7 @@ def overview_markdown(view):
     header = ['route'] + ['{}: {} {}'.format(c[0], c[1], overview_table.ARROW[c[2]]).strip() for c in cols]
     binned = sum(1 for c in cols if c[2])
     lines = ['', '## What this shows', ''] + ['- **{}**: {}; good on {} of {} columns.'.format(
-        r, 'poor on ' + '; '.join(poor).replace('|', '\\|') if poor else 'no poor column', len(good), binned)
+        markdown_cell(overview_table.route_name(r)), 'poor on ' + '; '.join(poor).replace('|', '\\|') if poor else 'no poor column', len(good), binned)
         for r, good, poor in overview_table.strengths(view)] + [''] + [t + ' ' for t in overview_table.trade_offs(view)][:1] + \
         ([''] if overview_table.trade_offs(view) else []) + [plain(STRENGTHS_NOTE)]
     lines += ['', '## Overview', '', plain(overview_table.NOTE), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
@@ -452,7 +500,7 @@ def overview_markdown(view):
         for j, c in enumerate(cols):
             text, tag = cells[(r, j)]
             texts.append(text if tag in (None, text) else '{} {}'.format(text, overview_table.GLYPH.get(tag, '({})'.format(tag))))
-        lines.append('| ' + ' | '.join(map(markdown_cell, [r] + texts)) + ' |')
+        lines.append('| ' + ' | '.join(map(markdown_cell, [overview_table.route_name(r)] + texts)) + ' |')
     lines += ['', 'Bins: ✓ good, – intermediate, ✗ poor, ≈ the value\'s interval (or range over the sets) crosses a cut-off; '
               'they are fixed cut-offs, not tests of differences between routes.'] + uniform_lines(view, markdown_cell)
     if idle:
@@ -493,18 +541,25 @@ def analysis_html(table):
             ['<p>{}</p>'.format(line) for line in analysis_uniform(table, html.escape) if line])
 
 
+def project_link(row):
+    return '[{}]({})'.format(markdown_cell(row['project']), row['link'])
+
+
 def markdown(sections, view=None, analysis=None, matched=None, checked=None):
     lines = ['# Small-RNA benchmark summary', '', plain(INTRO)] + findings_markdown(checked) + overview_markdown(view) + analysis_markdown(analysis)
-    for title, note, metrics, rows, seeds, variants in sections:
-        header = FIXED + ['{}: {}'.format(k, m) for k, ms in metrics for m in ms]
-        lines += ['', '## ' + title, '', plain(note), '', '| ' + ' | '.join(map(markdown_cell, header)) + ' |', '|---' * len(header) + '|']
-        for row in rows:
-            cells = ['[{}]({})'.format(markdown_cell(row['project']), row['link'])] + [markdown_cell(row[k]) for k in FIXED[1:]]
-            lines.append('| ' + ' | '.join(cells + [markdown_cell(row['values'].get((k, m), '')) for k, ms in metrics for m in ms]) + ' |')
+    name = overview_table.route_name
+    for title, note, metrics, rows, seeds, variants, headline in sections:
+        lines += ['', '## ' + title, '', plain(note), '', '| ' + ' | '.join(map(markdown_cell, FIXED)) + ' |', '|---' * len(FIXED) + '|']
+        lines += ['| ' + ' | '.join([project_link(row)] + [markdown_cell(row[k]) for k in FIXED[1:]]) + ' |' for row in rows]
+        for row in rows:   # per project its headline metrics, the project's link in the corner (#534)
+            routes, table = compact(row, headline)
+            if table:
+                lines += ['', '| ' + ' | '.join([project_link(row)] + [markdown_cell(name(m)) for m in routes]) + ' |', '|---' * (len(routes) + 1) + '|']
+                lines += ['| ' + ' | '.join([markdown_cell('{}: {}'.format(k, label))] + list(map(markdown_cell, cells))) + ' |' for k, label, cells in table]
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))
             lines += ['', '### {} over seeds {}'.format(markdown_cell(dataset), ', '.join(map(str, used))), '', plain(SEEDS_NOTE), '',
-                      '| metric | ' + ' | '.join(map(markdown_cell, methods)) + ' | order |', '|---' * (len(methods) + 2) + '|']
+                      '| metric | ' + ' | '.join(markdown_cell(name(m)) for m in methods) + ' | order |', '|---' * (len(methods) + 2) + '|']
             lines += ['| ' + ' | '.join([markdown_cell(k)] + [markdown_cell(seed_cell(spread.get(m))) for m in methods] + [order]) + ' |'
                       for k, spread, order in table]
         for dataset, project, entries in variants:
@@ -530,11 +585,15 @@ table { border-collapse: collapse; font-variant-numeric: tabular-nums; }
 th, td { border: 1px solid var(--line); padding: 3px 8px; white-space: nowrap; }
 thead th { background: var(--head); }
 td.num { text-align: right; }
+table.compact { margin: 0.8em 0; }
+table.compact th:first-child { text-align: left; }
+table.compact td:first-child { white-space: normal; min-width: 18em; max-width: 28em; }
 :root { --good: #cfe2f6; --good-fg: #0b3a6e; --mid: #f1f1f1; --mid-fg: #1f2328; --poor: #c2531c; --poor-fg: #ffffff; --na: #f6f6f6; }
 @media (prefers-color-scheme: dark) {
   :root { --good: #1d3b5c; --good-fg: #cfe2f6; --mid: #2a2f35; --mid-fg: #e6edf3; --poor: #d0612a; --poor-fg: #ffffff; --na: #1a1f25; }
 }
-table th.route, table td:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+table th.route, table td:first-child, table thead tr:first-child th:first-child { position: sticky; left: 0; background: var(--bg); z-index: 1; }
+table thead tr:first-child th:first-child { background: var(--head); z-index: 2; }
 thead th.route { background: var(--head); }
 .glyph { font-weight: 600; }
 section.findings ol > li { margin: 0.6em 0; }
@@ -560,7 +619,7 @@ figcaption { color: var(--muted); max-width: 70em; margin-top: 0.5em; }
 
 
 ISSUE = (re.compile(r'\s*\(#\d+(?: PR \d+)?\)'), re.compile(r'\(#\d+(?: PR \d+)?[,;:]\s*'), re.compile(r'#\d+(?: PR \d+)?[:,]\s+'),
-         re.compile(r'\s*#\d+\b'))
+         re.compile(r',?\s*#\d+(?: PR \d+)?(?=\))'), re.compile(r'\s*#\d+\b'))
 
 
 def plain(text):
@@ -568,7 +627,8 @@ def plain(text):
     text = ISSUE[0].sub('', text)
     text = ISSUE[1].sub('(', text)
     text = ISSUE[2].sub('', text)
-    return ISSUE[3].sub('', text)
+    text = ISSUE[3].sub('', text)   # `(x, #409)`: `(x)`
+    return ISSUE[4].sub('', text)
 
 
 def inline_code(text):
@@ -615,7 +675,7 @@ def uniform_lines(view, escape):
     uniform = view[4] if len(view) > 4 else []
     if not uniform:
         return []
-    parts = ['{}: {} ({}; {})'.format(c[0], c[1], b, ', '.join('{} {}'.format(r, v) for r, v in values.items()))
+    parts = ['{}: {} ({}; {})'.format(c[0], c[1], b, ', '.join('{} {}'.format(overview_table.route_name(r), v) for r, v in values.items()))
              for c, b, values in uniform]
     return ['', escape('No route differs on: ' + '; '.join(parts) + '.')]
 
@@ -647,11 +707,12 @@ def overview_html(view):
                 else 'na' if tag or text == 'n/a' else ''
             glyph = overview_table.GLYPH.get(tag)
             tds.append('<td class="num {}">{}{}</td>'.format(css, html.escape(text), ' <span class="glyph">{}</span>'.format(glyph) if glyph else ''))
-        trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(r), ''.join(tds)))
+        trs.append('<tr><th class="route">{}</th>{}</tr>'.format(html.escape(overview_table.route_name(r)), ''.join(tds)))
     legend = ''.join('<span class="key {}">{} {}</span>'.format(k, overview_table.GLYPH[k], k)
                      for k in (overview_table.GOOD, overview_table.INTERMEDIATE, overview_table.POOR, overview_table.UNCLEAR))
     binned = sum(1 for c in cols if c[2])
-    shows = ['<li><b>{}</b>: {}; good on {} of {} columns.</li>'.format(html.escape(r), html.escape('poor on ' + '; '.join(poor)) if poor
+    name = overview_table.route_name
+    shows = ['<li><b>{}</b>: {}; good on {} of {} columns.</li>'.format(html.escape(name(r)), html.escape('poor on ' + '; '.join(poor)) if poor
                                                                          else 'no poor column', len(good), binned)
              for r, good, poor in overview_table.strengths(view)]
     trade = ''.join('<p class="trade">{}</p>'.format(inline_code(t)) for t in overview_table.trade_offs(view))
@@ -693,21 +754,24 @@ def html_page(sections, view=None, figures=(), analysis=None, matched=None, chec
     body = ['<h1>Small-RNA benchmark summary</h1>', '<p>{}</p>'.format(inline_code(INTRO))] + findings_html(checked) + overview_html(view) + \
         analysis_html(analysis) + \
         figures_html(figures)
-    for title, note, metrics, rows, seeds, variants in sections:
-        top = ''.join('<th rowspan="2">{}</th>'.format(k) for k in FIXED)
-        top += ''.join('<th colspan="{}">{}</th>'.format(len(ms), html.escape(k)) for k, ms in metrics)
-        sub = ''.join('<th>{}</th>'.format(html.escape(m)) for _, ms in metrics for m in ms)
-        trs = []
-        for row in rows:
-            cells = ['<td><a href="{}">{}</a></td>'.format(html.escape(row['link']), html.escape(row['project']))]
-            cells += ['<td{}>{}</td>'.format(' class="num"' if k in NUMERIC else '', html.escape(str(row[k]))) for k in FIXED[1:]]
-            cells += ['<td class="num">{}</td>'.format(html.escape(row['values'].get((k, m), ''))) for k, ms in metrics for m in ms]
-            trs.append('<tr>{}</tr>'.format(''.join(cells)))
-        body += ['<h2>{}</h2>'.format(html.escape(title)), '<details><summary>What the columns mean</summary><p>{}</p></details>'.format(inline_code(note)),
-                 '<div class="scroll"><table><thead><tr>{}</tr><tr>{}</tr></thead><tbody>'.format(top, sub)] + trs + ['</tbody></table></div>']
+    name = overview_table.route_name
+    link = lambda row: '<a href="{}">{}</a>'.format(html.escape(row['link']), html.escape(row['project']))
+    for title, note, metrics, rows, seeds, variants, headline in sections:
+        head = ''.join('<th>{}</th>'.format(k) for k in FIXED)
+        trs = ['<tr><td>{}</td>{}</tr>'.format(link(row), ''.join('<td{}>{}</td>'.format(' class="num"' if k in NUMERIC else '', html.escape(str(row[k])))
+                                                                  for k in FIXED[1:])) for row in rows]
+        body += ['<h2>{}</h2>'.format(html.escape(title)), '<details><summary>What the metrics mean</summary><p>{}</p></details>'.format(inline_code(note)),
+                 '<div class="scroll"><table><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
+        for row in rows:   # per project its headline metrics, the project's link in the corner (#534)
+            routes, table = compact(row, headline)
+            if table:
+                head = '<th>{}</th>'.format(link(row)) + ''.join('<th>{}</th>'.format(html.escape(name(m))) for m in routes)
+                trs = ['<tr><td><code>{}</code>: {}</td>{}</tr>'.format(html.escape(k), html.escape(label), ''.join(
+                    '<td class="num">{}</td>'.format(html.escape(c)) for c in cells)) for k, label, cells in table]
+                body += ['<div class="scroll"><table class="compact"><thead><tr>{}</tr></thead><tbody>'.format(head)] + trs + ['</tbody></table></div>']
         for dataset, used, table in seeds:
             methods = list(dict.fromkeys(m for _, spread, _ in table for m in spread))
-            head = ''.join('<th>{}</th>'.format(html.escape(m)) for m in ['metric'] + methods + ['order'])
+            head = ''.join('<th>{}</th>'.format(html.escape(m)) for m in ['metric'] + list(map(name, methods)) + ['order'])
             trs = ['<tr><td>{}</td>{}<td>{}</td></tr>'.format(html.escape(k), ''.join('<td class="num">{}</td>'.format(
                 html.escape(seed_cell(spread.get(m)))) for m in methods), html.escape(order)) for k, spread, order in table]
             body += ['<h3>{} over seeds {}</h3>'.format(html.escape(dataset), html.escape(', '.join(map(str, used)))),

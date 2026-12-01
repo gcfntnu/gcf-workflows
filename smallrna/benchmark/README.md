@@ -266,13 +266,15 @@ analysis.
 
    Figures need matplotlib; without it the page says so. Markdown has no figures.
 
-   Then a section per dataset kind (synthetic, equimolar pool, ratiometric pool, biological) with a row per project:
-   its dataset, kit, samples, reads processed, reads per sample (their mean over the samples; real data only, where it
-   is the project's depth, #519), methods, a link to its
-   `report.md`, and the kind's key metrics from its `metrics.tsv` per method (and the oracle, where it has values),
-   each with its bootstrap interval in parentheses when the evaluation has one.
+   Then a section per dataset kind (synthetic, equimolar pool, ratiometric pool, biological, mixture) with a row per
+   project: a link to its `report.md`, its dataset, kit, samples, reads processed and reads per sample (their mean over
+   the samples; real data only, where it is the project's depth, #519). Per project a compact table follows (#534): the
+   kind's headline metrics (`summary.HEADLINE`, 3 to 5 of the section's metrics) as rows and its routes (and the oracle
+   or truth, where they have values) as columns, to three significant figures; the intervals and the other metrics
+   stay in each `report.md`. A metric no route of the project has is left out.
    A declared route that was not evaluated shows its state, `not run` or `stopped` (#448); a metric missing from a
-   project's table, or a method not declared there, is an empty cell.
+   project's table is an empty cell. Routes and dataset kinds carry one set of names in the tables and figures
+   (`overview.ROUTE_NAMES`, `overview.KIND_NAMES`); the data keep the machine keys.
    Projects of one synthetic declaration that differ only by the seed of the draw (`prepare --synthetic-seed`, #455)
    also get a table over the seeds after their section: per key metric and route the mean and the range, and how many
    pairs of the routes with a value in every seed keep their order in every seed. Two projects with one seed stop it. The seed is read from `evaluation.json`

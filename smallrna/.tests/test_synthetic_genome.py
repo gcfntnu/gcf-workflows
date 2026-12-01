@@ -383,8 +383,8 @@ def test_prepare_and_evaluate_in_genome_mode(tmp_path):
     out = tmp_path / 'summary.md'
     result = subprocess.run(cmd + ['summary', '--projects', str(project), '--output', str(out)], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    row = next(line for line in out.read_text().splitlines() if line.startswith('| [project]'))
-    assert '| 6 mixed, 12 probe |' in row and '| tinyrna |' in row
+    row, corner = [line for line in out.read_text().splitlines() if line.startswith('| [project]')][:2]   # the project, its compact table
+    assert '| 6 mixed, 12 probe |' in row and '| tiny-count |' in corner
 
     # MirGeneDB strata (#493): rows of the recovery table; an accession MirGeneDB does not list is miRBase-only
     gff = tmp_path / 'MirGeneDB.gff3'
@@ -535,7 +535,7 @@ def test_differential_expression_uses_the_pools_tests_in_genome_mode(tmp_path):
     out = tmp_path / 'summary.md'
     result = subprocess.run(cmd + ['summary', '--projects', str(project), '--output', str(out)], capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    assert 'voom_called: tinyrna' in out.read_text()   # the preset's test in the summary (#527)
+    assert '| voom_called: designed changes called (limma-voom) |' in out.read_text()   # the preset's test in the summary (#527)
 
 
 # Decoys from other RNA classes (#412 PR 2)

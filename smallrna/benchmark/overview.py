@@ -29,6 +29,18 @@ UNCLEAR = 'unclear'   # the value's interval, or its range over the averaged set
 UP, DOWN = 'up', 'down'
 NULL_LEVEL = 0.05  # the nominal level of the null comparisons: only calls above it count against a route
 
+# the one label map of the summary's tables and figures (#534): reader-facing names of routes and dataset kinds; the
+# machine keys stay in the data
+ROUTE_NAMES = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count', 'smrnaseq': 'nf-core/smrnaseq',
+               'biocore_htseq': 'biocore HTSeq', 'biocore_miraligner': 'biocore miraligner', 'mirflowz': 'mirflowz'}
+KIND_NAMES = {'synthetic': 'Synthetic', 'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools', 'mixture': 'Tissue mixture',
+              'knockout': 'Knockout', 'decoys': 'Other RNA (decoys)'}
+
+
+def route_name(route):
+    """A route's reader-facing name; `oracle`, `truth` and routes without one as they are."""
+    return ROUTE_NAMES.get(route, route)
+
 
 def bin_of(value, direction, good, poor):
     """GOOD at or past `good` (inclusive), POOR strictly past `poor`, otherwise INTERMEDIATE; `direction` UP when
@@ -230,7 +242,7 @@ def columns(projects):
     out, preset = [], []  # preset: the DE columns of #527's preset, one group beside the knockouts
     synthetic = [p for p in usable if p.kind == 'synthetic' and p.genome and p.designed and p.has('recovered')]
     if synthetic:
-        group = 'Synthetic ({} sets)'.format(len(synthetic))
+        group = '{} ({} sets)'.format(KIND_NAMES['synthetic'], len(synthetic))
         out += [(group, 'share of true reads on the right miRNA', UP, 0.97, 0.90, '{:.3f}', mean_metric(synthetic, 'recovered'), synthetic),
                 (group, 'share of counted reads that are right', UP, 0.99, 0.98, '{:.3f}', mean_metric(synthetic, 'precision'), synthetic),
                 (group, 'share of counts exactly right', UP, 0.5, 0.2, '{:.2f}', mean_metric(synthetic, 'exact'), synthetic),
@@ -248,14 +260,14 @@ def columns(projects):
                 continue
             get = per_project(chosen, lambda p, r, m=metric: p.value(m, r) / p.value(m, 'oracle') if p.value(m, r) is not None
                               and p.value(m, 'oracle') else None) if relative else mean_metric(chosen, metric)
-            out.append(({'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools'}[pool], '{} ({})'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
+            out.append((KIND_NAMES[pool], '{} ({})'.format(label, kit_label(kit)), direction, good, poor, fmt, get, chosen))
     mixture = [p for p in usable if p.kind == 'mixture' and p.has('linearity_error')]
     if mixture:
-        out += [('Tissue mixture', 'error against the mixing model (median |log2|)', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
-                ('Tissue mixture', 'share within 1.5-fold of the model', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
+        out += [(KIND_NAMES['mixture'], 'error against the mixing model (median |log2|)', DOWN, 0.25, 0.30, '{:.3f}', mean_metric(mixture, 'linearity_error'), mixture),
+                (KIND_NAMES['mixture'], 'share within 1.5-fold of the model', UP, 0.80, 0.70, '{:.2f}', mean_metric(mixture, 'within_1_5fold'), mixture)]
     knockouts = [p for p in usable if p.kind == 'biological' and p.has('knockout_surviving_unexpected')]
     if knockouts:
-        out.append(('Knockout', 'miRNAs still counted where knocked out, not expected (n)', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
+        out.append((KIND_NAMES['knockout'], 'miRNAs still counted where knocked out, not expected (n)', DOWN, 35, 80, '{:.0f}', mean_metric(knockouts, 'knockout_surviving_unexpected'), knockouts))
     nulls = [p for p in usable if p.kind == 'biological' and not p.lanes and p.preset and p.has('voom_null_p05')]
     if nulls:  # the preset's test (#527): limma-voom, TMMwsp factors, filterByExpr
         get = per_project(nulls, lambda p, r: p.value('voom_null_p05', r), lambda v: max(0.0, v - NULL_LEVEL))
@@ -264,9 +276,9 @@ def columns(projects):
     decoy = [p for p in usable if p.kind == 'synthetic' and p.has('decoy_as_mirna')]
     typed = [p for p in decoy if (p.path / 'benchmark' / 'class_truth.tsv').is_file() and (p.path / 'benchmark' / 'class_states.tsv').is_file()]
     if decoy:
-        out.append(('Other RNA (decoys)', 'share counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
+        out.append((KIND_NAMES['decoys'], 'share counted as miRNA', DOWN, 0.005, 0.02, '{:.3f}', mean_metric(decoy, 'decoy_as_mirna'), decoy))
     if typed:  # the right class needs the class tables, which an evaluation without class scoring lacks
-        out.append(('Other RNA (decoys)', 'right RNA type (%)', UP, 90, 70, '{:.0f}', right_class(typed), typed))
+        out.append((KIND_NAMES['decoys'], 'right RNA type (%)', UP, 90, 70, '{:.0f}', right_class(typed), typed))
     measured = [p for p in usable if p.kind == 'biological' and not p.lanes and (p.path / 'benchmark' / 'resources.tsv').is_file()]
     if measured:
         biggest = max(measured, key=lambda p: (p.samples, str(p.path)))
@@ -369,7 +381,7 @@ def idle_text(states, where=''):
     for r, found in states.items():
         label = IDLE_LABELS[1] if found == {'stopped'} else IDLE_LABELS[2] if 'stopped' in found else IDLE_LABELS[0]
         groups.setdefault(label, []).append(r)
-    return ' '.join('{}{}: {}.'.format(k, where, ', '.join(groups[k])) for k in IDLE_LABELS if k in groups)
+    return ' '.join('{}{}: {}.'.format(k, where, ', '.join(map(route_name, groups[k]))) for k in IDLE_LABELS if k in groups)
 
 
 def strengths(view):
@@ -387,8 +399,6 @@ def strengths(view):
 
 HAIRPIN_TOLERANT = ('unitas', 'mirge3', 'smrnaseq')
 EXACT_GENOME = ('tesmall', 'tinyrna', 'biocore_htseq')
-ROUTE_NAMES = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'smrnaseq': 'smrnaseq', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count',
-               'biocore_htseq': 'biocore_htseq'}
 
 
 def trade_offs(view):
@@ -396,13 +406,14 @@ def trade_offs(view):
     whose bins show both sides: poor on one dataset and good on the other (#542 review)."""
     found = {r: (good, poor) for r, good, poor in strengths(view)}
     on = lambda columns, group: any(c.startswith(group) for c in columns)
-    tolerant = [r for r in HAIRPIN_TOLERANT if r in found and on(found[r][1], 'Equal-amount pools') and on(found[r][0], 'Synthetic')]
-    exact = [r for r in EXACT_GENOME if r in found and on(found[r][1], 'Synthetic') and on(found[r][0], 'Equal-amount pools')]
+    pools, synthetic = KIND_NAMES['equimolar'], KIND_NAMES['synthetic']   # the groups columns() names
+    tolerant = [r for r in HAIRPIN_TOLERANT if r in found and on(found[r][1], pools) and on(found[r][0], synthetic)]
+    exact = [r for r in EXACT_GENOME if r in found and on(found[r][1], synthetic) and on(found[r][0], pools)]
     out = []
     if tolerant and exact:
         out.append('Routes that count reads with a non-templated tail or an error on their miRNA ({}) are far from the exact-match '
                    'reference on the equal-amount pools but near the truth on the synthetic sets; the exact-match genome routes ({}) '
-                   'are the reverse.'.format(', '.join(ROUTE_NAMES[r] for r in tolerant), ', '.join(ROUTE_NAMES[r] for r in exact)))
+                   'are the reverse.'.format(', '.join(map(route_name, tolerant)), ', '.join(map(route_name, exact))))
     return out
 
 

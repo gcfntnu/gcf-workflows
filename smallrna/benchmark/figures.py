@@ -21,8 +21,6 @@ import overview
 ROUTE_COLOR = {'unitas': '#2a78d6', 'mirge3': '#eb6834', 'tesmall': '#1baf7a', 'tinyrna': '#eda100', 'smrnaseq': '#e87ba4',
                'biocore_htseq': '#008300', 'biocore_miraligner': '#6250d6'}
 OTHER = '#8a9199'
-LABEL = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count', 'smrnaseq': 'nf-core smrnaseq',
-         'biocore_htseq': 'biocore HTSeq', 'biocore_miraligner': 'biocore miraligner', 'mirflowz': 'mirflowz'}
 INK, INK2, GRID = '#1d2125', '#5b6168', '#e3e6ea'
 STRATUM_SHADES = ['#164a8a', '#2a78d6', '#7fb0ea', '#b9d3f3']  # more to fewer reads per million; the lowest stratum is orange
 LOWEST = '#eb6834'
@@ -63,7 +61,7 @@ def routes_of(projects):
 
 
 def label(route):
-    return LABEL.get(route, route)
+    return overview.route_name(route)
 
 
 def has_interval(project, metric):
@@ -78,7 +76,7 @@ def interval_panels(projects):
                    key=lambda p: (p.kit, p.path.name))
     for i, p in enumerate(pools):
         kit = overview.kit_label(p.kit)
-        panels.append((p, 'within_2fold', 'Equal-amount pool, {}'.format(kit),
+        panels.append((p, 'within_2fold', '{}, {}'.format(overview.KIND_NAMES['equimolar'], kit),
                        'Share of the pool\'s miRNAs whose count is within\n2-fold of the exact-match count of the same reads\n'
                        '(1 = every miRNA counted right)' if i == 0 else 'The same measure for the {}\nlibrary'.format(kit)))
     synthetic = [p for p in projects if p.kind == 'synthetic' and p.genome and p.designed and p.has('recovered')]
@@ -89,12 +87,12 @@ def interval_panels(projects):
             draws.setdefault(q.spec['name'], []).append(q)
         name = min(draws, key=lambda n: (-len(draws[n]), n))
         p = min(draws[name], key=lambda q: (not isinstance(q.seed, int), q.seed if isinstance(q.seed, int) else 0, q.path.name))
-        panels.append((p, 'recovered', 'Synthetic reads' + (' (seed {})'.format(p.seed) if p.seed is not None else ''),
+        panels.append((p, 'recovered', overview.KIND_NAMES['synthetic'] + (' (seed {})'.format(p.seed) if p.seed is not None else ''),
                        'Share of the true miRNA reads the route\ncounts on the right miRNA (1 = all of them);\n'
                        'one of the {} synthetic set{} the overview averages'.format(len(synthetic), '' if len(synthetic) == 1 else 's')))
     mixtures = sorted((p for p in projects if p.kind == 'mixture' and has_interval(p, 'within_1_5fold')), key=lambda p: p.path.name)
     for i, p in enumerate(mixtures):
-        panels.append((p, 'within_1_5fold', 'Mixture of known proportions' + (' ({})'.format(i + 1) if len(mixtures) > 1 else ''),
+        panels.append((p, 'within_1_5fold', overview.KIND_NAMES['mixture'] + (' ({})'.format(i + 1) if len(mixtures) > 1 else ''),
                        'Share of miRNAs whose level in each mixture is\nwithin 1.5-fold of what the known mixing\nproportions predict (1 = all of them)'))
     return panels
 
