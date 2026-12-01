@@ -8,6 +8,7 @@ from pathlib import Path
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 import yaml
 
@@ -244,6 +245,7 @@ def test_prepare_and_evaluate_a_mixture(tmp_path):
     assert table['metric'] == ['unitas', 'mirge3'] and float(table['content_ratio'][0]) == pytest.approx(0.5, abs=0.01)
     assert float(table['linearity_error'][0]) < 0.01 < float(table['linearity_error'][1])  # miRge3 here loses reads in the mixtures only
     assert table['within_1_5fold'][0] == '1.0' and table['monotonic'][0] == '1.0' and table['replicate_error'] == ['0.0', '0.0']
+    assert table['replicate_error.cpm_100+'] == ['0.0', '0.0'] and 'replicate_pairs.cpm_100+' in table   # #543
     assert 'edger_called' not in table
     report = (bench / 'report.md').read_text()
     assert 'total RNA of liver and spleen of 2 subjects, mixed per subject at 0%, 25%, 50%, 75%, 100% spleen' in report
@@ -464,6 +466,45 @@ def test_mixture_linearity_per_abundance_stratum():
     # a bootstrap resample: some miRNAs and subjects, the masks of the full set
     drawn = mixture.abundance_values(plain, masks, features=[0, 0, 1], subjects=['A'])
     assert drawn['pairs.cpm_100+'] == 45 and drawn['within_1_5fold.cpm_100+'] == 1.0
+
+
+def test_replicate_error_per_stratum_over_the_pairs_every_method_counts():
+    """#543: replicate_error per abundance stratum over the miRNA-replicate pairs every method counts, so a method that
+    counts a miRNA another does not is not scored on it; the overall replicate_error stays over a method's own miRNAs."""
+    def noisy(sample, fraction, counts):
+        if sample == 'A_050_r2':
+            counts['rare'] *= 4   # two log2 units between the replicates
+    def sparse(sample, fraction, counts):
+        if sample in ('A_050', 'A_050_r2'):
+            counts['rare'] = 0.0   # not counted in the replicate pair
+    scores = {'plain': scored()[2], 'noisy': scored(change=noisy)[2], 'sparse': scored(change=sparse)[2]}
+    rare = sorted(PROFILE).index('rare')
+    every = mixture.replicate_masks(scores, ['plain', 'noisy'])
+    assert sum(int(m.sum()) for m in every.values()) == len(PROFILE) and every['cpm_100+'][rare, 0]   # about 1000 per million
+    without = mixture.replicate_masks(scores, list(scores))
+    assert sum(int(m.sum()) for m in without.values()) == len(PROFILE) - 1 and not any(m[rare, 0] for m in without.values())
+    values = mixture.abundance_values(scores['noisy'], mixture.abundance_masks(scores, list(scores)), replicates=without)
+    assert values['replicate_pairs.cpm_100+'] == len(PROFILE) - 1 and values['replicate_error.cpm_100+'] < 0.5
+    assert math.isnan(values['replicate_error.cpm_0-1']) and values['replicate_pairs.cpm_0-1'] == 0
+    own = np.abs(scores['noisy'].replicate[:, 0])
+    assert scores['noisy'].values()['replicate_error'] == pytest.approx(np.median(own), abs=1e-4) and own[rare] > 1.5
+    assert set(mixture.abundance_keys()) >= set(values)
+    # a bootstrap resample keeps the full set's masks
+    drawn = mixture.abundance_values(scores['noisy'], mixture.abundance_masks(scores, list(scores)), features=[0, 0, 1], replicates=without)
+    assert drawn['replicate_pairs.cpm_100+'] == len(PROFILE) - 1
+    # a repeated row counts twice in the resample's median (#544 review): rows 0, 0, 1 with distinct replicate errors
+    first, second = (abs(scores['noisy'].replicate[i, 0]) for i in (0, 1))
+    assert first != second and drawn['replicate_error.cpm_100+'] == pytest.approx(round(float(np.median([first, first, second])), 4))
+    assert drawn['replicate_error.cpm_100+'] == scores['noisy'].values([0, 0, 1], replicates=without['cpm_100+'])['replicate_error']
+    # the stratum is the methods' mean reads per million in the pair: `rare` at 12 reads (about 60 per million) in one
+    # method's replicates and 30 (about 150) in another's averages to about 105, the top stratum; 12 and 15 stay below 100
+    def reads(n):
+        return lambda sample, fraction, counts: counts.update(rare=float(n)) if sample in ('A_050', 'A_050_r2') else None
+    at = {n: scored(change=reads(n))[2] for n in (12, 15, 30)}
+    stratum_of = lambda masks: [name for name, m in masks.items() if m[rare, 0]]
+    assert stratum_of(mixture.replicate_masks({'a': at[12]}, ['a'])) == ['cpm_10-100']
+    assert stratum_of(mixture.replicate_masks({'a': at[12], 'b': at[30]}, ['a', 'b'])) == ['cpm_100+']
+    assert stratum_of(mixture.replicate_masks({'a': at[12], 'b': at[15]}, ['a', 'b'])) == ['cpm_10-100']
 
 
 def test_mixture_linearity_per_mirgenedb_stratum(tmp_path):

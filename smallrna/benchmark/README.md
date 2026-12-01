@@ -76,7 +76,9 @@ analysis.
    same miRNAs: the mixture's and the pools' strata get bootstrap intervals and paired differences, and a report leaves
    empty strata out (a project at about 1M reads per sample has nothing scored below about 10 per million).
    - **The mixture series:** `linearity_error.<stratum>` and `within_1_5fold.<stratum>` over the miRNA-sample pairs
-     every route scores, by the routes' mean predicted reads per million; `pairs.<stratum>`.
+     every route scores, by the routes' mean predicted reads per million; `pairs.<stratum>`. `replicate_error.<stratum>`
+     over the miRNA-replicate pairs every route counts, by the routes' mean reads per million in the pair;
+     `replicate_pairs.<stratum>` (#543).
    - **Pools:** the equimolar pools' `within_2fold.<stratum>` and the ratiometric pools' `median_abs_error.<stratum>`
      (with the oracle's), by the oracle's mean reads per million over the runs; `sequences.<stratum>`.
    - **Biological datasets:** per pair of routes, `median_abs_log2_ratio.<stratum>` over the miRNAs both detect, by
@@ -981,7 +983,10 @@ miRNA reads):
   reads in every mixture), the share of subject series that never move against the trend over the fractions.
 - **`replicate_error`**: the median |log2 ratio| of the proportions of technical replicates, miRNAs with at least 10
   reads on average in the pair. Two libraries of one RNA differ by this much, so it is the floor for
-  `linearity_error`.
+  `linearity_error`. It is over each method's own miRNAs: a method that detects more adds low-count miRNAs, noisy
+  for every method, and its value rises without noisier counting. To compare methods, the report gives it per
+  abundance stratum (#543) over the miRNA-replicate pairs every method counts, by the methods' mean reads per
+  million in the pair (`replicate_error.<stratum>`, `replicate_pairs.<stratum>`).
 - **`content_ratio`** (the median of the subjects' k) and **`content_ratio_spread`** (the median |log2| deviation of
   the subjects from it): a description of the fit, not a score. The report gives each subject's k.
 - **What it shows.** Linear and consistent counting across samples. It does not show correct assignment: a method that
