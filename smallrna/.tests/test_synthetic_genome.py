@@ -280,6 +280,7 @@ def test_metrics_on_perfect_spilling_and_isomir_dropping_methods(tmp_path, mirba
     assert 0.1 < s['near_spill'] < 0.3 and s['precision'] < 1
     c = ev.mixed_metrics('canonical', ev.units, ev.pairs, ev.dev_units)
     assert c['recovered'] < 0.9 and c['precision'] == 1
+    assert p['templated_recovered'] == 1 and c['templated_recovered'] < 1  # the canonical-only route also misses trims and shifts
     probes = ev.probes('canonical')
     assert all(v[0] == 0 for k, v in probes.items() if k != 'errors') and probes['errors'][0] == 0
     assert all(v[0] == pytest.approx(1) for v in ev.probes('perfect').values())
@@ -1020,3 +1021,24 @@ def test_prepare_takes_the_minimum_from_the_kit_or_the_declaration(tmp_path, mon
                              '--project', str(tmp_path / 'project'), '--ext-dir', str(ext)], capture_output=True, text=True, timeout=120)
     assert result.returncode != 0 and 'synthetic.min_length is recorded by prepare' in result.stderr
     assert not (tmp_path / 'project').exists()
+
+
+def test_templated_recovered_scores_the_genome_routes_own_count():
+    """#551: a route that counts only genome-templated reads (no non-templated tails, no substituted reads) recovers all
+    of the templated truth and less of the whole truth; a route that counts every form recovers both."""
+    assert gm.templated('canonical', 0) and gm.templated('carrier', 0) and gm.templated('3p_trim_2', 0)
+    assert gm.templated('3p_templated_1', 0) and gm.templated('5p_shift', 0)
+    assert not gm.templated('3p_add_AA', 0) and not gm.templated('canonical', 1) and not gm.templated('Y_RNA', 0)
+    samples = [{'sample': s, 'kind': 'mixed', 'group': g} for s, g in (('M1', 'a'), ('M2', 'b'))]
+    mirnas = [{'mature_id': 'A', 'near_role': 'alone', 'near_identical': '', 'de': '0'}]
+    rows = [('canonical', 0, 60), ('3p_trim_1', 0, 20), ('5p_shift', 0, 5), ('3p_add_A', 0, 10), ('canonical', 1, 5)]
+    truth = [{'sample': s, 'class': c, 'mature_id': 'A', 'count': n, 'errors': e, 'source': 'mirbase', 'origin': ''}
+             for s, _, _ in (('M1', 0, 0), ('M2', 0, 0)) for c, e, n in rows]
+    templated_only = [('genome', s, '', 'A', 85.0) for s in ('M1', 'M2')]
+    every_form = [('tolerant', s, '', 'A', 100.0) for s in ('M1', 'M2')]
+    ev = gm.Evaluation(templated_only + every_form, truth, samples, mirnas, ['genome', 'tolerant'])
+    g = ev.mixed_metrics('genome', ev.units, ev.pairs, ev.dev_units)
+    assert g['templated_recovered'] == 1 and g['recovered'] == pytest.approx(0.85)
+    t = ev.mixed_metrics('tolerant', ev.units, ev.pairs, ev.dev_units)
+    assert t['templated_recovered'] == 1 and t['recovered'] == 1
+    assert ev.mixed_metrics('truth', ev.units, ev.pairs, ev.dev_units)['templated_recovered'] == 1

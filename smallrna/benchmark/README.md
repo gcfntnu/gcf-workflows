@@ -774,7 +774,9 @@ report `3p_longer`).
 
 **Genome-wide synthetic data** (`genome_metrics.py`), per method, with `truth` (the truth counts analysed as a method,
 the best the design allows) as a column:
-- **Mixed samples:** `recovered`, `precision` (the smaller of truth and observed over the observed, so overcounting
+- **Mixed samples:** `recovered`, `templated_recovered` (#551: `recovered` against the genome-templated truth only, the
+  canonical, templated 3′ extension, 3′ trim and 5′ shift reads without substitutions, which is what the genome routes
+  count; a route that counts every form scores high on it too), `precision` (the smaller of truth and observed over the observed, so overcounting
   and reads on absent miRNAs lower it), `exact`, `misassigned` and `unplaced` (shares of the observed reads),
   `near_spill` (reads above the truth on near-identical partners, relative to the high member's truth) and
   `deviation_correlation` (each miRNA's log counts around its mean, observed against truth).

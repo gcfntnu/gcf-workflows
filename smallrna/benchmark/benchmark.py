@@ -1845,9 +1845,9 @@ def md_table(header, rows):
             ['| ' + ' | '.join(map(str, row)) + ' |' for row in rows])
 
 
-GENOME_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'unplaced', 'near_spill', 'deviation_correlation',
+GENOME_KEYS = ['recovered', 'templated_recovered', 'precision', 'exact', 'misassigned', 'unplaced', 'near_spill', 'deviation_correlation',
                'structure_group_r2', 'structure_nuisance_r2', 'coexpression']
-GENOME_CI_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'near_spill', 'deviation_correlation']
+GENOME_CI_KEYS = ['recovered', 'templated_recovered', 'precision', 'exact', 'misassigned', 'near_spill', 'deviation_correlation']
 
 
 def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
@@ -1964,7 +1964,9 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
              'or overlap metrics here. The mixed samples\' reads are the ones the same seed gives with the probe samples; a route '
              'that applies a rule over the whole project (miRge3 keeps a miRNA with two exact reads in the project) can still count '
              'a rare miRNA differently without them.', ''] if no_probes(spec) else []) + [
-             '## Metrics', '', 'Mixed samples (definitions in genome_metrics.py); {} miRNAs are truly DE (designed, with at least {} '
+             '## Metrics', '', 'Mixed samples (definitions in genome_metrics.py; `templated_recovered`, #551: `recovered` against the '
+             'genome-templated truth only, the canonical, templated 3\' extension, 3\' trim and 5\' shift reads without substitutions, '
+             'the count the genome routes define; a route that counts every form scores high on it too); {} miRNAs are truly DE (designed, with at least {} '
              'truth reads on average). {} `probe_*`: probe samples, recovery per read class.'.format(
                  len(ev.true_de), genome_metrics.DE_MIN,
                  'DE (`edger_*`, `edger_glm_*`, `voom_*`): the section below.' if de_results else

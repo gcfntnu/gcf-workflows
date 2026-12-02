@@ -3,7 +3,9 @@
 
 Mixed samples (`kind` mixed in samples.tsv), per method, over units: every miRNA in the truth or reported by any method.
 - recovered: sum of min(truth, observed) / truth; precision: the same / observed, so reads on absent miRNAs and
-  overcounting lower it; exact: share of truth miRNA-sample pairs counted exactly; misassigned: share of observed reads
+  overcounting lower it; templated_recovered (#551): recovered against the genome-templated truth only (TEMPLATED
+  classes without substitutions), the definition of a count the genome routes use, so non-templated tails and
+  substituted reads are outside it (a route that counts every form scores high on it too); exact: share of truth miRNA-sample pairs counted exactly; misassigned: share of observed reads
   on miRNAs absent from the sample's truth.
 - near_spill: over the near-identical pairs, reads above the truth on the low partner and any reads on an absent
   partner, relative to the high member's truth.
@@ -28,6 +30,12 @@ DE_MIN = 10
 COEXP = 50
 LOW = 10
 EXACT_TOLERANCE = 1e-6
+
+
+def templated(read_class, errors):
+    """Whether a truth read is a genome-templated form of its miRNA (#551): canonical (a probe sample's carrier too), a
+    templated 3' extension, a 3' trim or a 5' shift, without substitutions."""
+    return not errors and (read_class in ('canonical', 'carrier') or read_class.startswith(('3p_templated', '3p_trim', '5p_shift')))
 
 
 
@@ -61,11 +69,14 @@ class Evaluation:
         self.samples = {s['sample']: s for s in samples}
         self.mirnas = {m['mature_id']: m for m in mirnas}
         self.truth = collections.defaultdict(float)
+        self.templated = collections.defaultdict(float)  # the genome-templated part of the truth (#551)
         self.decoy_reads = collections.defaultdict(float)  # decoy reads per sample (#412 PR 2): no miRNA, not random
         self.overlapped = collections.defaultdict(set)  # the matures an overlap probe's fragments overlap, per class
         for row in truth:
             if row['mature_id']:
                 self.truth[(row['sample'], row['mature_id'])] += float(row['count'])
+                if templated(row['class'], float(row.get('errors') or 0)):
+                    self.templated[(row['sample'], row['mature_id'])] += float(row['count'])
             elif row.get('source'):
                 self.decoy_reads[row['sample']] += float(row['count'])
                 if ':overlap:' in row.get('origin', ''):
@@ -83,6 +94,7 @@ class Evaluation:
         seen = {i for (m, s, i) in self.observed if s in self.mixed}
         self.units = sorted(truth_units | seen)
         self.t = np.array([[self.truth.get((s, i), 0.0) for s in self.mixed] for i in self.units])
+        self.tt = np.array([[self.templated.get((s, i), 0.0) for s in self.mixed] for i in self.units]).reshape(self.t.shape)
         self.o = {m: np.array([[self.observed.get((m, s, i), 0.0) for s in self.mixed] for i in self.units]) for m in self.methods}
         self.index = {i: k for k, i in enumerate(self.units)}
         self.pairs = [(i, m['near_identical'].split(',')) for i, m in self.mirnas.items() if m['near_role'] in ('high', 'alone')]
@@ -105,7 +117,9 @@ class Evaluation:
         t, oo = self.t[rows], o[rows]
         positive = t > 0
         both = np.minimum(t, oo).sum()
+        tt = self.tt[rows]
         out = {'recovered': both / t.sum() if t.sum() else float('nan'),
+               'templated_recovered': float(np.minimum(tt, oo).sum() / tt.sum()) if tt.sum() else float('nan'),
                'precision': both / oo.sum() if oo.sum() else float('nan'),
                'exact': float((np.abs(oo - t)[positive] <= EXACT_TOLERANCE).mean()) if positive.any() else float('nan'),
                'misassigned': float(oo[~positive].sum() / oo.sum()) if oo.sum() else float('nan')}
