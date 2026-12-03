@@ -260,7 +260,8 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
-    assert '--sample-info data/tmp/sample_info.tsv' in build and '--workflow-commit UNRECORDED' in build
+    assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
+    assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
     assert returncode == 0, output
     exported = rule_block(output, 'unitas_export')

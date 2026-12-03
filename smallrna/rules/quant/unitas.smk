@@ -318,15 +318,11 @@ rule unitas_mirgff3:
         '--tables {input.tables:q} --annotation-matrices {input.matrices:q} --mirbase-hairpins {input.mirbase_hairpins:q}'
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
-# from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
+# from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator. It holds
+# what downstream analysis needs; provenance and QC are recorded elsewhere (#549).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
-# The filter's merged report per sample, for the object's read accounting (#549): cutadapt's, fastp's on that route, or
-# none when trimming is skipped (no filter ran).
-UNITAS_MUDATA_FILTER = {'cutadapt': 'cutadapt', 'skip': 'none'}.get(config['filter']['trim']['quantifier'], 'fastp')
-
 rule unitas_mudata:
     input:
-        filter_reports = [] if UNITAS_MUDATA_FILTER == 'none' else expand(join(FILTER_INTERIM, UNITAS_MUDATA_FILTER, '{sample}.json'), sample=SAMPLES),
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
@@ -335,17 +331,13 @@ rule unitas_mudata:
     output:
         join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
     params:
-        script = src_gcf('scripts/smallrna_mudata.py'),
-        image = config['docker']['unitas'],
-        commit = config.get('workflow_commit', 'UNRECORDED'),
-        filter = UNITAS_MUDATA_FILTER
+        script = src_gcf('scripts/smallrna_mudata.py')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
-        '--image {params.image} --workflow-commit {params.commit} '
-        '--filter {params.filter} --filter-reports {input.filter_reports:q} --output {output:q}'
+        '--output {output:q}'
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560): miRNA counts
 # per feature (the default rule), the feature table, and the isomiRs with their placement. UNITAS's own tables
