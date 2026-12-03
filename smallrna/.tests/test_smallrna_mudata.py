@@ -1,0 +1,316 @@
+"""The smallrna MuData object (#549, smallrna/docs/anndata-contract.md) built from synthetic UNITAS outputs: the layers
+as sums of the isomiRs under their rules, the shared sample table, UNITAS's own tables reproduced from the object, and
+each validator rule failing. Needs mudata (not in the `scanpy` image yet); skipped without it."""
+import csv
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+mudata = pytest.importorskip('mudata')
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+import scipy.sparse as sp  # noqa: E402
+
+from unitas_fixture import H9001, LET7, SAMPLES, SCRIPTS, run, write_route  # noqa: E402
+
+sys.path.insert(0, str(SCRIPTS))
+import smallrna_mudata  # noqa: E402
+from smallrna_mudata import _dense  # noqa: E402
+
+FIXTURE_SHEET = Path(__file__).resolve().parent / 'data/tmp/sample_info.tsv'
+
+
+def write_sheet(path, samples=SAMPLES, drop_r1=False):
+    """The workflow fixture's sample sheet with its first rows as `samples`, a column with '/' in its name and gaps in a
+    text and a numeric column."""
+    with open(FIXTURE_SHEET, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    header, body = rows[0] + ['Ratio 260/280'], [r + ['1.9'] for r in rows[1:len(samples) + 1]]
+    for row, sample in zip(body, samples):
+        row[0] = sample
+    body[1][header.index('Sample_Biosource')] = ''
+    body[0][header.index('Ratio 260/280')] = ''
+    if drop_r1:
+        i = header.index('R1')
+        header, body = header[:i] + header[i + 1:], [r[:i] + r[i + 1:] for r in body]
+    path.write_text('\n'.join('\t'.join(r) for r in [header] + body) + '\n')
+
+
+def write_classes(path, samples=SAMPLES):
+    lines = ['Level1\tLevel2\tLevel3\tCount\tSample_ID']
+    for i, sample in enumerate(samples):
+        lines += ['miRNA\t\t\t{}\t{}'.format(40 + i, sample), 'miRNA\tmiRNA:Mouse\t\t{}\t{}'.format(40 + i, sample),
+                  'tRNA\t\t\t30\t{}'.format(sample), 'no annotation\t\t\t20\t{}'.format(sample), 'low_complexity\t\t\t10\t{}'.format(sample)]
+    path.write_text('\n'.join(lines) + '\n')
+
+
+def inputs(base, extra=()):
+    tables = write_route(base, extra=extra)
+    result = run(base, tables)
+    assert result.returncode == 0, result.stderr
+    write_sheet(base / 'sample_info.tsv')
+    write_classes(base / 'annotations.tsv')
+    return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
+                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv', route_rows=base / 'unitas_route_rows.tsv')
+
+
+def build_cli(files, output, **override):
+    args = dict({k.replace('_', '-'): str(v) for k, v in files.items()}, route='unitas', image='gcfntnu/unitas:test',
+                **{'workflow-commit': 'abc123', 'output': str(output)})
+    args.update(override)
+    cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'build'] + [x for k, v in args.items() for x in ('--' + k, v)]
+    return subprocess.run(cmd, capture_output=True, text=True)
+
+
+@pytest.fixture(scope='module')
+def built(tmp_path_factory):
+    base = tmp_path_factory.mktemp('route')
+    files = inputs(base)
+    result = build_cli(files, base / 'unitas.h5mu')
+    assert result.returncode == 0, result.stderr
+    return base, mudata.read_h5mu(base / 'unitas.h5mu')
+
+
+@pytest.fixture
+def fresh(tmp_path):
+    files = inputs(tmp_path)
+    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
+                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    assert smallrna_mudata.check(mdata) == []
+    return mdata
+
+
+def test_the_object_has_mirna_then_isomir_over_one_sample_table(built):
+    base, mdata = built
+    assert list(mdata.mod) == ['mirna', 'isomir'] and list(mdata.obs_names) == SAMPLES
+    mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
+    assert mirna.X.dtype == np.float64 and isomir.X.dtype == np.float64 and sp.issparse(isomir.X)
+    assert list(mirna.var_names) == pd.read_csv(base / 'unitas_mirna_features.tsv', sep='\t')['mirna_id'].tolist()
+    assert smallrna_mudata.check(mdata) == []
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'validate', str(base / 'unitas.h5mu')],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+
+
+def test_layers_count_each_miRNA_under_its_rule(built):
+    _, mdata = built
+    mirna = mdata.mod['mirna']
+    let7 = {layer: mirna[:, 'let-7z-5p'].layers[layer].ravel().tolist() for layer in ('canonical', 'templated', 'templated_tails', 'all_forms')}
+    # canonical 7; the 5' trimmed read named after hairpin let-7z-1 4; the tailed reads 3; per sample S2 doubles
+    assert let7 == {'canonical': [7, 14], 'templated': [11, 22], 'templated_tails': [14, 28], 'all_forms': [14, 28]}
+    substituted = mirna[:, 'miR-9002-5p']
+    assert substituted.layers['templated_tails'].ravel().tolist() == [0, 0] and substituted.layers['all_forms'].ravel().tolist() == [1.5, 3]
+    arm = mirna[:, 'miR-9001-3p']
+    assert arm.var['kind'].tolist() == ['arm'] and arm.layers['all_forms'].ravel().tolist() == [2, 2]
+    assert arm.layers['templated_tails'].ravel().tolist() == [0, 0]
+    np.testing.assert_array_equal(np.asarray(mirna.X), np.asarray(mirna.layers['templated_tails']))
+    assert mdata.uns['mirna_default_layer'] == 'templated_tails' and set(mdata.uns['mirna_layers']) == set(mirna.layers.keys()) - {None}
+    assert mirna[:, 'miR-9003a-3p'].var['route_reads'].tolist() == [False]
+
+
+def test_isomir_annotation_is_typed_and_keyed_by_read_and_mirna(built):
+    _, mdata = built
+    var = mdata.mod['isomir'].var
+    assert not var.isna().any().any()
+    assert '{}|let-7z-5p'.format(LET7) in var.index and '{}|miR-9001-3p'.format(H9001[60:81]) in var.index
+    for column in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos', 'hits', 'start', 'end'):
+        assert var[column].dtype == np.int64, column
+    assert var['weight'].dtype == np.float64
+    row = var.loc['{}|let-7z-5p'.format(LET7[1:])]
+    assert (row['iso_5p'], row['placement'], row['route_name']) == (1, 'placed', 'let-7z-1-5p ')
+
+
+def test_samples_carry_the_sheet_runs_and_library_sizes(built):
+    base, mdata = built
+    obs = mdata.obs
+    assert obs.loc['S2', 'Sample_Biosource'] == '' and np.isnan(obs.loc['S1', 'Ratio 260%2F280'])
+    assert dict(mdata.uns['obs_column_names']) == {'Ratio 260%2F280': 'Ratio 260/280'}
+    assert obs['n_fastq'].tolist() == [1, 1] and obs.loc['S1', 'External_ID'] == 100001
+    assert obs['libsize_input'].tolist() == [100, 101] and obs['libsize_assigned'].tolist() == [70, 71]
+    mir_counts = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
+    np.testing.assert_allclose(obs['libsize_mirna'].to_numpy(), mir_counts.sum().to_numpy())
+    alone = mudata.read_h5ad(base / 'unitas.h5mu', 'mirna')
+    assert list(alone.obs.columns) == list(obs.columns)
+    assert set(mdata.uns['library_sizes']) == {'libsize_input', 'libsize_assigned', 'libsize_mirna'}
+
+
+def test_provenance_and_reference_are_recorded(built):
+    _, mdata = built
+    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '0'
+    assert mdata.uns['reference']['mirna_database'] == 'mirbase' and mdata.uns['reference']['mirna_release'] == '22'
+    provenance = mdata.uns['provenance']
+    assert (provenance['image'], provenance['workflow_commit']) == ('gcfntnu/unitas:test', 'abc123')
+    assert provenance['mirgff3']['mirGFF3'] == '1.2' and 'MAX_OFFSET 3' in provenance['mirgff3']['PLACEMENT']
+    assert 'first target' in mdata.uns['route_counting']['multi_hits']
+
+
+def test_unitas_delivered_tables_are_reproduced_from_the_object(built):
+    """The delivered mir_counts.tsv and isomir_counts.tsv (links to UNITAS's tables) hold the same counts as the object."""
+    base, mdata = built
+    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
+        delivered = pd.read_csv(base / name, sep='\t', index_col=0)
+        exported = export(mdata)
+        assert list(exported.index) == list(delivered.index), name
+        assert list(exported.columns) == list(delivered.columns), name
+        np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
+
+
+def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_still_come_back(tmp_path):
+    """UNITAS can list one read under two names that resolve to the same mature (here let-7z-1-5p and let-7z-2-5p, both
+    let-7z-5p): the object has one isomiR row for it, and its own tables are rebuilt from the route rows it keeps."""
+    files = inputs(tmp_path, extra=[('let-7z-2-5p ', LET7[1:], {"+N0-3'": 0.5})])
+    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
+                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    assert smallrna_mudata.check(mdata) == []
+    var = mdata.mod['isomir'].var
+    both = var[var['read'] == LET7[1:]]
+    assert len(both) == 1 and both['route_name'].iloc[0].count(',') == 1
+    np.testing.assert_allclose(_dense(mdata.mod['isomir'][:, both.index].X).ravel(), [4.5, 8.5])
+    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
+        delivered, exported = pd.read_csv(tmp_path / name, sep='\t', index_col=0), export(mdata)
+        assert list(exported.index) == list(delivered.index) and list(exported.columns) == list(delivered.columns), name
+        np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
+
+
+def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built):
+    """unitas_isomirtable.py's pivot sorts the sample columns; the object keeps the sample sheet's order."""
+    base, mdata = built
+    exported = smallrna_mudata.unitas_isomir_counts(mdata[SAMPLES[::-1]].copy())
+    assert list(exported.columns) == sorted(SAMPLES)
+    delivered = pd.read_csv(base / 'isomir_counts.tsv', sep='\t', index_col=0)
+    np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12)
+
+
+def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):
+    isomir = fresh.mod['isomir']
+    isomir.obsm['route_rows'] = isomir.obsm['route_rows'] * 2
+    assert any('route_rows' in e for e in smallrna_mudata.check(fresh))
+
+
+def test_sample_ids_are_read_as_written(tmp_path):
+    write_sheet(tmp_path / 'ids.tsv', samples=['007', '8'])
+    assert list(smallrna_mudata.sample_obs(tmp_path / 'ids.tsv', ['007', '8']).index) == ['007', '8']
+
+
+def test_build_stops_on_unresolved_samples(tmp_path):
+    files = inputs(tmp_path)
+    write_sheet(tmp_path / 'other.tsv', samples=['S1', 'S9'])
+    result = build_cli(dict(files, sample_info=tmp_path / 'other.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and "no row for samples ['S2']" in result.stderr and not (tmp_path / 'x.h5mu').exists()
+    write_classes(tmp_path / 'classes.tsv', samples=['S1'])
+    result = build_cli(dict(files, class_summary=tmp_path / 'classes.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'no classes for sample S2' in result.stderr
+    write_sheet(tmp_path / 'nor1.tsv', drop_r1=True)
+    result = build_cli(dict(files, sample_info=tmp_path / 'nor1.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'no R1 column' in result.stderr
+
+
+def errors_after(mdata, change):
+    change(mdata)
+    return ' | '.join(smallrna_mudata.check(mdata))
+
+
+def set_var(mdata, mod, column, values):
+    var = mdata.mod[mod].var.copy()
+    var[column] = values
+    mdata.mod[mod].var = var
+
+
+def set_obs(mdata, holders, column, add):
+    for holder in holders:
+        obs = holder.obs.copy()
+        obs[column] = obs[column] + add
+        holder.obs = obs
+
+
+def set_all_obs(mdata, column, values):
+    for holder in (mdata, mdata.mod['mirna'], mdata.mod['isomir']):
+        obs = holder.obs.copy()
+        obs[column] = pd.Series(values, index=obs.index, dtype=object)
+        holder.obs = obs
+
+
+def set_x(mdata, mod, value):
+    x = mdata.mod[mod].X.copy()
+    if sp.issparse(x):
+        x.data[0] = value
+    else:
+        x[0, 0] = value
+    mdata.mod[mod].X = x
+
+
+def first_row_as_second(mdata):
+    var = mdata.mod['isomir'].var.copy()
+    for column in ('read', 'mirna'):
+        values = var[column].astype(str).tolist()
+        values[1] = values[0]
+        var[column] = values
+    mdata.mod['isomir'].var = var
+
+
+def set_layer(mdata, layer, value):
+    values = np.asarray(mdata.mod['mirna'].layers[layer]).copy()
+    values[0, 0] += value
+    mdata.mod['mirna'].layers[layer] = values
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda m: setattr(m.mod['mirna'], 'X', m.mod['mirna'].X.astype('float32')), 'mirna: X must be float64'),
+    (lambda m: set_layer(m, 'canonical', 1.0), "layers['canonical'] is not the sum of the isomiRs"),
+    (lambda m: set_layer(m, 'all_forms', -1.0), "layers['all_forms'] is not the sum"),
+    (lambda m: m.mod['mirna'].layers.pop('templated'), "mirna: layers lack ['templated']"),
+    (lambda m: m.uns['reference'].__setitem__('dump', '/storage/dump'), "uns['reference'] holds a storage path"),
+    (lambda m: m.mod['mirna'].__setattr__('X', np.asarray(m.mod['mirna'].layers['all_forms']).copy()), 'X must equal its default layer'),
+    (lambda m: m.uns.__setitem__('mirna_default_layer', 'raw'), "uns['mirna_default_layer'] must name a layer"),
+    (lambda m: set_var(m, 'isomir', 'mirna', ['unknown'] + list(m.mod['isomir'].var['mirna'][1:])), "var['mirna'] not in the mirna features"),
+    (lambda m: set_var(m, 'mirna', 'accession', [None] + list(m.mod['mirna'].var['accession'][1:])), 'mirna: var has missing values'),
+    (lambda m: setattr(m.mod['isomir'], 'X', np.asarray(m.mod['isomir'].X.todense())), 'isomir: X must be sparse'),
+    (lambda m: set_var(m, 'isomir', 'hits', m.mod['isomir'].var['hits'] + 1), "var['hits'] must be the number of rows"),
+    (lambda m: set_var(m, 'isomir', 'weight', m.mod['isomir'].var['weight'] * 0.5), "weights must add up to 1"),
+    (lambda m: set_var(m, 'isomir', 'iso_5p', np.where(m.mod['isomir'].var['placement'] == 'placed', m.mod['isomir'].var['iso_5p'], 2)),
+     'a row without placement has variant fields'),
+    (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
+    (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
+    (lambda m: m.uns['provenance'].pop('workflow_commit'), "lacks 'workflow_commit'"),
+    (lambda m: m.uns.pop('library_sizes'), "uns lacks 'library_sizes'"),
+    (lambda m: set_x(m, 'mirna', np.nan), 'mirna: X must be finite and non-negative'),
+    (lambda m: set_x(m, 'isomir', -1.0), 'isomir: X must be finite and non-negative'),
+    (lambda m: setattr(m.mod['mirna'], 'var_names', [m.mod['mirna'].var_names[0]] * 2 + list(m.mod['mirna'].var_names[2:])),
+     'mirna: var_names must be unique'),
+    (first_row_as_second, '(read, mirna) must be unique'),
+    (lambda m: setattr(m.mod['mirna'], 'var', m.mod['mirna'].var.drop(columns='arm')), "mirna: var lacks ['arm']"),
+    (lambda m: set_all_obs(m, 'R1', [None, 'x']), "obs['R1'] has missing values"),
+    (lambda m: set_var(m, 'mirna', 'kind', ['hairpin'] + list(m.mod['mirna'].var['kind'][1:])), "var['kind'] must be mature or arm"),
+    (lambda m: set_var(m, 'isomir', 'placement', ['maybe'] + list(m.mod['isomir'].var['placement'][1:])), "var['placement'] must be"),
+    (lambda m: set_var(m, 'isomir', 'iso_add3p_nt', ['ACGTA'] + list(m.mod['isomir'].var['iso_add3p_nt'][1:])),
+     'iso_add3p or iso_snv disagree with their details'),
+    (lambda m: set_var(m, 'isomir', 'weight', [1.5] + list(m.mod['isomir'].var['weight'][1:])), "var['weight'] must be in (0, 1]"),
+])
+def test_each_validator_rule_fails(fresh, change, message):
+    assert message in errors_after(fresh, change)
+
+
+def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
+    fresh.mod['mirna'].layers['vsd'] = np.log2(np.asarray(fresh.mod['mirna'].layers['templated_tails']) + 1)
+    assert smallrna_mudata.check(fresh) == []
+
+
+def test_reference_paths_keep_only_their_names(built):
+    _, mdata = built
+    assert mdata.uns['reference']['dump'] == 'dump'
+    assert not any(str(v).startswith('/') for v in mdata.uns['reference'].values())
+
+
+def test_libsize_mirna_must_match_the_isomirs(fresh):
+    change = lambda m: set_obs(m, [m, m.mod['mirna'], m.mod['isomir']], 'libsize_mirna', 1)
+    assert "obs['libsize_mirna'] must be the sum" in errors_after(fresh, change)
+
+
+def test_modality_order_and_a_mature_without_sequence_fail(fresh):
+    reordered = mudata.MuData({'isomir': fresh.mod['isomir'], 'mirna': fresh.mod['mirna']})
+    assert smallrna_mudata.check(reordered) == ["modalities must start with mirna, isomir; got ['isomir', 'mirna']"]
+    var = fresh.mod['mirna'].var
+    set_var(fresh, 'mirna', 'sequence', np.where(var.index == var.index[var['kind'] == 'mature'][0], '', var['sequence']))
+    assert 'a mature feature without sequence or accession' in ' | '.join(smallrna_mudata.check(fresh))

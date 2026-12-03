@@ -26,9 +26,9 @@ python3.11 -m venv .dev/ci
 .dev/ci/bin/python -m pip install --upgrade pip
 .dev/ci/bin/python -m pip install -r singlecell/.tests/requirements.txt pandas matplotlib biopython cutadapt==4.9 pytest-xdist
 
-# Python 3.14: small-RNA AnnData regression
+# Python 3.14: small-RNA AnnData regression and the MuData object
 python3.14 -m venv .dev/anndata
-.dev/anndata/bin/python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5
+.dev/anndata/bin/python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5 mudata==0.4.1
 ```
 
 `.dev/ci` is the union of the dependencies of the CI jobs that use Snakemake 9.7.1, plus `pytest-xdist` for parallel local runs (see [Run the checks](#run-the-checks)).
@@ -69,6 +69,8 @@ The `unittest discover` commands are unaffected, and CI runs the tests serially.
 | Small-RNA cutadapt route | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_cutadapt.py` (read outcomes need cutadapt 5.2 on `PATH`, e.g. `.dev/ci/bin/pip install cutadapt==5.2`; they skip otherwise) | `.dev/ci` |
 | Small-RNA `quant.method` selection, route guards, UNITAS execution, UNITAS and miRge3 reference checks, miRge3 project libraries and spike-in index, miRge3 counts from `mapped.csv`, mirflowz route and runs, TEsmall route, tiny-count route, nf-core/smrnaseq route, biocore_htseq route, biocore_miraligner route, UNITAS modification tables and misc_RNA families, quantification benchmark and its genome-wide synthetic dataset | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_unitas_tables.py smallrna/.tests/test_unitas_misc_rna.py smallrna/.tests/test_unitas_reference.py smallrna/.tests/test_mirge3_reference.py smallrna/.tests/test_mirge3_project_library.py smallrna/.tests/test_mirge3_counts.py smallrna/.tests/test_mirflowz_route.py smallrna/.tests/test_run_mirflowz.py smallrna/.tests/test_tesmall_route.py smallrna/.tests/test_tinyrna_route.py smallrna/.tests/test_smrnaseq_route.py smallrna/.tests/test_biocore_htseq_route.py smallrna/.tests/test_biocore_miraligner_route.py smallrna/.tests/test_unitas_modifications.py smallrna/.tests/test_benchmark.py smallrna/.tests/test_synthetic_genome.py` | `.dev/ci` |
 | Small-RNA AnnData | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_create_anndata.py` | `.dev/anndata` |
+| Small-RNA isomiR placement, mirGFF3 and the UNITAS mirGFF3 step (with its dry run) | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py` | `.dev/ci` |
+| Small-RNA MuData object and its validator | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_smallrna_mudata.py` (skipped without `mudata`) | `.dev/anndata` with `mudata==0.4.1` |
 | Small-RNA report figures (PCA, top miRNAs) | `python -m pytest -q smallrna/.tests/test_report_figures.py`; the figure tests need scanpy 1.12.3 and anndata 0.13.3.post0 (the `scanpy` image), the dry runs need `.dev/ci` | scanpy image versions |
 
 Run the checks for the areas you changed; the [area map](architecture.md#area-map) lists them.
@@ -156,7 +158,7 @@ Each file in [.github/workflows](../.github/workflows) runs on every push and pu
 | `test-rna-seq.yaml` | `build` | 3.11 | 9.7.1 | `rnaseq` dry run |
 | `test-single-cell.yaml` | `build` | 3.11 | 9.7.1 (`singlecell/.tests/requirements.txt`) | `singlecell` dry run, singlecell pytest selection |
 | `test-small-rna.yml` | `build` | 3.11 | 9.7.1 | `smallrna` dry run and synthetic fastp 0.20.1 regressions |
-| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData pytest |
+| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest |
 | `test-metagenome.yaml` | `bracken-database` | 3.11 | 9.7.1 | `metagenome/.tests`, `gcfdb/.tests` |
 | `test-metagenome.yaml` | `build` | 3.11 | 9.7.1 | `metagenome` dry run |
 | `test-microbiome.yaml` | `build` | 3.11 | 9.7.1 | `microbiome` dry run |

@@ -284,6 +284,52 @@ rule unitas_mirna_anndata:
         '--add-vsn --vsn-input {input.vsn:q} '
         '--output {output} '
 
+# The route's isomiRs in one definition (#549, smallrna/docs/anndata-contract.md): each read UNITAS counted on a species
+# miRNA, placed on its hairpin (scripts/mirgff3.py) and written as mirGFF3, with the miRNA features of the dump. Stops
+# when UNITAS's rows do not add up to its own tables or name a miRNA the dump does not have.
+rule unitas_mirgff3:
+    input:
+        tables = expand(rules.unitas.output.mirtable_ext, sample=SAMPLES),
+        counts = rules.unitas_mirtable.output.counts,
+        db = rules.unitas_db.output.db,
+        reference = rules.unitas_reference.output
+    output:
+        gff = join(QUANT_INTERIM, 'unitas', 'unitas.mirgff3.gff'),
+        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv'),
+        route_rows = join(QUANT_INTERIM, 'unitas', 'unitas_route_rows.tsv')
+    params:
+        script = src_gcf('scripts/unitas_mirgff3.py'),
+        organism = config['organism'],
+        tool = config['docker']['unitas']
+    shell:
+        'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
+        '--mir-counts {input.counts:q} --tool {params.tool} '
+        '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} {input.tables:q}'
+
+# The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
+# from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
+# Built by unitas_all (so quant_all); not yet used by the delivery, whose figures still read adata.h5ad.
+rule unitas_mudata:
+    input:
+        gff = rules.unitas_mirgff3.output.gff,
+        features = rules.unitas_mirgff3.output.features,
+        route_rows = rules.unitas_mirgff3.output.route_rows,
+        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        classes = rules.unitas_annotations.output,
+        reference = rules.unitas_reference.output
+    output:
+        join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
+    params:
+        script = src_gcf('scripts/smallrna_mudata.py'),
+        image = config['docker']['unitas'],
+        commit = config.get('workflow_commit', 'UNRECORDED')
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
+        '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
+        '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} --output {output:q}'
+
 rule unitas_all:
     input:
         rules.unitas_reference.output,
@@ -293,5 +339,6 @@ rule unitas_all:
         rules.unitas_isotrftable.output,
         rules.unitas_modifications.output,
         rules.unitas_annotations.output,
-        rules.unitas_misc_rna.output
+        rules.unitas_misc_rna.output,
+        rules.unitas_mudata.output
 
