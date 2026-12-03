@@ -13,7 +13,8 @@ import scanpy as sc
 from scipy.sparse import issparse
 
 def highly_expressed_yaml(adata, n_top=10, biotype=None):
-    """The n_top miRNAs with the highest mean counts per million miRNA reads (CPM), as CPM and as read counts.
+    """The n_top miRNAs with the highest mean counts per million miRNA reads (CPM), as CPM and as read counts; only
+    miRNAs with reads, so fewer when fewer have any.
     """
     adata = adata.copy()
     norm_dict = sc.pp.normalize_total(adata, target_sum=1e6, inplace=False)
@@ -22,10 +23,9 @@ def highly_expressed_yaml(adata, n_top=10, biotype=None):
     
     if issparse(norm_dict['X']):
         mean_cpm = norm_dict['X'].mean(axis=0).A1
-        top_idx = np.argsort(mean_cpm)[::-1][:n_top]
     else:
-        mean_cpm = norm_dict['X'].mean(axis=0)
-        top_idx = np.argsort(mean_cpm)[::-1][:n_top]
+        mean_cpm = np.asarray(norm_dict['X'].mean(axis=0)).ravel()
+    top_idx = [i for i in np.argsort(mean_cpm, kind='stable')[::-1] if mean_cpm[i] > 0][:n_top]
     top_genes = adata.var_names[top_idx]
     top_adata = adata[:,top_genes]
     
@@ -51,7 +51,9 @@ def highly_expressed_yaml(adata, n_top=10, biotype=None):
     section['id'] = 'gene_high'
     section['section_name'] = 'Highly expressed miRNAs'
     section['description'] = ('The {} miRNAs with the highest mean share of miRNA reads across samples, as counts per million '
-                              'miRNA reads in each sample (CPM) or as read counts.'.format(n_top))
+                              'miRNA reads in each sample (CPM) or as read counts.'.format(len(top_genes)))
+    if not len(top_genes):
+        section['description'] = 'No miRNA has reads.'
     section['plot_type'] = 'bargraph'
     section['pconfig'] = pconfig
     section['categories'] = keys

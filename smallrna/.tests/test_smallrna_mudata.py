@@ -328,17 +328,27 @@ def test_the_delivered_tables_are_the_object(built, tmp_path):
                              '--isomir-counts', str(out['isomir']), '--isomir-anno', str(out['anno'])], capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
-    mir = pd.read_csv(out['mir'], sep='\t', index_col=0)
+    mir = pd.read_csv(out['mir'], sep='\t', index_col=0, float_precision='round_trip')
     countable = mirna.var_names[(mirna.var['counted_in'].astype(str) != 'none').to_numpy()]
     assert list(mir.index) == list(countable) and list(mir.columns) == list(mdata.obs_names)
-    assert np.allclose(mir.to_numpy(), np.asarray(mirna[:, countable].X).T) and (mir.sum(axis=1) == 0).any()
+    assert np.array_equal(mir.to_numpy(), np.asarray(mirna[:, countable].X).T) and (mir.sum(axis=1) == 0).any()
+    assert (mir.to_numpy() % 1 != 0).any()  # shared reads: exact fractions, not rounded
     features = pd.read_csv(out['features'], sep='\t', index_col=0, keep_default_na=False)
     assert list(features.index) == list(mirna.var_names) and 'mirbase_name' in features.columns
-    counts = pd.read_csv(out['isomir'], sep='\t', index_col=0)
-    assert list(counts.index) == list(isomir.var_names) and np.allclose(counts.to_numpy(), isomir.X.toarray().T)
+    counts = pd.read_csv(out['isomir'], sep='\t', index_col=0, float_precision='round_trip')
+    assert list(counts.index) == list(isomir.var_names) and np.array_equal(counts.to_numpy(), isomir.X.toarray().T)
     anno = pd.read_csv(out['anno'], sep='\t', index_col=0, keep_default_na=False)
     unplaced = anno['placement'] != 'placed'
     assert unplaced.any() and (anno.loc[unplaced, 'iso_5p'] == 'NA').all() and (anno.loc[~unplaced, 'iso_5p'] != 'NA').all()
+
+
+def test_the_isomir_table_is_written_in_chunks(built, tmp_path):
+    """#573: isomir_counts.tsv is written a block of rows at a time; blocks join to the same table."""
+    _, mdata = built
+    whole, parts = tmp_path / 'whole.tsv', tmp_path / 'parts.tsv'
+    smallrna_mudata.write_isomir_counts(mdata, whole)
+    smallrna_mudata.write_isomir_counts(mdata, parts, chunk=3)
+    assert mdata.mod['isomir'].n_vars > 3 and whole.read_text() == parts.read_text()
 
 
 def test_sample_ids_are_read_as_written(tmp_path):

@@ -42,6 +42,21 @@ def run_pca(tmp_path, counts):
     return yaml.safe_load(output.read_text())
 
 
+def test_the_top_mirnas_are_only_those_with_reads(tmp_path):
+    """#573: with fewer than ten miRNAs with reads, the figure shows those, not zero-count ones."""
+    pytest.importorskip('scanpy')
+    sys.path.insert(0, str(SCRIPTS))
+    import plot_highly_expressed as module
+    counts = np.zeros((3, 20))
+    counts[:, [4, 11, 17]] = [[5, 1, 2], [6, 0, 3], [7, 2, 0]]
+    adata = mirna_adata(counts, ['S1', 'S2', 'S3'])
+    adata.var_names = list(adata.var['mirna'])
+    section = module.highly_expressed_yaml(adata)
+    assert list(section['categories']) == ['miR-4', 'miR-17', 'miR-11'] and section['description'].startswith('The 3 miRNAs')
+    section = module.highly_expressed_yaml(mirna_adata(np.zeros((3, 20)), ['S1', 'S2', 'S3']))
+    assert section['categories'] == {} and section['description'] == 'No miRNA has reads.'
+
+
 def test_the_figures_read_the_mirna_modality_of_the_object(tmp_path):
     """#549: the figures read mod['mirna'] of the route's MuData object, with the object's sample table."""
     mudata = pytest.importorskip('mudata')
@@ -50,8 +65,9 @@ def test_the_figures_read_the_mirna_modality_of_the_object(tmp_path):
     rng = np.random.default_rng(2)
     mirna = mirna_adata(rng.negative_binomial(5, 0.01, size=(4, 30)), ['S1', 'S2', 'S3', 'S4'])
     mirna.obs_names = list(mirna.obs['sample'])
+    mirna.obs['Sample_Group'] = ['a', 'a', 'b', 'b']  # each modality carries the sample table, as the object's builder writes it
     mdata = mudata.MuData({'mirna': mirna, 'isomir': mirna[:, :5].copy()})
-    mdata.obs['Sample_Group'] = ['a', 'a', 'b', 'b']
+    mdata.update()
     path = tmp_path / 'unitas.h5mu'
     mdata.write(path)
     adata = read_mirna(path)

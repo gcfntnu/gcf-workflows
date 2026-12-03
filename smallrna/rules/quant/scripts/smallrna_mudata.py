@@ -441,8 +441,9 @@ def check(mdata):
         sub = sp.csc_matrix(isomir.X)[:, shared]
         codes = pd.factorize(var['read'].to_numpy()[shared])[0]
         to_read = sp.csr_matrix((np.ones(len(shared)), (np.arange(len(shared)), codes)))
-        totals = np.asarray((sub @ to_read @ to_read.T).todense())
-        if not np.allclose(_dense(sub), totals * var['weight'].to_numpy()[shared], rtol=1e-9, atol=1e-6):
+        expected = (sub @ to_read @ to_read.T) @ sp.diags(var['weight'].to_numpy()[shared])
+        excess = abs(sub - expected) - 1e-9 * abs(expected)  # sparse: within atol 1e-6 + rtol 1e-9
+        if excess.nnz and excess.data.max() > 1e-6:
             errors.append("isomir: a read's share on a feature differs between samples from var['weight']")
     if errors:
         return errors
@@ -559,7 +560,8 @@ def delivered_mir_features(mdata):
 
 def write_isomir_counts(mdata, path, chunk=50000):
     """isomir_counts.tsv: mod['isomir'].X, rows `read|mirna` (its var_names), written in chunks of rows so a large
-    sparse matrix is never dense in full."""
+    sparse matrix is never dense in full. Counts as mirgff3.number writes them: whole numbers without a decimal point,
+    others exactly, so the table reads back to the object's values."""
     isomir = mdata.mod['isomir']
     X = isomir.X.T.tocsr() if sp.issparse(isomir.X) else np.asarray(isomir.X).T
     with open(path, 'w') as out:
@@ -567,7 +569,7 @@ def write_isomir_counts(mdata, path, chunk=50000):
         for start in range(0, X.shape[0], chunk):
             block = X[start:start + chunk]
             frame = pd.DataFrame(block.toarray() if sp.issparse(block) else block, index=isomir.var_names[start:start + chunk])
-            frame.to_csv(out, sep='\t', header=False, float_format='%.15g')
+            frame.to_csv(out, sep='\t', header=False, float_format=mirgff3.number)
 
 
 def delivered_isomir_anno(mdata):
@@ -579,7 +581,7 @@ def delivered_isomir_anno(mdata):
 
 def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno):
     validate(mdata)
-    delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format='%.15g')
+    delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format=mirgff3.number)
     delivered_mir_features(mdata).to_csv(mir_features, sep='\t')
     write_isomir_counts(mdata, isomir_counts)
     delivered_isomir_anno(mdata).to_csv(isomir_anno, sep='\t', na_rep='NA')
