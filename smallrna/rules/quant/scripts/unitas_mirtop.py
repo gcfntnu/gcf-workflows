@@ -1,0 +1,172 @@
+#!/usr/bin/env python
+"""The route's mirGFF3 as mirtop reads it (#549): miRBase IDs, whole read counts and UIDs.
+
+The workflow's mirGFF3 (unitas_mirgff3.py) names reads by the route's features and hairpins, and gives each row the
+read's share of its counts (`weight`), so mirtop's database-dependent commands (`mirtop export`, which isomiRs reads,
+and `mirtop counts --add-extra`) find none of its rows. This writes a copy for mirtop from it, for a miRBase dump:
+- Name is the mature's miRBase ID (the feature table's `mirbase_name`), and seqid and Parent the miRBase hairpin that
+  holds it: of the release's hairpins with the sequence of the route's hairpin (hairpin.fa, joined by sequence as
+  unitas_mirgff3.py joins them), the first by ID whose miRNA lines in the miRBase GFF3 name that mature. Start and end
+  stay, as the sequences are the same;
+- Expression is the read's whole count in each sample, on every miRNA it is on (mirtop's convention; `Hits` says on
+  how many, and `weight` keeps the read's share on this one), so mirtop's per-miRNA sums count a multi-hit read
+  fully on each;
+- UID is mirtop's sequence code (mirtop.mirna.realign.make_id, after MINTplates), checked to decode to the read.
+The route's own feature and hairpin stay as `mirna_id` and `hairpin_id`. Rows mirtop cannot take are left out, and
+counted in the header (`## MIRTOP:`): reads with a base other than A, C, G or T (no UID; mirtop stops on them), features
+without a miRBase name (hairpin arms without a mature), and matures no miRBase hairpin of the sequence holds. A read
+count that is not a whole number stops the script.
+
+Usage: unitas_mirtop.py --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv --dump DIR --organism ORG
+                        --mirbase-hairpins hairpin.fa --mirbase-gff genes.gff3 --output OUT.gff
+"""
+import argparse
+import collections
+import csv
+import math
+import sys
+from urllib.parse import unquote
+
+import mirgff3
+import unitas_mirgff3
+
+ACGT = frozenset('ACGT')
+
+
+def fail(message):
+    unitas_mirgff3.fail(message)
+
+
+def matures_on_hairpins(path):
+    """{hairpin Name: {mature Name}} of a miRBase GFF3: miRNA lines by their Derives_from primary transcript."""
+    primary, derived = {}, collections.defaultdict(set)
+    with open(path) as fh:
+        for line in fh:
+            cols = line.rstrip('\n').split('\t')
+            if line.startswith('#') or len(cols) != 9:
+                continue
+            attrs = dict(a.split('=', 1) for a in cols[8].split(';') if '=' in a)
+            if cols[2] == 'miRNA_primary_transcript':
+                primary[attrs['ID']] = attrs['Name']
+            elif cols[2] == 'miRNA' and 'Derives_from' in attrs:
+                derived[attrs['Derives_from']].add(attrs['Name'])
+    out = collections.defaultdict(set)
+    for accession, names in derived.items():
+        if accession in primary:
+            out[primary[accession]] |= names
+    return out
+
+
+def attributes(text):
+    return [(k, unquote(v)) for k, _, v in (a.partition('=') for a in text.split(';') if a)]
+
+
+def whole_counts(expression, weight, where):
+    """The read's whole count per sample: the row's share divided by its weight; stops unless whole."""
+    out = []
+    for value in expression.split(','):
+        count = float(value) / weight
+        if not math.isclose(count, round(count), rel_tol=0, abs_tol=1e-6 * max(1.0, abs(count))):
+            fail('{}: the read count {!r} is not a whole number; mirtop needs whole read counts'.format(where, count))
+        out.append(str(int(round(count))))
+    return ','.join(out)
+
+
+def convert(lines, features, parent_of, uid):
+    """(header lines, body lines, left-out counts) for mirtop from the lines of the route's mirGFF3. `features` is
+    {mirna_id: feature row}, `parent_of(route hairpin, miRBase mature name)` the miRBase hairpin or None, `uid(read)`
+    the UID."""
+    header, body = [], []
+    left_out = collections.Counter()
+    for number, line in enumerate(lines, 1):
+        line = line.rstrip('\n')
+        if line.startswith('#'):
+            header.append(line)
+            continue
+        if not line:
+            continue
+        cols = line.split('\t')
+        attrs = attributes(cols[8])
+        values = dict(attrs)
+        read, mirna_id, hairpin = values['Read'], values['Name'], values['Parent']
+        feature = features.get(mirna_id)
+        if feature is None:
+            fail('line {}: {} is not in the feature table'.format(number, mirna_id))
+        if not set(read) <= ACGT:
+            left_out['reads with a base other than A, C, G or T'] += 1
+            continue
+        name = feature['mirbase_name']
+        if not name:
+            left_out['features without a miRBase name'] += 1
+            continue
+        parent = parent_of(hairpin, name)
+        if parent is None:
+            left_out['matures no miRBase hairpin of the sequence holds'] += 1
+            continue
+        expression = whole_counts(values['Expression'], float(values['weight']), 'line {} ({}, {})'.format(number, read, mirna_id))
+        out = [('UID', uid(read))]
+        for key, value in attrs:
+            if key == 'Name':
+                value = name
+            elif key == 'Parent':
+                value = parent
+            elif key == 'Expression':
+                value = expression
+            out.append((key, value))
+        out += [('mirna_id', mirna_id), ('hairpin_id', hairpin)]
+        cols[0] = mirgff3.escape(parent)
+        cols[8] = ';'.join('{}={}'.format(k, mirgff3.escape(v)) for k, v in out)
+        body.append('\t'.join(cols))
+    return header, body, left_out
+
+
+def mirtop_uid():
+    """mirtop's UID for a read, checked to decode back to it."""
+    try:
+        from mirtop.mirna.realign import make_id, read_id
+    except ImportError:
+        fail('mirtop is not installed: its UIDs (mirtop.mirna.realign.make_id) are required')
+
+    def uid(read):
+        code = make_id(read)
+        if not code or read_id(code) != read:
+            fail('{}: mirtop UID {!r} does not decode to the read'.format(read, code))
+        return code
+    return uid
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    for name in ('gff', 'features', 'dump', 'organism', 'mirbase-hairpins', 'mirbase-gff', 'output'):
+        parser.add_argument('--' + name, required=True)
+    args = parser.parse_args(argv)
+
+    with open(args.features, newline='') as fh:
+        features = {row['mirna_id']: row for row in csv.DictReader(fh, delimiter='\t')}
+    _, hairpins = unitas_mirgff3.dump_hairpins(args.dump)
+    on_release = unitas_mirgff3.release_hairpins(args.mirbase_hairpins, args.organism.lower(), hairpins)
+    matures = matures_on_hairpins(args.mirbase_gff)
+
+    def parent_of(hairpin, name):
+        for mirbase_id, _ in on_release.get(hairpin, []):
+            if name in matures.get(mirbase_id, ()):
+                return mirbase_id
+        return None
+
+    with open(args.gff) as fh:
+        header, body, left_out = convert(fh, features, parent_of, mirtop_uid())
+    if not any(h.startswith('## source-ontology: miRBase') for h in header):
+        fail('{}: not from a miRBase dump; the mirtop copy needs miRBase names'.format(args.gff))
+    note = '## MIRTOP: for mirtop (miRBase Name and Parent, whole read counts, UID); {} rows; left out: {}'.format(
+        len(body), ', '.join('{} rows of {}'.format(n, k) for k, n in sorted(left_out.items())) or 'none')
+    extra = '## MIRTOP_REFERENCE: {} sha256 {}; {} sha256 {}'.format(
+        args.mirbase_hairpins.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_hairpins),
+        args.mirbase_gff.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_gff))
+    coldata = [h for h in header if h.startswith('## COLDATA')]
+    with open(args.output, 'w') as out:
+        for line in [h for h in header if not h.startswith('## COLDATA')] + [note, extra] + coldata + body:
+            out.write(line + '\n')
+
+
+if __name__ == '__main__':
+    sys.exit(main())

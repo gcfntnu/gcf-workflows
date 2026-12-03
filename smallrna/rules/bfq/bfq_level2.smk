@@ -123,6 +123,18 @@ BFQ_LEVEL2_ALL = [join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml'),
                   rules.bfq_level2_aligned.output]
 BFQ_ALL.extend(BFQ_LEVEL2_ALL)
 
+# The mirtop copy of the route's mirGFF3 (a miRBase dump only), for mirtop and isomiRs (#549)
+if UNITAS_MIRNA_DB == 'mirbase':
+    rule bfq_level2_mirtop:
+        input:
+            rules.unitas_mirtop.output
+        output:
+            join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
+        shell:
+            'ln -srf {input:q} {output:q}'
+
+    BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
+
 if SPIKEIN_ACTIVE:
     rule bfq_level2_spikein:
         input:

@@ -1,0 +1,114 @@
+"""The route's mirGFF3 as mirtop reads it (#549, unitas_mirtop.py): miRBase IDs, whole read counts, UIDs, and the rows
+mirtop cannot take left out. mirtop itself is not needed: UIDs come from a stand-in, except in the last test, which
+runs where mirtop is installed (its image)."""
+import subprocess
+import sys
+
+import pytest
+
+from unitas_fixture import LET7, SCRIPTS, run, write_route
+
+import mirgff3  # noqa: E402
+import unitas_mirtop  # noqa: E402
+
+N_READ = LET7[:6] + 'N' + LET7[7:]
+
+
+def route(tmp_path, scales=(4, 8), extra=()):
+    """The fixture route's mirGFF3 and feature table, with whole read counts unless `scales` says otherwise."""
+    tables = write_route(tmp_path, scales=scales, extra=extra)
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    return tmp_path
+
+
+def args(base, output):
+    return ['--gff', str(base / 'unitas.mirgff3.gff'), '--features', str(base / 'unitas_mirna_features.tsv'), '--dump', str(base / 'dump'),
+            '--organism', 'mus_musculus', '--mirbase-hairpins', str(base / 'hairpin.fa'), '--mirbase-gff', str(base / 'mirbase.gff3'),
+            '--output', str(output)]
+
+
+def converted(base, monkeypatch):
+    """Run main() with a stand-in UID (the read itself, marked) and read back the lines and their attributes."""
+    monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: (lambda read: 'uid-' + read))
+    output = base / 'mirtop.gff'
+    unitas_mirtop.main(args(base, output))
+    lines = output.read_text().splitlines()
+    rows = [dict(unitas_mirtop.attributes(line.split('\t')[8])) for line in lines if not line.startswith('#')]
+    return [line for line in lines if line.startswith('#')], rows
+
+
+def test_rows_get_mirbase_ids_whole_counts_and_uids(tmp_path, monkeypatch):
+    base = route(tmp_path)
+    header, rows = converted(base, monkeypatch)
+    _, samples, source = mirgff3.read(base / 'unitas.mirgff3.gff')
+    by = {(r['Read'], r['mirna_id']): r for r in rows}
+    for row in source:
+        if row['placement'] == 'no_mature':
+            assert (row['read'], row['mirna']) not in by  # a hairpin arm without a mature has no miRBase name
+            continue
+        out = by[(row['read'], row['mirna'])]
+        assert out['UID'] == 'uid-' + row['read'] and out['Name'] == 'mmu-' + row['mirna']
+        whole = [round(row['counts'].get(j, 0) / row['weight']) for j in range(len(samples))]
+        assert out['Expression'] == ','.join(map(str, whole)) and float(out['weight']) == row['weight']
+        assert out['hairpin_id'] == row['hairpin']
+    assert any(h.startswith('## MIRTOP: ') and 'rows of features without a miRBase name' in h for h in header)
+    assert header[-1].startswith('## COLDATA: ')
+
+
+def test_the_parent_is_a_mirbase_hairpin_that_holds_the_mature(tmp_path, monkeypatch):
+    """miR-9002 is two miRBase hairpins of one sequence; its 3p mature is annotated on the second only."""
+    base = route(tmp_path)
+    _, rows = converted(base, monkeypatch)
+    parents = {r['Name']: r['Parent'] for r in rows}
+    assert parents['mmu-miR-9002-5p'] == 'mmu-mir-9002-1' and parents['mmu-miR-9002-3p'] == 'mmu-mir-9002-2'
+    assert parents['mmu-miR-9004-5p'] == 'mmu-mir-9004c'  # named differently by miRBase than in the dump
+    assert all(r['Parent'].startswith('mmu-') for r in rows)
+
+
+def test_a_multi_hit_read_counts_whole_on_each_mirna(tmp_path, monkeypatch):
+    base = route(tmp_path)
+    _, rows = converted(base, monkeypatch)
+    _, _, source = mirgff3.read(base / 'unitas.mirgff3.gff')
+    totals = {}
+    for row in source:
+        totals.setdefault(row['read'], [0.0, 0.0])
+        for j, c in row['counts'].items():
+            totals[row['read']][j] += c
+    for out in rows:
+        assert out['Expression'] == ','.join(str(round(c)) for c in totals[out['Read']])
+
+
+def test_reads_with_other_bases_are_left_out_and_counted(tmp_path, monkeypatch):
+    base = route(tmp_path, extra=[('let-7z-5p', N_READ, {"+N0-3'": 4})])
+    header, rows = converted(base, monkeypatch)
+    assert N_READ in {r['read'] for r in mirgff3.read(base / 'unitas.mirgff3.gff')[2]}
+    assert N_READ not in {r['Read'] for r in rows}
+    assert any('1 rows of reads with a base other than A, C, G or T' in h for h in header)
+
+
+def test_a_read_count_that_is_not_whole_stops(tmp_path, monkeypatch):
+    base = route(tmp_path, scales=(1, 2))
+    monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: (lambda read: read))
+    with pytest.raises(SystemExit):
+        unitas_mirtop.main(args(base, base / 'mirtop.gff'))
+
+
+def test_mirtop_reads_every_row(tmp_path):
+    """Where mirtop is installed: its UIDs, and its own validator and export take every row."""
+    pytest.importorskip('mirtop')
+    import logging
+    from mirtop.gff import validator
+    base = route(tmp_path)
+    output = tmp_path / 'mirtop.gff'
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'unitas_mirtop.py'), *args(base, output)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    logging.disable(logging.CRITICAL)
+    assert validator._check_file(str(output)) == 0
+    n_rows = sum(1 for line in output.read_text().splitlines() if not line.startswith('#'))
+    exported = subprocess.run(['mirtop', 'export', '--format', 'isomir', '--hairpin', str(tmp_path / 'hairpin.fa'),
+                               '--gtf', str(tmp_path / 'mirbase.gff3'), '--sps', 'mmu', '-o', str(tmp_path / 'export'), str(output)],
+                              capture_output=True, text=True, cwd=tmp_path)
+    assert exported.returncode == 0, exported.stderr[-2000:]
+    table = (tmp_path / 'export' / 'mirtop_rawData.tsv').read_text().splitlines()
+    assert len(table) - 1 == n_rows  # every row exported

@@ -151,6 +151,22 @@ def write_release_hairpins(path, records=RELEASE_HAIRPINS):
     path.write_text('\n'.join(lines) + '\n')
 
 
+# The release's miRBase GFF3 for those hairpins: each mature on the hairpins that hold it, except that miR-9002-3p is
+# annotated on mmu-mir-9002-2 only (so the mirtop copy names that hairpin for its reads).
+def write_mirbase_gff3(path):
+    lines, start = ['##gff-version 3', '# microRNAs:               miRBase v22'], 1000
+    for name, accession, hairpin in RELEASE_HAIRPINS:
+        lines.append('chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias={};Name={}'.format(
+            start, start + len(hairpin) - 1, accession, accession, name))
+        for mature, mimat, seq in MATURES:
+            if seq in hairpin and not (mature == 'miR-9002-3p' and name == 'mmu-mir-9002-1'):
+                at = start + hairpin.find(seq)
+                lines.append('chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID={};Alias={};Name=mmu-{};Derives_from={}'.format(
+                    at, at + len(seq) - 1, mimat, mimat, mature, accession))
+        start += 1000
+    path.write_text('\n'.join(lines) + '\n')
+
+
 def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, labels=None):
     """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables and annotation matrix, mir_counts.tsv and
     isomir_counts.tsv (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR
@@ -159,6 +175,7 @@ def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, lab
     in the matrices. Returns the miR tables; each sample's matrix is beside its table."""
     write_dump(base / 'dump')
     write_release_hairpins(base / 'hairpin.fa')
+    write_mirbase_gff3(base / 'mirbase.gff3')
     tables, simplified = [], []
     for sample, scale in zip(SAMPLES, scales):
         out = base / 'unitas' / sample

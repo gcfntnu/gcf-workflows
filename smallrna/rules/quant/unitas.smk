@@ -366,6 +366,31 @@ rule unitas_export:
         'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q}'
 
+# The route's mirGFF3 as mirtop reads it (#549, scripts/unitas_mirtop.py), for a miRBase dump: miRBase Name and Parent
+# (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on
+# every miRNA of the read, and mirtop's UIDs; reads with bases other than ACGT and hairpin arms without a mature are
+# left out and counted in its header. Delivered for mirtop and isomiRs (`mirtop export --format isomir`). Runs in the
+# mirtop image of the smrnaseq route (its make_id gives the UIDs).
+if UNITAS_MIRNA_DB == 'mirbase':
+    rule unitas_mirtop:
+        input:
+            gff = rules.unitas_mirgff3.output.gff,
+            features = rules.unitas_mirgff3.output.features,
+            db = rules.unitas_db.output.db,
+            hairpins = rules.mirbase_hairpin_fasta.output.fasta,
+            mirbase_gff = rules.mirbase_gff.output
+        output:
+            join(QUANT_INTERIM, 'unitas', 'unitas.mirtop.gff')
+        params:
+            script = src_gcf('scripts/unitas_mirtop.py'),
+            organism = config['organism']
+        container:
+            'docker://' + config['docker']['smrnaseq_mirtop']
+        shell:
+            'python {params.script:q} --gff {input.gff:q} --features {input.features:q} --dump {input.db:q} '
+            '--organism {params.organism} --mirbase-hairpins {input.hairpins:q} --mirbase-gff {input.mirbase_gff:q} '
+            '--output {output:q}'
+
 rule unitas_all:
     input:
         rules.unitas_reference.output,
@@ -376,5 +401,6 @@ rule unitas_all:
         rules.unitas_modifications.output,
         rules.unitas_annotations.output,
         rules.unitas_misc_rna.output,
-        rules.unitas_mudata.output
+        rules.unitas_mudata.output,
+        rules.unitas_mirtop.output if UNITAS_MIRNA_DB == 'mirbase' else []
 

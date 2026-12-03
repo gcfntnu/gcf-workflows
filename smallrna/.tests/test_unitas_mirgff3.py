@@ -230,6 +230,22 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', select, printshell=True, target=H5MU)
     assert returncode == 0, output
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
+
+
+def test_the_mirtop_copy_is_planned_and_delivered_for_a_mirbase_dump(tmp_path):
+    """#549 readers: the mirGFF3's mirtop copy, in the mirtop image, from the release's hairpins and GFF3."""
+    returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
+    assert returncode == 0, output
+    block = rule_block(output, 'unitas_mirtop')
+    assert 'unitas_mirtop.py --gff data/tmp/smallrna/quant/unitas/unitas.mirgff3.gff' in block
+    assert '--features data/tmp/smallrna/quant/unitas/unitas_mirna_features.tsv' in block and '--dump data/ext/unitas/' in block
+    assert '/fasta/hairpin.fa' in block and '--mirbase-gff data/ext/mirbase/mus_musculus/release-' in block and '/anno/genes.' in block
+    assert '--output data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in block
+    delivered = rule_block(output, 'bfq_level2_mirtop')
+    assert 'data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in delivered and 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff' in delivered
 
 
 def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):
