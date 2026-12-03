@@ -88,10 +88,11 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `arm` | str | `5p`, `3p` (or both, comma-separated, when the hairpins differ) |
   | `same_sequence` | str | other matures with the identical sequence, comma-separated |
   | `route_reads` | bool | false when the route counts this sequence's reads under another name of `same_sequence` |
+  | `counted_in` | str | where the feature can have counts: `all` layers; `all_forms` only (an `arm` feature: its reads have no placement); `none` (`route_reads` false). A zero in a layer the feature cannot be counted in is not a measurement |
 
   How the route treats miRNAs with identical mature sequences is recorded (`same_sequence`, `route_reads`,
   `uns['route_counting']`). UNITAS: they count as one, all their reads on the member with `route_reads` true (the
-  name UNITAS keeps for the sequence); the others have no reads.
+  name UNITAS keeps for the sequence); the others have no reads (`counted_in` `none`).
 
 ## 3. The `isomir` modality
 
@@ -104,7 +105,10 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   Bases that match the hairpin are templated.
   A read outside the window is still counted on its miRNA, without variant fields.
   Signs follow mirGFF3: `+` is a shift towards the 3' end.
-- **`var`** (no missing values: absent variant details are 0 or an empty string):
+- **`var`**: the variant fields (`iso_5p` to `cigar` below) are missing (NA) on every row without placement, and
+  only there, so a filter on them alone cannot take an unplaced read for the mature sequence (`iso_5p == 0` is NA,
+  not true, for such a row). The integer variant fields are nullable integers (`Int64`). On a placed row, absent
+  details are 0 or an empty string. No other column has missing values.
 
   | Column | Type | Content |
   | --- | --- | --- |
@@ -118,7 +122,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `iso_snv` | int | substitutions (0 or 1) |
   | `iso_snv_pos`, `iso_snv_region` | int, str | the 1-based position on the read; its mirGFF3 region by that position: `seed` 2-7, `central_offset` 8, `central` 9-12, `central_supp` 13-17, `other` |
   | `iso_snv_ref`, `iso_snv_alt` | str | the hairpin base and the read base |
-  | `variant`, `cigar` | str | mirGFF3 `Variant` (`NA`: the mature sequence, or no placement) and `Cigar` |
+  | `variant`, `cigar` | str | mirGFF3 `Variant` (`NA`: the mature sequence) and `Cigar` |
   | `hits` | int | the number of miRNAs the read is counted on in this object |
   | `weight` | float | the share of the read's counts in this row, the same in every sample; a read's rows add up to it once |
   | `route_name` | str | the route's names for the read that lead to this miRNA (comma-separated). UNITAS: its hits in the annotation matrix |
@@ -153,7 +157,8 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | `uns['provenance']['mirgff3']`, `uns['reference']` |
 | `placement`, `weight`, `route_name`, `route_hits` (this workflow's attributes) | the same columns |
 
-`Filter` is `PASS`, or `PASS:ignore` for a read without placement.
+`Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
+file, and missing variant fields in the object.
 No `UID` is written: the MINTplates encoding mirtop uses for it has its own terms of use. mirGFF3 1.2 lists `UID` as
 required, and mirtop 0.4.30's validator and `mirtop stats` stop without it, so the file is not yet mirtop-compatible;
 `Read` carries the sequence a UID would encode.
@@ -178,7 +183,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route name that is neither a mature nor a hairpin arm of the reference; a mature sequence in no hairpin;
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
-- any validator rule (`smallrna_mudata.py validate`): types, missing values, the sums of section 4, `hits` and `weight`,
+- any validator rule (`smallrna_mudata.py validate`): types, missing values (variant fields missing exactly on the
+  rows without placement), `counted_in` against `kind` and `route_reads`, the sums of section 4, `hits` and `weight`,
   library sizes, provenance.
 
 ## 6. Provenance (`uns`)

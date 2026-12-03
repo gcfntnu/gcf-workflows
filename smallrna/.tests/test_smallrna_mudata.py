@@ -116,13 +116,42 @@ def test_layers_count_each_miRNA_under_its_rule(built):
 def test_isomir_annotation_is_typed_and_keyed_by_read_and_mirna(built):
     _, mdata = built
     var = mdata.mod['isomir'].var
-    assert not var.isna().any().any()
+    unplaced = (var['placement'] != 'placed').to_numpy()
+    fields = list(smallrna_mudata.VARIANT_FIELDS)
+    assert not var.drop(columns=fields).isna().any().any()
+    # the variant fields are missing exactly on the rows without placement
+    assert var.loc[unplaced, fields].isna().all().all() and not var.loc[~unplaced, fields].isna().any().any()
     assert '{}|let-7z-5p'.format(LET7) in var.index and '{}|miR-9001-3p'.format(H9001[60:81]) in var.index
-    for column in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos', 'hits', 'route_hits', 'start', 'end'):
+    for column in ('hits', 'route_hits', 'start', 'end'):
         assert var[column].dtype == np.int64, column
+    for column in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos'):
+        assert var[column].dtype == 'Int64', column
     assert var['weight'].dtype == np.float64
     row = var.loc['{}|let-7z-5p'.format(LET7[1:])]
     assert (row['iso_5p'], row['placement'], row['route_name'], row['route_hits']) == (1, 'placed', 'let-7z-1-5p', 1)
+
+
+def test_a_filter_on_the_variant_fields_cannot_take_an_unplaced_read_for_the_mature(built):
+    """#549: an unplaced read (here on an arm without a mature) has missing variant fields, not the mature's zeros."""
+    _, mdata = built
+    var = mdata.mod['isomir'].var
+    arm = var.loc['{}|miR-9001-3p'.format(H9001[60:81])]
+    assert arm['placement'] == 'no_mature' and pd.isna(arm['iso_5p']) and pd.isna(arm['variant'])
+    looks_canonical = ((var['iso_5p'] == 0) & (var['iso_3p'] == 0) & (var['iso_add3p'] == 0) & (var['iso_snv'] == 0)).fillna(False)
+    assert set(var.loc[looks_canonical.to_numpy(dtype=bool), 'placement']) == {'placed'}
+    assert (var.loc[looks_canonical.to_numpy(dtype=bool), 'variant'] == 'NA').all()
+
+
+def test_counted_in_marks_where_a_feature_can_have_counts(built):
+    """#549: all layers; only all_forms (an arm feature); none (an identical sequence counted under another name)."""
+    _, mdata = built
+    counted = mdata.mod['mirna'].var['counted_in']
+    assert (counted['let-7z-5p'], counted['miR-9001-3p'], counted['miR-9003a-3p'], counted['miR-9003b-3p']) == ('all', 'all_forms', 'none', 'all')
+    mirna = mdata.mod['mirna']
+    for name in counted.index[counted == 'none']:
+        assert all(np.asarray(mirna[:, name].layers[layer]).sum() == 0 for layer in mirna.layers.keys() if layer is not None), name
+    for name in counted.index[counted == 'all_forms']:
+        assert np.asarray(mirna[:, name].layers['templated_tails']).sum() == 0, name
 
 
 def test_samples_carry_the_sheet_runs_and_library_sizes(built):
@@ -309,8 +338,10 @@ def set_layer(mdata, layer, value):
     (lambda m: setattr(m.mod['isomir'], 'X', np.asarray(m.mod['isomir'].X.todense())), 'isomir: X must be sparse'),
     (lambda m: set_var(m, 'isomir', 'hits', m.mod['isomir'].var['hits'] + 1), "var['hits'] must be the number of rows"),
     (lambda m: set_var(m, 'isomir', 'weight', m.mod['isomir'].var['weight'] * 0.5), "weights must add up to 1"),
-    (lambda m: set_var(m, 'isomir', 'iso_5p', np.where(m.mod['isomir'].var['placement'] == 'placed', m.mod['isomir'].var['iso_5p'], 2)),
-     'a row without placement has variant fields'),
+    (lambda m: set_var(m, 'isomir', 'iso_5p', m.mod['isomir'].var['iso_5p'].fillna(0)), 'a row without placement has variant fields'),
+    (lambda m: set_var(m, 'isomir', 'cigar', m.mod['isomir'].var['cigar'].where(m.mod['isomir'].var['placement'] != 'placed')),
+     'a placed row has missing variant fields'),
+    (lambda m: set_var(m, 'mirna', 'counted_in', ['none'] * m.mod['mirna'].n_vars), "var['counted_in'] must follow kind and route_reads"),
     (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
     (lambda m: m.uns['provenance'].pop('workflow_commit'), "lacks 'workflow_commit'"),
@@ -324,7 +355,8 @@ def set_layer(mdata, layer, value):
     (lambda m: set_all_obs(m, 'R1', [None, 'x']), "obs['R1'] has missing values"),
     (lambda m: set_var(m, 'mirna', 'kind', ['hairpin'] + list(m.mod['mirna'].var['kind'][1:])), "var['kind'] must be mature or arm"),
     (lambda m: set_var(m, 'isomir', 'placement', ['maybe'] + list(m.mod['isomir'].var['placement'][1:])), "var['placement'] must be"),
-    (lambda m: set_var(m, 'isomir', 'iso_add3p_nt', ['ACGTA'] + list(m.mod['isomir'].var['iso_add3p_nt'][1:])),
+    (lambda m: set_var(m, 'isomir', 'iso_add3p_nt', m.mod['isomir'].var['iso_add3p_nt'].mask(
+        (m.mod['isomir'].var['placement'] == 'placed').cumsum().eq(1) & (m.mod['isomir'].var['placement'] == 'placed'), 'ACGTA')),
      'iso_add3p or iso_snv disagree with their details'),
     (lambda m: set_var(m, 'isomir', 'weight', [1.5] + list(m.mod['isomir'].var['weight'][1:])), "var['weight'] must be in (0, 1]"),
 ])
