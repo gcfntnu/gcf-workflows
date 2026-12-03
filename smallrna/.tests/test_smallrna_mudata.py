@@ -13,7 +13,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from unitas_fixture import H9001, LET7, SAMPLES, SCRIPTS, run, write_route  # noqa: E402
+from unitas_fixture import H9001, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import smallrna_mudata  # noqa: E402
@@ -46,8 +46,8 @@ def write_classes(path, samples=SAMPLES):
     path.write_text('\n'.join(lines) + '\n')
 
 
-def inputs(base, extra=()):
-    tables = write_route(base, extra=extra)
+def inputs(base, extra=(), per_sample=None, labels=None):
+    tables = write_route(base, extra=extra, per_sample=per_sample, labels=labels)
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
@@ -108,6 +108,9 @@ def test_layers_count_each_miRNA_under_its_rule(built):
     np.testing.assert_array_equal(np.asarray(mirna.X), np.asarray(mirna.layers['templated_tails']))
     assert mdata.uns['mirna_default_layer'] == 'templated_tails' and set(mdata.uns['mirna_layers']) == set(mirna.layers.keys()) - {None}
     assert mirna[:, 'miR-9003a-3p'].var['route_reads'].tolist() == [False]
+    # identical mature sequences count as one: a read named after miR-9003a-3p is counted on miR-9003b-3p
+    assert np.asarray(mirna[:, 'miR-9003a-3p'].layers['all_forms']).ravel().tolist() == [0, 0]
+    assert np.asarray(mirna[:, 'miR-9003b-3p'].layers['all_forms']).ravel().tolist() == [7, 13]
 
 
 def test_isomir_annotation_is_typed_and_keyed_by_read_and_mirna(built):
@@ -115,11 +118,11 @@ def test_isomir_annotation_is_typed_and_keyed_by_read_and_mirna(built):
     var = mdata.mod['isomir'].var
     assert not var.isna().any().any()
     assert '{}|let-7z-5p'.format(LET7) in var.index and '{}|miR-9001-3p'.format(H9001[60:81]) in var.index
-    for column in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos', 'hits', 'start', 'end'):
+    for column in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos', 'hits', 'route_hits', 'start', 'end'):
         assert var[column].dtype == np.int64, column
     assert var['weight'].dtype == np.float64
     row = var.loc['{}|let-7z-5p'.format(LET7[1:])]
-    assert (row['iso_5p'], row['placement'], row['route_name']) == (1, 'placed', 'let-7z-1-5p ')
+    assert (row['iso_5p'], row['placement'], row['route_name'], row['route_hits']) == (1, 'placed', 'let-7z-1-5p', 1)
 
 
 def test_samples_carry_the_sheet_runs_and_library_sizes(built):
@@ -143,7 +146,8 @@ def test_provenance_and_reference_are_recorded(built):
     provenance = mdata.uns['provenance']
     assert (provenance['image'], provenance['workflow_commit']) == ('gcfntnu/unitas:test', 'abc123')
     assert provenance['mirgff3']['mirGFF3'] == '1.2' and 'MAX_OFFSET 3' in provenance['mirgff3']['PLACEMENT']
-    assert 'first target' in mdata.uns['route_counting']['multi_hits']
+    assert 'annotation matrix' in mdata.uns['route_counting']['multi_hits']
+    assert 'count as one' in mdata.uns['route_counting']['identical_mature_sequences']
 
 
 def test_unitas_delivered_tables_are_reproduced_from_the_object(built):
@@ -181,6 +185,42 @@ def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built)
     assert list(exported.columns) == sorted(SAMPLES)
     delivered = pd.read_csv(base / 'isomir_counts.tsv', sep='\t', index_col=0)
     np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12)
+
+
+def switched(tmp_path):
+    files = inputs(tmp_path, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
+                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    return tmp_path, mdata
+
+
+def test_a_read_unitas_names_differently_per_sample_has_one_share_per_feature(tmp_path):
+    """#554: the read UNITAS's tables list under miR-9001-5p in S1 and miR-9002-5p in S2 is split evenly in both samples;
+    UNITAS's own tables are still reproduced from the route rows."""
+    base, mdata = switched(tmp_path)
+    assert smallrna_mudata.check(mdata) == []
+    var, isomir = mdata.mod['isomir'].var, mdata.mod['isomir']
+    rows = var[var['read'] == SWITCH_READ]
+    assert sorted(rows['mirna']) == ['miR-9001-5p', 'miR-9002-5p'] and set(rows['weight']) == {0.5} and set(rows['route_hits']) == {2}
+    np.testing.assert_allclose(_dense(isomir[:, rows.index].X), [[4.0, 4.0], [4.0, 4.0]])
+    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
+        delivered, exported = pd.read_csv(base / name, sep='\t', index_col=0), export(mdata)
+        np.testing.assert_allclose(exported.to_numpy(), delivered.loc[exported.index, exported.columns].to_numpy(dtype=float), rtol=1e-12)
+
+
+def test_a_share_that_differs_between_samples_fails_validation(tmp_path):
+    _, mdata = switched(tmp_path)
+    isomir = mdata.mod['isomir']
+    rows = np.flatnonzero((isomir.var['read'] == SWITCH_READ).to_numpy())
+    X = isomir.X.tolil()
+    X[0, rows[0]], X[0, rows[1]] = 6.0, 2.0  # S1 only: the read's total stays, its shares change
+    isomir.X = sp.csr_matrix(X)
+    assert any("share on a feature differs between samples" in e for e in smallrna_mudata.check(mdata))
+
+
+def test_route_hits_below_hits_fail_validation(tmp_path):
+    _, mdata = switched(tmp_path)
+    assert "route_hits'] must be at least" in errors_after(mdata, lambda m: set_var(m, 'isomir', 'route_hits', m.mod['isomir'].var['route_hits'] * 0 + 1))
 
 
 def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):

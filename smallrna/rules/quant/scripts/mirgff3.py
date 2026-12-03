@@ -26,8 +26,9 @@ mirGFF3 (Desvignes et al. 2019): one line per (read, miRNA), seqid the hairpin, 
 (end = start + read length - 1, the added bases included), attributes Read, Name (the miRNA feature), Parent (hairpin),
 Variant, Cigar, Hits, Expression (one count per sample, in COLDATA order) and Filter. Cigar is `M` runs over the
 templated part, the hairpin base at a substitution, then `<n>I` for the added bases. Filter PASS; PASS:ignore for a
-read without variant fields. No UID: mirtop derives its own from Read, and the MINTplates code it uses has its own terms.
-Attributes of this workflow, lower case: `placement`, `weight` and the route's own `route_name` and `route_sequence`.
+read without variant fields. No UID: the MINTplates code mirtop uses for it has its own terms.
+Attributes of this workflow, lower case: `placement`, `weight`, the route's own names for the read on this miRNA
+(`route_name`) and its number of hits in the route (`route_hits`).
 """
 import collections
 import math
@@ -194,26 +195,29 @@ def number(value):
 def isomir_rows(counted, features, hairpins):
     """The isomiR rows of a route: one per (read, miRNA feature), with the variant fields.
 
-    `counted` is an iterable of (read, mirna, counts, route_name, route_sequence): what the route counted, a read
-    sequence on the miRNA feature it assigned it to, with its counts as {sample index: count} (or a list, one count
-    per sample); rows of the same read and miRNA are added up (UNITAS can list one read under two tail lengths). A
-    row's `counts` are {sample index: count} of its nonzero counts, so memory follows the reads, not reads by samples.
+    `counted` is an iterable of (read, mirna, counts, route_name, route_hits): what the route counted, a read
+    sequence on the miRNA feature it was assigned to, with its counts as {sample index: count} (or a list, one count
+    per sample), the route's name for it and the read's number of hits in the route; rows of the same read and miRNA
+    are added up (several hits of a read can go to one feature). A row's `counts` are {sample index: count} of its
+    nonzero counts, so memory follows the reads, not reads by samples.
     `features` is {mirna: {'kind': 'mature' or 'arm', 'sequence': mature sequence, 'hairpins': [names]}} and
     `hairpins` {name: sequence}. `hits` is the number of miRNA features the read is counted on and `weight` the share
     of the read's counts in this row, so that a read's rows add up to its count once."""
     merged = collections.OrderedDict()
-    for read, mirna, counts, route_name, route_sequence in counted:
+    route_hits = {}
+    for read, mirna, counts, route_name, hits_in_route in counted:
         if mirna not in features:
             raise ValueError('{}: not a miRNA feature of the reference'.format(mirna))
+        if route_hits.setdefault(read, int(hits_in_route)) != int(hits_in_route):
+            raise ValueError('{}: given {} and {} hits in the route'.format(read, route_hits[read], hits_in_route))
         row = merged.get((read, mirna))
         if row is None:
-            merged[(read, mirna)] = row = {'read': read, 'mirna': mirna, 'counts': {}, 'route_name': [], 'route_sequence': []}
+            merged[(read, mirna)] = row = {'read': read, 'mirna': mirna, 'counts': {}, 'route_name': []}
         for j, count in (counts.items() if isinstance(counts, dict) else enumerate(counts)):
             if count:
                 row['counts'][j] = row['counts'].get(j, 0.0) + float(count)
-        for key, value in (('route_name', route_name), ('route_sequence', route_sequence)):
-            if value not in row[key]:
-                row[key].append(value)
+        if route_name not in row['route_name']:
+            row['route_name'].append(route_name)
     per_read = collections.defaultdict(float)
     hits = collections.Counter()
     for (read, _), row in merged.items():
@@ -236,7 +240,7 @@ def isomir_rows(counted, features, hairpins):
         row['hits'] = hits[read]
         row['weight'] = sum(row['counts'].values()) / per_read[read] if per_read[read] else 1.0 / hits[read]
         row['route_name'] = ','.join(row['route_name'])
-        row['route_sequence'] = ','.join(row['route_sequence'])
+        row['route_hits'] = route_hits[read]
         rows.append(row)
     return rows
 
@@ -265,7 +269,7 @@ def write(path, rows, samples, database, release, tools, extra_header=()):
                      ('Cigar', row['cigar'] or '.'), ('Hits', row['hits']),
                      ('Expression', ','.join(number(row['counts'].get(j, 0)) for j in range(len(samples)))),
                      ('Filter', 'PASS' if row['placement'] == PLACED else 'PASS:ignore'), ('placement', row['placement']),
-                     ('weight', repr(float(row['weight']))), ('route_name', row['route_name']), ('route_sequence', row['route_sequence'])]
+                     ('weight', repr(float(row['weight']))), ('route_name', row['route_name']), ('route_hits', row['route_hits'])]
             out.write('\t'.join([escape(row['hairpin']), label, 'ref_miRNA' if canonical else 'isomiR', str(row['start']),
                                  str(row['end']), '.', '+', '.', ';'.join('{}={}'.format(k, escape(v)) for k, v in attrs)]) + '\n')
 
@@ -300,7 +304,7 @@ def read(path):
             row = {'read': attrs['Read'], 'mirna': attrs['Name'], 'hairpin': attrs['Parent'], 'start': int(cols[3]),
                    'end': int(cols[4]), 'counts': counts, 'hits': int(attrs['Hits']), 'weight': float(attrs['weight']),
                    'placement': attrs['placement'], 'route_name': attrs.get('route_name', ''),
-                   'route_sequence': attrs.get('route_sequence', '')}
+                   'route_hits': int(attrs['route_hits'])}
             row.update(parse_variant(attrs['Variant'], '' if attrs['Cigar'] == '.' else attrs['Cigar'], attrs['Read']))
             if not all(math.isfinite(c) for c in counts.values()):
                 raise ValueError('{}:{}: counts must be finite'.format(path, number_))
