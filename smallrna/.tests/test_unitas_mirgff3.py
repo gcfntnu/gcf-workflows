@@ -59,6 +59,22 @@ def test_features_carry_their_mirbase_identifiers(route):
     assert 'hairpin.fa sha256 ' in (route / 'unitas.mirgff3.gff').read_text()
 
 
+def test_matures_that_share_a_name_are_features_of_their_own(tmp_path):
+    """#571: two matures named alike (miRBase 23.1, rat miR-3084b-3p): IDs by accession, and a read UNITAS labels with
+    that name goes to the one it places on."""
+    other = H9003A[10:32]  # on miR-9003a's 5p arm, named like miR-9001-5p
+    tables = write_route(tmp_path, extra=[('miR-9001-5p', other, {"+N0-3'": 5})])
+    with open(tmp_path / 'dump/miRBase_mature', 'a') as out:
+        out.write('>mmu-miR-9001-5p MIMAT9000099 Mus musculus miR-9001-5p\n{}\n'.format(other.replace('T', 'U')))
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    feats = read_features(tmp_path / 'unitas_mirna_features.tsv')
+    assert {'miR-9001-5p_MIMAT9000002', 'miR-9001-5p_MIMAT9000099'} <= set(feats) and 'miR-9001-5p' not in feats
+    assert feats['miR-9001-5p_MIMAT9000099']['name'] == 'miR-9001-5p' and feats['miR-9001-5p_MIMAT9000099']['hairpins'] == 'miR-9003a'
+    gff = (tmp_path / 'unitas.mirgff3.gff').read_text()
+    assert any(other in line and 'miR-9001-5p_MIMAT9000099' in line for line in gff.splitlines())
+
+
 def test_a_dump_hairpin_the_release_lacks_stops(tmp_path):
     tables = write_route(tmp_path)
     write_release_hairpins(tmp_path / 'hairpin.fa', [r for r in RELEASE_HAIRPINS if r[0] != 'mmu-mir-9004c'])

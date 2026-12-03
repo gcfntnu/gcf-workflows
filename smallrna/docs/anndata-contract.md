@@ -96,7 +96,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 
   | Column | Type | Content |
   | --- | --- | --- |
-  | index | str | the route's feature ID (UNITAS: the name without the species code) |
+  | index | str | the route's feature ID (UNITAS: the name without the species code; `<name>_<accession>` for matures that share a name) |
   | `name` | str | the name |
   | `kind` | str | `mature` or `arm` |
   | `accession` | str | miRBase accession or MirGeneDB ID; empty for an arm |
