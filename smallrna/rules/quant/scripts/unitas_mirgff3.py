@@ -28,6 +28,13 @@ sequence with its count and all its best hits, the same in every sample, and is 
   the name UNITAS keeps for that sequence (`route_reads` true), whichever member a label names.
 So a read's shares (`weight`) are the same in every sample, and `route_hits` is its number of labels.
 
+Each feature also gets its miRBase identifiers. From a miRBase dump: the mature's miRBase ID and accession (MIMAT) from
+the dump's own mature headers, and the miRBase hairpins (ID and MI accession) of the release's hairpin.fa whose sequence
+is one of the feature's hairpins. The dump keeps one of several identical hairpins, under a name of its own (e.g.
+miR-376a for hsa-mir-376d), so hairpins are joined by sequence, never by name; a dump hairpin the release lacks stops
+the script. From a MirGeneDB dump: only the mature's MIMAT accession, the Alias of its line in the dump's
+gcf_mirgenedb.gff3; MirGeneDB records no miRBase names, and its hairpins stay MirGeneDB's.
+
 The miR tables are still read: UNITAS's own rows go to the route-rows table, and the script stops when a row's tail
 columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
 (mir_counts.tsv), or when a sample's miRNA reads in the annotation matrix differ, read by read, from its miR table.
@@ -35,6 +42,7 @@ columns do not add up to its total, when the reads per name and sample differ fr
 Usage: unitas_mirgff3.py --dump DIR --organism homo_sapiens --reference reference.tsv --mir-counts mir_counts.tsv
                          --tool LABEL --gff OUT.gff --features OUT.tsv --route-rows OUT.tsv
                          --tables miR-table... --annotation-matrices full_annotation_matrix...
+                         [--mirbase-hairpins hairpin.fa (a miRBase dump: the release's hairpins of the organism)]
 """
 import argparse
 import collections
@@ -48,7 +56,8 @@ import sys
 
 import mirgff3
 
-FEATURE_COLUMNS = ['mirna_id', 'kind', 'name', 'accession', 'sequence', 'hairpins', 'arm', 'same_sequence', 'route_reads']
+FEATURE_COLUMNS = ['mirna_id', 'kind', 'name', 'accession', 'mirbase_name', 'mirbase_accession', 'sequence', 'hairpins',
+                   'mirbase_hairpins', 'hairpin_accessions', 'arm', 'same_sequence', 'route_reads']
 ARM_NAME = re.compile(r'(.+)-([35]p)')
 
 
@@ -74,13 +83,13 @@ def fasta(path):
 
 
 def dump_matures(dump, organism):
-    """[(name, accession, sequence)] of the organism in the dump's miRBase_mature, in file order, as unitas.pl reads it:
-    header fields `ID ACCESSION Genus species NAME`, the species from fields 3-4."""
+    """[(name, accession, sequence, ID)] of the organism in the dump's miRBase_mature, in file order, as unitas.pl reads
+    it: header fields `ID ACCESSION Genus species NAME`, the species from fields 3-4."""
     out = []
     for header, seq in fasta(Path(dump) / 'miRBase_mature'):
         head = header.split()
         if len(head) >= 5 and '{}_{}'.format(head[2], head[3]).lower() == organism:
-            out.append((head[4], head[1], seq))
+            out.append((head[4], head[1], seq, head[0]))
     if not out:
         fail('{}/miRBase_mature has no {} sequences'.format(dump, organism))
     return out
@@ -109,7 +118,7 @@ def features(matures, hairpins):
     """{feature id: feature} of the mirna modality (FEATURE_COLUMNS, hairpins as a list), and {(hairpin, arm):
     [mature names]}, one name per mature sequence."""
     out, on_arm, by_seq = collections.OrderedDict(), collections.defaultdict(list), collections.defaultdict(list)
-    for name, accession, seq in matures:
+    for name, accession, seq, *_ in matures:
         if name in out:
             fail('mature {} twice in the dump'.format(name))
         holders = sorted(h for h, hseq in hairpins.items() if seq in hseq)
@@ -140,6 +149,54 @@ def features(matures, hairpins):
                 out[name] = {'mirna_id': name, 'kind': 'arm', 'name': name, 'accession': '', 'sequence': '',
                              'hairpins': [h], 'arm': arm, 'same_sequence': '', 'route_reads': True}
     return out, on_arm
+
+
+def release_hairpins(path, organism, hairpins):
+    """{dump hairpin: [(miRBase ID, MI accession)]}: the hairpins of the organism in the release's hairpin.fa (header
+    `ID ACCESSION Genus species ...`) with the dump hairpin's sequence, sorted by ID. Stops on a dump hairpin the
+    release lacks."""
+    by_seq = collections.defaultdict(list)
+    for header, seq in fasta(path):
+        head = header.split()
+        if len(head) >= 4 and '{}_{}'.format(head[2], head[3]).lower() == organism:
+            by_seq[seq].append((head[0], head[1]))
+    missing = sorted(h for h, seq in hairpins.items() if seq not in by_seq)
+    if missing:
+        fail('{}: no {} hairpin with the sequence of dump hairpins {}; the dump is not from this miRBase release'.format(
+            path, organism, missing[:5]))
+    return {h: sorted(by_seq[seq]) for h, seq in hairpins.items()}
+
+
+def mirgenedb_aliases(dump):
+    """{ID: Alias} of the miRNA lines of the dump's gcf_mirgenedb.gff3 (the mature's miRBase accession, where it has one)."""
+    out = {}
+    with open(Path(dump) / 'gcf_mirgenedb.gff3') as fh:
+        for line in fh:
+            fields = line.rstrip('\n').split('\t')
+            if len(fields) == 9 and fields[2] == 'miRNA':
+                attributes = dict(a.split('=', 1) for a in fields[8].split(';') if '=' in a)
+                mimat = sorted({a for a in attributes.get('Alias', '').split(',') if a.startswith('MIMAT')})
+                if len(mimat) == 1:
+                    out[attributes['ID']] = mimat[0]
+    return out
+
+
+def add_identifiers(feats, matures, database, on_release=None, aliases=None):
+    """The miRBase columns of each feature (module docstring): from the dump's mature IDs and the release's hairpins
+    (`on_release`, release_hairpins()) for a miRBase dump, from the GFF's aliases for a MirGeneDB dump."""
+    ids = {m[0]: m[3] for m in matures}
+    for f in feats.values():
+        mature = f['kind'] == 'mature'
+        if database == 'mirbase':
+            f['mirbase_name'] = ids[f['name']] if mature else ''
+            f['mirbase_accession'] = f['accession'] if mature else ''
+            pairs = sorted({p for h in f['hairpins'] for p in on_release[h]})
+        else:
+            f['mirbase_name'] = ''
+            f['mirbase_accession'] = aliases.get(f['accession'], '') if mature else ''
+            pairs = []
+        f['mirbase_hairpins'] = ','.join(p[0] for p in pairs)
+        f['hairpin_accessions'] = ','.join(p[1] for p in pairs)
 
 
 def simplified(name):
@@ -305,6 +362,8 @@ def main(argv=None):
     parser.add_argument('--tables', nargs='+', required=True, help='unitas.miR-table_<Species>.txt, one per sample')
     parser.add_argument('--annotation-matrices', nargs='+', required=True,
                         help='unitas.full_annotation_matrix.txt, one per sample, in the order of --tables')
+    parser.add_argument('--mirbase-hairpins', nargs='*', default=[],
+                        help="a miRBase dump: the release's hairpin.fa of the organism, for the hairpins' miRBase IDs and MI accessions")
     args = parser.parse_args(argv)
 
     with open(args.reference, newline='') as fh:
@@ -314,6 +373,15 @@ def main(argv=None):
     matures = dump_matures(args.dump, args.organism.lower())
     hairpin_file, hairpins = dump_hairpins(args.dump)
     feats, on_arm = features(matures, hairpins)
+    database = reference['mirna_database']
+    if database == 'mirbase':
+        if len(args.mirbase_hairpins) != 1:
+            fail("a miRBase dump needs the release's hairpin.fa (--mirbase-hairpins), got {}".format(len(args.mirbase_hairpins)))
+        add_identifiers(feats, matures, database, on_release=release_hairpins(args.mirbase_hairpins[0], args.organism.lower(), hairpins))
+    else:
+        if args.mirbase_hairpins:
+            fail('--mirbase-hairpins is for a miRBase dump; this one is {}'.format(database))
+        add_identifiers(feats, matures, database, aliases=mirgenedb_aliases(args.dump))
 
     samples = [os.path.basename(os.path.dirname(t)) for t in args.tables]
     if len(set(samples)) != len(samples):
@@ -350,7 +418,9 @@ def main(argv=None):
     counted = assign(read_counts, read_features)
     placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in feats.items()}
     rows = mirgff3.isomir_rows(counted, placing, hairpins)
-    header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name, sha256(hairpin_file)),
+    identifiers = '; {} sha256 {}'.format(os.path.basename(args.mirbase_hairpins[0]), sha256(args.mirbase_hairpins[0])) if args.mirbase_hairpins else ''
+    header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}{}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name,
+                                                                         sha256(hairpin_file), identifiers),
               'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
                   mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]
     mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
@@ -363,8 +433,9 @@ def main(argv=None):
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)
         for f in feats.values():
-            writer.writerow([f['mirna_id'], f['kind'], f['name'], f['accession'], f['sequence'], ','.join(f['hairpins']),
-                             f['arm'], f['same_sequence'], str(f['route_reads'])])
+            writer.writerow([f['mirna_id'], f['kind'], f['name'], f['accession'], f['mirbase_name'], f['mirbase_accession'], f['sequence'],
+                             ','.join(f['hairpins']), f['mirbase_hairpins'], f['hairpin_accessions'], f['arm'], f['same_sequence'],
+                             str(f['route_reads'])])
 
 
 if __name__ == '__main__':

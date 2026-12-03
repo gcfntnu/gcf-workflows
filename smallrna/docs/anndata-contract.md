@@ -100,12 +100,22 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `name` | str | the name |
   | `kind` | str | `mature` or `arm` |
   | `accession` | str | miRBase accession or MirGeneDB ID; empty for an arm |
+  | `mirbase_name` | str | the mature's miRBase ID (`hsa-let-7a-5p`); empty for an arm and from MirGeneDB |
+  | `mirbase_accession` | str | the mature's miRBase accession (MIMAT); empty for an arm, and from MirGeneDB where its GFF has no alias |
   | `sequence` | str | the mature sequence (DNA); empty for an arm |
-  | `hairpins` | str | the hairpins that hold the sequence, comma-separated |
+  | `hairpins` | str | the hairpins that hold the sequence, comma-separated (the route's names) |
+  | `mirbase_hairpins` | str | the miRBase hairpin IDs (`hsa-mir-376d`) with the sequence of one of `hairpins`, sorted, comma-separated; empty from MirGeneDB |
+  | `hairpin_accessions` | str | their MI accessions, in the order of `mirbase_hairpins` |
   | `arm` | str | `5p`, `3p` (or both, comma-separated, when the hairpins differ) |
   | `same_sequence` | str | other matures with the identical sequence, comma-separated |
   | `route_reads` | bool | false when the route counts this sequence's reads under another name of `same_sequence` |
   | `counted_in` | str | where the feature can have counts: `all` layers; `all_forms` only (an `arm` feature: its reads have no placement); `none` (`route_reads` false). A zero in a layer the feature cannot be counted in is not a measurement |
+
+  The miRBase columns are the join keys to other resources, from the release the reference records
+  (`uns['reference']`). The route's names (index, `name`, `hairpins`) are UNITAS's: no species code, and a reference
+  dump keeps one of several identical hairpins, sometimes under a name of its own (`miR-376a` for `hsa-mir-376d`). So
+  hairpins are joined by sequence, never by name rule, and one route hairpin can stand for several miRBase hairpins.
+  A MirGeneDB reference records no miRBase names; its matures' MIMAT accessions come from the aliases in its GFF.
 
   How the route treats miRNAs with identical mature sequences is recorded (`same_sequence`, `route_reads`,
   `uns['route_counting']`). UNITAS: they count as one, all their reads on the member with `route_reads` true (the
