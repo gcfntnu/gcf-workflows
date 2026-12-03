@@ -203,11 +203,11 @@ def mirgenedb_aliases(dump):
 def add_identifiers(feats, matures, database, on_release=None, aliases=None):
     """The miRBase columns of each feature (module docstring): from the dump's mature IDs and the release's hairpins
     (`on_release`, release_hairpins()) for a miRBase dump, from the GFF's aliases for a MirGeneDB dump."""
-    ids = {m[1]: m[3] for m in matures}
+    ids = {(m[0], m[1]): m[3] for m in matures}  # by name and accession: each record's own header ID
     for f in feats.values():
         mature = f['kind'] == 'mature'
         if database == 'mirbase':
-            f['mirbase_name'] = ids[f['accession']] if mature else ''
+            f['mirbase_name'] = ids[(f['name'], f['accession'])] if mature else ''
             f['mirbase_accession'] = f['accession'] if mature else ''
             pairs = sorted({p for h in f['hairpins'] for p in on_release[h]})
         else:
