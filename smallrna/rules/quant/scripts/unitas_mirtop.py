@@ -4,17 +4,20 @@
 The workflow's mirGFF3 (unitas_mirgff3.py) names reads by the route's features and hairpins, and gives each row the
 read's share of its counts (`weight`), so mirtop's database-dependent commands (`mirtop export`, which isomiRs reads,
 and `mirtop counts --add-extra`) find none of its rows. This writes a copy for mirtop from it, for a miRBase dump:
-- Name is the mature's miRBase ID (the feature table's `mirbase_name`), and seqid and Parent the miRBase hairpin that
-  holds it: of the release's hairpins with the sequence of the route's hairpin (hairpin.fa, joined by sequence as
-  unitas_mirgff3.py joins them), the first by ID whose miRNA lines in the miRBase GFF3 name that mature. Start and end
-  stay, as the sequences are the same;
+- seqid and Parent are the miRBase hairpin the read is on: of the release's hairpins with the sequence of the route's
+  hairpin (hairpin.fa, joined by sequence as unitas_mirgff3.py joins them), the first by ID whose miRNA lines in the
+  miRBase GFF3 name the feature's mature (`mirbase_name`); else the first that names a mature of the same sequence. Name
+  is that mature's miRBase ID: miRBase annotates identical matures (hsa-miR-199a-3p and hsa-miR-199b-3p) each on its
+  own hairpins, while the route counts the sequence under one of them wherever the read lies. Start and end stay, as
+  the sequences are the same;
 - Expression is the read's whole count in each sample, on every miRNA it is on (mirtop's convention; `Hits` says on
   how many, and `weight` keeps the read's share on this one), so mirtop's per-miRNA sums count a multi-hit read
   fully on each;
 - UID is mirtop's sequence code (mirtop.mirna.realign.make_id, after MINTplates), checked to decode to the read.
 The route's own feature and hairpin stay as `mirna_id` and `hairpin_id`. Rows mirtop cannot take are left out, and
 counted in the header (`## MIRTOP:`): reads with a base other than A, C, G or T (no UID; mirtop stops on them), features
-without a miRBase name (hairpin arms without a mature), and matures no miRBase hairpin of the sequence holds. A read
+without a miRBase name (hairpin arms without a mature), and matures the miRBase GFF3 does not annotate on the read's
+hairpin, under their name or another of their sequence (e.g. a mature inside a longer one annotated there). A read
 count that is not a whole number stops the script.
 
 Usage: unitas_mirtop.py --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv --dump DIR --organism ORG
@@ -74,8 +77,8 @@ def whole_counts(expression, weight, where):
 
 def convert(lines, features, parent_of, uid):
     """(header lines, body lines, left-out counts) for mirtop from the lines of the route's mirGFF3. `features` is
-    {mirna_id: feature row}, `parent_of(route hairpin, miRBase mature name)` the miRBase hairpin or None, `uid(read)`
-    the UID."""
+    {mirna_id: feature row}, `parent_of(route hairpin, miRBase mature name, sequence)` the miRBase hairpin and the
+    mature's name on it, or None, `uid(read)` the UID."""
     header, body = [], []
     left_out = collections.Counter()
     for number, line in enumerate(lines, 1):
@@ -99,10 +102,11 @@ def convert(lines, features, parent_of, uid):
         if not name:
             left_out['features without a miRBase name'] += 1
             continue
-        parent = parent_of(hairpin, name)
-        if parent is None:
-            left_out['matures no miRBase hairpin of the sequence holds'] += 1
+        found = parent_of(hairpin, name, feature['sequence'])
+        if found is None:
+            left_out['matures miRBase does not annotate on the read\'s hairpin'] += 1
             continue
+        parent, name = found
         expression = whole_counts(values['Expression'], float(values['weight']), 'line {} ({}, {})'.format(number, read, mirna_id))
         out = [('UID', uid(read))]
         for key, value in attrs:
@@ -146,11 +150,17 @@ def main(argv=None):
     _, hairpins = unitas_mirgff3.dump_hairpins(args.dump)
     on_release = unitas_mirgff3.release_hairpins(args.mirbase_hairpins, args.organism.lower(), hairpins)
     matures = matures_on_hairpins(args.mirbase_gff)
+    sequence_of = {f['mirbase_name']: f['sequence'] for f in features.values() if f['mirbase_name']}
 
-    def parent_of(hairpin, name):
-        for mirbase_id, _ in on_release.get(hairpin, []):
+    def parent_of(hairpin, name, sequence):
+        candidates = [mirbase_id for mirbase_id, _ in on_release.get(hairpin, [])]
+        for mirbase_id in candidates:
             if name in matures.get(mirbase_id, ()):
-                return mirbase_id
+                return mirbase_id, name
+        for mirbase_id in candidates:
+            same = sorted(m for m in matures.get(mirbase_id, ()) if sequence and sequence_of.get(m) == sequence)
+            if same:
+                return mirbase_id, same[0]
         return None
 
     with open(args.gff) as fh:

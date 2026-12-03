@@ -153,13 +153,18 @@ def write_release_hairpins(path, records=RELEASE_HAIRPINS):
 
 # The release's miRBase GFF3 for those hairpins: each mature on the hairpins that hold it, except that miR-9002-3p is
 # annotated on mmu-mir-9002-2 only (so the mirtop copy names that hairpin for its reads).
+# As miRBase does, the GFF3 annotates a mature on its own hairpins only, not on every hairpin with its sequence: the
+# identical miR-9003a-3p and miR-9003b-3p each on its own hairpin, and miR-9002-3p on the second of its two hairpins.
+OWN_HAIRPINS = {'miR-9003a-3p': 'mmu-mir-9003a', 'miR-9003b-3p': 'mmu-mir-9003b', 'miR-9002-3p': 'mmu-mir-9002-2'}
+
+
 def write_mirbase_gff3(path):
     lines, start = ['##gff-version 3', '# microRNAs:               miRBase v22'], 1000
     for name, accession, hairpin in RELEASE_HAIRPINS:
         lines.append('chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias={};Name={}'.format(
             start, start + len(hairpin) - 1, accession, accession, name))
         for mature, mimat, seq in MATURES:
-            if seq in hairpin and not (mature == 'miR-9002-3p' and name == 'mmu-mir-9002-1'):
+            if seq in hairpin and OWN_HAIRPINS.get(mature, name) == name:
                 at = start + hairpin.find(seq)
                 lines.append('chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID={};Alias={};Name=mmu-{};Derives_from={}'.format(
                     at, at + len(seq) - 1, mimat, mimat, mature, accession))

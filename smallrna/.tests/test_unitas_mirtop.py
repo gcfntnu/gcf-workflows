@@ -48,7 +48,8 @@ def test_rows_get_mirbase_ids_whole_counts_and_uids(tmp_path, monkeypatch):
             assert (row['read'], row['mirna']) not in by  # a hairpin arm without a mature has no miRBase name
             continue
         out = by[(row['read'], row['mirna'])]
-        assert out['UID'] == 'uid-' + row['read'] and out['Name'] == 'mmu-' + row['mirna']
+        named = 'mmu-miR-9003a-3p' if row['hairpin'] == 'miR-9003a' else 'mmu-' + row['mirna']  # see the next test
+        assert out['UID'] == 'uid-' + row['read'] and out['Name'] == named
         whole = [round(row['counts'].get(j, 0) / row['weight']) for j in range(len(samples))]
         assert out['Expression'] == ','.join(map(str, whole)) and float(out['weight']) == row['weight']
         assert out['hairpin_id'] == row['hairpin']
@@ -64,6 +65,18 @@ def test_the_parent_is_a_mirbase_hairpin_that_holds_the_mature(tmp_path, monkeyp
     assert parents['mmu-miR-9002-5p'] == 'mmu-mir-9002-1' and parents['mmu-miR-9002-3p'] == 'mmu-mir-9002-2'
     assert parents['mmu-miR-9004-5p'] == 'mmu-mir-9004c'  # named differently by miRBase than in the dump
     assert all(r['Parent'].startswith('mmu-') for r in rows)
+
+
+def test_a_read_on_the_hairpin_of_an_identical_mature_is_named_after_that_mature(tmp_path, monkeypatch):
+    """The route counts miR-9003a-3p's and miR-9003b-3p's one sequence under miR-9003b-3p, also for reads on hairpin
+    miR-9003a; miRBase annotates miR-9003b-3p on its own hairpin only, so such a read is named after miR-9003a-3p there,
+    and keeps the route's feature as mirna_id."""
+    base = route(tmp_path)
+    _, rows = converted(base, monkeypatch)
+    on_a = [r for r in rows if r['hairpin_id'] == 'miR-9003a']
+    assert on_a and all((r['Name'], r['Parent'], r['mirna_id']) == ('mmu-miR-9003a-3p', 'mmu-mir-9003a', 'miR-9003b-3p') for r in on_a)
+    source = [r for r in mirgff3.read(base / 'unitas.mirgff3.gff')[2] if r['mirna'] == 'miR-9003b-3p']
+    assert len(on_a) == len(source)  # none left out
 
 
 def test_a_multi_hit_read_counts_whole_on_each_mirna(tmp_path, monkeypatch):

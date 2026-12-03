@@ -178,14 +178,15 @@ This file names reads by the route's features and hairpins, gives each line the 
 
 | Route's mirGFF3 | mirtop copy |
 | --- | --- |
-| `Name`: the feature (`mod['mirna']` var name) | the mature's miRBase ID (`mirbase_name`); the feature is `mirna_id` |
-| seqid, `Parent`: the route's hairpin | the release's hairpin of that sequence whose GFF3 lists the mature (first by ID); the route's is `hairpin_id` |
+| `Name`: the feature (`mod['mirna']` var name) | the mature's miRBase ID (`mirbase_name`), or the identical mature miRBase annotates on the read's hairpin (UNITAS counts `hsa-miR-199a-3p`'s and `hsa-miR-199b-3p`'s one sequence under one name wherever the read lies); the feature is `mirna_id` |
+| seqid, `Parent`: the route's hairpin | the release's hairpin of that sequence whose GFF3 lists the mature, else one listing a mature of the same sequence (first by ID); the route's is `hairpin_id` |
 | `Expression`: the read's share on this feature | the read's whole count, on each feature it is on (mirtop's convention); `Hits`, `weight` unchanged |
 | no `UID` | mirtop's sequence code (`mirtop.mirna.realign.make_id`), checked to decode to the read |
 
 Left out, and counted in its `## MIRTOP:` header line: reads with a base other than A, C, G or T (mirtop has no UID for
-them and stops on them), features without a miRBase name (hairpin arms without a mature), and matures that no hairpin
-of the sequence holds in the release's GFF3. A read count that is not whole stops it. mirtop 0.4.30's validator takes
+them and stops on them), features without a miRBase name (hairpin arms without a mature), and matures the release's
+GFF3 annotates on the read's hairpin neither under their name nor under another of their sequence (e.g. a mature inside
+a longer one annotated there). A read count that is not whole stops it. mirtop 0.4.30's validator takes
 every line, and `mirtop export --format isomir` (with the release's `hairpin.fa` and GFF3, which the
 `## MIRTOP_REFERENCE:` line names by checksum) keeps every line, which `isomiRs::IsomirDataSeqFromMirtop` reads.
 
