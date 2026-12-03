@@ -62,7 +62,7 @@ def highly_expressed_yaml(adata, n_top=10, biotype=None):
 
 def argparser():
     parser = argparse.ArgumentParser(description="Highly expressed miRNAs figure for QC report")
-    parser.add_argument("adata", help="scanpy formatted file (.h5ad0) ")
+    parser.add_argument("adata", help="the route's MuData object (.h5mu; its mirna modality) or an AnnData file (.h5ad)")
     parser.add_argument("-o ", "--output", default="top10_mqc.pyaml", help="Output filename. Will default to top10_mqc.yaml")
 
     args = parser.parse_args()
@@ -70,7 +70,8 @@ def argparser():
 
 if __name__ == "__main__":
     args = argparser()
-    adata = sc.read(args.adata)
+    from read_mirna import read_mirna
+    adata = read_mirna(args.adata)
     section =  highly_expressed_yaml(adata)
     with open(args.output, 'w') as fh:
         yaml.dump(section, fh, default_flow_style=False, sort_keys=False)

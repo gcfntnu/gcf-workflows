@@ -264,6 +264,8 @@ rule unitas_reference:
         '--annotation {params.annotation} --release {params.release} --mirbase-releases {params.mirbase_releases} '
         '--output {output}'
 
+# Legacy: the AnnData of UNITAS's own miRNA table with a DESeq2-transformed layer. The delivery and its figures use the
+# MuData object instead (#549); kept as a target for comparisons, built by nothing by default.
 rule unitas_mirna_anndata:
     input:
         mir_table = rules.unitas_mirtable.output,
@@ -318,7 +320,7 @@ rule unitas_mirgff3:
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
-# Built by unitas_all (so quant_all); not yet used by the delivery, whose figures still read adata.h5ad.
+# Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # The filter's merged report per sample, for the object's read accounting (#549): cutadapt's, fastp's on that route, or
 # none when trimming is skipped (no filter ran).
 UNITAS_MUDATA_FILTER = {'cutadapt': 'cutadapt', 'skip': 'none'}.get(config['filter']['trim']['quantifier'], 'fastp')
@@ -346,6 +348,25 @@ rule unitas_mudata:
         '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
         '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} '
         '--filter {params.filter} --filter-reports {input.filter_reports:q} --output {output:q}'
+
+# The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560): miRNA counts
+# per feature (the default rule), the feature table, and the isomiRs with their placement. UNITAS's own tables
+# (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output.
+rule unitas_export:
+    input:
+        rules.unitas_mudata.output
+    output:
+        mir_counts = join(QUANT_INTERIM, 'unitas', 'export', 'mir_counts.tsv'),
+        mir_features = join(QUANT_INTERIM, 'unitas', 'export', 'mir_features.tsv'),
+        isomir_counts = join(QUANT_INTERIM, 'unitas', 'export', 'isomir_counts.tsv'),
+        isomir_anno = join(QUANT_INTERIM, 'unitas', 'export', 'isomir_counts_anno.tsv')
+    params:
+        script = src_gcf('scripts/smallrna_mudata.py')
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
+        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q}'
 
 rule unitas_all:
     input:

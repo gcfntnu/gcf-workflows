@@ -243,6 +243,9 @@ modalities sharing `obs`.
   `unitas.mirgff3.gff` and the feature table `unitas_mirna_features.tsv`.
 - `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet, UNITAS's class table and
   `reference.tsv` to `unitas.h5mu`, written only when it passes the validator.
-- Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1). Not yet used by the
-  delivery: the delivered TSVs stay links to UNITAS's tables, and the PCA and highly-expressed figures read
-  `quant/unitas/adata.h5ad`.
+- Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1), and delivered as
+  `bfq/exprs/unitas.h5mu`.
+- `unitas_export` (`smallrna_mudata.py export`): the delivered `mir_counts.tsv` (`mod['mirna'].X` of every feature
+  whose `counted_in` is not `none`), `mir_features.tsv` (`mod['mirna'].var`), `isomir_counts.tsv` and
+  `isomir_counts_anno.tsv` (`mod['isomir']`), from a valid object (#560). The report's PCA and highly-expressed
+  figures read `mod['mirna']`.

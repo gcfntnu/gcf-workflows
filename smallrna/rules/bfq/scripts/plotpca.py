@@ -182,7 +182,8 @@ def rpca(adata):
 if __name__ == "__main__":
     args = argparser()
     
-    adata = sc.read(args.input)
+    from read_mirna import read_mirna
+    adata = read_mirna(args.input)
 
     #adata.obs['Sample_Group'] = adata.obs['Tissue'].copy()
     

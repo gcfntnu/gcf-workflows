@@ -91,7 +91,7 @@ Spike-ins are a project setting: listing sets in `filter.spikein.ref` (gcfdb set
 ```text
 multiqc_<project>.html, .multiqc_config.yaml
 align/<sample>.sorted.bam
-exprs/mir_counts.tsv, isomir_counts.tsv, isomir_counts_anno.tsv, trf_counts.tsv, isotrf_counts.tsv, annotations.tsv
+exprs/unitas.h5mu, mir_counts.tsv, mir_features.tsv, isomir_counts.tsv, isomir_counts_anno.tsv, trf_counts.tsv, isotrf_counts.tsv, annotations.tsv
 exprs/misc_rna_families.tsv  (UNITAS misc_RNA reads by gene family)
 exprs/spikein_counts.tsv  (with spike-in sets in filter.spikein.ref)
 figs/gene_high_mqc.yaml, pca_mqc.yaml, unitas_misc_rna_mqc.yaml, spikein_mqc.yaml (with spike-ins)
@@ -102,10 +102,12 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 ```
 
 - `trf_counts.tsv` is UNITAS's tRNA reads per isoacceptor (nuclear `tRNA-<amino acid>-<anticodon>`, gene copies summed) and per mitochondrial tRNA, fractionated counts of every fragment type including tRF-1 and tRNA-leader, so it adds up to the tRNA class of `annotations.tsv` per sample (#558).
-- `mir_counts.tsv`, `trf_counts.tsv` and `isomir_counts.tsv` have features as rows and samples as columns (`isomir_counts.tsv` rows are `sequence|miR-name`, annotated in `isomir_counts_anno.tsv`); `isotrf_counts.tsv` and `annotations.tsv` are long tables with a `Sample_ID` column.
-- The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
-- `quant/unitas/adata.h5ad` holds the raw UNITAS miRNA counts (float64) with a DESeq2-transformed layer `vsd` (rlog up to 50 samples, otherwise the variance-stabilizing transformation; [`create_anndata.py`](rules/quant/scripts/create_anndata.py)).
-- `quant/unitas/unitas.h5mu` (rule `unitas_mudata`, built by `quant_all`; the delivery does not use it yet) is the route's canonical MuData object, modalities `mirna` and `isomir`, built from UNITAS's isomiRs written as mirGFF3 (`quant/unitas/unitas.mirgff3.gff`); see the [MuData contract](docs/anndata-contract.md).
+- `unitas.h5mu` is the route's MuData object, modalities `mirna` and `isomir`, built from UNITAS's isomiRs written as mirGFF3 (`quant/unitas/unitas.mirgff3.gff`); see the [MuData contract](docs/anndata-contract.md). The miRNA and isomiR tables are exported from it (rule `unitas_export`), so they cannot disagree with it (#560).
+- `mir_counts.tsv`: one row per miRNA feature that can have counts, zeros included (the same rows in every project of one reference), samples as columns; the object's default counting rule (`mod['mirna'].X`). A feature is a mature miRNA, or a hairpin arm without exactly one mature; reads UNITAS names after a hairpin copy (`let-7a-1-5p`) are counted on the mature. The reference mature can differ from the most frequent read; the object's `canonical` layer counts the reference sequence only. `mir_features.tsv` describes every feature (miRBase name and accessions, sequence, hairpins, arm, `counted_in`).
+- `isomir_counts.tsv`: one row per read sequence and miRNA feature (`read|mirna`), samples as columns, a read on several features shared between them; `isomir_counts_anno.tsv` gives each row's placement and variant fields (NA for reads without placement).
+- `trf_counts.tsv` has features as rows and samples as columns; `isotrf_counts.tsv` and `annotations.tsv` are long tables with a `Sample_ID` column.
+- The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples of the object's `mirna` modality, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
+- UNITAS's own tables stay in `quant/unitas/` (`mir_counts.tsv`, `isomir_counts.tsv`) as the route's raw output. `quant/unitas/adata.h5ad` (rule `unitas_mirna_anndata`, [`create_anndata.py`](rules/quant/scripts/create_anndata.py)) is legacy and no longer built by the delivery.
 
 ## Key configuration
 
