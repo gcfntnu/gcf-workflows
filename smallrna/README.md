@@ -119,7 +119,7 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 | `filter.spikein.quantifier` | `bowtie`; or `native` | `smallrna.config` |
 | `filter.contaminants` | Off; `quantifier: unitas` adds the sequences to the UNITAS reference | `smallrna.config` |
 | `blockers` | `[]`; NEXTflex v4 only | Project |
-| `db.unitas.release`, `db.unitas.mirna_db`, `db.unitas.mirgenedb_release` | `24-11-2026`, `mirbase`, `24-11-2026-mirgenedb` | [main.config](../main.config) |
+| `db.unitas.release`, `db.unitas.mirna_db`, `db.unitas.mirgenedb_release` | `03-12-2026`, `mirbase`, `03-12-2026-mirgenedb` | [main.config](../main.config) |
 | `db.mirbase.release` | `23.1`; must equal the UNITAS dump's miRBase release | `main.config` |
 | `db.mirge3.release`, `quant.mirge3.db` | `20-11-2026-2`, `mirbase` | `main.config`, `smallrna.config` |
 | `db.mirflowz.ensembl_release`, `db.mirflowz.custom`, `quant.mirflowz.threads`, `quant.mirflowz.mem_gb` | 116 for human and mouse, 104 for rat; none; 8; 60 | `main.config`, `smallrna.config` |
