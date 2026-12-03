@@ -38,12 +38,11 @@ miR-376a for hsa-mir-376d), so hairpins are joined by sequence, never by name; a
 the script. From a MirGeneDB dump: only the mature's MIMAT accession, the Alias of its line in the dump's
 gcf_mirgenedb.gff3; MirGeneDB records no miRBase names, and its hairpins stay MirGeneDB's.
 
-The miR tables are still read: UNITAS's own rows go to the route-rows table, and the script stops when a row's tail
-columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
+The miR tables are still read: the script stops when a row's tail columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
 (mir_counts.tsv), or when a sample's miRNA reads in the annotation matrix differ, read by read, from its miR table.
 
 Usage: unitas_mirgff3.py --dump DIR --organism homo_sapiens --reference reference.tsv --mir-counts mir_counts.tsv
-                         --tool LABEL --gff OUT.gff --features OUT.tsv --route-rows OUT.tsv
+                         --tool LABEL --gff OUT.gff --features OUT.tsv
                          --tables miR-table... --annotation-matrices full_annotation_matrix...
                          [--mirbase-hairpins hairpin.fa (a miRBase dump: the release's hairpins of the organism)]
 """
@@ -280,7 +279,6 @@ def resolve(name, read, feats, on_arm, hairpins, names=None):
     return min(ranked)[1] if ranked else name
 
 
-ROUTE_ROW_COLUMNS = ['route_name', 'route_sequence']  # the route-rows table: then one column of reads per sample
 
 def table_rows(path):
     """[(route name, route sequence, [(read, count)], total_reads)] of a unitas.miR-table, each read rebuilt as the
@@ -391,7 +389,6 @@ def main(argv=None):
     parser.add_argument('--tool', required=True, help='the UNITAS image')
     parser.add_argument('--gff', required=True)
     parser.add_argument('--features', required=True)
-    parser.add_argument('--route-rows', required=True, help="the route's own rows (name, sequence) with their reads per sample")
     parser.add_argument('--tables', nargs='+', required=True, help='unitas.miR-table_<Species>.txt, one per sample')
     parser.add_argument('--annotation-matrices', nargs='+', required=True,
                         help='unitas.full_annotation_matrix.txt, one per sample, in the order of --tables')
@@ -425,12 +422,10 @@ def main(argv=None):
     # Counts per (read, miRNA, label, labels of the read) as {sample index: count}: memory follows the reads.
     # Per read: its counts {sample index: count} and its labels by feature; the assignment follows all samples.
     read_counts, read_features, per_name, resolved, read_labels = {}, {}, collections.OrderedDict(), {}, {}
-    route_rows = collections.OrderedDict()  # (UNITAS name, sequence) -> reads per sample, the rows of its own tables
     for j, (table, matrix_path) in enumerate(zip(args.tables, args.annotation_matrices)):
         table_reads = collections.defaultdict(float)
         for route_name, route_sequence, reads, total in table_rows(table):
             per_name.setdefault(simplified(route_name), [0.0] * len(samples))[j] += total
-            route_rows.setdefault((route_name, route_sequence), [0.0] * len(samples))[j] += total
             for read, count in reads:
                 table_reads[read] += count
         matrix = matrix_reads(matrix_path, feats, hairpins, names)
@@ -458,11 +453,6 @@ def main(argv=None):
               'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
                   mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]
     mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
-    with open(args.route_rows, 'w', newline='') as out:
-        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
-        writer.writerow(ROUTE_ROW_COLUMNS + samples)
-        for (name, sequence), counts in route_rows.items():
-            writer.writerow([name, sequence] + [repr(c) for c in counts])
     with open(args.features, 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)

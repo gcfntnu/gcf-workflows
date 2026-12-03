@@ -306,8 +306,7 @@ rule unitas_mirgff3:
         mirbase_hairpins = rules.mirbase_hairpin_fasta.output.fasta if UNITAS_MIRNA_DB == 'mirbase' else []
     output:
         gff = join(QUANT_INTERIM, 'unitas', 'unitas.mirgff3.gff'),
-        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv'),
-        route_rows = join(QUANT_INTERIM, 'unitas', 'unitas_route_rows.tsv')
+        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv')
     params:
         script = src_gcf('scripts/unitas_mirgff3.py'),
         organism = config['organism'],
@@ -315,7 +314,7 @@ rule unitas_mirgff3:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
-        '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} '
+        '--gff {output.gff:q} --features {output.features:q} '
         '--tables {input.tables:q} --annotation-matrices {input.matrices:q} --mirbase-hairpins {input.mirbase_hairpins:q}'
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
@@ -330,7 +329,6 @@ rule unitas_mudata:
         filter_reports = [] if UNITAS_MUDATA_FILTER == 'none' else expand(join(FILTER_INTERIM, UNITAS_MUDATA_FILTER, '{sample}.json'), sample=SAMPLES),
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
-        route_rows = rules.unitas_mirgff3.output.route_rows,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         classes = rules.unitas_annotations.output,
         reference = rules.unitas_reference.output
@@ -346,7 +344,7 @@ rule unitas_mudata:
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
-        '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} '
+        '--image {params.image} --workflow-commit {params.commit} '
         '--filter {params.filter} --filter-reports {input.filter_reports:q} --output {output:q}'
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560): miRNA counts

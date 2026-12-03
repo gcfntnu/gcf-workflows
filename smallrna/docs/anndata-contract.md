@@ -164,10 +164,10 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
   table are checked equal, read by read.
 
-- **The route's own rows** (UNITAS): `obsm['route_rows']`, samples by the route's rows (sparse, float64), with
-  `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns, as the route listed them. They are not
-  the assignment in `X` (above), so the route's own tables are exported from these rows; the validator checks that
-  they add up to `X` per sample.
+- **The route's own rows** (UNITAS's miR table) are not in the object: they are not the assignment in `X` (above),
+  and UNITAS's own tables stay the route's raw output in `quant/unitas/`. (They were `obsm['route_rows']` until #549's
+  readers work: Bioconductor's MuData cannot read a sparse `obsm`, which the validator therefore refuses in every
+  modality.)
 
 ### mirGFF3
 
@@ -196,11 +196,10 @@ The validator checks, for every miRNA and sample, that each `mirna` layer equals
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
 (`canonical` ≤ `templated` ≤ `templated_tails` ≤ `all_forms`).
 
-UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the route's own rows
-(`mod['isomir'].obsm['route_rows']`) summed per name (as UNITAS shortens it), not a layer per miRNA. The mirGFF3 step
-checks this for every name and sample and stops on a difference; the tests reproduce the delivered `mir_counts.tsv` and
-`isomir_counts.tsv` from the object, also for a read UNITAS lists under two names. The validator also checks that a
-read's share on each miRNA is the same in every sample (`weight`).
+UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, not a layer per miRNA. The mirGFF3
+step checks that UNITAS's miR-table rows add up to that table for every name and sample, and that each sample's miRNA
+reads in the annotation matrix equal its miR table's, read by read, and stops on a difference. The validator also
+checks that a read's share on each miRNA is the same in every sample (`weight`).
 
 ## 5. Integrity
 

@@ -70,13 +70,13 @@ def inputs(base, extra=(), per_sample=None, labels=None, filter_name='cutadapt')
     write_sheet(base / 'sample_info.tsv')
     write_classes(base / 'annotations.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv', route_rows=base / 'unitas_route_rows.tsv',
+                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv',
                 filter=filter_name, filter_reports=write_filter_reports(base, filter_name))
 
 
 def build_object(files):
     return smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
-                                 'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']), files['filter'],
+                                 'unitas', 'gcfntnu/unitas:test', 'abc123', files['filter'],
                                  [str(p) for p in files['filter_reports']])
 
 
@@ -204,20 +204,29 @@ def test_provenance_and_reference_are_recorded(built):
     assert 'count as one' in mdata.uns['route_counting']['identical_mature_sequences']
 
 
-def test_unitas_delivered_tables_are_reproduced_from_the_object(built):
-    """The delivered mir_counts.tsv and isomir_counts.tsv (links to UNITAS's tables) hold the same counts as the object."""
+def unitas_totals_agree(base, mdata):
+    """The isomiR counts of each sample add up to UNITAS's own miRNA table (mir_counts.tsv) there: the assignment moves
+    reads between miRNAs, never in or out."""
+    delivered = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
+    np.testing.assert_allclose(_dense(mdata.mod['isomir'].X).sum(axis=1), delivered[list(mdata.obs_names)].to_numpy(dtype=float).sum(axis=0), rtol=1e-12)
+
+
+def test_the_isomir_counts_add_up_to_unitas_own_table(built):
     base, mdata = built
-    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
-        delivered = pd.read_csv(base / name, sep='\t', index_col=0)
-        exported = export(mdata)
-        assert list(exported.index) == list(delivered.index), name
-        assert list(exported.columns) == list(delivered.columns), name
-        np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
+    unitas_totals_agree(base, mdata)
+
+
+def test_no_modality_has_a_sparse_obsm(built):
+    """#549 readers: Bioconductor's MuData cannot read a sparse obsm, so the object has none."""
+    _, mdata = built
+    assert smallrna_mudata.check(mdata) == []
+    mdata.mod['isomir'].obsm['extra'] = sp.csr_matrix(np.ones((mdata.n_obs, 2)))
+    assert any('sparse obsm' in e for e in smallrna_mudata.check(mdata))
 
 
 def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_still_come_back(tmp_path):
     """UNITAS can list one read under two names that resolve to the same mature (here let-7z-1-5p and let-7z-2-5p, both
-    let-7z-5p): the object has one isomiR row for it, and its own tables are rebuilt from the route rows it keeps."""
+    let-7z-5p): the object has one isomiR row for it, and the totals still agree with UNITAS's table."""
     files = inputs(tmp_path, extra=[('let-7z-2-5p ', LET7[1:], {"+N0-3'": 0.5})])
     mdata = build_object(files)
     assert smallrna_mudata.check(mdata) == []
@@ -225,19 +234,7 @@ def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_
     both = var[var['read'] == LET7[1:]]
     assert len(both) == 1 and both['route_name'].iloc[0].count(',') == 1
     np.testing.assert_allclose(_dense(mdata.mod['isomir'][:, both.index].X).ravel(), [4.5, 8.5])
-    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
-        delivered, exported = pd.read_csv(tmp_path / name, sep='\t', index_col=0), export(mdata)
-        assert list(exported.index) == list(delivered.index) and list(exported.columns) == list(delivered.columns), name
-        np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
-
-
-def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built):
-    """unitas_isomirtable.py's pivot sorts the sample columns; the object keeps the sample sheet's order."""
-    base, mdata = built
-    exported = smallrna_mudata.unitas_isomir_counts(mdata[SAMPLES[::-1]].copy())
-    assert list(exported.columns) == sorted(SAMPLES)
-    delivered = pd.read_csv(base / 'isomir_counts.tsv', sep='\t', index_col=0)
-    np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12)
+    unitas_totals_agree(tmp_path, mdata)
 
 
 def switched(tmp_path):
@@ -248,16 +245,14 @@ def switched(tmp_path):
 
 def test_a_read_unitas_names_differently_per_sample_has_one_share_per_feature(tmp_path):
     """#554: the read UNITAS's tables list under miR-9001-5p in S1 and miR-9002-5p in S2 is split evenly in both samples;
-    UNITAS's own tables are still reproduced from the route rows."""
+    the totals still agree with UNITAS's table."""
     base, mdata = switched(tmp_path)
     assert smallrna_mudata.check(mdata) == []
     var, isomir = mdata.mod['isomir'].var, mdata.mod['isomir']
     rows = var[var['read'] == SWITCH_READ]
     assert sorted(rows['mirna']) == ['miR-9001-5p', 'miR-9002-5p'] and set(rows['weight']) == {0.5} and set(rows['route_hits']) == {2}
     np.testing.assert_allclose(_dense(isomir[:, rows.index].X), [[4.0, 4.0], [4.0, 4.0]])
-    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
-        delivered, exported = pd.read_csv(base / name, sep='\t', index_col=0), export(mdata)
-        np.testing.assert_allclose(exported.to_numpy(), delivered.loc[exported.index, exported.columns].to_numpy(dtype=float), rtol=1e-12)
+    unitas_totals_agree(base, mdata)
 
 
 def test_a_share_that_differs_between_samples_fails_validation(tmp_path):
@@ -273,12 +268,6 @@ def test_a_share_that_differs_between_samples_fails_validation(tmp_path):
 def test_route_hits_below_hits_fail_validation(tmp_path):
     _, mdata = switched(tmp_path)
     assert "route_hits'] must be at least" in errors_after(mdata, lambda m: set_var(m, 'isomir', 'route_hits', m.mod['isomir'].var['route_hits'] * 0 + 1))
-
-
-def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):
-    isomir = fresh.mod['isomir']
-    isomir.obsm['route_rows'] = isomir.obsm['route_rows'] * 2
-    assert any('route_rows' in e for e in smallrna_mudata.check(fresh))
 
 
 def test_reads_are_accounted_from_the_filter_reports(built):

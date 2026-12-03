@@ -135,9 +135,6 @@ def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_s
         row = by[(SWITCH_READ, mirna)]
         assert row['counts'] == {0: 4.0, 1: 4.0} and (row['hits'], row['route_hits'], row['weight']) == (2, 2, 0.5)
     assert by[(SWITCH_READ, 'miR-9002-5p')]['placement'] == 'placed' and by[(SWITCH_READ, 'miR-9001-5p')]['placement'] == 'beyond_limits'
-    # UNITAS's own rows are kept as listed, per sample
-    route = (tmp_path / 'unitas_route_rows.tsv').read_text()
-    assert 'miR-9001-5p(3A->C) \t{}\t4.0\t0.0'.format(SWITCH_READ) in route
 
 
 def test_a_shared_read_follows_the_miRNAs_own_reads_over_all_samples(tmp_path):

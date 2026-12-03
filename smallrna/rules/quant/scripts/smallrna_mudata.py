@@ -74,8 +74,7 @@ ROUTE_COUNTING = {
         'identical_mature_sequences': "miRNAs with identical mature sequences count as one: all their reads go to the last "
                                       "of them in the dump's mature file (mod['mirna'].var['route_reads'] true), the name "
                                       "UNITAS keeps for the sequence; the others (`same_sequence`) get no reads.",
-        'tails': "Reads keep their non-templated 3' tails; UNITAS's own rows, split by tail, are kept in "
-                 "mod['isomir'].obsm['route_rows'].",
+        'tails': "Reads keep their non-templated 3' tails.",
         'names': "A hit names a mature, or the hairpin arm UNITAS placed the read on (route_name); an arm name goes to the "
                  "mature on the arm, or to the arm's own feature (kind `arm`) when the arm has no mature, or several and "
                  "the read places on none of them."}}
@@ -257,16 +256,7 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def read_route_rows(path, samples):
-    """(names, sequences, samples-by-rows sparse float64) of the route's own rows (unitas_mirgff3.py --route-rows)."""
-    table = pd.read_csv(path, sep='\t', dtype={'route_name': str, 'route_sequence': str}, keep_default_na=False)
-    if list(table.columns[:2]) != ['route_name', 'route_sequence'] or list(table.columns[2:]) != list(samples):
-        fail('{}: expected route_name, route_sequence and the samples {}, got {}'.format(path, list(samples), list(table.columns)))
-    counts = sp.csr_matrix(table[list(samples)].to_numpy(dtype='float64').T)
-    return table['route_name'].tolist(), table['route_sequence'].tolist(), counts
-
-
-def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, route_rows, filter_name,
+def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, filter_name,
           filter_reports):
     import anndata as ad
     import mudata
@@ -295,11 +285,6 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
         discarded = pd.DataFrame([reads[s][2] for s in samples], index=obs.index).fillna(0).astype('float64')
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
-    # The route's own rows, kept as the route counted them (one read can be in several rows, which the isomiR rows add
-    # up): its own tables are exported from these, not from the isomiR rows.
-    rr_names, rr_sequences, rr_counts = read_route_rows(route_rows, samples)
-    isomir.obsm['route_rows'] = rr_counts
-    isomir.uns['route_rows'] = {'route_name': np.array(rr_names, dtype=object), 'route_sequence': np.array(rr_sequences, dtype=object)}
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
     with open(reference, newline='') as fh:
@@ -473,16 +458,10 @@ def check(mdata):
         errors.append("uns['reference'] must record mirna_database and mirna_release")
     if any(str(v).startswith('/') for v in mdata.uns.get('reference', {}).values()):
         errors.append("uns['reference'] holds a storage path; a deliverable names its references by file name")
-    if 'route_rows' in isomir.obsm:
-        rows = isomir.uns.get('route_rows', {})
-        n = isomir.obsm['route_rows'].shape[1]
-        if not sp.issparse(isomir.obsm['route_rows']):
-            errors.append("isomir: obsm['route_rows'] must be sparse")
-        if any(len(rows.get(k, [])) != n for k in ('route_name', 'route_sequence')):
-            errors.append("isomir: uns['route_rows'] must name every column of obsm['route_rows']")
-        elif not np.allclose(np.asarray(isomir.obsm['route_rows'].sum(axis=1)).ravel(), np.asarray(isomir.X.sum(axis=1)).ravel(),
-                             rtol=1e-9, atol=1e-6):
-            errors.append("isomir: the route's own rows (obsm['route_rows']) do not add up to the isomiR counts per sample")
+    for name, mod in mdata.mod.items():  # Bioconductor's MuData cannot read a sparse obsm (#549 readers)
+        for key, value in mod.obsm.items():
+            if sp.issparse(value):
+                errors.append("{}: obsm[{!r}] is a sparse obsm, which R's MuData cannot read".format(name, key))
     obs = mdata.obs
     if mdata.uns.get('read_accounting', {}).get('filter') not in FILTERS:
         errors.append("uns['read_accounting'] must name the filter ({})".format(', '.join(FILTERS)))
@@ -508,35 +487,6 @@ def validate(mdata):
     errors = check(mdata)
     if errors:
         raise ContractError('; '.join(errors))
-
-
-# Exports of the route's own tables (UNITAS)
-
-def route_rows(mdata):
-    """(route names, route sequences, samples-by-rows counts) of the route's own rows (mod['isomir'].obsm['route_rows'])."""
-    isomir = mdata.mod['isomir']
-    if 'route_rows' not in isomir.obsm:
-        raise ContractError("mod['isomir'] has no obsm['route_rows']: the route's own tables cannot be exported")
-    rows = isomir.uns['route_rows']
-    return [str(n) for n in rows['route_name']], [str(s) for s in rows['route_sequence']], _dense(isomir.obsm['route_rows'])
-
-
-def unitas_mir_counts(mdata):
-    """mir_counts.tsv (unitas_mirtable.py) from the object: the isomiR counts per UNITAS name, as its simplified table."""
-    from unitas_mirgff3 import simplified
-    names, _, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=[simplified(n) for n in names], columns=mdata.obs_names)
-    table = frame.groupby(level=0, sort=True).sum()
-    table.index.name = 'mirna_id'
-    return table
-
-
-def unitas_isomir_counts(mdata):
-    """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`, with the
-    samples sorted by name as that script's pivot writes them."""
-    names, sequences, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=['{}|{}'.format(s, n) for s, n in zip(sequences, names)], columns=mdata.obs_names)
-    return frame.groupby(level=0, sort=True).sum().sort_index(axis=1)
 
 
 # The delivered tables (#560): features as rows, samples as columns in the object's sample order.
@@ -591,7 +541,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     b = sub.add_parser('build')
-    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'route-rows', 'output'):
+    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'output'):
         b.add_argument('--' + name, required=True)
     b.add_argument('--filter', required=True, choices=FILTERS, help="the workflow's filter (filter.trim.quantifier)")
     b.add_argument('--filter-reports', nargs='*', default=[], help='the merged filter report of each sample, <sample>.json (none with --filter none)')
@@ -605,7 +555,7 @@ def main(argv=None):
     import mudata
     if args.command == 'build':
         mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route, args.image,
-                      args.workflow_commit, args.route_rows, args.filter, args.filter_reports)
+                      args.workflow_commit, args.filter, args.filter_reports)
         try:
             validate(mdata)
         except ContractError as error:
