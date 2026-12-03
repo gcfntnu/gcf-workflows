@@ -316,8 +316,13 @@ rule unitas_mirgff3:
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
 # Built by unitas_all (so quant_all); not yet used by the delivery, whose figures still read adata.h5ad.
+# The filter's merged report per sample, for the object's read accounting (#549): cutadapt's, fastp's on that route, or
+# none when trimming is skipped (no filter ran).
+UNITAS_MUDATA_FILTER = {'cutadapt': 'cutadapt', 'skip': 'none'}.get(config['filter']['trim']['quantifier'], 'fastp')
+
 rule unitas_mudata:
     input:
+        filter_reports = [] if UNITAS_MUDATA_FILTER == 'none' else expand(join(FILTER_INTERIM, UNITAS_MUDATA_FILTER, '{sample}.json'), sample=SAMPLES),
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
         route_rows = rules.unitas_mirgff3.output.route_rows,
@@ -329,13 +334,15 @@ rule unitas_mudata:
     params:
         script = src_gcf('scripts/smallrna_mudata.py'),
         image = config['docker']['unitas'],
-        commit = config.get('workflow_commit', 'UNRECORDED')
+        commit = config.get('workflow_commit', 'UNRECORDED'),
+        filter = UNITAS_MUDATA_FILTER
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
-        '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} --output {output:q}'
+        '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} '
+        '--filter {params.filter} --filter-reports {input.filter_reports:q} --output {output:q}'
 
 rule unitas_all:
     input:
