@@ -24,7 +24,15 @@ import mirgff3
 CONTRACT_VERSION = '0'
 MODALITIES = ('mirna', 'isomir')
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'sequence': str, 'hairpins': str, 'arm': str,
-                 'same_sequence': str, 'route_reads': bool}
+                 'same_sequence': str, 'route_reads': bool, 'counted_in': str}
+# Where a miRNA feature can have counts: `all` layers; only `all_forms` (an arm feature: its reads have no placement);
+# `none` (a mature whose identical sequence the route counts under another name of `same_sequence`). A zero in a layer
+# the feature cannot be counted in is not a measurement.
+COUNTED_IN = ('all', 'all_forms', 'none')
+# The variant fields describe a read's placement on its miRNA: missing (NA) on a row without placement, never 0 or empty
+# there, so that a filter on them alone cannot take an unplaced read for the mature sequence.
+VARIANT_FIELDS = ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_add3p_nt', 'iso_snv', 'iso_snv_pos', 'iso_snv_region', 'iso_snv_ref',
+                  'iso_snv_alt', 'variant', 'cigar')
 ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'placement': str, 'iso_5p': int,
                   'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
                   'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'cigar': str, 'hits': int,
@@ -121,13 +129,26 @@ def read_features(path):
     if set(var['route_reads']) - {'True', 'False'}:
         fail('{}: route_reads must be True or False'.format(path))
     var['route_reads'] = var['route_reads'] == 'True'
+    var['counted_in'] = [counted_in(k, r) for k, r in zip(var['kind'], var['route_reads'])]
     return var[list(MIRNA_COLUMNS)]
+
+
+def counted_in(kind, route_reads):
+    """COUNTED_IN of a miRNA feature, by its kind and whether the route counts its sequence's reads under its name."""
+    if not route_reads:
+        return 'none'
+    return 'all_forms' if kind == 'arm' else 'all'
 
 
 def isomir_var(rows):
     var = pd.DataFrame({c: [row[c] for row in rows] for c in ISOMIR_COLUMNS}, index=['{}|{}'.format(r['read'], r['mirna']) for r in rows])
+    unplaced = (var['placement'] != mirgff3.PLACED).to_numpy()
     for column, kind in ISOMIR_COLUMNS.items():
-        var[column] = var[column].astype({int: 'int64', float: 'float64', str: str}[kind])
+        if column in VARIANT_FIELDS:  # nullable: missing on unplaced rows
+            var[column] = var[column].astype({int: 'Int64', str: 'string'}[kind])
+            var.loc[unplaced, column] = pd.NA
+        else:
+            var[column] = var[column].astype({int: 'int64', float: 'float64', str: str}[kind])
     return var
 
 
@@ -251,8 +272,10 @@ def check(mdata):
             errors.append('{}: X must be finite and non-negative'.format(name))
         if pd.Index(mod.var_names).has_duplicates or any(not str(v) for v in mod.var_names):
             errors.append('{}: var_names must be unique and non-empty'.format(name))
-        if mod.var.isna().any().any():
-            errors.append('{}: var has missing values in {}'.format(name, list(mod.var.columns[mod.var.isna().any()])))
+        allowed = [c for c in VARIANT_FIELDS if c in mod.var.columns] if name == 'isomir' else []
+        missing = mod.var.drop(columns=allowed).isna().any()
+        if missing.any():
+            errors.append('{}: var has missing values in {}'.format(name, list(missing.index[missing])))
         required = MIRNA_COLUMNS if name == 'mirna' else ISOMIR_COLUMNS
         absent = [c for c in required if c not in mod.var.columns]
         if absent:
@@ -271,6 +294,9 @@ def check(mdata):
         errors.append('isomir: X must be sparse')
     if set(mirna.var['kind']) - {'mature', 'arm'}:
         errors.append("mirna: var['kind'] must be mature or arm")
+    expected_in = [counted_in(k, bool(r)) for k, r in zip(mirna.var['kind'], mirna.var['route_reads'])]
+    if list(mirna.var['counted_in']) != expected_in:
+        errors.append("mirna: var['counted_in'] must follow kind and route_reads ({})".format(', '.join(COUNTED_IN)))
     matures = mirna.var[mirna.var['kind'] == 'mature']
     if (matures['sequence'] == '').any() or (matures['accession'] == '').any():
         errors.append('mirna: a mature feature without sequence or accession')
@@ -282,10 +308,15 @@ def check(mdata):
         errors.append('isomir: (read, mirna) must be unique')
     if set(var['placement']) - {mirgff3.PLACED, mirgff3.BEYOND, mirgff3.NO_MATURE}:
         errors.append("isomir: var['placement'] must be placed, beyond_limits or no_mature")
-    unplaced = var['placement'] != mirgff3.PLACED
-    if (var.loc[unplaced, ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos']] != 0).any().any() or (var.loc[unplaced, 'variant'] != 'NA').any():
-        errors.append('isomir: a row without placement has variant fields')
-    if (var['iso_add3p'] != var['iso_add3p_nt'].str.len()).any() or (var['iso_snv'] != (var['iso_snv_pos'] > 0)).any():
+    unplaced = (var['placement'] != mirgff3.PLACED).to_numpy()
+    fields = var[list(VARIANT_FIELDS)]
+    if fields[unplaced].notna().any().any():
+        errors.append('isomir: a row without placement has variant fields (they must be missing)')
+    if fields[~unplaced].isna().any().any():
+        errors.append('isomir: a placed row has missing variant fields')
+    placed = var[~unplaced]
+    if (placed['iso_add3p'].astype('int64') != placed['iso_add3p_nt'].astype(str).str.len()).any() or \
+            (placed['iso_snv'].astype('int64') != (placed['iso_snv_pos'].astype('int64') > 0)).any():
         errors.append('isomir: iso_add3p or iso_snv disagree with their details')
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
