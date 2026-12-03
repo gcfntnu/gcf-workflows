@@ -101,6 +101,7 @@ logs/<sample>/<sample>.cutadapt.json, _fastqc.html, _fastqc.zip, .Log.final.out 
 provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route: provenance/fastp/)
 ```
 
+- `trf_counts.tsv` is UNITAS's tRNA reads per isoacceptor (nuclear `tRNA-<amino acid>-<anticodon>`, gene copies summed) and per mitochondrial tRNA, fractionated counts of every fragment type including tRF-1 and tRNA-leader, so it adds up to the tRNA class of `annotations.tsv` per sample (#558).
 - `mir_counts.tsv`, `trf_counts.tsv` and `isomir_counts.tsv` have features as rows and samples as columns (`isomir_counts.tsv` rows are `sequence|miR-name`, annotated in `isomir_counts_anno.tsv`); `isotrf_counts.tsv` and `annotations.tsv` are long tables with a `Sample_ID` column.
 - The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
 - `quant/unitas/adata.h5ad` holds the raw UNITAS miRNA counts (float64) with a DESeq2-transformed layer `vsd` (rlog up to 50 samples, otherwise the variance-stabilizing transformation; [`create_anndata.py`](rules/quant/scripts/create_anndata.py)).
