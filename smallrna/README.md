@@ -103,7 +103,8 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 
 - `mir_counts.tsv`, `trf_counts.tsv` and `isomir_counts.tsv` have features as rows and samples as columns (`isomir_counts.tsv` rows are `sequence|miR-name`, annotated in `isomir_counts_anno.tsv`); `isotrf_counts.tsv` and `annotations.tsv` are long tables with a `Sample_ID` column.
 - The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
-- `quant/unitas/adata.h5ad` holds the raw UNITAS miRNA counts with a DESeq2-transformed layer `vsd` (rlog up to 50 samples, otherwise the variance-stabilizing transformation; [`create_anndata.py`](rules/quant/scripts/create_anndata.py)).
+- `quant/unitas/adata.h5ad` holds the raw UNITAS miRNA counts (float64) with a DESeq2-transformed layer `vsd` (rlog up to 50 samples, otherwise the variance-stabilizing transformation; [`create_anndata.py`](rules/quant/scripts/create_anndata.py)).
+- `quant/unitas/unitas.h5mu` (rule `unitas_mudata`, not yet built by `quant_all`: it needs `mudata` in the `scanpy` image) is the route's canonical MuData object, modalities `mirna` and `isomir`, built from UNITAS's isomiRs written as mirGFF3 (`quant/unitas/unitas.mirgff3.gff`); see the [MuData contract](docs/anndata-contract.md).
 
 ## Key configuration
 

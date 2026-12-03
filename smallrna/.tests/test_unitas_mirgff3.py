@@ -1,0 +1,123 @@
+"""UNITAS's miR tables as mirGFF3 and the miRNA features of its dump (#549), on a synthetic dump and synthetic tables:
+UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
+import sys
+
+import pytest
+
+from test_quant_methods import dry_run, rule_block
+from unitas_fixture import (H1, H9001, H9002, H9003A, LET7, MATURES, SAME, SAMPLES, SCRIPTS, run, substitute, tail_for,
+                            unitas_rows, write_route, write_simplified)
+
+sys.path.insert(0, str(SCRIPTS))
+
+import mirgff3  # noqa: E402
+import unitas_mirgff3  # noqa: E402
+
+
+@pytest.fixture
+def route(tmp_path):
+    tables = write_route(tmp_path)
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    return tmp_path
+
+
+def read_features(path):
+    lines = path.read_text().splitlines()
+    header = lines[0].split('\t')
+    return {row[0]: dict(zip(header, row)) for row in (line.split('\t') for line in lines[1:])}
+
+
+def test_features_are_the_dump_matures_and_the_arms_without_one_mature(route):
+    feats = read_features(route / 'unitas_mirna_features.tsv')
+    matures = {k for k, f in feats.items() if f['kind'] == 'mature'}
+    assert matures == {name for name, _, _ in MATURES}
+    arms = {k for k, f in feats.items() if f['kind'] == 'arm'}
+    assert arms == {'let-7z-1-3p', 'let-7z-2-3p', 'miR-9001-3p', 'miR-9003a-5p', 'miR-9003b-5p'}
+    assert feats['let-7z-5p']['hairpins'] == 'let-7z-1,let-7z-2' and feats['let-7z-5p']['accession'] == 'MIMAT9000001'
+    assert feats['miR-9002-3p']['arm'] == '3p' and feats['miR-9002-5p']['arm'] == '5p'
+    assert feats['miR-9003a-3p']['same_sequence'] == 'miR-9003b-3p'
+    assert (feats['miR-9003a-3p']['route_reads'], feats['miR-9003b-3p']['route_reads']) == ('False', 'True')
+    assert feats['miR-9001-3p']['sequence'] == '' and feats['miR-9001-3p']['accession'] == ''
+
+
+def test_reads_go_to_the_features_unitas_names_them_after(route):
+    header, samples, rows = mirgff3.read(route / 'unitas.mirgff3.gff')
+    assert samples == SAMPLES and header['source-ontology'].startswith('miRBase 22')
+    assert header['TOOLS'] == 'unitas gcfntnu/unitas:test' and 'sha256' in header['REFERENCE']
+    by = {(r['read'], r['mirna']): r for r in rows}
+    tail = tail_for(LET7, H1)
+    assert by[(LET7, 'let-7z-5p')]['counts'] == [7, 14] and by[(LET7, 'let-7z-5p')]['variant'] == 'NA'
+    tailed = by[(LET7 + tail, 'let-7z-5p')]
+    assert tailed['counts'] == [3, 6] and (tailed['iso_add3p_nt'], tailed['route_sequence']) == (tail, LET7)
+    trimmed = by[(LET7[1:], 'let-7z-5p')]  # let-7z-1-5p: the hairpin arm's mature
+    assert (trimmed['iso_5p'], trimmed['route_name'], trimmed['hairpin']) == (1, 'let-7z-1-5p ', 'let-7z-1')
+    arm = by[(H9001[60:81], 'miR-9001-3p')]
+    assert (arm['placement'], arm['variant'], arm['counts']) == ('no_mature', 'NA', [2, 2])
+    snv = by[(substitute(H9002[12:34], 5), 'miR-9002-5p')]
+    assert (snv['iso_snv_pos'], snv['iso_snv_region'], snv['counts']) == (5, 'seed', [1.5, 3.0])
+    assert by[(H9002[56:78] + 'AA', 'miR-9002-3p')]['counts'] == [1, 1]
+    assert by[(SAME, 'miR-9003b-3p')]['counts'] == [6, 12]
+    longer = by[(H9003A[56:79], 'miR-9003a-3p')]  # named after the other mature of the sequence: kept there
+    assert (longer['iso_3p'], longer['hairpin']) == (1, 'miR-9003a')
+    assert all(r['hits'] == 1 and r['weight'] == 1.0 for r in rows)
+
+
+def test_rows_add_up_to_unitas_tables(route):
+    _, samples, rows = mirgff3.read(route / 'unitas.mirgff3.gff')
+    totals = {}
+    for r in rows:
+        key = unitas_mirgff3.simplified(r['route_name'])
+        totals[key] = [a + b for a, b in zip(totals.get(key, [0, 0]), r['counts'])]
+    lines = (route / 'mir_counts.tsv').read_text().splitlines()
+    assert lines[0].split('\t') == ['mirna_id'] + SAMPLES
+    assert {line.split('\t')[0]: [float(v) for v in line.split('\t')[1:]] for line in lines[1:]} == totals
+
+
+def test_an_unknown_name_stops(tmp_path):
+    tables = write_route(tmp_path, mutate=lambda s, rows: rows + [('miR-77777-5p', 'ACGT' * 5, {"+N0-3'": 1})])
+    write_simplified(tmp_path / 'unitas/S1/miR-table_Mouse.simplified.txt', unitas_rows(1))
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and "'miR-77777-5p' is neither a mature miRNA nor a hairpin arm" in result.stderr
+
+
+def test_tails_that_do_not_add_up_stop(tmp_path):
+    tables = write_route(tmp_path)
+    text = tables[0].read_text().replace('\t10\t7\t', '\t11\t7\t')
+    tables[0].write_text(text)
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and "+N0-3' and the tails add up to" in result.stderr
+
+
+def test_rows_that_disagree_with_the_simplified_table_stop(tmp_path):
+    tables = write_route(tmp_path, mutate=lambda s, rows: [r if r[0] != 'miR-9003b-3p' or s != 'S2' else (r[0], r[1], {"+N0-3'": 5})
+                                                            for r in rows])
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and 'miR-9003b-3p in S2: the miR table rows add up to 5.0, the simplified table has 12.0' in result.stderr
+
+
+def test_a_mature_outside_every_hairpin_stops(tmp_path):
+    tables = write_route(tmp_path)
+    with open(tmp_path / 'dump/miRBase_mature', 'a') as out:
+        out.write('>mmu-miR-9999 MIMAT9000099 Mus musculus miR-9999\n' + 'ACGU' * 5 + '\n')
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and 'mature miR-9999 (MIMAT9000099) is in no hairpin' in result.stderr
+
+
+H5MU = 'data/tmp/smallrna/quant/unitas/unitas.h5mu'
+
+
+def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(tmp_path):
+    returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target=H5MU)
+    assert returncode == 0, output
+    gff = rule_block(output, 'unitas_mirgff3')
+    assert '--dump data/ext/unitas/' in gff and '--organism mus_musculus' in gff and '--tool gcfntnu/unitas:' in gff
+    assert 'data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.miR-table_Mouse.txt' in gff
+    assert '--mir-counts data/tmp/smallrna/quant/unitas/mir_counts.tsv' in gff
+    build = rule_block(output, 'unitas_mudata')
+    assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
+    assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
+    assert '--sample-info data/tmp/sample_info.tsv' in build and '--workflow-commit UNRECORDED' in build
+    returncode, output = dry_run(tmp_path, 'unitas', target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule unitas_mudata:' not in output and 'rule unitas_mirgff3:' not in output

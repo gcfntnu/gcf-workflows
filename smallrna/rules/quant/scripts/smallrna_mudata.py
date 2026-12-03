@@ -1,0 +1,366 @@
+#!/usr/bin/env python
+"""The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
+modalities `mirna` and `isomir` over one sample table, built from the route's mirGFF3 and miRNA features.
+
+    smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
+        --sample-info sample_info.tsv --class-summary annotations.tsv --reference reference.tsv \\
+        --image IMAGE --workflow-commit COMMIT --output unitas.h5mu
+    smallrna_mudata.py validate unitas.h5mu
+
+`build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
+file. Needs anndata, mudata, numpy, pandas and scipy (mudata is not yet in the `scanpy` image).
+"""
+import argparse
+import collections
+import sys
+
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+
+import mirgff3
+
+CONTRACT_VERSION = '0'
+MODALITIES = ('mirna', 'isomir')
+MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'sequence': str, 'hairpins': str, 'arm': str,
+                 'same_sequence': str, 'route_reads': bool}
+ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'placement': str, 'iso_5p': int,
+                  'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
+                  'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'cigar': str, 'hits': int,
+                  'weight': float, 'route_name': str, 'route_sequence': str}
+LIBRARY_SIZES = collections.OrderedDict([
+    ('libsize_input', "reads the route classified: the sum of UNITAS's top-level classes (annotations.tsv), i.e. its "
+                      "input after the workflow's filters"),
+    ('libsize_assigned', "libsize_input without UNITAS's `no annotation` and `low_complexity` classes"),
+    ('libsize_mirna', "reads on the organism's miRNAs, every form: the sum of mod['isomir'].X, also "
+                      "mod['mirna'].layers['all_forms'] and UNITAS's mir_counts.tsv per sample")])
+UNASSIGNED = ('no annotation', 'low_complexity')
+ROUTE_COUNTING = {
+    'unitas': {
+        'multi_hits': "UNITAS divides a read with several best hairpin hits by their number but lists the read (without "
+                      "its tail) under its first target only, so `hits` is the number of miRNA features the read is listed "
+                      "under in this object (mostly 1), not its hairpin hits.",
+        'identical_mature_sequences': "A read equal to several mature sequences is counted on the last of them in the "
+                                      "dump's mature file; mod['mirna'].var['route_reads'] is False for the others, which "
+                                      "get no reads.",
+        'tails': "UNITAS's table lists a read without its non-templated 3' tail, split by tail; each read is rebuilt as "
+                 "sequence plus tail. UNITAS's own tail call is kept in route_sequence.",
+        'names': "UNITAS names a read that is not a mature sequence after the hairpin arm it placed it on; that name "
+                 "(route_name) goes to the mature on the arm, or to the arm's own feature (kind `arm`) when the arm has "
+                 "no mature, or several and the read places on none of them."}}
+
+
+class ContractError(ValueError):
+    pass
+
+
+def fail(message):
+    sys.exit('smallrna_mudata.py: ' + message)
+
+
+# Building
+
+def encode_column_names(frame):
+    """Escape HDF5 path separators in column names: {safe name: original} of the changed ones."""
+    changed = {name: name.replace('%', '%25').replace('/', '%2F') for name in frame.columns}
+    changed = {safe: name for name, safe in changed.items() if safe != name}
+    frame.rename(columns={name: safe for safe, name in changed.items()}, inplace=True)
+    return changed
+
+
+def sample_obs(path, samples):
+    """The sample sheet rows of `samples`, in that order. Text columns get '' for a gap, numeric columns NaN; n_fastq is
+    the number of R1 FASTQ files (runs and lanes) merged into the sample."""
+    sheet = pd.read_csv(path, sep='\t', index_col=0)
+    sheet.index = sheet.index.astype(str)
+    sheet.index.name = None
+    if sheet.index.duplicated().any():
+        fail('{}: duplicate samples {}'.format(path, sorted(set(sheet.index[sheet.index.duplicated()]))))
+    missing = [s for s in samples if s not in sheet.index]
+    if missing:
+        fail('{}: no row for samples {}'.format(path, missing))
+    if 'R1' not in sheet.columns:
+        fail('{}: no R1 column, so the FASTQ files of each sample cannot be recorded'.format(path))
+    obs = sheet.loc[list(samples)].copy()
+    for column in obs.columns:
+        if pd.api.types.is_bool_dtype(obs[column]):
+            continue
+        if pd.api.types.is_numeric_dtype(obs[column]):
+            obs[column] = obs[column].astype('float64') if obs[column].isna().any() else obs[column]
+        else:
+            obs[column] = [('' if pd.isna(v) else str(v)) for v in obs[column]]
+    obs['n_fastq'] = [len([f for f in r.split(',') if f.strip()]) for r in obs['R1']]
+    return obs
+
+
+def class_sizes(path, samples):
+    """{sample: (libsize_input, libsize_assigned)} from UNITAS's class table (annotations.tsv)."""
+    table = pd.read_csv(path, sep='\t', keep_default_na=False, dtype={'Sample_ID': str})
+    top = table[(table.Level2 == '') & (table.Level3 == '')]
+    out = {}
+    for sample in samples:
+        rows = top[top.Sample_ID == sample]
+        if rows.empty:
+            fail('{}: no classes for sample {}'.format(path, sample))
+        total = float(rows.Count.astype(float).sum())
+        out[sample] = (total, total - float(rows[rows.Level1.isin(UNASSIGNED)].Count.astype(float).sum()))
+    return out
+
+
+def read_features(path):
+    var = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False).set_index('mirna_id')
+    var.index.name = None
+    if var.index.duplicated().any():
+        fail('{}: duplicate miRNA features {}'.format(path, sorted(set(var.index[var.index.duplicated()]))[:5]))
+    if set(var['route_reads']) - {'True', 'False'}:
+        fail('{}: route_reads must be True or False'.format(path))
+    var['route_reads'] = var['route_reads'] == 'True'
+    return var[list(MIRNA_COLUMNS)]
+
+
+def isomir_var(rows):
+    var = pd.DataFrame({c: [row[c] for row in rows] for c in ISOMIR_COLUMNS}, index=['{}|{}'.format(r['read'], r['mirna']) for r in rows])
+    for column, kind in ISOMIR_COLUMNS.items():
+        var[column] = var[column].astype({int: 'int64', float: 'float64', str: str}[kind])
+    return var
+
+
+def grouping(isomirs, mirna_names):
+    """Sparse isomiR-by-miRNA indicator matrix."""
+    index = pd.Index(mirna_names)
+    cols = index.get_indexer(isomirs['mirna'])
+    if (cols < 0).any():
+        raise ContractError("isomir var['mirna'] not in the mirna features: {}".format(sorted(set(isomirs['mirna'][cols < 0]))[:5]))
+    return sp.csr_matrix((np.ones(len(cols)), (np.arange(len(cols)), cols)), shape=(len(cols), len(index)))
+
+
+def layer_sums(isomir, mirna_names):
+    """{layer: samples-by-miRNA float64 array}: each LAYER_RULES sum of the isomiR counts per miRNA."""
+    var = isomir.var
+    group = grouping(var, mirna_names)
+    out = {}
+    for layer in mirgff3.LAYER_RULES:
+        keep = np.array([mirgff3.in_layer(layer, row) for row in var[['placement', 'iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']].to_dict('records')], dtype=bool)
+        out[layer] = np.asarray((sp.csr_matrix(isomir.X) @ sp.diags(keep.astype(float)) @ group).todense(), dtype='float64')
+    return out
+
+
+def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit):
+    import anndata as ad
+    import mudata
+
+    header, samples, rows = mirgff3.read(gff)
+    if not samples:
+        fail('{}: no samples'.format(gff))
+    obs = sample_obs(sample_info, samples)
+    sizes = class_sizes(class_summary, samples)
+    mvar = read_features(features)
+    ivar = isomir_var(rows)
+    counts = sp.csr_matrix(np.array([r['counts'] for r in rows], dtype='float64').T.reshape(len(samples), len(rows)))
+    obs['libsize_input'] = [sizes[s][0] for s in samples]
+    obs['libsize_assigned'] = [sizes[s][1] for s in samples]
+    obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
+    names = encode_column_names(obs)
+    isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
+    layers = layer_sums(isomir, mvar.index)
+    mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
+    with open(reference, newline='') as fh:
+        ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
+    mdata = mudata.MuData({'mirna': mirna, 'isomir': isomir})
+    mdata.obs = obs.copy()
+    mdata.uns['contract'] = {'name': 'smallrna MuData', 'version': CONTRACT_VERSION, 'document': 'smallrna/docs/anndata-contract.md'}
+    mdata.uns['route'] = route
+    mdata.uns['provenance'] = {'tool': route, 'image': image, 'workflow_commit': workflow_commit,
+                               'mirgff3': {k: v for k, v in header.items() if k != 'COLDATA'}}
+    mdata.uns['reference'] = ref
+    mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
+    mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
+    mdata.uns['library_sizes'] = dict(LIBRARY_SIZES)
+    mdata.uns['route_counting'] = ROUTE_COUNTING.get(route, {})
+    if names:
+        mdata.uns['obs_column_names'] = names
+    return mdata
+
+
+# Validation
+
+def _dense(x):
+    return np.asarray(x.todense() if sp.issparse(x) else x)
+
+
+def same_values(a, b):
+    """Whether two obs frames hold the same columns and values; the dtypes a reader gives may differ (str or
+    categorical text, int or float numbers)."""
+    if list(a.columns) != list(b.columns) or not pd.Index(a.index).equals(pd.Index(b.index)):
+        return False
+    for column in a.columns:
+        x, y = a[column], b[column]
+        if pd.api.types.is_numeric_dtype(x) and pd.api.types.is_numeric_dtype(y):
+            if not np.array_equal(x.to_numpy(dtype=float), y.to_numpy(dtype=float), equal_nan=True):
+                return False
+        elif x.astype(object).tolist() != y.astype(object).tolist():
+            return False
+    return True
+
+
+def check(mdata):
+    """The contract's rules that `mdata` breaks, as messages (empty: valid)."""
+    errors = []
+    mods = list(mdata.mod)
+    if tuple(mods[:2]) != MODALITIES:
+        return ['modalities must start with mirna, isomir; got {}'.format(mods)]
+    obs_names = pd.Index(mdata.obs_names)
+    if obs_names.has_duplicates or any(not str(n) for n in obs_names):
+        errors.append('obs_names must be unique and non-empty')
+    for name in MODALITIES:
+        mod = mdata.mod[name]
+        if not pd.Index(mod.obs_names).equals(obs_names):
+            errors.append('{}: obs_names differ from the shared obs'.format(name))
+        elif not same_values(mod.obs, mdata.obs):
+            errors.append('{}: obs differs from the shared obs'.format(name))
+        if mod.X is None or mod.X.dtype != np.float64:
+            errors.append('{}: X must be float64, got {}'.format(name, None if mod.X is None else mod.X.dtype))
+            continue
+        values = mod.X.data if sp.issparse(mod.X) else np.asarray(mod.X)
+        if not np.isfinite(values).all() or (values < 0).any():
+            errors.append('{}: X must be finite and non-negative'.format(name))
+        if pd.Index(mod.var_names).has_duplicates or any(not str(v) for v in mod.var_names):
+            errors.append('{}: var_names must be unique and non-empty'.format(name))
+        if mod.var.isna().any().any():
+            errors.append('{}: var has missing values in {}'.format(name, list(mod.var.columns[mod.var.isna().any()])))
+        required = MIRNA_COLUMNS if name == 'mirna' else ISOMIR_COLUMNS
+        absent = [c for c in required if c not in mod.var.columns]
+        if absent:
+            errors.append('{}: var lacks {}'.format(name, absent))
+    for column in mdata.obs.columns:
+        if not pd.api.types.is_numeric_dtype(mdata.obs[column]) and mdata.obs[column].isna().any():
+            errors.append('obs[{!r}] has missing values; text gaps are empty strings'.format(column))
+    for column in LIBRARY_SIZES:
+        if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
+            errors.append('obs[{!r}] must be present and finite'.format(column))
+    if errors:
+        return errors
+
+    mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
+    if not sp.issparse(isomir.X):
+        errors.append('isomir: X must be sparse')
+    if set(mirna.var['kind']) - {'mature', 'arm'}:
+        errors.append("mirna: var['kind'] must be mature or arm")
+    matures = mirna.var[mirna.var['kind'] == 'mature']
+    if (matures['sequence'] == '').any() or (matures['accession'] == '').any():
+        errors.append('mirna: a mature feature without sequence or accession')
+    var = isomir.var
+    unknown = sorted(set(var['mirna']) - set(mirna.var_names))
+    if unknown:
+        errors.append("isomir: var['mirna'] not in the mirna features: {}".format(unknown[:5]))
+    if var.duplicated(['read', 'mirna']).any():
+        errors.append('isomir: (read, mirna) must be unique')
+    if set(var['placement']) - {mirgff3.PLACED, mirgff3.BEYOND, mirgff3.NO_MATURE}:
+        errors.append("isomir: var['placement'] must be placed, beyond_limits or no_mature")
+    unplaced = var['placement'] != mirgff3.PLACED
+    if (var.loc[unplaced, ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos']] != 0).any().any() or (var.loc[unplaced, 'variant'] != 'NA').any():
+        errors.append('isomir: a row without placement has variant fields')
+    if (var['iso_add3p'] != var['iso_add3p_nt'].str.len()).any() or (var['iso_snv'] != (var['iso_snv_pos'] > 0)).any():
+        errors.append('isomir: iso_add3p or iso_snv disagree with their details')
+    if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
+        errors.append("isomir: var['weight'] must be in (0, 1]")
+    per_read = var.groupby('read', sort=False)
+    if (per_read['mirna'].transform('size') != var['hits']).any():
+        errors.append("isomir: var['hits'] must be the number of rows of the read")
+    if not np.allclose(per_read['weight'].sum().to_numpy(), 1.0, rtol=0, atol=1e-9):
+        errors.append("isomir: a read's weights must add up to 1")
+    if errors:
+        return errors
+
+    expected = layer_sums(isomir, mirna.var_names)
+    layers = sorted(k for k in mirna.layers.keys() if k is not None)  # anndata 0.13 lists X as layers[None]
+    if layers != sorted(expected):
+        errors.append('mirna: layers must be {}, got {}'.format(sorted(expected), layers))
+        return errors
+    for layer, values in expected.items():
+        if not np.allclose(_dense(mirna.layers[layer]), values, rtol=1e-12, atol=1e-9):
+            errors.append("mirna: layers[{!r}] is not the sum of the isomiRs under its rule".format(layer))
+    default = mdata.uns.get('mirna_default_layer')
+    if default not in expected:
+        errors.append("uns['mirna_default_layer'] must name a layer, got {!r}".format(default))
+    elif not np.array_equal(_dense(mirna.X), _dense(mirna.layers[default])):
+        errors.append('mirna: X must equal its default layer {}'.format(default))
+    order = list(mirgff3.LAYER_RULES)
+    for a, b in zip(order, order[1:]):
+        if (_dense(mirna.layers[a]) > _dense(mirna.layers[b]) + 1e-9).any():
+            errors.append('mirna: layers[{!r}] exceeds layers[{!r}]'.format(a, b))
+    if not np.allclose(mdata.obs['libsize_mirna'].to_numpy(dtype=float), _dense(mirna.layers['all_forms']).sum(axis=1), rtol=1e-12, atol=1e-6):
+        errors.append("obs['libsize_mirna'] must be the sum of the isomiR counts")
+    if dict(mdata.uns.get('mirna_layers', {})) != dict(mirgff3.LAYER_RULES):
+        errors.append("uns['mirna_layers'] must record the layer rules")
+    for key in ('contract', 'route', 'provenance', 'reference', 'library_sizes'):
+        if key not in mdata.uns:
+            errors.append('uns lacks {!r}'.format(key))
+    reference = mdata.uns.get('reference', {})
+    if not reference.get('mirna_database') or not reference.get('mirna_release'):
+        errors.append("uns['reference'] must record mirna_database and mirna_release")
+    for key in ('image', 'workflow_commit'):
+        if key not in mdata.uns.get('provenance', {}):
+            errors.append("uns['provenance'] lacks {!r}".format(key))
+    return errors
+
+
+def validate(mdata):
+    errors = check(mdata)
+    if errors:
+        raise ContractError('; '.join(errors))
+
+
+# Exports of the route's own tables (UNITAS)
+
+def route_rows(mdata):
+    var = mdata.mod['isomir'].var
+    if var['route_name'].str.contains(',').any() or var['route_sequence'].str.contains(',').any():
+        raise ContractError('isomiRs listed by the route under several names; the route table cannot be split again')
+    return var, _dense(mdata.mod['isomir'].X)
+
+
+def unitas_mir_counts(mdata):
+    """mir_counts.tsv (unitas_mirtable.py) from the object: the isomiR counts per UNITAS name, as its simplified table."""
+    from unitas_mirgff3 import simplified
+    var, X = route_rows(mdata)
+    frame = pd.DataFrame(X.T, index=[simplified(str(n)) for n in var['route_name']], columns=mdata.obs_names)
+    table = frame.groupby(level=0, sort=True).sum()
+    table.index.name = 'mirna_id'
+    return table
+
+
+def unitas_isomir_counts(mdata):
+    """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`."""
+    var, X = route_rows(mdata)
+    frame = pd.DataFrame(X.T, index=(var['route_sequence'].astype(str) + '|' + var['route_name'].astype(str)).to_numpy(), columns=mdata.obs_names)
+    return frame.groupby(level=0, sort=True).sum()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    sub = parser.add_subparsers(dest='command', required=True)
+    b = sub.add_parser('build')
+    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'output'):
+        b.add_argument('--' + name, required=True)
+    v = sub.add_parser('validate')
+    v.add_argument('h5mu')
+    args = parser.parse_args(argv)
+    import mudata
+    if args.command == 'build':
+        mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route, args.image,
+                      args.workflow_commit)
+        try:
+            validate(mdata)
+        except ContractError as error:
+            fail('the object breaks the contract: {}'.format(error))
+        mdata.write(args.output)
+    else:
+        try:
+            validate(mudata.read_h5mu(args.h5mu))
+        except ContractError as error:
+            fail('{} breaks the contract: {}'.format(args.h5mu, error))
+
+
+if __name__ == '__main__':
+    main()
