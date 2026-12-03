@@ -13,7 +13,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from unitas_fixture import H9001, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
+from unitas_fixture import EVIDENCE_9001, H9001, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import smallrna_mudata  # noqa: E402
@@ -188,7 +188,7 @@ def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built)
 
 
 def switched(tmp_path):
-    files = inputs(tmp_path, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    files = inputs(tmp_path, extra=EVIDENCE_9001, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
     mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
                                   'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
     return tmp_path, mdata

@@ -38,12 +38,13 @@ LIBRARY_SIZES = collections.OrderedDict([
 UNASSIGNED = ('no annotation', 'low_complexity')
 ROUTE_COUNTING = {
     'unitas': {
-        'multi_hits': "UNITAS divides a read with several best hits by their number. The read's miRNA is derived from "
-                      "UNITAS's annotation matrix, which lists all hits of each read the same in every sample, not from "
-                      "its miR table, which names a trimmed sequence after whichever read produced it first in a sample "
-                      "(#554). Each hit takes an equal share of the read; `route_hits` is the read's number of hits, "
-                      "`hits` the number of miRNA features they go to and `weight` this feature's share, the same in "
-                      "every sample.",
+        'multi_hits': "The read's miRNA is derived from UNITAS's annotation matrix, which lists all best hits of each "
+                      "read the same in every sample, not from its miR table, which pools reads that trim to one sequence "
+                      "under the miRNA whose hairpin comes first in the reference file (#554). A read whose hits go to "
+                      "several miRNAs is shared in proportion to their reads from reads on one miRNA alone, summed over "
+                      "all samples (an equal share per hit when none has any). `route_hits` is the read's number of "
+                      "hits, `hits` the number of miRNA features they go to and `weight` this feature's share, the same "
+                      "in every sample.",
         'identical_mature_sequences': "miRNAs with identical mature sequences count as one: all their reads go to the last "
                                       "of them in the dump's mature file (mod['mirna'].var['route_reads'] true), the name "
                                       "UNITAS keeps for the sequence; the others (`same_sequence`) get no reads.",

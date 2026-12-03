@@ -108,6 +108,9 @@ M5 = H9002[12:34]
 SWITCH_TAIL = OTHER[H9002[34]]
 SWITCH_READ = M5 + SWITCH_TAIL
 SWITCH_LABELS = ['miR-9002-5p', 'miR-9001-5p(3A->C)']
+# miR-9001-5p's own reads, as many over both samples (4.5) as miR-9002-5p has from reads on it alone (its substituted
+# read), so the switching read is shared half and half.
+EVIDENCE_9001 = [('miR-9001-5p', H9001[12:34], {"+N0-3'": 2.25})]
 
 
 def switch_rows(sample, count=8):

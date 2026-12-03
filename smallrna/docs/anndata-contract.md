@@ -125,10 +125,13 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `route_hits` | int | the read's number of hits in the route (UNITAS: its hits in the annotation matrix; at least `hits`) |
 
 - **How a read is assigned** (UNITAS, #554): from its hits in UNITAS's annotation matrix, which lists each read with
-  all its best hits the same in every sample; each hit takes an equal share of the read (UNITAS's own division) and
-  goes to the feature its name resolves to. UNITAS's miR table is not used for this, because it names a trimmed
-  sequence after whichever read produced it first in a sample, so one read can be listed under different miRNAs in
-  different samples. The miRNA reads of the matrix and of the miR table are checked equal, read by read.
+  all its best hits the same in every sample; each hit goes to the feature its name resolves to. A read whose hits go
+  to several features is shared in proportion to each feature's reads from reads on that feature alone, summed over
+  all samples (an equal share per hit when none has any), so its share on a feature is the same in every sample.
+  UNITAS's miR table is not used for this: it files each hit under the read's tail-trimmed sequence and names that row
+  after the first hit in SeqMap's output, which follows the hairpin reference, so reads that trim to one sequence are
+  pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
+  table are checked equal, read by read.
 
 - **The route's own rows** (UNITAS): `obsm['route_rows']`, samples by the route's rows (sparse, float64), with
   `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns, as the route listed them. They are not

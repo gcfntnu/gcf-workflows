@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from test_quant_methods import dry_run, rule_block
-from unitas_fixture import (H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run,
+from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run,
                             substitute, switch_rows, tail_for, unitas_rows, write_route, write_simplified)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -72,8 +72,8 @@ def test_reads_go_to_the_features_unitas_names_them_after(route):
 
 def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_sample(tmp_path):
     """#554: UNITAS's tables give half of the read to miR-9001-5p in S1 and all of it to miR-9002-5p in S2; from its
-    hits in the annotation matrix it is split evenly between the two in both samples."""
-    tables = write_route(tmp_path, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    hits in the annotation matrix it is shared by the two miRNAs' own reads (equal here), the same in both samples."""
+    tables = write_route(tmp_path, extra=EVIDENCE_9001, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
     result = run(tmp_path, tables)
     assert result.returncode == 0, result.stderr
     _, samples, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
@@ -85,6 +85,22 @@ def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_s
     # UNITAS's own rows are kept as listed, per sample
     route = (tmp_path / 'unitas_route_rows.tsv').read_text()
     assert 'miR-9001-5p(3A->C) \t{}\t4.0\t0.0'.format(SWITCH_READ) in route
+
+
+def test_a_shared_read_follows_the_miRNAs_own_reads_over_all_samples(tmp_path):
+    """Without reads of its own, miR-9001-5p gets no share of the read it shares with miR-9002-5p."""
+    tables = write_route(tmp_path, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
+    shared = [r for r in rows if r['read'] == SWITCH_READ]
+    assert [(r['mirna'], r['counts'], r['weight'], r['route_hits']) for r in shared] == [('miR-9002-5p', {0: 8.0, 1: 8.0}, 1.0, 2)]
+
+
+def test_reads_without_own_evidence_split_by_their_hits():
+    """No feature of the read has reads of its own: each hit takes an equal share."""
+    counted = unitas_mirgff3.assign({'R': {0: 6.0}}, {'R': {'a': ['a-1', 'a-2'], 'b': ['b']}})
+    assert sorted((f, c, n) for _, f, c, _, n in counted) == [('a', {0: 4.0}, 3), ('b', {0: 2.0}, 3)]
 
 
 def test_a_label_with_two_mismatches_is_a_mirna_label(tmp_path):
