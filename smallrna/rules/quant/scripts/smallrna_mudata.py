@@ -14,6 +14,7 @@ import argparse
 import collections
 import json
 import os
+import re
 import sys
 
 import numpy as np
@@ -24,8 +25,11 @@ import mirgff3
 
 CONTRACT_VERSION = '0'
 MODALITIES = ('mirna', 'isomir')
-MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'sequence': str, 'hairpins': str, 'arm': str,
-                 'same_sequence': str, 'route_reads': bool, 'counted_in': str}
+MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
+                 'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
+                 'route_reads': bool, 'counted_in': str}
+MIMAT = re.compile(r'MIMAT\d{7}')
+MI = re.compile(r'MI\d{7}')
 # Where a miRNA feature can have counts: `all` layers; only `all_forms` (an arm feature: its reads have no placement);
 # `none` (a mature whose identical sequence the route counts under another name of `same_sequence`). A zero in a layer
 # the feature cannot be counted in is not a measurement.
@@ -176,6 +180,9 @@ def class_sizes(path, samples):
 def read_features(path):
     var = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False).set_index('mirna_id')
     var.index.name = None
+    absent = [c for c in MIRNA_COLUMNS if c not in var.columns and c != 'counted_in']
+    if absent:
+        fail('{}: no columns {}'.format(path, absent))
     if var.index.duplicated().any():
         fail('{}: duplicate miRNA features {}'.format(path, sorted(set(var.index[var.index.duplicated()]))[:5]))
     if set(var['route_reads']) - {'True', 'False'}:
@@ -183,6 +190,26 @@ def read_features(path):
     var['route_reads'] = var['route_reads'] == 'True'
     var['counted_in'] = [counted_in(k, r) for k, r in zip(var['kind'], var['route_reads'])]
     return var[list(MIRNA_COLUMNS)]
+
+
+def identifier_errors(var, database):
+    """The contract's rules for the miRBase columns of mod['mirna'].var."""
+    errors = []
+    # Written objects store string columns as categoricals: compare them as plain strings.
+    var = var[['kind', 'accession', 'mirbase_name', 'mirbase_accession', 'mirbase_hairpins', 'hairpin_accessions']].astype(str)
+    names, accessions = [s.split(',') for s in var['mirbase_hairpins']], [s.split(',') for s in var['hairpin_accessions']]
+    if [len(n) for n in names] != [len(a) for a in accessions]:
+        errors.append("mirna: var['mirbase_hairpins'] and var['hairpin_accessions'] must list as many items")
+    if not all(MI.fullmatch(a) for a in ','.join(var['hairpin_accessions']).split(',') if a) or \
+            not all(MIMAT.fullmatch(a) for a in var['mirbase_accession'] if a):
+        errors.append("mirna: var['mirbase_accession'] must be MIMAT and var['hairpin_accessions'] MI accessions")
+    arms, matures = var[var['kind'] == 'arm'], var[var['kind'] == 'mature']
+    if (arms['mirbase_name'] != '').any() or (arms['mirbase_accession'] != '').any():
+        errors.append('mirna: an arm feature has a miRBase mature name or accession')
+    if database == 'mirbase' and ((matures['mirbase_name'] == '').any() or (matures['mirbase_accession'] != matures['accession']).any()
+                                  or (var['mirbase_hairpins'] == '').any()):
+        errors.append('mirna: from a miRBase reference, every mature has its miRBase name and accession, and every feature its miRBase hairpins')
+    return errors
 
 
 def counted_in(kind, route_reads):
@@ -374,6 +401,7 @@ def check(mdata):
     matures = mirna.var[mirna.var['kind'] == 'mature']
     if (matures['sequence'] == '').any() or (matures['accession'] == '').any():
         errors.append('mirna: a mature feature without sequence or accession')
+    errors += identifier_errors(mirna.var, mdata.uns.get('reference', {}).get('mirna_database'))
     var = isomir.var
     unknown = sorted(set(var['mirna']) - set(mirna.var_names))
     if unknown:

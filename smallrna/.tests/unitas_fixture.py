@@ -137,6 +137,20 @@ def write_dump(dump):
     (dump / 'miRBase_hairpin_non-Mouse.fas').write_text('>hsa-mir-9001 MI8\n{}\n'.format(H9001))
 
 
+# The release's hairpin.fa as gcfdb keeps it (one organism; a human line checks the organism is read from the header):
+# miR-9002 stands for two miRBase hairpins of one sequence, and miR-9004 is named differently by miRBase.
+RELEASE_HAIRPINS = [('mmu-let-7z-1', 'MI9000001', H1), ('mmu-let-7z-2', 'MI9000002', H2), ('mmu-mir-9001', 'MI9000003', H9001),
+                    ('mmu-mir-9002-1', 'MI9000004', H9002), ('mmu-mir-9002-2', 'MI9000005', H9002),
+                    ('mmu-mir-9003a', 'MI9000006', H9003A), ('mmu-mir-9003b', 'MI9000007', H9003B), ('mmu-mir-9004c', 'MI9000008', H9004)]
+
+
+def write_release_hairpins(path, records=RELEASE_HAIRPINS):
+    lines = ['>{} {} {} {} {} stem-loop\n{}'.format(n, a, *(('Mus', 'musculus', n[4:]) if n.startswith('mmu') else ('Homo', 'sapiens', n[4:])), s)
+             for n, a, s in records]
+    lines.append('>hsa-mir-9001 MI8000003 Homo sapiens mir-9001 stem-loop\n{}'.format(H9001))
+    path.write_text('\n'.join(lines) + '\n')
+
+
 def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, labels=None):
     """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables and annotation matrix, mir_counts.tsv and
     isomir_counts.tsv (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR
@@ -144,6 +158,7 @@ def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, lab
     `per_sample(sample)` rows to that sample's, as UNITAS would write them; `labels` {read: [labels]} sets a read's hits
     in the matrices. Returns the miR tables; each sample's matrix is beside its table."""
     write_dump(base / 'dump')
+    write_release_hairpins(base / 'hairpin.fa')
     tables, simplified = [], []
     for sample, scale in zip(SAMPLES, scales):
         out = base / 'unitas' / sample
@@ -169,5 +184,6 @@ def run(base, tables):
                            '--tool', 'gcfntnu/unitas:test', '--gff', str(base / 'unitas.mirgff3.gff'),
                            '--features', str(base / 'unitas_mirna_features.tsv'), '--route-rows', str(base / 'unitas_route_rows.tsv'),
                            '--tables', *map(str, tables),
-                           '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables]],
+                           '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables],
+                           '--mirbase-hairpins', *([str(base / 'hairpin.fa')] if (base / 'hairpin.fa').exists() else [])],
                           capture_output=True, text=True)

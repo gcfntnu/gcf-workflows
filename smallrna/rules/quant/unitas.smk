@@ -298,7 +298,10 @@ rule unitas_mirgff3:
         matrices = expand(rules.unitas.output.full_annotation, sample=SAMPLES),
         counts = rules.unitas_mirtable.output.counts,
         db = rules.unitas_db.output.db,
-        reference = rules.unitas_reference.output
+        reference = rules.unitas_reference.output,
+        # A miRBase dump: the release's hairpins (db.mirbase.release, checked equal to the dump's by unitas_reference),
+        # for the features' miRBase hairpin IDs and MI accessions.
+        mirbase_hairpins = rules.mirbase_hairpin_fasta.output.fasta if UNITAS_MIRNA_DB == 'mirbase' else []
     output:
         gff = join(QUANT_INTERIM, 'unitas', 'unitas.mirgff3.gff'),
         features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv'),
@@ -311,7 +314,7 @@ rule unitas_mirgff3:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
         '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} '
-        '--tables {input.tables:q} --annotation-matrices {input.matrices:q}'
+        '--tables {input.tables:q} --annotation-matrices {input.matrices:q} --mirbase-hairpins {input.mirbase_hairpins:q}'
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.

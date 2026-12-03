@@ -5,8 +5,9 @@ import sys
 import pytest
 
 from test_quant_methods import dry_run, rule_block
-from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run,
-                            substitute, switch_rows, tail_for, unitas_rows, write_route, write_simplified)
+from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
+                            SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
+                            write_simplified)
 
 sys.path.insert(0, str(SCRIPTS))
 
@@ -41,6 +42,42 @@ def test_features_are_the_dump_matures_and_the_arms_without_one_mature(route):
     assert feats['miR-9003a-3p']['same_sequence'] == 'miR-9003b-3p'
     assert (feats['miR-9003a-3p']['route_reads'], feats['miR-9003b-3p']['route_reads']) == ('False', 'True')
     assert feats['miR-9001-3p']['sequence'] == '' and feats['miR-9001-3p']['accession'] == ''
+
+
+def test_features_carry_their_mirbase_identifiers(route):
+    """Matures: miRBase ID and MIMAT from the dump. Hairpins: joined by sequence to the release, so a route hairpin can
+    stand for several miRBase hairpins, under another name."""
+    feats = read_features(route / 'unitas_mirna_features.tsv')
+    let7 = feats['let-7z-5p']
+    assert (let7['mirbase_name'], let7['mirbase_accession']) == ('mmu-let-7z-5p', 'MIMAT9000001')
+    assert (let7['mirbase_hairpins'], let7['hairpin_accessions']) == ('mmu-let-7z-1,mmu-let-7z-2', 'MI9000001,MI9000002')
+    assert (feats['miR-9002-5p']['mirbase_hairpins'], feats['miR-9002-5p']['hairpin_accessions']) == \
+        ('mmu-mir-9002-1,mmu-mir-9002-2', 'MI9000004,MI9000005')
+    assert feats['miR-9004-5p']['mirbase_hairpins'] == 'mmu-mir-9004c'
+    arm = feats['miR-9001-3p']
+    assert arm['kind'] == 'arm' and (arm['mirbase_name'], arm['mirbase_accession'], arm['mirbase_hairpins']) == ('', '', 'mmu-mir-9001')
+    assert 'hairpin.fa sha256 ' in (route / 'unitas.mirgff3.gff').read_text()
+
+
+def test_a_dump_hairpin_the_release_lacks_stops(tmp_path):
+    tables = write_route(tmp_path)
+    write_release_hairpins(tmp_path / 'hairpin.fa', [r for r in RELEASE_HAIRPINS if r[0] != 'mmu-mir-9004c'])
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and "dump hairpins ['miR-9004']" in result.stderr
+
+
+def test_a_mirgenedb_dump_gives_mimat_aliases_only(tmp_path):
+    tables = write_route(tmp_path)
+    (tmp_path / 'hairpin.fa').unlink()
+    (tmp_path / 'reference.tsv').write_text((tmp_path / 'reference.tsv').read_text().replace('\tmirbase\t', '\tmirgenedb\t'))
+    (tmp_path / 'dump/gcf_mirgenedb.gff3').write_text('##gff-version 3\n'
+                                                     'chr1\t.\tmiRNA\t1\t22\t.\t+\t.\tID=MIMAT9000001;Alias=MIMAT0000001\n'
+                                                     'chr1\t.\tmiRNA\t1\t22\t.\t+\t.\tID=MIMAT9000002\n')
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    feats = read_features(tmp_path / 'unitas_mirna_features.tsv')
+    assert feats['let-7z-5p']['mirbase_accession'] == 'MIMAT0000001' and feats['miR-9001-5p']['mirbase_accession'] == ''
+    assert {f['mirbase_name'] for f in feats.values()} == {''} and {f['hairpin_accessions'] for f in feats.values()} == {''}
 
 
 def test_reads_go_to_the_features_unitas_names_them_after(route):
@@ -174,6 +211,14 @@ def test_a_mature_outside_every_hairpin_stops(tmp_path):
 H5MU = 'data/tmp/smallrna/quant/unitas/unitas.h5mu'
 
 
+def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
+    def select(settings):
+        settings.setdefault('db', {}).setdefault('unitas', {})['mirna_db'] = 'mirgenedb'
+    returncode, output = dry_run(tmp_path, 'unitas', select, printshell=True, target=H5MU)
+    assert returncode == 0, output
+    assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
+
+
 def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target=H5MU)
     assert returncode == 0, output
@@ -182,6 +227,7 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(t
     assert '--tables data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.miR-table_Mouse.txt' in gff
     assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in gff
     assert '--mir-counts data/tmp/smallrna/quant/unitas/mir_counts.tsv' in gff
+    assert '--mirbase-hairpins data/ext/mirbase/mus_musculus/release-' in gff and '/fasta/hairpin.fa' in gff
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
