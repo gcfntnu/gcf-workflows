@@ -17,7 +17,8 @@ and `mirtop counts --add-extra`) find none of its rows. This writes a copy for m
 The route's own feature and hairpin stay as `mirna_id` and `hairpin_id`. Rows mirtop cannot take are left out, and
 counted in the header (`## MIRTOP:`): reads with a base other than A, C, G or T (no UID; mirtop stops on them), features
 without a miRBase name (hairpin arms without a mature), and matures the miRBase GFF3 does not annotate on the read's
-hairpin, under their name or another of their sequence (e.g. a mature inside a longer one annotated there). A read
+hairpin, under their name or another of their sequence (a mature that lies inside, or overlaps, another one annotated
+there, or that the GFF3 annotates on no hairpin). A read
 count that is not a whole number stops the script.
 
 Usage: unitas_mirtop.py --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv --dump DIR --organism ORG

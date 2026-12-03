@@ -185,8 +185,8 @@ This file names reads by the route's features and hairpins, gives each line the 
 
 Left out, and counted in its `## MIRTOP:` header line: reads with a base other than A, C, G or T (mirtop has no UID for
 them and stops on them), features without a miRBase name (hairpin arms without a mature), and matures the release's
-GFF3 annotates on the read's hairpin neither under their name nor under another of their sequence (e.g. a mature inside
-a longer one annotated there). A read count that is not whole stops it. mirtop 0.4.30's validator takes
+GFF3 annotates on the read's hairpin neither under their name nor under another of their sequence (a mature that lies
+inside, or overlaps, another one annotated there, or that the GFF3 annotates on no hairpin). A read count that is not whole stops it. mirtop 0.4.30's validator takes
 every line, and `mirtop export --format isomir` (with the release's `hairpin.fa` and GFF3, which the
 `## MIRTOP_REFERENCE:` line names by checksum) keeps every line, which `isomiRs::IsomirDataSeqFromMirtop` reads.
 
