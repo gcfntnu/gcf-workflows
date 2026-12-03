@@ -197,10 +197,11 @@ def identifier_errors(var, database):
     errors = []
     # Written objects store string columns as categoricals: compare them as plain strings.
     var = var[['kind', 'accession', 'mirbase_name', 'mirbase_accession', 'mirbase_hairpins', 'hairpin_accessions']].astype(str)
-    names, accessions = [s.split(',') for s in var['mirbase_hairpins']], [s.split(',') for s in var['hairpin_accessions']]
-    if [len(n) for n in names] != [len(a) for a in accessions]:
+    items = lambda s: s.split(',') if s else []  # an empty field is an empty list; an empty item is an error
+    names, accessions = [items(s) for s in var['mirbase_hairpins']], [items(s) for s in var['hairpin_accessions']]
+    if [len(n) for n in names] != [len(a) for a in accessions] or any('' in n for n in names):
         errors.append("mirna: var['mirbase_hairpins'] and var['hairpin_accessions'] must list as many items")
-    if not all(MI.fullmatch(a) for a in ','.join(var['hairpin_accessions']).split(',') if a) or \
+    if not all(MI.fullmatch(a) for a_list in accessions for a in a_list) or \
             not all(MIMAT.fullmatch(a) for a in var['mirbase_accession'] if a):
         errors.append("mirna: var['mirbase_accession'] must be MIMAT and var['hairpin_accessions'] MI accessions")
     arms, matures = var[var['kind'] == 'arm'], var[var['kind'] == 'mature']
@@ -209,6 +210,8 @@ def identifier_errors(var, database):
     if database == 'mirbase' and ((matures['mirbase_name'] == '').any() or (matures['mirbase_accession'] != matures['accession']).any()
                                   or (var['mirbase_hairpins'] == '').any()):
         errors.append('mirna: from a miRBase reference, every mature has its miRBase name and accession, and every feature its miRBase hairpins')
+    if database == 'mirgenedb' and ((var['mirbase_name'] != '') | (var['mirbase_hairpins'] != '') | (var['hairpin_accessions'] != '')).any():
+        errors.append('mirna: a MirGeneDB reference records no miRBase names or hairpins')
     return errors
 
 

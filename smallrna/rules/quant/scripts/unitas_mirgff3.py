@@ -175,8 +175,9 @@ def mirgenedb_aliases(dump):
             fields = line.rstrip('\n').split('\t')
             if len(fields) == 9 and fields[2] == 'miRNA':
                 attributes = dict(a.split('=', 1) for a in fields[8].split(';') if '=' in a)
-                if attributes.get('Alias', '').startswith('MIMAT'):
-                    out[attributes['ID']] = attributes['Alias']
+                mimat = sorted({a for a in attributes.get('Alias', '').split(',') if a.startswith('MIMAT')})
+                if len(mimat) == 1:
+                    out[attributes['ID']] = mimat[0]
     return out
 
 
