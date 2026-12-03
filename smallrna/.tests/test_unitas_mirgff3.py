@@ -5,8 +5,8 @@ import sys
 import pytest
 
 from test_quant_methods import dry_run, rule_block
-from unitas_fixture import (H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, run, substitute, tail_for,
-                            unitas_rows, write_route, write_simplified)
+from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run,
+                            substitute, switch_rows, tail_for, unitas_rows, write_route, write_simplified)
 
 sys.path.insert(0, str(SCRIPTS))
 
@@ -51,21 +51,82 @@ def test_reads_go_to_the_features_unitas_names_them_after(route):
     tail = tail_for(LET7, H1)
     assert by[(LET7, 'let-7z-5p')]['counts'] == {0: 7, 1: 14} and by[(LET7, 'let-7z-5p')]['variant'] == 'NA'
     tailed = by[(LET7 + tail, 'let-7z-5p')]
-    assert tailed['counts'] == {0: 3, 1: 6} and (tailed['iso_add3p_nt'], tailed['route_sequence']) == (tail, LET7)
+    assert tailed['counts'] == {0: 3, 1: 6} and (tailed['iso_add3p_nt'], tailed['route_name'], tailed['route_hits']) == (tail, 'let-7z-5p', 1)
     trimmed = by[(LET7[1:], 'let-7z-5p')]  # let-7z-1-5p: the hairpin arm's mature
-    assert (trimmed['iso_5p'], trimmed['route_name'], trimmed['hairpin']) == (1, 'let-7z-1-5p ', 'let-7z-1')
+    assert (trimmed['iso_5p'], trimmed['route_name'], trimmed['hairpin']) == (1, 'let-7z-1-5p', 'let-7z-1')
     arm = by[(H9001[60:81], 'miR-9001-3p')]
     assert (arm['placement'], arm['variant'], arm['counts']) == ('no_mature', 'NA', {0: 2, 1: 2})
     snv = by[(substitute(H9002[12:34], 5), 'miR-9002-5p')]
     assert (snv['iso_snv_pos'], snv['iso_snv_region'], snv['counts']) == (5, 'seed', {0: 1.5, 1: 3.0})
     assert by[(H9002[56:78] + 'AA', 'miR-9002-3p')]['counts'] == {0: 1, 1: 1}
     assert by[(SAME, 'miR-9003b-3p')]['counts'] == {0: 6, 1: 12}
-    longer = by[(H9003A[56:79], 'miR-9003a-3p')]  # named after the other mature of the sequence: kept there
-    assert (longer['iso_3p'], longer['hairpin']) == (1, 'miR-9003a')
+    # named after the other mature of the sequence: identical matures count as one, on the name UNITAS keeps
+    longer = by[(H9003A[56:79], 'miR-9003b-3p')]
+    assert (longer['iso_3p'], longer['hairpin'], longer['route_name']) == (1, 'miR-9003a', 'miR-9003a-3p')
+    assert not any(r['mirna'] == 'miR-9003a-3p' for r in rows)
     assert by[(H9004[20:42], 'miR-9004-5p')]['counts'] == {0: 2, 1: 2}
     upstream = by[(H9004[19:42], 'miR-9004-5p')]  # miR-9004-3p: the arm's one mature by position
-    assert (upstream['iso_5p'], upstream['route_name']) == (-1, 'miR-9004-3p ')
-    assert all(r['hits'] == 1 and r['weight'] == 1.0 for r in rows)
+    assert (upstream['iso_5p'], upstream['route_name']) == (-1, 'miR-9004-3p')
+    assert all(r['hits'] == 1 and r['weight'] == 1.0 and r['route_hits'] == 1 for r in rows)
+
+
+def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_sample(tmp_path):
+    """#554: UNITAS's tables give half of the read to miR-9001-5p in S1 and all of it to miR-9002-5p in S2; from its
+    hits in the annotation matrix it is shared by the two miRNAs' own reads (equal here), the same in both samples."""
+    tables = write_route(tmp_path, extra=EVIDENCE_9001, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    _, samples, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
+    by = {(r['read'], r['mirna']): r for r in rows}
+    for mirna in ('miR-9002-5p', 'miR-9001-5p'):
+        row = by[(SWITCH_READ, mirna)]
+        assert row['counts'] == {0: 4.0, 1: 4.0} and (row['hits'], row['route_hits'], row['weight']) == (2, 2, 0.5)
+    assert by[(SWITCH_READ, 'miR-9002-5p')]['placement'] == 'placed' and by[(SWITCH_READ, 'miR-9001-5p')]['placement'] == 'beyond_limits'
+    # UNITAS's own rows are kept as listed, per sample
+    route = (tmp_path / 'unitas_route_rows.tsv').read_text()
+    assert 'miR-9001-5p(3A->C) \t{}\t4.0\t0.0'.format(SWITCH_READ) in route
+
+
+def test_a_shared_read_follows_the_miRNAs_own_reads_over_all_samples(tmp_path):
+    """Without reads of its own, miR-9001-5p gets no share of the read it shares with miR-9002-5p."""
+    tables = write_route(tmp_path, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
+    shared = [r for r in rows if r['read'] == SWITCH_READ]
+    assert [(r['mirna'], r['counts'], r['weight'], r['route_hits']) for r in shared] == [('miR-9002-5p', {0: 8.0, 1: 8.0}, 1.0, 2)]
+
+
+def test_reads_without_own_evidence_split_by_their_hits():
+    """No feature of the read has reads of its own: each hit takes an equal share."""
+    counted = unitas_mirgff3.assign({'R': {0: 6.0}}, {'R': {'a': ['a-1', 'a-2'], 'b': ['b']}})
+    assert sorted((f, c, n) for _, f, c, _, n in counted) == [('a', {0: 4.0}, 3), ('b', {0: 2.0}, 3)]
+
+
+def test_a_label_with_two_mismatches_is_a_mirna_label(tmp_path):
+    """UNITAS writes two mismatches as `(<pos><ref>-><alt>|<pos><ref>-><alt>)`; the `|` is not another class's."""
+    read = substitute(substitute(H9002[12:34], 5), 9)
+    name = 'miR-9002-5p(5{}->{}|9{}->{}) '.format(H9002[16], read[4], H9002[20], read[8])
+    tables = write_route(tmp_path, extra=[(name, read, {"+N0-3'": 2})])
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
+    row = next(r for r in rows if r['read'] == read)
+    assert (row['mirna'], row['route_name'], row['counts']) == ('miR-9002-5p', name.strip(), {0: 2.0, 1: 2.0})
+
+
+def test_labels_that_differ_between_samples_stop(tmp_path):
+    tables = write_route(tmp_path, per_sample=switch_rows)  # the matrices list the names the tables use
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and 'differ from another sample' in result.stderr
+
+
+def test_a_read_missing_from_the_annotation_matrix_stops(tmp_path):
+    tables = write_route(tmp_path)
+    matrix = tables[0].parent / 'unitas.full_annotation_matrix.txt'
+    matrix.write_text('\n'.join(l for l in matrix.read_text().splitlines() if not l.startswith(H9001[60:81] + '\t')) + '\n')
+    result = run(tmp_path, tables)
+    assert result.returncode != 0 and 'miRNA reads differ between the annotation matrix and the miR table' in result.stderr
 
 
 def test_rows_add_up_to_unitas_tables(route):
@@ -83,7 +144,8 @@ def test_an_unknown_name_stops(tmp_path):
     tables = write_route(tmp_path, mutate=lambda s, rows: rows + [('miR-77777-5p', 'ACGT' * 5, {"+N0-3'": 1})])
     write_simplified(tmp_path / 'unitas/S1/miR-table_Mouse.simplified.txt', unitas_rows(1))
     result = run(tmp_path, tables)
-    assert result.returncode != 0 and "'miR-77777-5p' is neither a mature miRNA nor a hairpin arm" in result.stderr
+    # the matrix label is no miRNA of the dump, so the read is missing from the matrix's miRNA reads
+    assert result.returncode != 0 and 'only in the table [\'{}\']'.format('ACGT' * 5) in result.stderr
 
 
 def test_tails_that_do_not_add_up_stop(tmp_path):
@@ -117,7 +179,8 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(t
     assert returncode == 0, output
     gff = rule_block(output, 'unitas_mirgff3')
     assert '--dump data/ext/unitas/' in gff and '--organism mus_musculus' in gff and '--tool gcfntnu/unitas:' in gff
-    assert 'data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.miR-table_Mouse.txt' in gff
+    assert '--tables data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.miR-table_Mouse.txt' in gff
+    assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in gff
     assert '--mir-counts data/tmp/smallrna/quant/unitas/mir_counts.tsv' in gff
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build

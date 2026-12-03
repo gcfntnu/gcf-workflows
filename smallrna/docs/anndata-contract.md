@@ -87,10 +87,11 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `hairpins` | str | the hairpins that hold the sequence, comma-separated |
   | `arm` | str | `5p`, `3p` (or both, comma-separated, when the hairpins differ) |
   | `same_sequence` | str | other matures with the identical sequence, comma-separated |
-  | `route_reads` | bool | false when the route counts this sequence's own reads under another name of `same_sequence` |
+  | `route_reads` | bool | false when the route counts this sequence's reads under another name of `same_sequence` |
 
   How the route treats miRNAs with identical mature sequences is recorded (`same_sequence`, `route_reads`,
-  `uns['route_counting']`), not changed.
+  `uns['route_counting']`). UNITAS: they count as one, all their reads on the member with `route_reads` true (the
+  name UNITAS keeps for the sequence); the others have no reads.
 
 ## 3. The `isomir` modality
 
@@ -119,13 +120,23 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `iso_snv_ref`, `iso_snv_alt` | str | the hairpin base and the read base |
   | `variant`, `cigar` | str | mirGFF3 `Variant` (`NA`: the mature sequence, or no placement) and `Cigar` |
   | `hits` | int | the number of miRNAs the read is counted on in this object |
-  | `weight` | float | the share of the read's counts in this row, so a read's rows add up to it once |
-  | `route_name`, `route_sequence` | str | the route's own name and sequence for the read (comma-separated when the route listed it in several rows) |
+  | `weight` | float | the share of the read's counts in this row, the same in every sample; a read's rows add up to it once |
+  | `route_name` | str | the route's names for the read that lead to this miRNA (comma-separated). UNITAS: its hits in the annotation matrix |
+  | `route_hits` | int | the read's number of hits in the route (UNITAS: its hits in the annotation matrix; at least `hits`) |
+
+- **How a read is assigned** (UNITAS, #554): from its hits in UNITAS's annotation matrix, which lists each read with
+  all its best hits the same in every sample; each hit goes to the feature its name resolves to. A read whose hits go
+  to several features is shared in proportion to each feature's reads from reads on that feature alone, summed over
+  all samples (an equal share per hit when none has any), so its share on a feature is the same in every sample.
+  UNITAS's miR table is not used for this: it files each hit under the read's tail-trimmed sequence and names that row
+  after the first hit in SeqMap's output, which follows the hairpin reference, so reads that trim to one sequence are
+  pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
+  table are checked equal, read by read.
 
 - **The route's own rows** (UNITAS): `obsm['route_rows']`, samples by the route's rows (sparse, float64), with
-  `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns. A read the route lists in several rows
-  that resolve to one miRNA is one isomiR row, so the route's own tables cannot be split back from `X`; they are
-  exported from these rows. The validator checks that they add up to `X` per sample.
+  `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns, as the route listed them. They are not
+  the assignment in `X` (above), so the route's own tables are exported from these rows; the validator checks that
+  they add up to `X` per sample.
 
 ### mirGFF3
 
@@ -140,7 +151,7 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | `Variant` (with `Cigar` and `Read` for the details) | the typed variant columns |
 | `COLDATA` | the shared `obs` |
 | header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | `uns['provenance']['mirgff3']`, `uns['reference']` |
-| `placement`, `weight`, `route_name`, `route_sequence` (this workflow's attributes) | the same columns |
+| `placement`, `weight`, `route_name`, `route_hits` (this workflow's attributes) | the same columns |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement.
 No `UID` is written: the MINTplates encoding mirtop uses for it has its own terms of use. mirGFF3 1.2 lists `UID` as
@@ -156,7 +167,8 @@ rows of that miRNA its rule selects, and that `X` equals the default layer. As t
 UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the route's own rows
 (`mod['isomir'].obsm['route_rows']`) summed per name (as UNITAS shortens it), not a layer per miRNA. The mirGFF3 step
 checks this for every name and sample and stops on a difference; the tests reproduce the delivered `mir_counts.tsv` and
-`isomir_counts.tsv` from the object, also for a read UNITAS lists under two names.
+`isomir_counts.tsv` from the object, also for a read UNITAS lists under two names. The validator also checks that a
+read's share on each miRNA is the same in every sample (`weight`).
 
 ## 5. Integrity
 

@@ -170,13 +170,14 @@ def features():
 
 def test_isomir_rows_record_hits_weights_and_merge_rows_of_one_read_and_mirna():
     canonical, shared, far = mature('5p'), window('3p', 0, -1), window('5p', -5, 0)
-    counted = [(canonical, 'm5', [3, 1], 'm5', canonical),
-               (canonical, 'm5', [2, 0], 'm5(x)', canonical[:-1]),  # one read under two of the route's rows
-               (shared, 'm3', [5, 5], 'm3', shared), (shared, 'hp-arm', [5, 5], 'hp-arm', shared),  # a multi-hit read
-               (far, 'm5', [0, 4], 'hp-5p', far)]
+    counted = [(canonical, 'm5', [3, 1], 'm5', 2),
+               (canonical, 'm5', [2, 0], 'm5(x)', 2),  # two hits of one read on one feature
+               (shared, 'm3', [5, 5], 'm3', 2), (shared, 'hp-arm', [5, 5], 'hp-arm', 2),  # a read on two features
+               (far, 'm5', [0, 4], 'hp-5p', 1)]
     rows = {(r['read'], r['mirna']): r for r in mirgff3.isomir_rows(counted, features(), {'hp': HAIRPIN})}
     first = rows[(canonical, 'm5')]
-    assert first['counts'] == {0: 5.0, 1: 1.0} and first['route_name'] == 'm5,m5(x)' and (first['hits'], first['weight']) == (1, 1.0)
+    assert first['counts'] == {0: 5.0, 1: 1.0} and first['route_name'] == 'm5,m5(x)'
+    assert (first['hits'], first['weight'], first['route_hits']) == (1, 1.0, 2)
     assert [(rows[(shared, m)]['hits'], rows[(shared, m)]['weight']) for m in ('m3', 'hp-arm')] == [(2, 0.5), (2, 0.5)]
     assert rows[(shared, 'm3')]['placement'] == 'placed' and rows[(shared, 'm3')]['iso_3p'] == -1
     arm = rows[(shared, 'hp-arm')]
@@ -184,6 +185,11 @@ def test_isomir_rows_record_hits_weights_and_merge_rows_of_one_read_and_mirna():
     beyond = rows[(far, 'm5')]
     assert beyond['placement'] == mirgff3.BEYOND and (beyond['iso_5p'], beyond['iso_snv'], beyond['variant']) == (0, 0, 'NA')
     assert (beyond['hairpin'], beyond['start']) == ('hp', 8)  # located on the hairpin, without variant fields
+
+
+def test_isomir_rows_reject_a_read_given_two_hit_counts():
+    with pytest.raises(ValueError, match='hits in the route'):
+        mirgff3.isomir_rows([(mature('5p'), 'm5', [1, 0], 'm5', 1), (mature('5p'), 'm3', [1, 0], 'm3', 2)], features(), {'hp': HAIRPIN})
 
 
 def test_isomir_rows_reject_an_unknown_mirna():
@@ -206,8 +212,8 @@ def test_layer_rules():
 
 def test_mirgff3_round_trip(tmp_path):
     reads = [mature('5p'), substitute(window('5p', -1, 2), 9) + tail('5p', 2, 1), window('5p', -5, 0), mature('3p') + tail('3p', 0, 2)]
-    counted = [(r, 'm5' if i < 3 else 'm3', [i + 1, 0.25 * i], 'name {};x'.format(i), r) for i, r in enumerate(reads)]
-    counted.append((window('3p', 1, 0), 'hp-arm', [0, 7], 'hp-arm', 'S'))
+    counted = [(r, 'm5' if i < 3 else 'm3', [i + 1, 0.25 * i], 'name {};x'.format(i), i + 1) for i, r in enumerate(reads)]
+    counted.append((window('3p', 1, 0), 'hp-arm', [0, 7], 'hp-arm', 1))
     rows = mirgff3.isomir_rows(counted, features(), {'hp': HAIRPIN})
     path = tmp_path / 'route.gff'
     mirgff3.write(path, rows, ['S1', 'S 2'], 'mirbase', '22', ['unitas image:1'], ['REFERENCE: x'])
@@ -221,7 +227,7 @@ def test_mirgff3_round_trip(tmp_path):
     assert any('Filter=PASS:ignore;placement=beyond_limits' in line for line in text)
     header, samples, back = mirgff3.read(path)
     assert samples == ['S1', 'S 2'] and header['mirGFF3'] == '1.2' and header['REFERENCE'] == 'x'
-    keys = ['read', 'mirna', 'hairpin', 'start', 'end', 'counts', 'hits', 'weight', 'placement', 'route_name', 'route_sequence',
+    keys = ['read', 'mirna', 'hairpin', 'start', 'end', 'counts', 'hits', 'weight', 'placement', 'route_name', 'route_hits',
             'iso_5p', 'iso_3p', 'iso_add3p', 'iso_add3p_nt', 'iso_snv', 'iso_snv_pos', 'iso_snv_region', 'iso_snv_ref',
             'iso_snv_alt', 'variant', 'cigar']
     assert [{k: r[k] for k in keys} for r in back] == [{k: r[k] for k in keys} for r in rows]

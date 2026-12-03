@@ -285,11 +285,14 @@ rule unitas_mirna_anndata:
         '--output {output} '
 
 # The route's isomiRs in one definition (#549, smallrna/docs/anndata-contract.md): each read UNITAS counted on a species
-# miRNA, placed on its hairpin (scripts/mirgff3.py) and written as mirGFF3, with the miRNA features of the dump. Stops
-# when UNITAS's rows do not add up to its own tables or name a miRNA the dump does not have.
+# miRNA, assigned from its hits in UNITAS's annotation matrix by one rule for every sample (#554), placed on its hairpin
+# (scripts/mirgff3.py) and written as mirGFF3, with the miRNA features of the dump. Stops when UNITAS's rows do not add
+# up to its own tables, when the matrix and the miR table disagree on a sample's miRNA reads, or on a miRNA the dump
+# does not have.
 rule unitas_mirgff3:
     input:
         tables = expand(rules.unitas.output.mirtable_ext, sample=SAMPLES),
+        matrices = expand(rules.unitas.output.full_annotation, sample=SAMPLES),
         counts = rules.unitas_mirtable.output.counts,
         db = rules.unitas_db.output.db,
         reference = rules.unitas_reference.output
@@ -304,7 +307,8 @@ rule unitas_mirgff3:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
-        '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} {input.tables:q}'
+        '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} '
+        '--tables {input.tables:q} --annotation-matrices {input.matrices:q}'
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.

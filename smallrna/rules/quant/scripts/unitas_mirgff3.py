@@ -1,33 +1,40 @@
 #!/usr/bin/env python
 """UNITAS's species miRNA reads as mirGFF3, and the miRNA features of its reference (#549).
 
-Reads each sample's unitas.miR-table_<Species>.txt (the directory name is the sample) and the reference dump the run
-used, and writes:
-- the mirGFF3 (mirgff3.py): one line per read sequence and miRNA feature. UNITAS lists the read without its
-  non-templated 3' tail, with the reads split by tail (`+N0-3'` none, `A-tailed_reads`, ...); each read is rebuilt as
-  the sequence plus its tail, as the benchmark's adapters.unitas_isomirs does, and placed by mirgff3.place();
+Reads each sample's unitas.full_annotation_matrix.txt and unitas.miR-table_<Species>.txt (the directory name is the
+sample) and the reference dump the run used, and writes:
+- the mirGFF3 (mirgff3.py): one line per read sequence and miRNA feature, the read placed by mirgff3.place();
 - the feature table of the `mirna` modality: every mature miRNA of the organism in the dump (miRBase_mature, or
   MirGeneDB's mature and star sequences in a MirGeneDB dump), with the hairpins that hold it, and a feature for each
   hairpin arm (`<hairpin>-5p`, `<hairpin>-3p`) without exactly one mature sequence (by position, as UNITAS tells the
   arms apart), unless a mature has that name.
 
-Which reads count, and on which miRNA, stays UNITAS's decision. UNITAS names a read that is a mature sequence (or one
-with a 3' tail) after that mature, and any other read after the hairpin and arm it placed it on (`<hairpin>-5p`, with
-`(<position><ref>-><alt>)` for internal mismatches). Both are taken as its simplified table takes them (unitas.pl: the
-name up to its arm), and a hairpin-arm name goes to the mature on that arm: the only one; of several, the one the read
-places on best; with none (or none that the read places on), the arm feature. A name that is neither stops the script.
+Which reads are miRNA reads, and their best hits, stay UNITAS's decision; which miRNA a read is counted on is
+derived here, by one rule for every sample (#554). UNITAS's miR table files each hit under the read's tail-trimmed
+sequence and names that row after the first hit recorded for it (unitas.pl `targets_per_miRspecies`), in the order of
+SeqMap's output, which follows the hairpin reference: reads of different miRNAs that trim to one sequence are pooled
+under the miRNA whose hairpin comes first in the reference file, and whether such reads occur differs between samples. Its annotation matrix lists each read
+sequence with its count and all its best hits, the same in every sample, and is used instead:
+- a read's miRNA labels are its targets that name a mature of the dump or a hairpin arm (`<hairpin>-5p`, with
+  `(<position><ref>-><alt>)` for internal mismatches); other classes' labels are ignored;
+- each label goes to a feature: a label is taken as the simplified table takes names (unitas.pl: the name up to its
+  arm); a mature name goes to that mature, a hairpin-arm name to the mature on that arm (the only one; of several, the
+  one the read places on best; with none, or none that the read places on, the arm feature). A label that resolves to
+  nothing stops the script;
+- a read whose labels go to one feature is counted there whole; a read on several features is shared in proportion
+  to each feature's reads from reads on that feature alone, summed over all samples (when none has any, each label
+  takes an equal share, UNITAS's own division);
+- miRNAs with identical mature sequences count as one: their reads go to the last of them in the dump's mature file,
+  the name UNITAS keeps for that sequence (`route_reads` true), whichever member a label names.
+So a read's shares (`weight`) are the same in every sample, and `route_hits` is its number of labels.
 
-UNITAS gives a read with several best hairpin hits to its first target, its count divided over the hits but listed
-under one name, so the hits are not in its table. A read equal to several mature sequences (miRNAs with identical
-mature sequences) goes to the last of them in the dump's mature file: `route_reads` is false for the others, whose
-own sequence's reads are counted under that name, and a hairpin arm resolves to it as well; a row that UNITAS names
-after one of the others (its hairpin arm's name can be that mature's name) still counts there.
-
-The script stops when a row's tail columns do not add up to its total, or when the reads per name and sample differ
-from UNITAS's simplified table (mir_counts.tsv).
+The miR tables are still read: UNITAS's own rows go to the route-rows table, and the script stops when a row's tail
+columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
+(mir_counts.tsv), or when a sample's miRNA reads in the annotation matrix differ, read by read, from its miR table.
 
 Usage: unitas_mirgff3.py --dump DIR --organism homo_sapiens --reference reference.tsv --mir-counts mir_counts.tsv
-                         --tool LABEL --gff OUT.gff --features OUT.tsv miR-table...
+                         --tool LABEL --gff OUT.gff --features OUT.tsv --route-rows OUT.tsv
+                         --tables miR-table... --annotation-matrices full_annotation_matrix...
 """
 import argparse
 import collections
@@ -140,10 +147,34 @@ def simplified(name):
     return re.sub(r'5p.*$', '5p', re.sub(r'3p.*$', '3p', name, count=1), count=1)
 
 
-def resolve(name, read, feats, on_arm, hairpins):
-    """The miRNA feature of a row named `name` (simplified, stripped) for its read."""
-    if name in feats and feats[name]['kind'] == 'mature':
+def kept(name, feats):
+    """The mature UNITAS keeps for `name`'s sequence: `name`, or the member of its identical-sequence group with
+    `route_reads` true."""
+    if feats[name]['route_reads']:
         return name
+    keep = [n for n in feats[name]['same_sequence'].split(',') if n and feats[n]['route_reads']]
+    if len(keep) != 1:
+        fail('{}: expected one kept mature among {}'.format(name, feats[name]['same_sequence']))
+    return keep[0]
+
+
+def is_mirna_label(label, feats, hairpins):
+    """Whether an annotation-matrix label names a miRNA: a mature of the dump or an arm of one of its hairpins. Other
+    classes' labels are `<class>|<target>`; a miRNA label's mismatches, in parentheses, can also hold `|`
+    (`miR-668-3p(22A->T|23C->A)`)."""
+    if '|' in label.split('(', 1)[0]:
+        return False
+    name = simplified(label).strip()
+    if name in feats and feats[name]['kind'] == 'mature':
+        return True
+    match = ARM_NAME.fullmatch(name)
+    return bool(match) and match.group(1) in hairpins
+
+
+def resolve(name, read, feats, on_arm, hairpins):
+    """The miRNA feature of a label `name` (simplified, stripped) for its read."""
+    if name in feats and feats[name]['kind'] == 'mature':
+        return kept(name, feats)
     match = ARM_NAME.fullmatch(name)
     if not match or match.group(1) not in hairpins:
         fail('{!r} is neither a mature miRNA nor a hairpin arm of the dump'.format(name))
@@ -184,6 +215,59 @@ def table_rows(path):
     return out
 
 
+def matrix_reads(path, feats, hairpins):
+    """{read: (count, [miRNA labels])} of a unitas.full_annotation_matrix.txt, for the reads with a miRNA label."""
+    out = {}
+    with open(path, newline='') as fh:
+        reader = csv.reader(fh, delimiter='\t')
+        header = next(reader, [])
+        if header[:3] != ['sequence', 'reads', 'annotation(s)']:
+            fail('{}: expected sequence, reads, annotation(s), got {}'.format(path, header[:3]))
+        for i, row in enumerate(reader, 2):
+            if not row:
+                continue
+            labels = [a for a in row[2:] if a and is_mirna_label(a, feats, hairpins)]
+            if not labels:
+                continue
+            if row[0] in out:
+                fail('{}:{}: {} twice'.format(path, i, row[0]))
+            out[row[0]] = (float(row[1]), list(dict.fromkeys(labels)))
+    return out
+
+
+def assign(read_counts, read_features):
+    """[(read, feature, {sample index: count}, labels, number of labels)]: each read on the features its labels go to.
+
+    A read on one feature goes there whole. A read on several features is shared in proportion to their reads from
+    reads on that feature alone, summed over all samples, so the shares are the same in every sample; when none of its
+    features has such reads, each label takes an equal share (UNITAS's own division over the hits)."""
+    alone = collections.defaultdict(float)
+    for read, by_feature in read_features.items():
+        if len(by_feature) == 1:
+            alone[next(iter(by_feature))] += sum(read_counts[read].values())
+    out = []
+    for read, by_feature in read_features.items():
+        n = sum(len(labels) for labels in by_feature.values())
+        evidence = {f: alone.get(f, 0.0) for f in by_feature}
+        total = sum(evidence.values())
+        for feature, labels in by_feature.items():
+            share = evidence[feature] / total if total else len(labels) / n
+            if share:
+                out.append((read, feature, {j: c * share for j, c in read_counts[read].items()}, ','.join(labels), n))
+    return out
+
+
+def check_reads(matrix, table, sample):
+    """Stop unless a sample's miRNA reads in the annotation matrix equal its miR table's, read by read."""
+    table = {r: c for r, c in table.items() if c}
+    if set(matrix) != set(table):
+        fail('{}: miRNA reads differ between the annotation matrix and the miR table: only in the matrix {}, only in '
+             'the table {}'.format(sample, sorted(set(matrix) - set(table))[:5], sorted(set(table) - set(matrix))[:5]))
+    for read, (count, _) in matrix.items():
+        if not math.isclose(count, table[read], rel_tol=1e-9, abs_tol=1e-6):
+            fail('{}: {} has {!r} reads in the annotation matrix, {!r} in the miR table'.format(sample, read, count, table[read]))
+
+
 def check_simplified(per_name, samples, path):
     """Stop unless the reads per simplified name and sample equal UNITAS's simplified table (mir_counts.tsv)."""
     with open(path, newline='') as fh:
@@ -218,7 +302,9 @@ def main(argv=None):
     parser.add_argument('--gff', required=True)
     parser.add_argument('--features', required=True)
     parser.add_argument('--route-rows', required=True, help="the route's own rows (name, sequence) with their reads per sample")
-    parser.add_argument('tables', nargs='+')
+    parser.add_argument('--tables', nargs='+', required=True, help='unitas.miR-table_<Species>.txt, one per sample')
+    parser.add_argument('--annotation-matrices', nargs='+', required=True,
+                        help='unitas.full_annotation_matrix.txt, one per sample, in the order of --tables')
     args = parser.parse_args(argv)
 
     with open(args.reference, newline='') as fh:
@@ -232,22 +318,38 @@ def main(argv=None):
     samples = [os.path.basename(os.path.dirname(t)) for t in args.tables]
     if len(set(samples)) != len(samples):
         fail('sample directories are not unique: {}'.format(samples))
-    # Counts per (read, miRNA, route row) as {sample index: count}: memory follows the reads, not reads by samples.
-    counted, per_name, resolved = {}, collections.OrderedDict(), {}
+    if [os.path.basename(os.path.dirname(m)) for m in args.annotation_matrices] != samples:
+        fail('the annotation matrices are not the samples of the miR tables, in their order')
+    # Counts per (read, miRNA, label, labels of the read) as {sample index: count}: memory follows the reads.
+    # Per read: its counts {sample index: count} and its labels by feature; the assignment follows all samples.
+    read_counts, read_features, per_name, resolved, read_labels = {}, {}, collections.OrderedDict(), {}, {}
     route_rows = collections.OrderedDict()  # (UNITAS name, sequence) -> reads per sample, the rows of its own tables
-    for j, table in enumerate(args.tables):
+    for j, (table, matrix_path) in enumerate(zip(args.tables, args.annotation_matrices)):
+        table_reads = collections.defaultdict(float)
         for route_name, route_sequence, reads, total in table_rows(table):
-            key = simplified(route_name)
-            per_name.setdefault(key, [0.0] * len(samples))[j] += total
+            per_name.setdefault(simplified(route_name), [0.0] * len(samples))[j] += total
             route_rows.setdefault((route_name, route_sequence), [0.0] * len(samples))[j] += total
             for read, count in reads:
-                if (key, read) not in resolved:
-                    resolved[(key, read)] = resolve(key.strip(), read, feats, on_arm, hairpins)
-                counts = counted.setdefault((read, resolved[(key, read)], route_name, route_sequence), {})
-                counts[j] = counts.get(j, 0.0) + count
+                table_reads[read] += count
+        matrix = matrix_reads(matrix_path, feats, hairpins)
+        check_reads(matrix, table_reads, samples[j])
+        for read, (count, labels) in matrix.items():
+            if read_labels.setdefault(read, frozenset(labels)) != frozenset(labels):
+                fail('{}: its labels in {} ({}) differ from another sample ({})'.format(
+                    read, samples[j], sorted(labels), sorted(read_labels[read])))
+            read_counts.setdefault(read, {})[j] = count
+            if read not in read_features:
+                by_feature = collections.OrderedDict()
+                for label in labels:
+                    key = simplified(label).strip()
+                    if (key, read) not in resolved:
+                        resolved[(key, read)] = resolve(key, read, feats, on_arm, hairpins)
+                    by_feature.setdefault(resolved[(key, read)], []).append(label)
+                read_features[read] = by_feature
     check_simplified(per_name, samples, args.mir_counts)
+    counted = assign(read_counts, read_features)
     placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in feats.items()}
-    rows = mirgff3.isomir_rows(((r, m, c, n, s) for (r, m, n, s), c in counted.items()), placing, hairpins)
+    rows = mirgff3.isomir_rows(counted, placing, hairpins)
     header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name, sha256(hairpin_file)),
               'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
                   mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]

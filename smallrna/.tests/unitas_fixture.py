@@ -78,6 +78,46 @@ def write_table(path, rows):
     path.write_text('\n'.join(lines) + '\n')
 
 
+def rebuilt_reads(rows):
+    """{read: (count, [names])} of miR-table rows: each read rebuilt as the sequence plus its tail, with the names of the
+    rows that list it, as UNITAS's annotation matrix lists a read's hits."""
+    out = {}
+    for name, seq, values in rows:
+        for column, count in values.items():
+            if not count:
+                continue
+            read = seq if column == "+N0-3'" else seq + column[:-len('-tailed_reads')]
+            total, names = out.get(read, (0, []))
+            out[read] = (total + count, names + [name.strip()] if name.strip() not in names else names)
+    return out
+
+
+def write_matrix(path, rows, labels=None):
+    """unitas.full_annotation_matrix.txt of a sample's rows; `labels` {read: [labels]} replaces a read's hits."""
+    lines = ['sequence\treads\tannotation(s)']
+    for read, (count, names) in rebuilt_reads(rows).items():
+        lines.append('\t'.join([read, repr(count)] + list((labels or {}).get(read, names))) + '\t')
+    lines.append('TTTTGGGGCCCCAAAATTTT\t3\tsnoRNA|ENST00000000001.1-ENSG00000000001.1 (1-20)\t')  # another class
+    path.write_text('\n'.join(lines) + '\n')
+
+
+# A read UNITAS divides between two miRNAs (miR-9002-5p with a one-base tail, miR-9001-5p with a mismatch) and lists
+# under different names in different samples: in S1 half is an untailed row named after miR-9001-5p, in S2 another read
+# came first and named that row after miR-9002-5p. Its hits in the annotation matrix are the same in both samples.
+M5 = H9002[12:34]
+SWITCH_TAIL = OTHER[H9002[34]]
+SWITCH_READ = M5 + SWITCH_TAIL
+SWITCH_LABELS = ['miR-9002-5p', 'miR-9001-5p(3A->C)']
+# miR-9001-5p's own reads, as many over both samples (4.5) as miR-9002-5p has from reads on it alone (its substituted
+# read), so the switching read is shared half and half.
+EVIDENCE_9001 = [('miR-9001-5p', H9001[12:34], {"+N0-3'": 2.25})]
+
+
+def switch_rows(sample, count=8):
+    other = 'miR-9001-5p(3A->C) ' if sample == SAMPLES[0] else 'miR-9002-5p(23{}->C) '.format(SWITCH_TAIL)
+    return [('miR-9002-5p', M5, {'{}-tailed_reads'.format(SWITCH_TAIL): count / 2}), (other, SWITCH_READ, {"+N0-3'": count / 2})]
+
+
 def write_simplified(path, rows):
     counts = {}
     for name, _, values in rows:
@@ -97,18 +137,22 @@ def write_dump(dump):
     (dump / 'miRBase_hairpin_non-Mouse.fas').write_text('>hsa-mir-9001 MI8\n{}\n'.format(H9001))
 
 
-def write_route(base, scales=(1, 2), mutate=None, extra=()):
-    """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables, mir_counts.tsv and isomir_counts.tsv
-    (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR table only; `extra`
-    rows are added to every sample's tables, as UNITAS would write them."""
+def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, labels=None):
+    """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables and annotation matrix, mir_counts.tsv and
+    isomir_counts.tsv (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR
+    table and matrix only (not its simplified table); `extra` rows are added to every sample's outputs and
+    `per_sample(sample)` rows to that sample's, as UNITAS would write them; `labels` {read: [labels]} sets a read's hits
+    in the matrices. Returns the miR tables; each sample's matrix is beside its table."""
     write_dump(base / 'dump')
     tables, simplified = [], []
     for sample, scale in zip(SAMPLES, scales):
         out = base / 'unitas' / sample
         out.mkdir(parents=True)
-        rows = unitas_rows(scale) + list(extra)
+        rows = unitas_rows(scale) + list(extra) + (per_sample(sample) if per_sample else [])
         write_simplified(out / 'miR-table_Mouse.simplified.txt', rows)
-        write_table(out / 'unitas.miR-table_Mouse.txt', mutate(sample, rows) if mutate else rows)
+        listed = mutate(sample, rows) if mutate else rows
+        write_table(out / 'unitas.miR-table_Mouse.txt', listed)
+        write_matrix(out / 'unitas.full_annotation_matrix.txt', listed, labels)
         tables.append(out / 'unitas.miR-table_Mouse.txt')
         simplified.append(out / 'miR-table_Mouse.simplified.txt')
     with open(base / 'mir_counts.tsv', 'w') as out:
@@ -124,4 +168,6 @@ def run(base, tables):
                            '--reference', str(base / 'reference.tsv'), '--mir-counts', str(base / 'mir_counts.tsv'),
                            '--tool', 'gcfntnu/unitas:test', '--gff', str(base / 'unitas.mirgff3.gff'),
                            '--features', str(base / 'unitas_mirna_features.tsv'), '--route-rows', str(base / 'unitas_route_rows.tsv'),
-                           *map(str, tables)], capture_output=True, text=True)
+                           '--tables', *map(str, tables),
+                           '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables]],
+                          capture_output=True, text=True)

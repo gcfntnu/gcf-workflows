@@ -28,7 +28,7 @@ MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'sequence': str, 'h
 ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'placement': str, 'iso_5p': int,
                   'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
                   'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'cigar': str, 'hits': int,
-                  'weight': float, 'route_name': str, 'route_sequence': str}
+                  'weight': float, 'route_name': str, 'route_hits': int}
 LIBRARY_SIZES = collections.OrderedDict([
     ('libsize_input', "reads the route classified: the sum of UNITAS's top-level classes (annotations.tsv), i.e. its "
                       "input after the workflow's filters"),
@@ -38,19 +38,21 @@ LIBRARY_SIZES = collections.OrderedDict([
 UNASSIGNED = ('no annotation', 'low_complexity')
 ROUTE_COUNTING = {
     'unitas': {
-        'multi_hits': "UNITAS divides a read with several best hairpin hits by their number but lists the read (without "
-                      "its tail) under its first target only, so `hits` is the number of miRNA features the read is listed "
-                      "under in this object (mostly 1), not its hairpin hits.",
-        'identical_mature_sequences': "A read equal to several mature sequences is counted on the last of them in the "
-                                      "dump's mature file; mod['mirna'].var['route_reads'] is False for the others, which "
-                                      "get none of these reads. They can still get variant reads that UNITAS names after "
-                                      "their hairpin arm, so only the sum over mod['mirna'].var['same_sequence'] is "
-                                      "comparable between such miRNAs.",
-        'tails': "UNITAS's table lists a read without its non-templated 3' tail, split by tail; each read is rebuilt as "
-                 "sequence plus tail. UNITAS's own tail call is kept in route_sequence.",
-        'names': "UNITAS names a read that is not a mature sequence after the hairpin arm it placed it on; that name "
-                 "(route_name) goes to the mature on the arm, or to the arm's own feature (kind `arm`) when the arm has "
-                 "no mature, or several and the read places on none of them."}}
+        'multi_hits': "The read's miRNA is derived from UNITAS's annotation matrix, which lists all best hits of each "
+                      "read the same in every sample, not from its miR table, which pools reads that trim to one sequence "
+                      "under the miRNA whose hairpin comes first in the reference file (#554). A read whose hits go to "
+                      "several miRNAs is shared in proportion to their reads from reads on one miRNA alone, summed over "
+                      "all samples (an equal share per hit when none has any). `route_hits` is the read's number of "
+                      "hits, `hits` the number of miRNA features they go to and `weight` this feature's share, the same "
+                      "in every sample.",
+        'identical_mature_sequences': "miRNAs with identical mature sequences count as one: all their reads go to the last "
+                                      "of them in the dump's mature file (mod['mirna'].var['route_reads'] true), the name "
+                                      "UNITAS keeps for the sequence; the others (`same_sequence`) get no reads.",
+        'tails': "Reads keep their non-templated 3' tails; UNITAS's own rows, split by tail, are kept in "
+                 "mod['isomir'].obsm['route_rows'].",
+        'names': "A hit names a mature, or the hairpin arm UNITAS placed the read on (route_name); an arm name goes to the "
+                 "mature on the arm, or to the arm's own feature (kind `arm`) when the arm has no mature, or several and "
+                 "the read places on none of them."}}
 
 
 class ContractError(ValueError):
@@ -292,6 +294,17 @@ def check(mdata):
         errors.append("isomir: var['hits'] must be the number of rows of the read")
     if not np.allclose(per_read['weight'].sum().to_numpy(), 1.0, rtol=0, atol=1e-9):
         errors.append("isomir: a read's weights must add up to 1")
+    if (var['route_hits'] < var['hits']).any():
+        errors.append("isomir: var['route_hits'] must be at least var['hits']")
+    shared = np.flatnonzero(var['hits'].to_numpy() > 1)
+    if len(shared):
+        # A read's share on each feature is the same in every sample: X of the row = weight x the read's total there.
+        sub = sp.csc_matrix(isomir.X)[:, shared]
+        codes = pd.factorize(var['read'].to_numpy()[shared])[0]
+        to_read = sp.csr_matrix((np.ones(len(shared)), (np.arange(len(shared)), codes)))
+        totals = np.asarray((sub @ to_read @ to_read.T).todense())
+        if not np.allclose(_dense(sub), totals * var['weight'].to_numpy()[shared], rtol=1e-9, atol=1e-6):
+            errors.append("isomir: a read's share on a feature differs between samples from var['weight']")
     if errors:
         return errors
 
