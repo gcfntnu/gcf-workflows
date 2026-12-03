@@ -2,6 +2,7 @@
 as sums of the isomiRs under their rules, the shared sample table, UNITAS's own tables reproduced from the object, and
 each validator rule failing. Needs mudata (not in the `scanpy` image yet); skipped without it."""
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -46,21 +47,46 @@ def write_classes(path, samples=SAMPLES):
     path.write_text('\n'.join(lines) + '\n')
 
 
-def inputs(base, extra=(), per_sample=None, labels=None):
+def write_filter_reports(base, filter_name='cutadapt', samples=SAMPLES):
+    """Merged filter reports per sample: reads in, out (the class summary's input, 100 + i) and discarded by reason."""
+    out = base / 'filter'
+    out.mkdir(exist_ok=True)
+    for i, sample in enumerate(samples):
+        kept, short, other = 100 + i, 30, 5
+        if filter_name == 'cutadapt':
+            report = {'read_counts': {'input': kept + short + other, 'output': kept, 'read1_with_adapter': kept + short,
+                                      'filtered': {'too_short': short, 'too_long': None, 'gcf_reagent_oligos': other}}}
+        else:
+            report = {'summary': {'before_filtering': {'total_reads': kept + short + other}, 'after_filtering': {'total_reads': kept}},
+                      'filtering_result': {'passed_filter_reads': kept, 'too_short_reads': short, 'low_quality_reads': other}}
+        (out / '{}.json'.format(sample)).write_text(json.dumps(report))
+    return [out / '{}.json'.format(s) for s in samples]
+
+
+def inputs(base, extra=(), per_sample=None, labels=None, filter_name='cutadapt'):
     tables = write_route(base, extra=extra, per_sample=per_sample, labels=labels)
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
     write_classes(base / 'annotations.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv', route_rows=base / 'unitas_route_rows.tsv')
+                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv', route_rows=base / 'unitas_route_rows.tsv',
+                filter=filter_name, filter_reports=write_filter_reports(base, filter_name))
+
+
+def build_object(files):
+    return smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
+                                 'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']), files['filter'],
+                                 [str(p) for p in files['filter_reports']])
 
 
 def build_cli(files, output, **override):
-    args = dict({k.replace('_', '-'): str(v) for k, v in files.items()}, route='unitas', image='gcfntnu/unitas:test',
+    args = dict({k.replace('_', '-'): v for k, v in files.items()}, route='unitas', image='gcfntnu/unitas:test',
                 **{'workflow-commit': 'abc123', 'output': str(output)})
     args.update(override)
-    cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'build'] + [x for k, v in args.items() for x in ('--' + k, v)]
+    cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'build']
+    for k, v in args.items():
+        cmd += ['--' + k] + ([str(x) for x in v] if isinstance(v, list) else [str(v)])
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
@@ -76,8 +102,7 @@ def built(tmp_path_factory):
 @pytest.fixture
 def fresh(tmp_path):
     files = inputs(tmp_path)
-    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
-                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    mdata = build_object(files)
     assert smallrna_mudata.check(mdata) == []
     return mdata
 
@@ -194,8 +219,7 @@ def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_
     """UNITAS can list one read under two names that resolve to the same mature (here let-7z-1-5p and let-7z-2-5p, both
     let-7z-5p): the object has one isomiR row for it, and its own tables are rebuilt from the route rows it keeps."""
     files = inputs(tmp_path, extra=[('let-7z-2-5p ', LET7[1:], {"+N0-3'": 0.5})])
-    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
-                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    mdata = build_object(files)
     assert smallrna_mudata.check(mdata) == []
     var = mdata.mod['isomir'].var
     both = var[var['read'] == LET7[1:]]
@@ -218,8 +242,7 @@ def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built)
 
 def switched(tmp_path):
     files = inputs(tmp_path, extra=EVIDENCE_9001, per_sample=switch_rows, labels={SWITCH_READ: SWITCH_LABELS})
-    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
-                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    mdata = build_object(files)
     return tmp_path, mdata
 
 
@@ -256,6 +279,43 @@ def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):
     isomir = fresh.mod['isomir']
     isomir.obsm['route_rows'] = isomir.obsm['route_rows'] * 2
     assert any('route_rows' in e for e in smallrna_mudata.check(fresh))
+
+
+def test_reads_are_accounted_from_the_filter_reports(built):
+    """#549: reads entering and leaving the filter per sample, what it discarded by reason, and the merged files."""
+    _, mdata = built
+    obs = mdata.obs
+    assert obs['reads_sequenced'].tolist() == [135.0, 136.0] and obs['reads_filtered'].tolist() == [100.0, 101.0]
+    discarded = mdata.obsm['filter_discarded']
+    assert list(discarded.columns) == ['too_short', 'gcf_reagent_oligos'] and discarded.sum(axis=1).tolist() == [35.0, 35.0]
+    assert mdata.uns['read_accounting']['filter'] == 'cutadapt'
+    files = mdata.uns['sample_files']
+    assert list(files['sample']) == SAMPLES and all(f.endswith('.fastq.gz') and '/' not in f for f in files['file'])
+
+
+def test_fastp_reports_are_read_as_well(tmp_path):
+    files = inputs(tmp_path, filter_name='fastp')
+    mdata = build_object(files)
+    assert smallrna_mudata.check(mdata) == []
+    assert list(mdata.obsm['filter_discarded'].columns) == ['too_short_reads', 'low_quality_reads']
+
+
+def test_without_a_filter_there_is_no_read_accounting(tmp_path):
+    """filter.trim.quantifier: skip runs no filter: no reads_* columns, and uns['read_accounting'] says so."""
+    files = dict(inputs(tmp_path), filter='none', filter_reports=[])
+    mdata = build_object(files)
+    assert smallrna_mudata.check(mdata) == []
+    assert 'reads_sequenced' not in mdata.obs.columns and 'filter_discarded' not in mdata.obsm
+    assert mdata.uns['read_accounting']['filter'] == 'none'
+
+
+def test_a_filter_report_that_does_not_add_up_stops(tmp_path):
+    files = inputs(tmp_path)
+    report = json.loads(files['filter_reports'][0].read_text())
+    report['read_counts']['output'] += 1
+    files['filter_reports'][0].write_text(json.dumps(report))
+    result = build_cli(files, tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'reads in, but' in result.stderr
 
 
 def test_sample_ids_are_read_as_written(tmp_path):
@@ -346,6 +406,10 @@ def set_layer(mdata, layer, value):
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
     (lambda m: m.uns['provenance'].pop('workflow_commit'), "lacks 'workflow_commit'"),
     (lambda m: m.uns.pop('library_sizes'), "uns lacks 'library_sizes'"),
+    (lambda m: set_all_obs(m, 'reads_filtered', [1e9, 1e9]), 'reads must not grow'),
+    (lambda m: m.obsm.__setitem__('filter_discarded', m.obsm['filter_discarded'] * 2), "obsm['filter_discarded'] and reads_filtered must add up"),
+    (lambda m: m.uns['sample_files'].__setitem__('file', m.uns['sample_files']['file'][:1]), "uns['sample_files'] must list n_fastq files"),
+    (lambda m: set_all_obs(m, 'donor', ['d1', '']), "obs['donor'] is reserved"),
     (lambda m: set_x(m, 'mirna', np.nan), 'mirna: X must be finite and non-negative'),
     (lambda m: set_x(m, 'isomir', -1.0), 'isomir: X must be finite and non-negative'),
     (lambda m: setattr(m.mod['mirna'], 'var_names', [m.mod['mirna'].var_names[0]] * 2 + list(m.mod['mirna'].var_names[2:])),

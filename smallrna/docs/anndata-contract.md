@@ -41,7 +41,24 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   HDF5 and Bioconductor's reader have no NA, so a gap is an empty string in a text column and NaN in a numeric column.
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
 - The runs or lanes of a sample are recorded, so one sample is not assumed to be one library: `R1` (the sample sheet's
-  comma-separated FASTQ files) and `n_fastq` (their number).
+  comma-separated FASTQ files), `n_fastq` (their number), and `uns['sample_files']`, a table (`sample`, `file`) of the
+  files merged into each sample, by name without directories, in order. The reads of each file are not recorded: the
+  files are concatenated before any counting.
+- Reads through the workflow's filter, from its merged report per sample (`uns['read_accounting']` names the filter):
+
+  | Column | Meaning |
+  | --- | --- |
+  | `reads_sequenced` | reads entering the filter: all files of the sample merged (after any subsampling) |
+  | `reads_filtered` | reads leaving the filter; the route's input after any spike-in removal is `libsize_input` |
+
+  `obsm['filter_discarded']` holds the reads the filter discarded per sample, by its reason (columns as cutadapt or
+  fastp name them). With `filter.trim.quantifier: skip` no filter runs: the columns and `obsm['filter_discarded']` are
+  absent and `uns['read_accounting']['filter']` is `none`. The validator checks that they and `reads_filtered` add up to `reads_sequenced`, and that reads
+  never grow from `reads_sequenced` to `reads_filtered` to `libsize_input`.
+- Reserved sample sheet columns, carried like any other and listed in `uns['reserved_obs']`: `sample_key` (the
+  identifier the sample has in other assays of the same material, e.g. its RNA-seq library) and `donor` (the
+  individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
+  they must have a value for every sample.
 - Library sizes, each with its meaning in `uns['library_sizes']`. DE and normalization name the column they use.
 
   | Column | Meaning (UNITAS) |

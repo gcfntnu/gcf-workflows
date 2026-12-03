@@ -12,6 +12,7 @@ file. Needs anndata, mudata, numpy, pandas and scipy (mudata is not yet in the `
 """
 import argparse
 import collections
+import json
 import os
 import sys
 
@@ -44,6 +45,16 @@ LIBRARY_SIZES = collections.OrderedDict([
     ('libsize_mirna', "reads on the organism's miRNAs, every form: the sum of mod['isomir'].X, also "
                       "mod['mirna'].layers['all_forms'] and UNITAS's mir_counts.tsv per sample")])
 UNASSIGNED = ('no annotation', 'low_complexity')
+# Reads through the workflow's filter, per sample, from its merged report (cutadapt or fastp): obs columns, and the
+# reads it discarded by reason in obsm['filter_discarded'] (columns as the filter names them).
+READ_ACCOUNTING = collections.OrderedDict([
+    ('reads_sequenced', 'reads entering the filter: all FASTQ files of the sample merged (after any subsampling)'),
+    ('reads_filtered', "reads leaving the filter; the route's input after any spike-in removal is libsize_input")])
+FILTERS = ('cutadapt', 'fastp', 'none')  # none: filter.trim.quantifier skip, no filter and no report
+# Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
+RESERVED_OBS = collections.OrderedDict([
+    ('sample_key', 'the identifier this sample has in other assays of the same material (e.g. its RNA-seq library)'),
+    ('donor', 'the individual or source the sample comes from, for paired or repeated designs')])
 ROUTE_COUNTING = {
     'unitas': {
         'multi_hits': "The read's miRNA is derived from UNITAS's annotation matrix, which lists all best hits of each "
@@ -105,6 +116,47 @@ def sample_obs(path, samples):
             obs[column] = [('' if pd.isna(v) else str(v)) for v in obs[column]]
     obs['n_fastq'] = [len([f for f in r.split(',') if f.strip()]) for r in obs['R1']]
     return obs
+
+
+def filter_reads(filter_name, paths):
+    """{sample: (reads in, reads out, {reason: reads discarded})} of the merged filter reports, one per sample (the
+    sample is the file name without .json). Stops unless the discarded reads and the reads out add up to the reads in."""
+    if filter_name not in FILTERS:
+        fail('--filter must be one of {}, got {!r}'.format(', '.join(FILTERS), filter_name))
+    if filter_name == 'none':
+        if paths:
+            fail('--filter none takes no filter reports, got {}'.format(len(paths)))
+        return {}
+    out = {}
+    for path in paths:
+        sample = os.path.basename(path)[:-len('.json')] if path.endswith('.json') else fail('{}: not a .json report'.format(path))
+        with open(path) as fh:
+            report = json.load(fh)
+        try:
+            if filter_name == 'cutadapt':
+                counts = report['read_counts']
+                reads_in, reads_out = counts['input'], counts['output']
+                discarded = {k: v for k, v in counts['filtered'].items() if v is not None}
+            else:
+                reads_in = report['summary']['before_filtering']['total_reads']
+                reads_out = report['summary']['after_filtering']['total_reads']
+                discarded = {k: v for k, v in report['filtering_result'].items() if k != 'passed_filter_reads'}
+        except (KeyError, TypeError) as error:
+            fail('{}: not a merged {} report ({!r} missing)'.format(path, filter_name, error))
+        if reads_out + sum(discarded.values()) != reads_in:
+            fail('{}: {} reads in, but {} out and {} discarded'.format(path, reads_in, reads_out, sum(discarded.values())))
+        out[sample] = (reads_in, reads_out, discarded)
+    return out
+
+
+def sample_files(obs):
+    """{'sample': [...], 'file': [...]}: the FASTQ files (names without directories) merged into each sample, in order."""
+    table = {'sample': [], 'file': []}
+    for sample, r1 in zip(obs.index, obs['R1']):
+        for path in (f.strip() for f in str(r1).split(',') if f.strip()):
+            table['sample'].append(str(sample))
+            table['file'].append(os.path.basename(path))
+    return {k: np.array(v, dtype=object) for k, v in table.items()}
 
 
 def class_sizes(path, samples):
@@ -181,7 +233,8 @@ def read_route_rows(path, samples):
     return table['route_name'].tolist(), table['route_sequence'].tolist(), counts
 
 
-def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, route_rows):
+def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, route_rows, filter_name,
+          filter_reports):
     import anndata as ad
     import mudata
 
@@ -198,6 +251,15 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     obs['libsize_input'] = [sizes[s][0] for s in samples]
     obs['libsize_assigned'] = [sizes[s][1] for s in samples]
     obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
+    reads = filter_reads(filter_name, filter_reports)
+    discarded = None
+    if filter_name != 'none':
+        absent = [s for s in samples if s not in reads]
+        if absent:
+            fail('no {} report for samples {}'.format(filter_name, absent))
+        obs['reads_sequenced'] = [float(reads[s][0]) for s in samples]
+        obs['reads_filtered'] = [float(reads[s][1]) for s in samples]
+        discarded = pd.DataFrame([reads[s][2] for s in samples], index=obs.index).fillna(0).astype('float64')
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
     # The route's own rows, kept as the route counted them (one read can be in several rows, which the isomiR rows add
@@ -222,6 +284,14 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
     mdata.uns['library_sizes'] = dict(LIBRARY_SIZES)
+    if discarded is None:
+        mdata.uns['read_accounting'] = {'filter': 'none', 'note': 'no filter ran (filter.trim.quantifier: skip), so no read accounting'}
+    else:
+        mdata.obsm['filter_discarded'] = discarded
+        mdata.uns['read_accounting'] = dict(READ_ACCOUNTING, filter=filter_name,
+                                            filter_discarded="obsm['filter_discarded']: reads the filter discarded, by its reason")
+    mdata.uns['sample_files'] = sample_files(obs)
+    mdata.uns['reserved_obs'] = dict(RESERVED_OBS)
     mdata.uns['route_counting'] = ROUTE_COUNTING.get(route, {})
     if names:
         mdata.uns['obs_column_names'] = names
@@ -283,9 +353,13 @@ def check(mdata):
     for column in mdata.obs.columns:
         if not pd.api.types.is_numeric_dtype(mdata.obs[column]) and mdata.obs[column].isna().any():
             errors.append('obs[{!r}] has missing values; text gaps are empty strings'.format(column))
-    for column in LIBRARY_SIZES:
+    filtered = mdata.uns.get('read_accounting', {}).get('filter') != 'none'
+    for column in list(LIBRARY_SIZES) + (list(READ_ACCOUNTING) if filtered else []):
         if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
             errors.append('obs[{!r}] must be present and finite'.format(column))
+    for column in RESERVED_OBS:
+        if column in mdata.obs.columns and (mdata.obs[column].astype(str) == '').any():
+            errors.append('obs[{!r}] is reserved and, when present, has a value for every sample'.format(column))
     if errors:
         return errors
 
@@ -374,6 +448,21 @@ def check(mdata):
         elif not np.allclose(np.asarray(isomir.obsm['route_rows'].sum(axis=1)).ravel(), np.asarray(isomir.X.sum(axis=1)).ravel(),
                              rtol=1e-9, atol=1e-6):
             errors.append("isomir: the route's own rows (obsm['route_rows']) do not add up to the isomiR counts per sample")
+    obs = mdata.obs
+    if mdata.uns.get('read_accounting', {}).get('filter') not in FILTERS:
+        errors.append("uns['read_accounting'] must name the filter ({})".format(', '.join(FILTERS)))
+    elif mdata.uns['read_accounting']['filter'] != 'none':
+        if not (obs['reads_sequenced'] >= obs['reads_filtered']).all() or not (obs['reads_filtered'] >= obs['libsize_input'] * (1 - 1e-9) - 1e-3).all():  # libsize_input is a float sum
+            errors.append('obs: reads must not grow from reads_sequenced to reads_filtered to libsize_input')
+        discarded = mdata.obsm.get('filter_discarded')
+        if discarded is None or not np.allclose(np.asarray(discarded, dtype=float).sum(axis=1) + obs['reads_filtered'].to_numpy(dtype=float),
+                                                obs['reads_sequenced'].to_numpy(dtype=float)):
+            errors.append("obsm['filter_discarded'] and reads_filtered must add up to reads_sequenced")
+    files = mdata.uns.get('sample_files', {})
+    per_sample = pd.Series(list(files.get('sample', []))).value_counts()
+    if len(files.get('sample', [])) != len(files.get('file', [])) or \
+            [int(per_sample.get(str(s), 0)) for s in obs.index] != [int(n) for n in obs['n_fastq']]:
+        errors.append("uns['sample_files'] must list n_fastq files for every sample")
     for key in ('image', 'workflow_commit'):
         if key not in mdata.uns.get('provenance', {}):
             errors.append("uns['provenance'] lacks {!r}".format(key))
@@ -421,13 +510,15 @@ def main(argv=None):
     b = sub.add_parser('build')
     for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'route-rows', 'output'):
         b.add_argument('--' + name, required=True)
+    b.add_argument('--filter', required=True, choices=FILTERS, help="the workflow's filter (filter.trim.quantifier)")
+    b.add_argument('--filter-reports', nargs='*', default=[], help='the merged filter report of each sample, <sample>.json (none with --filter none)')
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
         mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route, args.image,
-                      args.workflow_commit, args.route_rows)
+                      args.workflow_commit, args.route_rows, args.filter, args.filter_reports)
         try:
             validate(mdata)
         except ContractError as error:
