@@ -295,7 +295,8 @@ rule unitas_mirgff3:
         reference = rules.unitas_reference.output
     output:
         gff = join(QUANT_INTERIM, 'unitas', 'unitas.mirgff3.gff'),
-        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv')
+        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv'),
+        route_rows = join(QUANT_INTERIM, 'unitas', 'unitas_route_rows.tsv')
     params:
         script = src_gcf('scripts/unitas_mirgff3.py'),
         organism = config['organism'],
@@ -303,7 +304,7 @@ rule unitas_mirgff3:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
-        '--gff {output.gff:q} --features {output.features:q} {input.tables:q}'
+        '--gff {output.gff:q} --features {output.features:q} --route-rows {output.route_rows:q} {input.tables:q}'
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
@@ -312,6 +313,7 @@ rule unitas_mudata:
     input:
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
+        route_rows = rules.unitas_mirgff3.output.route_rows,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         classes = rules.unitas_annotations.output,
         reference = rules.unitas_reference.output
@@ -326,7 +328,7 @@ rule unitas_mudata:
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
-        '--image {params.image} --workflow-commit {params.commit} --output {output:q}'
+        '--image {params.image} --workflow-commit {params.commit} --route-rows {input.route_rows:q} --output {output:q}'
 
 rule unitas_all:
     input:

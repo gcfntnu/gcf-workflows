@@ -17,6 +17,7 @@ from unitas_fixture import H9001, LET7, SAMPLES, SCRIPTS, run, write_route  # no
 
 sys.path.insert(0, str(SCRIPTS))
 import smallrna_mudata  # noqa: E402
+from smallrna_mudata import _dense  # noqa: E402
 
 FIXTURE_SHEET = Path(__file__).resolve().parent / 'data/tmp/sample_info.tsv'
 
@@ -45,14 +46,14 @@ def write_classes(path, samples=SAMPLES):
     path.write_text('\n'.join(lines) + '\n')
 
 
-def inputs(base):
-    tables = write_route(base)
+def inputs(base, extra=()):
+    tables = write_route(base, extra=extra)
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
     write_classes(base / 'annotations.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv')
+                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv', route_rows=base / 'unitas_route_rows.tsv')
 
 
 def build_cli(files, output, **override):
@@ -76,7 +77,7 @@ def built(tmp_path_factory):
 def fresh(tmp_path):
     files = inputs(tmp_path)
     mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
-                                  'unitas', 'gcfntnu/unitas:test', 'abc123')
+                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
     assert smallrna_mudata.check(mdata) == []
     return mdata
 
@@ -154,6 +155,29 @@ def test_unitas_delivered_tables_are_reproduced_from_the_object(built):
         assert list(exported.index) == list(delivered.index), name
         assert list(exported.columns) == list(delivered.columns), name
         np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
+
+
+def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_still_come_back(tmp_path):
+    """UNITAS can list one read under two names that resolve to the same mature (here let-7z-1-5p and let-7z-2-5p, both
+    let-7z-5p): the object has one isomiR row for it, and its own tables are rebuilt from the route rows it keeps."""
+    files = inputs(tmp_path, extra=[('let-7z-2-5p ', LET7[1:], {"+N0-3'": 0.5})])
+    mdata = smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')),
+                                  'unitas', 'gcfntnu/unitas:test', 'abc123', str(files['route_rows']))
+    assert smallrna_mudata.check(mdata) == []
+    var = mdata.mod['isomir'].var
+    both = var[var['read'] == LET7[1:]]
+    assert len(both) == 1 and both['route_name'].iloc[0].count(',') == 1
+    np.testing.assert_allclose(_dense(mdata.mod['isomir'][:, both.index].X).ravel(), [4.5, 8.5])
+    for export, name in ((smallrna_mudata.unitas_mir_counts, 'mir_counts.tsv'), (smallrna_mudata.unitas_isomir_counts, 'isomir_counts.tsv')):
+        delivered, exported = pd.read_csv(tmp_path / name, sep='\t', index_col=0), export(mdata)
+        assert list(exported.index) == list(delivered.index) and list(exported.columns) == list(delivered.columns), name
+        np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
+
+
+def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):
+    isomir = fresh.mod['isomir']
+    isomir.obsm['route_rows'] = isomir.obsm['route_rows'] * 2
+    assert any('route_rows' in e for e in smallrna_mudata.check(fresh))
 
 
 def test_sample_ids_are_read_as_written(tmp_path):

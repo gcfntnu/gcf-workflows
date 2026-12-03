@@ -59,6 +59,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   sequence, or several, in the reference (by position, as UNITAS tells the arms apart; no arm feature where a mature
   has the arm's name); a route counts reads there that it cannot give to one mature.
 - **`X`:** raw counts in float64 (fractional where the route divides reads), unnormalized: the default layer.
+  The file holds the four named layers; anndata 0.13 also lists `X` as `layers[None]` when it reads the object back.
   Normalized or transformed values go in named layers (e.g. `vsd`), never in `X`.
 - **Layers:** a miRNA's count under each rule, as a filter on the isomiR variant fields (section 3), recorded in
   `uns['mirna_layers']`; `uns['mirna_default_layer']` names the one in `X`.
@@ -116,7 +117,12 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `variant`, `cigar` | str | mirGFF3 `Variant` (`NA`: the mature sequence, or no placement) and `Cigar` |
   | `hits` | int | the number of miRNAs the read is counted on in this object |
   | `weight` | float | the share of the read's counts in this row, so a read's rows add up to it once |
-  | `route_name`, `route_sequence` | str | the route's own name and sequence for the read (comma-separated when the route listed it twice) |
+  | `route_name`, `route_sequence` | str | the route's own name and sequence for the read (comma-separated when the route listed it in several rows) |
+
+- **The route's own rows** (UNITAS): `obsm['route_rows']`, samples by the route's rows (sparse, float64), with
+  `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns. A read the route lists in several rows
+  that resolve to one miRNA is one isomiR row, so the route's own tables cannot be split back from `X`; they are
+  exported from these rows. The validator checks that they add up to `X` per sample.
 
 ### mirGFF3
 
@@ -142,9 +148,10 @@ The validator checks, for every miRNA and sample, that each `mirna` layer equals
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
 (`canonical` ≤ `templated` ≤ `templated_tails` ≤ `all_forms`).
 
-UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the isomiR rows summed per
-`route_name` (as UNITAS shortens it), not a layer per miRNA. The mirGFF3 step checks this for every name and sample and
-stops on a difference; the tests reproduce the delivered `mir_counts.tsv` and `isomir_counts.tsv` from the object.
+UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the route's own rows
+(`mod['isomir'].obsm['route_rows']`) summed per name (as UNITAS shortens it), not a layer per miRNA. The mirGFF3 step
+checks this for every name and sample and stops on a difference; the tests reproduce the delivered `mir_counts.tsv` and
+`isomir_counts.tsv` from the object, also for a read UNITAS lists under two names.
 
 ## 5. Integrity
 

@@ -146,7 +146,16 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit):
+def read_route_rows(path, samples):
+    """(names, sequences, samples-by-rows sparse float64) of the route's own rows (unitas_mirgff3.py --route-rows)."""
+    table = pd.read_csv(path, sep='\t', dtype={'route_name': str, 'route_sequence': str}, keep_default_na=False)
+    if list(table.columns[:2]) != ['route_name', 'route_sequence'] or list(table.columns[2:]) != list(samples):
+        fail('{}: expected route_name, route_sequence and the samples {}, got {}'.format(path, list(samples), list(table.columns)))
+    counts = sp.csr_matrix(table[list(samples)].to_numpy(dtype='float64').T)
+    return table['route_name'].tolist(), table['route_sequence'].tolist(), counts
+
+
+def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, route_rows):
     import anndata as ad
     import mudata
 
@@ -165,6 +174,11 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
+    # The route's own rows, kept as the route counted them (one read can be in several rows, which the isomiR rows add
+    # up): its own tables are exported from these, not from the isomiR rows.
+    rr_names, rr_sequences, rr_counts = read_route_rows(route_rows, samples)
+    isomir.obsm['route_rows'] = rr_counts
+    isomir.uns['route_rows'] = {'route_name': np.array(rr_names, dtype=object), 'route_sequence': np.array(rr_sequences, dtype=object)}
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
     with open(reference, newline='') as fh:
@@ -298,6 +312,16 @@ def check(mdata):
     reference = mdata.uns.get('reference', {})
     if not reference.get('mirna_database') or not reference.get('mirna_release'):
         errors.append("uns['reference'] must record mirna_database and mirna_release")
+    if 'route_rows' in isomir.obsm:
+        rows = isomir.uns.get('route_rows', {})
+        n = isomir.obsm['route_rows'].shape[1]
+        if not sp.issparse(isomir.obsm['route_rows']):
+            errors.append("isomir: obsm['route_rows'] must be sparse")
+        if any(len(rows.get(k, [])) != n for k in ('route_name', 'route_sequence')):
+            errors.append("isomir: uns['route_rows'] must name every column of obsm['route_rows']")
+        elif not np.allclose(np.asarray(isomir.obsm['route_rows'].sum(axis=1)).ravel(), np.asarray(isomir.X.sum(axis=1)).ravel(),
+                             rtol=1e-9, atol=1e-6):
+            errors.append("isomir: the route's own rows (obsm['route_rows']) do not add up to the isomiR counts per sample")
     for key in ('image', 'workflow_commit'):
         if key not in mdata.uns.get('provenance', {}):
             errors.append("uns['provenance'] lacks {!r}".format(key))
@@ -313,17 +337,19 @@ def validate(mdata):
 # Exports of the route's own tables (UNITAS)
 
 def route_rows(mdata):
-    var = mdata.mod['isomir'].var
-    if var['route_name'].str.contains(',').any() or var['route_sequence'].str.contains(',').any():
-        raise ContractError('isomiRs listed by the route under several names; the route table cannot be split again')
-    return var, _dense(mdata.mod['isomir'].X)
+    """(route names, route sequences, samples-by-rows counts) of the route's own rows (mod['isomir'].obsm['route_rows'])."""
+    isomir = mdata.mod['isomir']
+    if 'route_rows' not in isomir.obsm:
+        raise ContractError("mod['isomir'] has no obsm['route_rows']: the route's own tables cannot be exported")
+    rows = isomir.uns['route_rows']
+    return [str(n) for n in rows['route_name']], [str(s) for s in rows['route_sequence']], _dense(isomir.obsm['route_rows'])
 
 
 def unitas_mir_counts(mdata):
     """mir_counts.tsv (unitas_mirtable.py) from the object: the isomiR counts per UNITAS name, as its simplified table."""
     from unitas_mirgff3 import simplified
-    var, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=[simplified(str(n)) for n in var['route_name']], columns=mdata.obs_names)
+    names, _, X = route_rows(mdata)
+    frame = pd.DataFrame(X.T, index=[simplified(n) for n in names], columns=mdata.obs_names)
     table = frame.groupby(level=0, sort=True).sum()
     table.index.name = 'mirna_id'
     return table
@@ -331,8 +357,8 @@ def unitas_mir_counts(mdata):
 
 def unitas_isomir_counts(mdata):
     """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`."""
-    var, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=(var['route_sequence'].astype(str) + '|' + var['route_name'].astype(str)).to_numpy(), columns=mdata.obs_names)
+    names, sequences, X = route_rows(mdata)
+    frame = pd.DataFrame(X.T, index=['{}|{}'.format(s, n) for s, n in zip(sequences, names)], columns=mdata.obs_names)
     return frame.groupby(level=0, sort=True).sum()
 
 
@@ -340,7 +366,7 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     b = sub.add_parser('build')
-    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'output'):
+    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'route-rows', 'output'):
         b.add_argument('--' + name, required=True)
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
@@ -348,7 +374,7 @@ def main(argv=None):
     import mudata
     if args.command == 'build':
         mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route, args.image,
-                      args.workflow_commit)
+                      args.workflow_commit, args.route_rows)
         try:
             validate(mdata)
         except ContractError as error:

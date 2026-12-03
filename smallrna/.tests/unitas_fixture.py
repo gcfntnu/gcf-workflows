@@ -97,15 +97,16 @@ def write_dump(dump):
     (dump / 'miRBase_hairpin_non-Mouse.fas').write_text('>hsa-mir-9001 MI8\n{}\n'.format(H9001))
 
 
-def write_route(base, scales=(1, 2), mutate=None):
+def write_route(base, scales=(1, 2), mutate=None, extra=()):
     """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables, mir_counts.tsv and isomir_counts.tsv
-    (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR table only."""
+    (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR table only; `extra`
+    rows are added to every sample's tables, as UNITAS would write them."""
     write_dump(base / 'dump')
     tables, simplified = [], []
     for sample, scale in zip(SAMPLES, scales):
         out = base / 'unitas' / sample
         out.mkdir(parents=True)
-        rows = unitas_rows(scale)
+        rows = unitas_rows(scale) + list(extra)
         write_simplified(out / 'miR-table_Mouse.simplified.txt', rows)
         write_table(out / 'unitas.miR-table_Mouse.txt', mutate(sample, rows) if mutate else rows)
         tables.append(out / 'unitas.miR-table_Mouse.txt')
@@ -122,4 +123,5 @@ def run(base, tables):
     return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_mirgff3.py'), '--dump', str(base / 'dump'), '--organism', 'mus_musculus',
                            '--reference', str(base / 'reference.tsv'), '--mir-counts', str(base / 'mir_counts.tsv'),
                            '--tool', 'gcfntnu/unitas:test', '--gff', str(base / 'unitas.mirgff3.gff'),
-                           '--features', str(base / 'unitas_mirna_features.tsv'), *map(str, tables)], capture_output=True, text=True)
+                           '--features', str(base / 'unitas_mirna_features.tsv'), '--route-rows', str(base / 'unitas_route_rows.tsv'),
+                           *map(str, tables)], capture_output=True, text=True)

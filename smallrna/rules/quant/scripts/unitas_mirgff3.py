@@ -159,6 +159,8 @@ def resolve(name, read, feats, on_arm, hairpins):
     return min(ranked)[1] if ranked else name
 
 
+ROUTE_ROW_COLUMNS = ['route_name', 'route_sequence']  # the route-rows table: then one column of reads per sample
+
 def table_rows(path):
     """[(route name, route sequence, [(read, count)], total_reads)] of a unitas.miR-table, each read rebuilt as the
     sequence plus its tail (reads with a count only); the reads add up to total_reads."""
@@ -215,6 +217,7 @@ def main(argv=None):
     parser.add_argument('--tool', required=True, help='the UNITAS image')
     parser.add_argument('--gff', required=True)
     parser.add_argument('--features', required=True)
+    parser.add_argument('--route-rows', required=True, help="the route's own rows (name, sequence) with their reads per sample")
     parser.add_argument('tables', nargs='+')
     args = parser.parse_args(argv)
 
@@ -231,10 +234,12 @@ def main(argv=None):
         fail('sample directories are not unique: {}'.format(samples))
     # Counts per (read, miRNA, route row) as {sample index: count}: memory follows the reads, not reads by samples.
     counted, per_name, resolved = {}, collections.OrderedDict(), {}
+    route_rows = collections.OrderedDict()  # (UNITAS name, sequence) -> reads per sample, the rows of its own tables
     for j, table in enumerate(args.tables):
         for route_name, route_sequence, reads, total in table_rows(table):
             key = simplified(route_name)
             per_name.setdefault(key, [0.0] * len(samples))[j] += total
+            route_rows.setdefault((route_name, route_sequence), [0.0] * len(samples))[j] += total
             for read, count in reads:
                 if (key, read) not in resolved:
                     resolved[(key, read)] = resolve(key.strip(), read, feats, on_arm, hairpins)
@@ -247,6 +252,11 @@ def main(argv=None):
               'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
                   mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]
     mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
+    with open(args.route_rows, 'w', newline='') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(ROUTE_ROW_COLUMNS + samples)
+        for (name, sequence), counts in route_rows.items():
+            writer.writerow([name, sequence] + [repr(c) for c in counts])
     with open(args.features, 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)
