@@ -452,7 +452,7 @@ def check(mdata):
     if mdata.uns.get('read_accounting', {}).get('filter') not in FILTERS:
         errors.append("uns['read_accounting'] must name the filter ({})".format(', '.join(FILTERS)))
     elif mdata.uns['read_accounting']['filter'] != 'none':
-        if not (obs['reads_sequenced'] >= obs['reads_filtered']).all() or not (obs['reads_filtered'] >= obs['libsize_input'] - 1e-6).all():
+        if not (obs['reads_sequenced'] >= obs['reads_filtered']).all() or not (obs['reads_filtered'] >= obs['libsize_input'] * (1 - 1e-9) - 1e-3).all():  # libsize_input is a float sum
             errors.append('obs: reads must not grow from reads_sequenced to reads_filtered to libsize_input')
         discarded = mdata.obsm.get('filter_discarded')
         if discarded is None or not np.allclose(np.asarray(discarded, dtype=float).sum(axis=1) + obs['reads_filtered'].to_numpy(dtype=float),
