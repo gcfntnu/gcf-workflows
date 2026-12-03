@@ -356,10 +356,11 @@ def unitas_mir_counts(mdata):
 
 
 def unitas_isomir_counts(mdata):
-    """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`."""
+    """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`, with the
+    samples sorted by name as that script's pivot writes them."""
     names, sequences, X = route_rows(mdata)
     frame = pd.DataFrame(X.T, index=['{}|{}'.format(s, n) for s, n in zip(sequences, names)], columns=mdata.obs_names)
-    return frame.groupby(level=0, sort=True).sum()
+    return frame.groupby(level=0, sort=True).sum().sort_index(axis=1)
 
 
 def main(argv=None):

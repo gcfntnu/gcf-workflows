@@ -174,6 +174,15 @@ def test_a_read_unitas_lists_under_two_names_is_one_isomir_and_the_route_tables_
         np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
 
 
+def test_the_isomir_table_export_sorts_samples_as_unitas_isomirtable_does(built):
+    """unitas_isomirtable.py's pivot sorts the sample columns; the object keeps the sample sheet's order."""
+    base, mdata = built
+    exported = smallrna_mudata.unitas_isomir_counts(mdata[SAMPLES[::-1]].copy())
+    assert list(exported.columns) == sorted(SAMPLES)
+    delivered = pd.read_csv(base / 'isomir_counts.tsv', sep='\t', index_col=0)
+    np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12)
+
+
 def test_route_rows_that_do_not_add_up_to_the_isomirs_fail_validation(fresh):
     isomir = fresh.mod['isomir']
     isomir.obsm['route_rows'] = isomir.obsm['route_rows'] * 2
