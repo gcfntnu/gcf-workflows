@@ -235,7 +235,7 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
 
 
-def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(tmp_path):
+def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target=H5MU)
     assert returncode == 0, output
     gff = rule_block(output, 'unitas_mirgff3')
@@ -248,6 +248,15 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_not_yet_part_of_the_delivery(t
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
     assert '--sample-info data/tmp/sample_info.tsv' in build and '--workflow-commit UNRECORDED' in build
-    returncode, output = dry_run(tmp_path, 'unitas', target='multiqc_report')
+    returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
     assert returncode == 0, output
-    assert 'rule unitas_mudata:' not in output and 'rule unitas_mirgff3:' not in output
+    exported = rule_block(output, 'unitas_export')
+    assert 'smallrna_mudata.py export ' + H5MU in exported and '--mir-counts data/tmp/smallrna/quant/unitas/export/mir_counts.tsv' in exported
+    delivered = rule_block(output, 'bfq_level2_exprs').split('output:', 1)
+    for name in ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv'):
+        assert 'data/tmp/smallrna/quant/unitas/export/' + name in delivered[0] and 'data/tmp/smallrna/bfq/exprs/' + name in delivered[1]
+    assert H5MU in delivered[0] and 'data/tmp/smallrna/bfq/exprs/unitas.h5mu' in delivered[1]
+    assert 'data/tmp/smallrna/quant/unitas/mir_counts.tsv' not in delivered[0]
+    for figure in ('bfq_level2_pca', 'bfq_level2_mirna_high'):
+        assert H5MU in rule_block(output, figure).split('output:', 1)[0]
+    assert 'rule unitas_mirna_anndata:' not in output and 'adata.h5ad' not in output

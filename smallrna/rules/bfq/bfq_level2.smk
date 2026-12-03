@@ -1,8 +1,9 @@
 import shlex
 
+# The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).
 rule bfq_level2_pca:
     input:
-        join(QUANT_INTERIM, 'unitas', 'adata.h5ad')
+        rules.unitas_mudata.output
     output:
         join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml')
     params:
@@ -17,7 +18,7 @@ rule bfq_level2_pca:
 
 rule bfq_level2_mirna_high:
     input:
-        exprs = join(QUANT_INTERIM, 'unitas', 'adata.h5ad')
+        exprs = rules.unitas_mudata.output
     params:
         script = src_gcf('scripts/plot_highly_expressed.py')
     container:
@@ -29,20 +30,26 @@ rule bfq_level2_mirna_high:
         '{input.exprs} '
         '--output {output} '
 
+# miRNA and isomiR tables exported from the MuData object, delivered with it (#549, #560); tRNA and class tables from UNITAS.
 rule bfq_level2_exprs:
     input:
-        rules.unitas_mirtable.output,
+        rules.unitas_export.output.mir_counts,
+        rules.unitas_export.output.mir_features,
         rules.unitas_trftable.output,
-        rules.unitas_isomirtable.output,
+        rules.unitas_export.output.isomir_counts,
+        rules.unitas_export.output.isomir_anno,
         rules.unitas_isotrftable.output,
-        rules.unitas_annotations.output
+        rules.unitas_annotations.output,
+        rules.unitas_mudata.output
     output:
         join(BFQ_INTERIM, 'exprs', 'mir_counts.tsv'),
+        join(BFQ_INTERIM, 'exprs', 'mir_features.tsv'),
         join(BFQ_INTERIM, 'exprs', 'trf_counts.tsv'),
         join(BFQ_INTERIM, 'exprs', 'isomir_counts.tsv'),
         join(BFQ_INTERIM, 'exprs', 'isomir_counts_anno.tsv'),
         join(BFQ_INTERIM, 'exprs', 'isotrf_counts.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'annotations.tsv')
+        join(BFQ_INTERIM, 'exprs', 'annotations.tsv'),
+        join(BFQ_INTERIM, 'exprs', 'unitas.h5mu')
     run:
         for src, dst in zip(input, output):
             shell('ln -srf {src} {dst}')

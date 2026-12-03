@@ -6,9 +6,12 @@ modalities `mirna` and `isomir` over one sample table, built from the route's mi
         --sample-info sample_info.tsv --class-summary annotations.tsv --reference reference.tsv \\
         --image IMAGE --workflow-commit COMMIT --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
+    smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
+        --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv
 
 `build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
-file. Needs anndata, mudata, numpy, pandas and scipy (mudata is not yet in the `scanpy` image).
+file; `export` writes the delivered tables from a valid object (#560), so they cannot disagree with it. Needs anndata,
+mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
 import collections
@@ -438,8 +441,9 @@ def check(mdata):
         sub = sp.csc_matrix(isomir.X)[:, shared]
         codes = pd.factorize(var['read'].to_numpy()[shared])[0]
         to_read = sp.csr_matrix((np.ones(len(shared)), (np.arange(len(shared)), codes)))
-        totals = np.asarray((sub @ to_read @ to_read.T).todense())
-        if not np.allclose(_dense(sub), totals * var['weight'].to_numpy()[shared], rtol=1e-9, atol=1e-6):
+        expected = (sub @ to_read @ to_read.T) @ sp.diags(var['weight'].to_numpy()[shared])
+        excess = abs(sub - expected) - 1e-9 * abs(expected)  # sparse: within atol 1e-6 + rtol 1e-9
+        if excess.nnz and excess.data.max() > 1e-6:
             errors.append("isomir: a read's share on a feature differs between samples from var['weight']")
     if errors:
         return errors
@@ -535,6 +539,54 @@ def unitas_isomir_counts(mdata):
     return frame.groupby(level=0, sort=True).sum().sort_index(axis=1)
 
 
+# The delivered tables (#560): features as rows, samples as columns in the object's sample order.
+
+def delivered_mir_counts(mdata):
+    """mir_counts.tsv: mod['mirna'].X (the default rule) for every feature that can have counts (`counted_in` not
+    `none`), zeros included, so the rows are the same in every project of one reference."""
+    mirna = mdata.mod['mirna']
+    keep = (mirna.var['counted_in'].astype(str) != 'none').to_numpy()
+    table = pd.DataFrame(_dense(mirna.X)[:, keep].T, index=mirna.var_names[keep], columns=mdata.obs_names)
+    table.index.name = 'mirna_id'
+    return table
+
+
+def delivered_mir_features(mdata):
+    """mir_features.tsv: mod['mirna'].var, every feature."""
+    var = mdata.mod['mirna'].var[list(MIRNA_COLUMNS)].copy()
+    var.index.name = 'mirna_id'
+    return var
+
+
+def write_isomir_counts(mdata, path, chunk=50000):
+    """isomir_counts.tsv: mod['isomir'].X, rows `read|mirna` (its var_names), written in chunks of rows so a large
+    sparse matrix is never dense in full. Counts as mirgff3.number writes them: whole numbers without a decimal point,
+    others exactly, so the table reads back to the object's values."""
+    isomir = mdata.mod['isomir']
+    X = isomir.X.T.tocsr() if sp.issparse(isomir.X) else np.asarray(isomir.X).T
+    with open(path, 'w') as out:
+        out.write('\t'.join(['isomir_id'] + [str(s) for s in mdata.obs_names]) + '\n')
+        for start in range(0, X.shape[0], chunk):
+            block = X[start:start + chunk]
+            frame = pd.DataFrame(block.toarray() if sp.issparse(block) else block, index=isomir.var_names[start:start + chunk])
+            frame.to_csv(out, sep='\t', header=False, float_format=mirgff3.number)
+
+
+def delivered_isomir_anno(mdata):
+    """isomir_counts_anno.tsv: mod['isomir'].var; variant fields of unplaced rows are NA."""
+    var = mdata.mod['isomir'].var[list(ISOMIR_COLUMNS)].copy()
+    var.index.name = 'isomir_id'
+    return var
+
+
+def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno):
+    validate(mdata)
+    delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format=mirgff3.number)
+    delivered_mir_features(mdata).to_csv(mir_features, sep='\t')
+    write_isomir_counts(mdata, isomir_counts)
+    delivered_isomir_anno(mdata).to_csv(isomir_anno, sep='\t', na_rep='NA')
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -545,6 +597,10 @@ def main(argv=None):
     b.add_argument('--filter-reports', nargs='*', default=[], help='the merged filter report of each sample, <sample>.json (none with --filter none)')
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
+    e = sub.add_parser('export')
+    e.add_argument('h5mu')
+    for name in ('mir-counts', 'mir-features', 'isomir-counts', 'isomir-anno'):
+        e.add_argument('--' + name, required=True)
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
@@ -557,7 +613,11 @@ def main(argv=None):
         mdata.write(args.output)
     else:
         try:
-            validate(mudata.read_h5mu(args.h5mu))
+            mdata = mudata.read_h5mu(args.h5mu)
+            if args.command == 'export':
+                export(mdata, args.mir_counts, args.mir_features, args.isomir_counts, args.isomir_anno)
+            else:
+                validate(mdata)
         except ContractError as error:
             fail('{} breaks the contract: {}'.format(args.h5mu, error))
 

@@ -42,6 +42,48 @@ def run_pca(tmp_path, counts):
     return yaml.safe_load(output.read_text())
 
 
+def test_the_top_mirnas_are_only_those_with_reads(tmp_path):
+    """#573: with fewer than ten miRNAs with reads, the figure shows those, not zero-count ones."""
+    pytest.importorskip('scanpy')
+    sys.path.insert(0, str(SCRIPTS))
+    import plot_highly_expressed as module
+    counts = np.zeros((3, 20))
+    counts[:, [4, 11, 17]] = [[5, 1, 2], [6, 0, 3], [7, 2, 0]]
+    adata = mirna_adata(counts, ['S1', 'S2', 'S3'])
+    adata.var_names = list(adata.var['mirna'])
+    section = module.highly_expressed_yaml(adata)
+    assert list(section['categories']) == ['miR-4', 'miR-17', 'miR-11'] and section['description'].startswith('The 3 miRNAs')
+    section = module.highly_expressed_yaml(mirna_adata(np.zeros((3, 20)), ['S1', 'S2', 'S3']))
+    assert section['categories'] == {} and section['description'] == 'No miRNA has reads.'
+
+
+def test_the_figures_read_the_mirna_modality_of_the_object(tmp_path):
+    """#549: the figures read mod['mirna'] of the route's MuData object, with the object's sample table."""
+    mudata = pytest.importorskip('mudata')
+    sys.path.insert(0, str(SCRIPTS))
+    from read_mirna import read_mirna
+    rng = np.random.default_rng(2)
+    mirna = mirna_adata(rng.negative_binomial(5, 0.01, size=(4, 30)), ['S1', 'S2', 'S3', 'S4'])
+    mirna.obs_names = list(mirna.obs['sample'])
+    mirna.obs['Sample_Group'] = ['a', 'a', 'b', 'b']  # each modality carries the sample table, as the object's builder writes it
+    mdata = mudata.MuData({'mirna': mirna, 'isomir': mirna[:, :5].copy()})
+    mdata.update()
+    path = tmp_path / 'unitas.h5mu'
+    mdata.write(path)
+    adata = read_mirna(path)
+    assert adata.shape == (4, 30) and list(adata.obs['Sample_Group']) == ['a', 'a', 'b', 'b']
+    output = tmp_path / 'gene_high_mqc.yaml'
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'plot_highly_expressed.py'), str(path), '--output', str(output)],
+                            capture_output=True, text=True, timeout=300, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert yaml.safe_load(output.read_text())['section_name'] == 'Highly expressed miRNAs'
+    output = tmp_path / 'pca_mqc.yaml'
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'plotpca.py'), '--recipe', 'smallrna', '--input', str(path),
+                             '--output', str(output)], capture_output=True, text=True, timeout=300, cwd=tmp_path)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert set(yaml.safe_load(output.read_text())['data'][0]) == {'S1', 'S2', 'S3', 'S4'}
+
+
 def test_pca_uses_log_cpm_so_depth_alone_does_not_move_a_sample(tmp_path):
     rng = np.random.default_rng(1)
     base = rng.negative_binomial(5, 0.01, size=(4, 60))
@@ -129,7 +171,7 @@ def test_earlier_pca_is_rewritten_when_a_project_drops_below_three_samples(tmp_p
     """A PCA made with four samples is not left in figs/ for the report when two samples remain."""
     pytest.importorskip('snakemake')
     configure(tmp_path, 'unitas')
-    record_as_done(tmp_path, 'data/tmp/smallrna/quant/unitas/adata.h5ad', 'data/tmp/smallrna/bfq/figs/pca_mqc.yaml')
+    record_as_done(tmp_path, 'data/tmp/smallrna/quant/unitas/unitas.h5mu', 'data/tmp/smallrna/bfq/figs/pca_mqc.yaml')
     cut_samples(tmp_path, ['SR01', 'SR02'])
     returncode, output = dry_run(tmp_path, 'unitas', keep_samples(['SR01', 'SR02']), target='multiqc_report')
     assert returncode == 0, output
