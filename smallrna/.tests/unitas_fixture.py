@@ -27,10 +27,12 @@ H2 = rnd(14) + H1[12:]
 H9001, H9002 = rnd(90), rnd(90)
 SAME = rnd(22)
 H9003A, H9003B = rnd(56) + SAME + rnd(12), rnd(54) + SAME + rnd(14)
-HAIRPINS = {'let-7z-1': H1, 'let-7z-2': H2, 'miR-9001': H9001, 'miR-9002': H9002, 'miR-9003a': H9003A, 'miR-9003b': H9003B}
+H9004 = rnd(60)  # its only mature, labelled 5p, lies past the middle: the 3p arm by position, the 5p arm empty
+HAIRPINS = {'let-7z-1': H1, 'let-7z-2': H2, 'miR-9001': H9001, 'miR-9002': H9002, 'miR-9003a': H9003A, 'miR-9003b': H9003B,
+            'miR-9004': H9004}
 MATURES = [('let-7z-5p', 'MIMAT9000001', LET7), ('miR-9001-5p', 'MIMAT9000002', H9001[12:34]),
            ('miR-9002-5p', 'MIMAT9000003', H9002[12:34]), ('miR-9002-3p', 'MIMAT9000004', H9002[56:78]),
-           ('miR-9003a-3p', 'MIMAT9000005', SAME), ('miR-9003b-3p', 'MIMAT9000006', SAME)]
+           ('miR-9003a-3p', 'MIMAT9000005', SAME), ('miR-9003b-3p', 'MIMAT9000006', SAME), ('miR-9004-5p', 'MIMAT9000007', H9004[20:42])]
 TAILS = ['A', 'C', 'G', 'T', 'AA']
 SAMPLES = ['S1', 'S2']
 
@@ -58,7 +60,9 @@ def unitas_rows(scale):
             ('miR-9002-5p(5{}->{}) '.format(H9002[16], snv9002[4]), snv9002, {"+N0-3'": 1.5 * scale}),
             ('miR-9002-3p', H9002[56:78], {"+N0-3'": 0.25 * scale, 'AA-tailed_reads': 1}),
             ('miR-9003b-3p', SAME, {"+N0-3'": 6 * scale}),
-            ('miR-9003a-3p ', ext9003, {"+N0-3'": 1})]
+            ('miR-9003a-3p ', ext9003, {"+N0-3'": 1}),
+            ('miR-9004-5p', H9004[20:42], {"+N0-3'": 2}),
+            ('miR-9004-3p ', H9004[19:42], {"+N0-3'": 1})]  # UNITAS names the arm by position
     return rows
 
 

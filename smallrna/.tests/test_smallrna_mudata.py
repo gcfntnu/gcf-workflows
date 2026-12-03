@@ -156,6 +156,11 @@ def test_unitas_delivered_tables_are_reproduced_from_the_object(built):
         np.testing.assert_allclose(exported.to_numpy(), delivered.to_numpy(dtype=float), rtol=1e-12, err_msg=name)
 
 
+def test_sample_ids_are_read_as_written(tmp_path):
+    write_sheet(tmp_path / 'ids.tsv', samples=['007', '8'])
+    assert list(smallrna_mudata.sample_obs(tmp_path / 'ids.tsv', ['007', '8']).index) == ['007', '8']
+
+
 def test_build_stops_on_unresolved_samples(tmp_path):
     files = inputs(tmp_path)
     write_sheet(tmp_path / 'other.tsv', samples=['S1', 'S9'])
@@ -187,6 +192,31 @@ def set_obs(mdata, holders, column, add):
         holder.obs = obs
 
 
+def set_all_obs(mdata, column, values):
+    for holder in (mdata, mdata.mod['mirna'], mdata.mod['isomir']):
+        obs = holder.obs.copy()
+        obs[column] = pd.Series(values, index=obs.index, dtype=object)
+        holder.obs = obs
+
+
+def set_x(mdata, mod, value):
+    x = mdata.mod[mod].X.copy()
+    if sp.issparse(x):
+        x.data[0] = value
+    else:
+        x[0, 0] = value
+    mdata.mod[mod].X = x
+
+
+def first_row_as_second(mdata):
+    var = mdata.mod['isomir'].var.copy()
+    for column in ('read', 'mirna'):
+        values = var[column].astype(str).tolist()
+        values[1] = values[0]
+        var[column] = values
+    mdata.mod['isomir'].var = var
+
+
 def set_layer(mdata, layer, value):
     values = np.asarray(mdata.mod['mirna'].layers[layer]).copy()
     values[0, 0] += value
@@ -210,6 +240,19 @@ def set_layer(mdata, layer, value):
     (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
     (lambda m: m.uns['provenance'].pop('workflow_commit'), "lacks 'workflow_commit'"),
+    (lambda m: m.uns.pop('library_sizes'), "uns lacks 'library_sizes'"),
+    (lambda m: set_x(m, 'mirna', np.nan), 'mirna: X must be finite and non-negative'),
+    (lambda m: set_x(m, 'isomir', -1.0), 'isomir: X must be finite and non-negative'),
+    (lambda m: setattr(m.mod['mirna'], 'var_names', [m.mod['mirna'].var_names[0]] * 2 + list(m.mod['mirna'].var_names[2:])),
+     'mirna: var_names must be unique'),
+    (first_row_as_second, '(read, mirna) must be unique'),
+    (lambda m: setattr(m.mod['mirna'], 'var', m.mod['mirna'].var.drop(columns='arm')), "mirna: var lacks ['arm']"),
+    (lambda m: set_all_obs(m, 'R1', [None, 'x']), "obs['R1'] has missing values"),
+    (lambda m: set_var(m, 'mirna', 'kind', ['hairpin'] + list(m.mod['mirna'].var['kind'][1:])), "var['kind'] must be mature or arm"),
+    (lambda m: set_var(m, 'isomir', 'placement', ['maybe'] + list(m.mod['isomir'].var['placement'][1:])), "var['placement'] must be"),
+    (lambda m: set_var(m, 'isomir', 'iso_add3p_nt', ['ACGTA'] + list(m.mod['isomir'].var['iso_add3p_nt'][1:])),
+     'iso_add3p or iso_snv disagree with their details'),
+    (lambda m: set_var(m, 'isomir', 'weight', [1.5] + list(m.mod['isomir'].var['weight'][1:])), "var['weight'] must be in (0, 1]"),
 ])
 def test_each_validator_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)

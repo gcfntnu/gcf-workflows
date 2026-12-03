@@ -8,7 +8,8 @@ used, and writes:
   the sequence plus its tail, as the benchmark's adapters.unitas_isomirs does, and placed by mirgff3.place();
 - the feature table of the `mirna` modality: every mature miRNA of the organism in the dump (miRBase_mature, or
   MirGeneDB's mature and star sequences in a MirGeneDB dump), with the hairpins that hold it, and a feature for each
-  hairpin arm (`<hairpin>-5p`, `<hairpin>-3p`) without exactly one mature.
+  hairpin arm (`<hairpin>-5p`, `<hairpin>-3p`) without exactly one mature sequence (by position, as UNITAS tells the
+  arms apart), unless a mature has that name.
 
 Which reads count, and on which miRNA, stays UNITAS's decision. UNITAS names a read that is a mature sequence (or one
 with a 3' tail) after that mature, and any other read after the hairpin and arm it placed it on (`<hairpin>-5p`, with
@@ -99,7 +100,7 @@ def arm_of(start, length, hairpin_length):
 
 def features(matures, hairpins):
     """{feature id: feature} of the mirna modality (FEATURE_COLUMNS, hairpins as a list), and {(hairpin, arm):
-    [mature names]}."""
+    [mature names]}, one name per mature sequence."""
     out, on_arm, by_seq = collections.OrderedDict(), collections.defaultdict(list), collections.defaultdict(list)
     for name, accession, seq in matures:
         if name in out:
@@ -126,8 +127,9 @@ def features(matures, hairpins):
             if len(on_arm.get((h, arm), [])) != 1:
                 name = '{}-{}'.format(h, arm)
                 if name in out:
-                    fail('hairpin arm {} has {} mature sequences, but its name is the mature {} of hairpin(s) {}'.format(
-                        name, len(on_arm.get((h, arm), [])), name, ','.join(out[name]['hairpins'])))
+                    # A mature has the arm's name (its own label disagrees with the arm by position): rows of that
+                    # name resolve to the mature first, so the arm feature could never get reads.
+                    continue
                 out[name] = {'mirna_id': name, 'kind': 'arm', 'name': name, 'accession': '', 'sequence': '',
                              'hairpins': [h], 'arm': arm, 'same_sequence': '', 'route_reads': True}
     return out, on_arm
@@ -227,19 +229,20 @@ def main(argv=None):
     samples = [os.path.basename(os.path.dirname(t)) for t in args.tables]
     if len(set(samples)) != len(samples):
         fail('sample directories are not unique: {}'.format(samples))
-    counted, per_name = [], collections.OrderedDict()
+    # Counts per (read, miRNA, route row) as {sample index: count}: memory follows the reads, not reads by samples.
+    counted, per_name, resolved = {}, collections.OrderedDict(), {}
     for j, table in enumerate(args.tables):
         for route_name, route_sequence, reads, total in table_rows(table):
             key = simplified(route_name)
             per_name.setdefault(key, [0.0] * len(samples))[j] += total
             for read, count in reads:
-                mirna = resolve(key.strip(), read, feats, on_arm, hairpins)
-                counts = [0.0] * len(samples)
-                counts[j] = count
-                counted.append((read, mirna, counts, route_name, route_sequence))
+                if (key, read) not in resolved:
+                    resolved[(key, read)] = resolve(key.strip(), read, feats, on_arm, hairpins)
+                counts = counted.setdefault((read, resolved[(key, read)], route_name, route_sequence), {})
+                counts[j] = counts.get(j, 0.0) + count
     check_simplified(per_name, samples, args.mir_counts)
-    rows = mirgff3.isomir_rows(counted, {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']}
-                                         for k, f in feats.items()}, hairpins)
+    placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in feats.items()}
+    rows = mirgff3.isomir_rows(((r, m, c, n, s) for (r, m, n, s), c in counted.items()), placing, hairpins)
     header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name, sha256(hairpin_file)),
               'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
                   mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]

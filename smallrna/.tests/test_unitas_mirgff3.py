@@ -5,7 +5,7 @@ import sys
 import pytest
 
 from test_quant_methods import dry_run, rule_block
-from unitas_fixture import (H1, H9001, H9002, H9003A, LET7, MATURES, SAME, SAMPLES, SCRIPTS, run, substitute, tail_for,
+from unitas_fixture import (H1, H9001, H9002, H9003A, H9004, LET7, MATURES, SAME, SAMPLES, SCRIPTS, run, substitute, tail_for,
                             unitas_rows, write_route, write_simplified)
 
 sys.path.insert(0, str(SCRIPTS))
@@ -33,7 +33,9 @@ def test_features_are_the_dump_matures_and_the_arms_without_one_mature(route):
     matures = {k for k, f in feats.items() if f['kind'] == 'mature'}
     assert matures == {name for name, _, _ in MATURES}
     arms = {k for k, f in feats.items() if f['kind'] == 'arm'}
+    # miR-9004's 5p arm has no mature by position, but a mature has its name: no arm feature
     assert arms == {'let-7z-1-3p', 'let-7z-2-3p', 'miR-9001-3p', 'miR-9003a-5p', 'miR-9003b-5p'}
+    assert feats['miR-9004-5p']['kind'] == 'mature' and feats['miR-9004-5p']['arm'] == '3p'
     assert feats['let-7z-5p']['hairpins'] == 'let-7z-1,let-7z-2' and feats['let-7z-5p']['accession'] == 'MIMAT9000001'
     assert feats['miR-9002-3p']['arm'] == '3p' and feats['miR-9002-5p']['arm'] == '5p'
     assert feats['miR-9003a-3p']['same_sequence'] == 'miR-9003b-3p'
@@ -47,19 +49,22 @@ def test_reads_go_to_the_features_unitas_names_them_after(route):
     assert header['TOOLS'] == 'unitas gcfntnu/unitas:test' and 'sha256' in header['REFERENCE']
     by = {(r['read'], r['mirna']): r for r in rows}
     tail = tail_for(LET7, H1)
-    assert by[(LET7, 'let-7z-5p')]['counts'] == [7, 14] and by[(LET7, 'let-7z-5p')]['variant'] == 'NA'
+    assert by[(LET7, 'let-7z-5p')]['counts'] == {0: 7, 1: 14} and by[(LET7, 'let-7z-5p')]['variant'] == 'NA'
     tailed = by[(LET7 + tail, 'let-7z-5p')]
-    assert tailed['counts'] == [3, 6] and (tailed['iso_add3p_nt'], tailed['route_sequence']) == (tail, LET7)
+    assert tailed['counts'] == {0: 3, 1: 6} and (tailed['iso_add3p_nt'], tailed['route_sequence']) == (tail, LET7)
     trimmed = by[(LET7[1:], 'let-7z-5p')]  # let-7z-1-5p: the hairpin arm's mature
     assert (trimmed['iso_5p'], trimmed['route_name'], trimmed['hairpin']) == (1, 'let-7z-1-5p ', 'let-7z-1')
     arm = by[(H9001[60:81], 'miR-9001-3p')]
-    assert (arm['placement'], arm['variant'], arm['counts']) == ('no_mature', 'NA', [2, 2])
+    assert (arm['placement'], arm['variant'], arm['counts']) == ('no_mature', 'NA', {0: 2, 1: 2})
     snv = by[(substitute(H9002[12:34], 5), 'miR-9002-5p')]
-    assert (snv['iso_snv_pos'], snv['iso_snv_region'], snv['counts']) == (5, 'seed', [1.5, 3.0])
-    assert by[(H9002[56:78] + 'AA', 'miR-9002-3p')]['counts'] == [1, 1]
-    assert by[(SAME, 'miR-9003b-3p')]['counts'] == [6, 12]
+    assert (snv['iso_snv_pos'], snv['iso_snv_region'], snv['counts']) == (5, 'seed', {0: 1.5, 1: 3.0})
+    assert by[(H9002[56:78] + 'AA', 'miR-9002-3p')]['counts'] == {0: 1, 1: 1}
+    assert by[(SAME, 'miR-9003b-3p')]['counts'] == {0: 6, 1: 12}
     longer = by[(H9003A[56:79], 'miR-9003a-3p')]  # named after the other mature of the sequence: kept there
     assert (longer['iso_3p'], longer['hairpin']) == (1, 'miR-9003a')
+    assert by[(H9004[20:42], 'miR-9004-5p')]['counts'] == {0: 2, 1: 2}
+    upstream = by[(H9004[19:42], 'miR-9004-5p')]  # miR-9004-3p: the arm's one mature by position
+    assert (upstream['iso_5p'], upstream['route_name']) == (-1, 'miR-9004-3p ')
     assert all(r['hits'] == 1 and r['weight'] == 1.0 for r in rows)
 
 
@@ -68,7 +73,7 @@ def test_rows_add_up_to_unitas_tables(route):
     totals = {}
     for r in rows:
         key = unitas_mirgff3.simplified(r['route_name'])
-        totals[key] = [a + b for a, b in zip(totals.get(key, [0, 0]), r['counts'])]
+        totals[key] = [a + r['counts'].get(j, 0) for j, a in enumerate(totals.get(key, [0, 0]))]
     lines = (route / 'mir_counts.tsv').read_text().splitlines()
     assert lines[0].split('\t') == ['mirna_id'] + SAMPLES
     assert {line.split('\t')[0]: [float(v) for v in line.split('\t')[1:]] for line in lines[1:]} == totals

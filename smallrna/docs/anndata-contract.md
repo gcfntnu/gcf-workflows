@@ -35,7 +35,9 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 - One row per sample, after merging that sample's runs and lanes. `obs_names` are the workflow's sample IDs.
   Every sample the route counted must have a sample sheet row; samples in the sheet that the route did not count are
   left out.
-- The sample sheet columns are carried with their types.
+- The sample sheet columns are carried with their types, in the shared `obs` and in each modality's `obs` alike
+  (mudata 0.4.1's reader may give the shared `obs` other numeric types than the file holds; a modality's `obs` reads
+  as written).
   HDF5 and Bioconductor's reader have no NA, so a gap is an empty string in a text column and NaN in a numeric column.
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
 - The runs or lanes of a sample are recorded, so one sample is not assumed to be one library: `R1` (the sample sheet's
@@ -54,7 +56,8 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 
 - **Features:** the complete miRNA universe of the route's reference, including features without reads in the project.
   `kind` is `mature` for a mature miRNA, or `arm` for a hairpin arm (`<hairpin>-5p`, `<hairpin>-3p`) that has no mature
-  sequence, or several, in the reference; a route counts reads there that it cannot give to one mature.
+  sequence, or several, in the reference (by position, as UNITAS tells the arms apart; no arm feature where a mature
+  has the arm's name); a route counts reads there that it cannot give to one mature.
 - **`X`:** raw counts in float64 (fractional where the route divides reads), unnormalized: the default layer.
   Normalized or transformed values go in named layers (e.g. `vsd`), never in `X`.
 - **Layers:** a miRNA's count under each rule, as a filter on the isomiR variant fields (section 3), recorded in
@@ -136,7 +139,7 @@ No `UID` is written: mirtop derives it from `Read`, and the MINTplates encoding 
 ## 4. Consistency between levels
 
 The validator checks, for every miRNA and sample, that each `mirna` layer equals the sum of `mod['isomir'].X` over the
-rows of that miRNA its rule selects, that `X` equals the default layer, and that the layers nest
+rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
 (`canonical` ≤ `templated` ≤ `templated_tails` ≤ `all_forms`).
 
 UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the isomiR rows summed per

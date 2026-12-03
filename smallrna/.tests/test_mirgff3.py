@@ -176,7 +176,7 @@ def test_isomir_rows_record_hits_weights_and_merge_rows_of_one_read_and_mirna():
                (far, 'm5', [0, 4], 'hp-5p', far)]
     rows = {(r['read'], r['mirna']): r for r in mirgff3.isomir_rows(counted, features(), {'hp': HAIRPIN})}
     first = rows[(canonical, 'm5')]
-    assert first['counts'] == [5.0, 1.0] and first['route_name'] == 'm5,m5(x)' and (first['hits'], first['weight']) == (1, 1.0)
+    assert first['counts'] == {0: 5.0, 1: 1.0} and first['route_name'] == 'm5,m5(x)' and (first['hits'], first['weight']) == (1, 1.0)
     assert [(rows[(shared, m)]['hits'], rows[(shared, m)]['weight']) for m in ('m3', 'hp-arm')] == [(2, 0.5), (2, 0.5)]
     assert rows[(shared, 'm3')]['placement'] == 'placed' and rows[(shared, 'm3')]['iso_3p'] == -1
     arm = rows[(shared, 'hp-arm')]

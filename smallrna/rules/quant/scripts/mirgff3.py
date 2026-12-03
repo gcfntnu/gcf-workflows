@@ -195,29 +195,29 @@ def isomir_rows(counted, features, hairpins):
     """The isomiR rows of a route: one per (read, miRNA feature), with the variant fields.
 
     `counted` is an iterable of (read, mirna, counts, route_name, route_sequence): what the route counted, a read
-    sequence on the miRNA feature it assigned it to, with one count per sample; rows of the same read and miRNA are
-    added up (UNITAS can list one read under two tail lengths). `features` is {mirna: {'kind': 'mature' or 'arm',
-    'sequence': mature sequence, 'hairpins': [names]}} and `hairpins` {name: sequence}. `hits` is the number of miRNA
-    features the read is counted on and `weight` the share of the read's counts in this row, so that a read's rows
-    add up to its count once."""
+    sequence on the miRNA feature it assigned it to, with its counts as {sample index: count} (or a list, one count
+    per sample); rows of the same read and miRNA are added up (UNITAS can list one read under two tail lengths). A
+    row's `counts` are {sample index: count} of its nonzero counts, so memory follows the reads, not reads by samples.
+    `features` is {mirna: {'kind': 'mature' or 'arm', 'sequence': mature sequence, 'hairpins': [names]}} and
+    `hairpins` {name: sequence}. `hits` is the number of miRNA features the read is counted on and `weight` the share
+    of the read's counts in this row, so that a read's rows add up to its count once."""
     merged = collections.OrderedDict()
     for read, mirna, counts, route_name, route_sequence in counted:
         if mirna not in features:
             raise ValueError('{}: not a miRNA feature of the reference'.format(mirna))
         row = merged.get((read, mirna))
         if row is None:
-            merged[(read, mirna)] = row = {'read': read, 'mirna': mirna, 'counts': [0.0] * len(counts),
-                                           'route_name': [], 'route_sequence': []}
-        if len(counts) != len(row['counts']):
-            raise ValueError('{}|{}: counts for {} samples, expected {}'.format(read, mirna, len(counts), len(row['counts'])))
-        row['counts'] = [a + float(b) for a, b in zip(row['counts'], counts)]
+            merged[(read, mirna)] = row = {'read': read, 'mirna': mirna, 'counts': {}, 'route_name': [], 'route_sequence': []}
+        for j, count in (counts.items() if isinstance(counts, dict) else enumerate(counts)):
+            if count:
+                row['counts'][j] = row['counts'].get(j, 0.0) + float(count)
         for key, value in (('route_name', route_name), ('route_sequence', route_sequence)):
             if value not in row[key]:
                 row[key].append(value)
     per_read = collections.defaultdict(float)
     hits = collections.Counter()
     for (read, _), row in merged.items():
-        per_read[read] += sum(row['counts'])
+        per_read[read] += sum(row['counts'].values())
         hits[read] += 1
     rows = []
     for (read, mirna), row in sorted(merged.items()):
@@ -234,7 +234,7 @@ def isomir_rows(counted, features, hairpins):
             raise ValueError('{}|{}: the read is longer than every hairpin of the miRNA'.format(read, mirna))
         row['hairpin'], row['start'], row['end'] = where
         row['hits'] = hits[read]
-        row['weight'] = sum(row['counts']) / per_read[read] if per_read[read] else 1.0 / hits[read]
+        row['weight'] = sum(row['counts'].values()) / per_read[read] if per_read[read] else 1.0 / hits[read]
         row['route_name'] = ','.join(row['route_name'])
         row['route_sequence'] = ','.join(row['route_sequence'])
         rows.append(row)
@@ -262,7 +262,8 @@ def write(path, rows, samples, database, release, tools, extra_header=()):
         for row in rows:
             canonical = row['placement'] == PLACED and row['variant'] == 'NA'
             attrs = [('Read', row['read']), ('Name', row['mirna']), ('Parent', row['hairpin']), ('Variant', row['variant']),
-                     ('Cigar', row['cigar'] or '.'), ('Hits', row['hits']), ('Expression', ','.join(number(c) for c in row['counts'])),
+                     ('Cigar', row['cigar'] or '.'), ('Hits', row['hits']),
+                     ('Expression', ','.join(number(row['counts'].get(j, 0)) for j in range(len(samples)))),
                      ('Filter', 'PASS' if row['placement'] == PLACED else 'PASS:ignore'), ('placement', row['placement']),
                      ('weight', repr(float(row['weight']))), ('route_name', row['route_name']), ('route_sequence', row['route_sequence'])]
             out.write('\t'.join([escape(row['hairpin']), label, 'ref_miRNA' if canonical else 'isomiR', str(row['start']),
@@ -271,7 +272,7 @@ def write(path, rows, samples, database, release, tools, extra_header=()):
 
 def read(path):
     """(header, samples, rows) of a mirGFF3 file written by write(): header {key: text} from the `## key: value` lines,
-    the COLDATA samples, and rows with the fields isomir_rows() gives."""
+    the COLDATA samples, and rows with the fields isomir_rows() gives (counts: {sample index: nonzero count})."""
     header, samples, rows = {}, None, []
     with open(path) as fh:
         for number_, line in enumerate(fh, 1):
@@ -292,15 +293,16 @@ def read(path):
             if samples is None:
                 raise ValueError('{}: no COLDATA line before the first feature'.format(path))
             attrs = {k: unquote(v) for k, _, v in (a.partition('=') for a in cols[8].split(';') if a)}
-            counts = [float(c) for c in attrs['Expression'].split(',')] if samples else []
-            if len(counts) != len(samples):
-                raise ValueError('{}:{}: {} counts for {} samples'.format(path, number_, len(counts), len(samples)))
+            values = attrs['Expression'].split(',') if samples else []
+            if len(values) != len(samples):
+                raise ValueError('{}:{}: {} counts for {} samples'.format(path, number_, len(values), len(samples)))
+            counts = {j: float(v) for j, v in enumerate(values) if v != '0'}
             row = {'read': attrs['Read'], 'mirna': attrs['Name'], 'hairpin': attrs['Parent'], 'start': int(cols[3]),
                    'end': int(cols[4]), 'counts': counts, 'hits': int(attrs['Hits']), 'weight': float(attrs['weight']),
                    'placement': attrs['placement'], 'route_name': attrs.get('route_name', ''),
                    'route_sequence': attrs.get('route_sequence', '')}
             row.update(parse_variant(attrs['Variant'], '' if attrs['Cigar'] == '.' else attrs['Cigar'], attrs['Read']))
-            if not all(math.isfinite(c) for c in counts):
+            if not all(math.isfinite(c) for c in counts.values()):
                 raise ValueError('{}:{}: counts must be finite'.format(path, number_))
             rows.append(row)
     if samples is None:

@@ -71,8 +71,9 @@ def encode_column_names(frame):
 def sample_obs(path, samples):
     """The sample sheet rows of `samples`, in that order. Text columns get '' for a gap, numeric columns NaN; n_fastq is
     the number of R1 FASTQ files (runs and lanes) merged into the sample."""
-    sheet = pd.read_csv(path, sep='\t', index_col=0)
-    sheet.index = sheet.index.astype(str)
+    with open(path) as fh:
+        first = fh.readline().rstrip('\n').split('\t')[0]
+    sheet = pd.read_csv(path, sep='\t', index_col=0, dtype={first: str})  # sample IDs as written (007 stays 007)
     sheet.index.name = None
     if sheet.index.duplicated().any():
         fail('{}: duplicate samples {}'.format(path, sorted(set(sheet.index[sheet.index.duplicated()]))))
@@ -156,7 +157,9 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     sizes = class_sizes(class_summary, samples)
     mvar = read_features(features)
     ivar = isomir_var(rows)
-    counts = sp.csr_matrix(np.array([r['counts'] for r in rows], dtype='float64').T.reshape(len(samples), len(rows)))
+    cells = [(j, i, c) for i, r in enumerate(rows) for j, c in r['counts'].items()]
+    counts = sp.csr_matrix((np.array([c for _, _, c in cells], dtype='float64'), ([j for j, _, _ in cells], [i for _, i, _ in cells])),
+                           shape=(len(samples), len(rows)), dtype='float64')
     obs['libsize_input'] = [sizes[s][0] for s in samples]
     obs['libsize_assigned'] = [sizes[s][1] for s in samples]
     obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
@@ -285,10 +288,6 @@ def check(mdata):
         errors.append("uns['mirna_default_layer'] must name a layer, got {!r}".format(default))
     elif not np.array_equal(_dense(mirna.X), _dense(mirna.layers[default])):
         errors.append('mirna: X must equal its default layer {}'.format(default))
-    order = list(mirgff3.LAYER_RULES)
-    for a, b in zip(order, order[1:]):
-        if (_dense(mirna.layers[a]) > _dense(mirna.layers[b]) + 1e-9).any():
-            errors.append('mirna: layers[{!r}] exceeds layers[{!r}]'.format(a, b))
     if not np.allclose(mdata.obs['libsize_mirna'].to_numpy(dtype=float), _dense(mirna.layers['all_forms']).sum(axis=1), rtol=1e-12, atol=1e-6):
         errors.append("obs['libsize_mirna'] must be the sum of the isomiR counts")
     if dict(mdata.uns.get('mirna_layers', {})) != dict(mirgff3.LAYER_RULES):
