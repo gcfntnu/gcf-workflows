@@ -60,7 +60,8 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   has the arm's name); a route counts reads there that it cannot give to one mature.
 - **`X`:** raw counts in float64 (fractional where the route divides reads), unnormalized: the default layer.
   The file holds the four named layers; anndata 0.13 also lists `X` as `layers[None]` when it reads the object back.
-  Normalized or transformed values go in named layers (e.g. `vsd`), never in `X`.
+  Normalized or transformed values go in further named layers (e.g. `vsd`), never in `X`; the validator requires the
+  four rule layers and allows others beside them.
 - **Layers:** a miRNA's count under each rule, as a filter on the isomiR variant fields (section 3), recorded in
   `uns['mirna_layers']`; `uns['mirna_default_layer']` names the one in `X`.
 
@@ -71,7 +72,9 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `templated_tails` (**default, `X`**) | placed, without substitutions (non-templated 3' tails included) |
   | `all_forms` | every isomiR row, substitutions and reads outside the window included |
 
-  Substitutions stay out of the default but are kept as isomiRs.
+  Substitutions stay out of the default but are kept as isomiRs. A substitution in the last bases of a read can also
+  be placed as a shorter templated end plus a non-templated tail, because the placement prefers fewer substitutions;
+  such reads are in the default.
 - **`var`:**
 
   | Column | Type | Content |
@@ -140,7 +143,9 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | `placement`, `weight`, `route_name`, `route_sequence` (this workflow's attributes) | the same columns |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement.
-No `UID` is written: mirtop derives it from `Read`, and the MINTplates encoding it uses has its own terms of use.
+No `UID` is written: the MINTplates encoding mirtop uses for it has its own terms of use. mirGFF3 1.2 lists `UID` as
+required, and mirtop 0.4.30's validator and `mirtop stats` stop without it, so the file is not yet mirtop-compatible;
+`Read` carries the sequence a UID would encode.
 
 ## 4. Consistency between levels
 
@@ -171,7 +176,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | `contract` | name, version (`0`), this document |
 | `route` | e.g. `unitas` |
 | `provenance` | `tool`, `image`, `workflow_commit` (the configuration's `workflow_commit`, else `UNRECORDED`), `mirgff3` (the file's header: version, `source-ontology`, `TOOLS`, reference checksums, placement window) |
-| `reference` | the route's reference record (UNITAS: `reference.tsv`): miRNA database and release, dump, verification |
+| `reference` | the route's reference record (UNITAS: `reference.tsv`): miRNA database and release, dump, verification. Paths keep only their file or folder name; the validator rejects storage paths |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
 | `library_sizes` | the meaning of each library-size column |
 | `route_counting` | how the route counts multi-hit reads, identical mature sequences and tails |

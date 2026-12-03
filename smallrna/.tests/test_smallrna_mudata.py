@@ -260,7 +260,8 @@ def set_layer(mdata, layer, value):
     (lambda m: setattr(m.mod['mirna'], 'X', m.mod['mirna'].X.astype('float32')), 'mirna: X must be float64'),
     (lambda m: set_layer(m, 'canonical', 1.0), "layers['canonical'] is not the sum of the isomiRs"),
     (lambda m: set_layer(m, 'all_forms', -1.0), "layers['all_forms'] is not the sum"),
-    (lambda m: m.mod['mirna'].layers.__setitem__('extra', np.zeros(m.mod['mirna'].shape)), 'mirna: layers must be'),
+    (lambda m: m.mod['mirna'].layers.pop('templated'), "mirna: layers lack ['templated']"),
+    (lambda m: m.uns['reference'].__setitem__('dump', '/storage/dump'), "uns['reference'] holds a storage path"),
     (lambda m: m.mod['mirna'].__setattr__('X', np.asarray(m.mod['mirna'].layers['all_forms']).copy()), 'X must equal its default layer'),
     (lambda m: m.uns.__setitem__('mirna_default_layer', 'raw'), "uns['mirna_default_layer'] must name a layer"),
     (lambda m: set_var(m, 'isomir', 'mirna', ['unknown'] + list(m.mod['isomir'].var['mirna'][1:])), "var['mirna'] not in the mirna features"),
@@ -289,6 +290,17 @@ def set_layer(mdata, layer, value):
 ])
 def test_each_validator_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)
+
+
+def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
+    fresh.mod['mirna'].layers['vsd'] = np.log2(np.asarray(fresh.mod['mirna'].layers['templated_tails']) + 1)
+    assert smallrna_mudata.check(fresh) == []
+
+
+def test_reference_paths_keep_only_their_names(built):
+    _, mdata = built
+    assert mdata.uns['reference']['dump'] == 'dump'
+    assert not any(str(v).startswith('/') for v in mdata.uns['reference'].values())
 
 
 def test_libsize_mirna_must_match_the_isomirs(fresh):

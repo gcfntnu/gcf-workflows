@@ -12,6 +12,7 @@ file. Needs anndata, mudata, numpy, pandas and scipy (mudata is not yet in the `
 """
 import argparse
 import collections
+import os
 import sys
 
 import numpy as np
@@ -42,7 +43,9 @@ ROUTE_COUNTING = {
                       "under in this object (mostly 1), not its hairpin hits.",
         'identical_mature_sequences': "A read equal to several mature sequences is counted on the last of them in the "
                                       "dump's mature file; mod['mirna'].var['route_reads'] is False for the others, which "
-                                      "get no reads.",
+                                      "get none of these reads. They can still get variant reads that UNITAS names after "
+                                      "their hairpin arm, so only the sum over mod['mirna'].var['same_sequence'] is "
+                                      "comparable between such miRNAs.",
         'tails': "UNITAS's table lists a read without its non-templated 3' tail, split by tail; each read is rebuilt as "
                  "sequence plus tail. UNITAS's own tail call is kept in route_sequence.",
         'names': "UNITAS names a read that is not a mature sequence after the hairpin arm it placed it on; that name "
@@ -183,6 +186,9 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
     with open(reference, newline='') as fh:
         ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
+    # A deliverable names its references, not the facility's storage: a path keeps only its file or folder name
+    # (the dump's name with its release, the content-named annotation GFF3).
+    ref = {k: os.path.basename(v.rstrip('/')) if v.startswith('/') else v for k, v in ref.items()}
     mdata = mudata.MuData({'mirna': mirna, 'isomir': isomir})
     mdata.obs = obs.copy()
     mdata.uns['contract'] = {'name': 'smallrna MuData', 'version': CONTRACT_VERSION, 'document': 'smallrna/docs/anndata-contract.md'}
@@ -290,9 +296,9 @@ def check(mdata):
         return errors
 
     expected = layer_sums(isomir, mirna.var_names)
-    layers = sorted(k for k in mirna.layers.keys() if k is not None)  # anndata 0.13 lists X as layers[None]
-    if layers != sorted(expected):
-        errors.append('mirna: layers must be {}, got {}'.format(sorted(expected), layers))
+    layers = {k for k in mirna.layers.keys() if k is not None}  # anndata 0.13 lists X as layers[None]
+    if set(expected) - layers:  # further named layers (normalized values) are allowed beside the rule layers
+        errors.append('mirna: layers lack {}'.format(sorted(set(expected) - layers)))
         return errors
     for layer, values in expected.items():
         if not np.allclose(_dense(mirna.layers[layer]), values, rtol=1e-12, atol=1e-9):
@@ -312,6 +318,8 @@ def check(mdata):
     reference = mdata.uns.get('reference', {})
     if not reference.get('mirna_database') or not reference.get('mirna_release'):
         errors.append("uns['reference'] must record mirna_database and mirna_release")
+    if any(str(v).startswith('/') for v in mdata.uns.get('reference', {}).values()):
+        errors.append("uns['reference'] holds a storage path; a deliverable names its references by file name")
     if 'route_rows' in isomir.obsm:
         rows = isomir.uns.get('route_rows', {})
         n = isomir.obsm['route_rows'].shape[1]
