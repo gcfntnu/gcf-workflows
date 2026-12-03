@@ -307,7 +307,7 @@ rule unitas_mirgff3:
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator.
-# Not yet in unitas_all or the delivery: the scanpy image has no mudata. The delivery figures still read adata.h5ad.
+# Built by unitas_all (so quant_all); not yet used by the delivery, whose figures still read adata.h5ad.
 rule unitas_mudata:
     input:
         gff = rules.unitas_mirgff3.output.gff,
@@ -337,5 +337,6 @@ rule unitas_all:
         rules.unitas_isotrftable.output,
         rules.unitas_modifications.output,
         rules.unitas_annotations.output,
-        rules.unitas_misc_rna.output
+        rules.unitas_misc_rna.output,
+        rules.unitas_mudata.output
 

@@ -186,5 +186,6 @@ modalities sharing `obs`.
   `unitas.mirgff3.gff` and the feature table `unitas_mirna_features.tsv`.
 - `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet, UNITAS's class table and
   `reference.tsv` to `unitas.h5mu`, written only when it passes the validator.
-- Not yet part of `quant_all` or the delivery: the `scanpy` image has no `mudata`. Until it does, the delivered TSVs stay
-  links to UNITAS's tables, and the PCA and highly-expressed figures read `quant/unitas/adata.h5ad`.
+- Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1). Not yet used by the
+  delivery: the delivered TSVs stay links to UNITAS's tables, and the PCA and highly-expressed figures read
+  `quant/unitas/adata.h5ad`.
