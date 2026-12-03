@@ -87,6 +87,18 @@ def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_s
     assert 'miR-9001-5p(3A->C) \t{}\t4.0\t0.0'.format(SWITCH_READ) in route
 
 
+def test_a_label_with_two_mismatches_is_a_mirna_label(tmp_path):
+    """UNITAS writes two mismatches as `(<pos><ref>-><alt>|<pos><ref>-><alt>)`; the `|` is not another class's."""
+    read = substitute(substitute(H9002[12:34], 5), 9)
+    name = 'miR-9002-5p(5{}->{}|9{}->{}) '.format(H9002[16], read[4], H9002[20], read[8])
+    tables = write_route(tmp_path, extra=[(name, read, {"+N0-3'": 2})])
+    result = run(tmp_path, tables)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'unitas.mirgff3.gff')
+    row = next(r for r in rows if r['read'] == read)
+    assert (row['mirna'], row['route_name'], row['counts']) == ('miR-9002-5p', name.strip(), {0: 2.0, 1: 2.0})
+
+
 def test_labels_that_differ_between_samples_stop(tmp_path):
     tables = write_route(tmp_path, per_sample=switch_rows)  # the matrices list the names the tables use
     result = run(tmp_path, tables)

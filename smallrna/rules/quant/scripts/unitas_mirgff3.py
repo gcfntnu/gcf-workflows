@@ -155,8 +155,10 @@ def kept(name, feats):
 
 
 def is_mirna_label(label, feats, hairpins):
-    """Whether an annotation-matrix label names a miRNA: a mature of the dump or an arm of one of its hairpins."""
-    if '|' in label:
+    """Whether an annotation-matrix label names a miRNA: a mature of the dump or an arm of one of its hairpins. Other
+    classes' labels are `<class>|<target>`; a miRNA label's mismatches, in parentheses, can also hold `|`
+    (`miR-668-3p(22A->T|23C->A)`)."""
+    if '|' in label.split('(', 1)[0]:
         return False
     name = simplified(label).strip()
     if name in feats and feats[name]['kind'] == 'mature':
