@@ -24,6 +24,9 @@ sequence with its count and all its best hits, the same in every sample, and is 
 - a read whose labels go to one feature is counted there whole; a read on several features is shared in proportion
   to each feature's reads from reads on that feature alone, summed over all samples (when none has any, each label
   takes an equal share, UNITAS's own division);
+- matures that share a name with different sequences (miRBase 23.1: rat miR-3084b-3p, #571) are features of their
+  own, with the ID `<name>_<accession>`; UNITAS names both sequences' reads by that name, and such a label goes to the
+  one the read places on best (of none that it places on: the first by ID);
 - miRNAs with identical mature sequences count as one: their reads go to the last of them in the dump's mature file,
   the name UNITAS keeps for that sequence (`route_reads` true), whichever member a label names.
 So a read's shares (`weight`) are the same in every sample, and `route_hits` is its number of labels.
@@ -114,35 +117,51 @@ def arm_of(start, length, hairpin_length):
     return '5p' if start + length / 2 <= hairpin_length / 2 else '3p'
 
 
+def mature_ids(matures):
+    """The feature ID of each mature, in order: its name, or `<name>_<accession>` for names more than one mature has."""
+    counts = collections.Counter(m[0] for m in matures)
+    ids = [m[0] if counts[m[0]] == 1 else '{}_{}'.format(m[0], m[1]) for m in matures]
+    if len(set(ids)) != len(ids):
+        fail('matures with one name and one accession in the dump: {}'.format(sorted(i for i, n in collections.Counter(ids).items() if n > 1)[:5]))
+    return ids
+
+
+def named(feats):
+    """{name: [feature IDs]} of the mature features, the IDs a mature label can mean."""
+    out = collections.defaultdict(list)
+    for key, f in feats.items():
+        if f['kind'] == 'mature':
+            out[f['name']].append(key)
+    return dict(out)
+
+
 def features(matures, hairpins):
     """{feature id: feature} of the mirna modality (FEATURE_COLUMNS, hairpins as a list), and {(hairpin, arm):
-    [mature names]}, one name per mature sequence."""
+    [mature IDs]}, one ID per mature sequence."""
     out, on_arm, by_seq = collections.OrderedDict(), collections.defaultdict(list), collections.defaultdict(list)
-    for name, accession, seq, *_ in matures:
-        if name in out:
-            fail('mature {} twice in the dump'.format(name))
+    for key, (name, accession, seq, *_) in zip(mature_ids(matures), matures):
         holders = sorted(h for h, hseq in hairpins.items() if seq in hseq)
         if not holders:
             fail('mature {} ({}) is in no hairpin of the dump'.format(name, accession))
         arms = set()
         for h in holders:
             arm = arm_of(hairpins[h].find(seq), len(seq), len(hairpins[h]))
-            on_arm[(h, arm)].append(name)
+            on_arm[(h, arm)].append(key)
             arms.add(arm)
-        by_seq[seq].append(name)
-        out[name] = {'mirna_id': name, 'kind': 'mature', 'name': name, 'accession': accession, 'sequence': seq,
-                     'hairpins': holders, 'arm': ','.join(sorted(arms))}
-    for name, feature in out.items():
+        by_seq[seq].append(key)
+        out[key] = {'mirna_id': key, 'kind': 'mature', 'name': name, 'accession': accession, 'sequence': seq,
+                    'hairpins': holders, 'arm': ','.join(sorted(arms))}
+    for key, feature in out.items():
         same = by_seq[feature['sequence']]
-        feature['same_sequence'] = ','.join(n for n in same if n != name)
-        feature['route_reads'] = name == same[-1]  # unitas.pl keeps the last name of a sequence
+        feature['same_sequence'] = ','.join(n for n in same if n != key)
+        feature['route_reads'] = key == same[-1]  # unitas.pl keeps the last name of a sequence
     # Matures of one sequence count once on an arm, as the name UNITAS gives that sequence's reads.
     on_arm = {key: sorted({by_seq[out[n]['sequence']][-1] for n in names}) for key, names in on_arm.items()}
     for h in sorted(hairpins):
         for arm in ('5p', '3p'):
             if len(on_arm.get((h, arm), [])) != 1:
                 name = '{}-{}'.format(h, arm)
-                if name in out:
+                if name in out or any(f['name'] == name for f in out.values()):
                     # A mature has the arm's name (its own label disagrees with the arm by position): rows of that
                     # name resolve to the mature first, so the arm feature could never get reads.
                     continue
@@ -184,11 +203,11 @@ def mirgenedb_aliases(dump):
 def add_identifiers(feats, matures, database, on_release=None, aliases=None):
     """The miRBase columns of each feature (module docstring): from the dump's mature IDs and the release's hairpins
     (`on_release`, release_hairpins()) for a miRBase dump, from the GFF's aliases for a MirGeneDB dump."""
-    ids = {m[0]: m[3] for m in matures}
+    ids = {(m[0], m[1]): m[3] for m in matures}  # by name and accession: each record's own header ID
     for f in feats.values():
         mature = f['kind'] == 'mature'
         if database == 'mirbase':
-            f['mirbase_name'] = ids[f['name']] if mature else ''
+            f['mirbase_name'] = ids[(f['name'], f['accession'])] if mature else ''
             f['mirbase_accession'] = f['accession'] if mature else ''
             pairs = sorted({p for h in f['hairpins'] for p in on_release[h]})
         else:
@@ -215,23 +234,37 @@ def kept(name, feats):
     return keep[0]
 
 
-def is_mirna_label(label, feats, hairpins):
+def is_mirna_label(label, feats, hairpins, names=None):
     """Whether an annotation-matrix label names a miRNA: a mature of the dump or an arm of one of its hairpins. Other
     classes' labels are `<class>|<target>`; a miRNA label's mismatches, in parentheses, can also hold `|`
     (`miR-668-3p(22A->T|23C->A)`)."""
     if '|' in label.split('(', 1)[0]:
         return False
     name = simplified(label).strip()
-    if name in feats and feats[name]['kind'] == 'mature':
+    if name in (named(feats) if names is None else names):
         return True
     match = ARM_NAME.fullmatch(name)
     return bool(match) and match.group(1) in hairpins
 
 
-def resolve(name, read, feats, on_arm, hairpins):
+def best_placed(read, candidates, feats, hairpins):
+    """Of the mature features `candidates`, the one the read places on best (no substitution, fewest added bases, ends
+    closest), or None."""
+    ranked = []
+    for mature in candidates:
+        p = mirgff3.place(read, feats[mature]['sequence'], {h: hairpins[h] for h in feats[mature]['hairpins']})
+        if p:
+            ranked.append(((1 if p.snv_pos else 0, len(p.add), abs(p.iso_5p) + abs(p.iso_3p), mature), mature))
+    return min(ranked)[1] if ranked else None
+
+
+def resolve(name, read, feats, on_arm, hairpins, names=None):
     """The miRNA feature of a label `name` (simplified, stripped) for its read."""
-    if name in feats and feats[name]['kind'] == 'mature':
-        return kept(name, feats)
+    ids = (named(feats) if names is None else names).get(name, [])
+    if len(ids) == 1:
+        return kept(ids[0], feats)
+    if ids:  # matures that share the name (#571)
+        return kept(best_placed(read, ids, feats, hairpins) or sorted(ids)[0], feats)
     match = ARM_NAME.fullmatch(name)
     if not match or match.group(1) not in hairpins:
         fail('{!r} is neither a mature miRNA nor a hairpin arm of the dump'.format(name))
@@ -272,7 +305,7 @@ def table_rows(path):
     return out
 
 
-def matrix_reads(path, feats, hairpins):
+def matrix_reads(path, feats, hairpins, names=None):
     """{read: (count, [miRNA labels])} of a unitas.full_annotation_matrix.txt, for the reads with a miRNA label."""
     out = {}
     with open(path, newline='') as fh:
@@ -283,7 +316,7 @@ def matrix_reads(path, feats, hairpins):
         for i, row in enumerate(reader, 2):
             if not row:
                 continue
-            labels = [a for a in row[2:] if a and is_mirna_label(a, feats, hairpins)]
+            labels = [a for a in row[2:] if a and is_mirna_label(a, feats, hairpins, names)]
             if not labels:
                 continue
             if row[0] in out:
@@ -373,6 +406,7 @@ def main(argv=None):
     matures = dump_matures(args.dump, args.organism.lower())
     hairpin_file, hairpins = dump_hairpins(args.dump)
     feats, on_arm = features(matures, hairpins)
+    names = named(feats)
     database = reference['mirna_database']
     if database == 'mirbase':
         if len(args.mirbase_hairpins) != 1:
@@ -399,7 +433,7 @@ def main(argv=None):
             route_rows.setdefault((route_name, route_sequence), [0.0] * len(samples))[j] += total
             for read, count in reads:
                 table_reads[read] += count
-        matrix = matrix_reads(matrix_path, feats, hairpins)
+        matrix = matrix_reads(matrix_path, feats, hairpins, names)
         check_reads(matrix, table_reads, samples[j])
         for read, (count, labels) in matrix.items():
             if read_labels.setdefault(read, frozenset(labels)) != frozenset(labels):
@@ -411,7 +445,7 @@ def main(argv=None):
                 for label in labels:
                     key = simplified(label).strip()
                     if (key, read) not in resolved:
-                        resolved[(key, read)] = resolve(key, read, feats, on_arm, hairpins)
+                        resolved[(key, read)] = resolve(key, read, feats, on_arm, hairpins, names)
                     by_feature.setdefault(resolved[(key, read)], []).append(label)
                 read_features[read] = by_feature
     check_simplified(per_name, samples, args.mir_counts)
