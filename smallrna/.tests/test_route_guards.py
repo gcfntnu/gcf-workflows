@@ -289,6 +289,22 @@ def test_mouse_has_no_placed_mirbase_annotation(tmp_path):
     assert 'mirbase_genome_gff' in output
 
 
+@pytest.mark.parametrize('update, ref, gtrnadb_set, directory', [
+    (lambda settings: None, 'release-116/mus_musculus/GRCm39', 'mm39', 'Mmusc39'),
+    (rat, 'release-113/rattus_norvegicus/mRatBN7.2', 'rn7', 'Rnorv7')], ids=['mouse', 'rat'])
+def test_gtrnadb_set_follows_the_genome_assembly_only_when_asked(tmp_path, update, ref, gtrnadb_set, directory):
+    """The GtRNAdb module (#585): the set of the genome's assembly, downloaded under EXT_DIR/gtrnadb/<set>/ and checked
+    against the genome under its reference directory; the delivery does not request it yet."""
+    returncode, output = dry_run(tmp_path, update, printshell=True, target='gtrnadb_all')
+    assert returncode == 0, output
+    assert 'GtRNAdb2/genomes/eukaryota/{}/{}-tRNAs.tar.gz'.format(directory, gtrnadb_set) in rule_block(output, 'gtrnadb_set')
+    genome = rule_block(output, 'gtrnadb_genome')
+    assert '{}/fasta/genome.fa'.format(ref) in genome and '{}/anno/gtrnadb-{}/trna_genes.bed'.format(ref, gtrnadb_set) in genome
+    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule gtrnadb' not in output
+
+
 def test_rat_placement_stops_for_another_mirbase_release(tmp_path):
     """The placement (#587) is checked for miRBase 23.1 only; a request with another release stops before scheduling."""
     def rat_mirbase_22(settings):
