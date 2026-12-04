@@ -250,8 +250,10 @@ There is no complete schema validation of the configuration.
 ## Statistical models
 
 `models:` and `models_file:` configure the statistical models of Level 3 analyses ([models.md](models.md)).
-Production does not read them: only analysis entry files (`<workflow>/analysis/<name>.smk`) do, and a model name in
-both `models:` and the models file is an error when an analysis call is planned.
+Analysis entry files (`<workflow>/analysis/<name>.smk`) read them, and a model name in both `models:` and the models
+file is an error when an analysis call is planned.
+Production does not include entry files; microbiome's older analysis rules, part of its production, still read
+`models:` in a format of their own.
 An analysis's defaults are in a file next to its entry file, not in the workflow configuration, so production never
 merges them.
 rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models, until rnaseq

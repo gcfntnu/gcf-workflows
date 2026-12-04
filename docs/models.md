@@ -6,9 +6,14 @@ rnaseq and later workflows (#548).
 Models drive Level 3 analyses: research on the delivered data, run on request after production.
 `multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
 may have errors or be out of date, which is handled during the analysis.
-The two never share a run.
-Production never reads analysis code, models or their defaults, so a wrong model, a missing models file or a broken
-analysis cannot stop it.
+The two never share a run: production never includes an analysis entry file or `common/models.smk`, so a wrong model,
+a missing models file or a broken analysis run this way cannot stop it.
+
+Two older analyses are still part of production, until they move to entry files:
+
+- microbiome includes its analysis rules, which read `models:` (in an older format of their own) when the Snakefile is
+  read;
+- singlecell includes its analysis rules (automatic QC).
 
 ## Running an analysis
 
@@ -40,7 +45,10 @@ rule de_all:
 ```
 
 - **The project's own `Snakefile`** gives the analysis the production run's configuration, samples and outputs.
-  Production outputs are reused, so nothing reruns; a deleted one is rebuilt, as Snakemake always does.
+  Up-to-date production outputs are reused.
+  A production output that is missing, or older than its inputs, is rebuilt in the analysis call, with that call's
+  settings.
+  So run an analysis after a complete production run, and check with a dry run (`-n`) that it plans only analysis jobs.
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.

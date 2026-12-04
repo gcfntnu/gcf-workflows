@@ -13,7 +13,7 @@ import yaml
 
 MODEL_NAME = re.compile(r'[A-Za-z0-9][A-Za-z0-9_.-]*')
 MODEL_KEY = re.compile(r'[A-Za-z][A-Za-z0-9_]*')
-CONTROL = re.compile(r'[\x00-\x1f\x7f]')
+CONTROL = re.compile('[\x00-\x1f\x7f-\x9f\u2028\u2029]')  # C0 and C1 controls, Unicode line and paragraph separators
 
 
 class _UniqueKeyLoader(yaml.SafeLoader):
@@ -23,6 +23,8 @@ class _UniqueKeyLoader(yaml.SafeLoader):
 def _unique_mapping(loader, node, deep=False):
     seen = set()
     for key_node, _ in node.value:
+        if key_node.tag == 'tag:yaml.org,2002:merge':  # `<<: *anchor`: SafeLoader merges it, and explicit keys win
+            continue
         key = loader.construct_object(key_node, deep=deep)
         if key in seen:
             raise ValueError('{}: line {}: {!r} is defined twice'.format(loader.name, key_node.start_mark.line + 1, key))
@@ -34,14 +36,16 @@ _UniqueKeyLoader.add_constructor(yaml.resolver.BaseResolver.DEFAULT_MAPPING_TAG,
 
 
 def read_mapping(path, what):
-    """A YAML file that must hold a mapping (empty: {}); `what` names it in messages."""
+    """A YAML file that must hold a mapping (an empty file: {}); `what` names it in messages."""
     if not isinstance(path, str) or not path:
         raise ValueError('{} must be a file name, not {!r}'.format(what, path))
     try:
         with open(path) as fh:
-            value = yaml.load(fh, Loader=_UniqueKeyLoader) or {}
+            value = yaml.load(fh, Loader=_UniqueKeyLoader)
     except OSError as error:
         raise ValueError('{}: {}: {}'.format(what, path, error.strerror)) from None
+    if value is None:
+        return {}
     if not isinstance(value, Mapping):
         raise ValueError('{}: {} must be a mapping, not {}'.format(what, path, type(value).__name__))
     return value
@@ -50,7 +54,9 @@ def read_mapping(path, what):
 def get_models():
     """{name: model} from `models:` in the configuration and from the file `models_file:` names; a name in both is an
     error. The file maps model names to models, as `models:` does."""
-    models = config.get('models') or {}
+    models = config.get('models')
+    if models is None:
+        models = {}
     if not isinstance(models, Mapping):
         raise ValueError('models: must map model names to models, not {}'.format(type(models).__name__))
     path = config.get('models_file')
@@ -72,6 +78,9 @@ def get_models():
 
 
 def model_text(name, key, value):
+    if not isinstance(value, (str, bool, int, float)):
+        raise ValueError('model {}: {}: YAML reads {!r} as a {}; give text (quoted if need be), a number, true/false or a list of these'.format(
+            name, key, value, type(value).__name__))
     text = ('true' if value else 'false') if isinstance(value, bool) else str(value)
     if CONTROL.search(text):
         raise ValueError('model {}: {}: {!r} holds a line break or another control character; write it on one line'.format(name, key, text))

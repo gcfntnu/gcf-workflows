@@ -98,6 +98,16 @@ class Models(unittest.TestCase):
         self.assertIn('rule de:', output)
         self.assertIn('Params have changed since last execution', output)
 
+    def test_yaml_merge_keys_with_explicit_overrides(self):
+        models = 'base: &base\n  ref_level: control\n  block: subject\npaired:\n  <<: *base\n  block: pair\n'
+        code, output = self.run_snakemake('de/paired.tsv', {'models_file': 'models.yaml'}, models)
+        self.assertEqual(code, 0, output)
+        self.assertEqual(self.commands(output), ['engine --alpha=0.05 --block=pair --condition=Sample_Group --method=limma-voom '
+                                                 '--normalization=tmmwsp --ref_level=control --output de/paired.tsv > de/paired.tsv'])
+        code, output = self.run_snakemake('de_all', {'models_file': 'models.yaml'}, models + '  block: twice\n')
+        self.assertNotEqual(code, 0, output)
+        self.assertIn("models.yaml: line 7: 'block' is defined twice", output)
+
     def test_errors_name_the_model_and_the_source(self):
         cases = [
             ({'models_file': 'missing.yaml'}, None, DEFAULTS, 'models_file: missing.yaml: No such file or directory'),
@@ -121,6 +131,15 @@ class Models(unittest.TestCase):
              "model a: formula: '~ batch + dose\\n' holds a line break or another control character; write it on one line"),
             ({'models': {'a': {}}}, None, '[tmm]\n', 'the analysis defaults: defaults.yaml must be a mapping, not list'),
             ({'models': {'a': {}}}, None, None, 'the analysis defaults: defaults.yaml: No such file or directory'),
+            ({'models_file': 'models.yaml'}, '[]\n', DEFAULTS, 'models_file: models.yaml must be a mapping, not list'),
+            ({'models': {'a': {}}}, None, 'false\n', 'the analysis defaults: defaults.yaml must be a mapping, not bool'),
+            ({'models': []}, None, DEFAULTS, 'models: must map model names to models, not list'),
+            ({'models_file': 'models.yaml'}, 'a:\n  exclude: !!set {S1: null}\n', DEFAULTS, "model a: exclude: YAML reads {'S1'} as a set"),
+            ({'models_file': 'models.yaml'}, 'a:\n  ref_level: 2026-01-31\n', DEFAULTS,
+             'model a: ref_level: YAML reads datetime.date(2026, 1, 31) as a date; give text (quoted if need be)'),
+            ({'models_file': 'models.yaml'}, 'a:\n  formula: "~ batch\\u2028+ dose"\n', DEFAULTS,
+             'holds a line break or another control character'),
+            ({'models_file': 'models.yaml'}, 'a:\n  exclude: ["S1\\x85"]\n', DEFAULTS, 'holds a line break or another control character'),
         ]
         for config, models, defaults, message in cases:
             code, output = self.run_snakemake('de_all', config, models, defaults)
