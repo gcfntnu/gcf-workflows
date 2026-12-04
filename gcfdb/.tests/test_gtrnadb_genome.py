@@ -150,6 +150,15 @@ class GtrnadbGenomeTest(unittest.TestCase):
         alias = [row if not row.startswith('chr2\t') else row + '\tX2' for row in ALIAS]
         self.stops('chr2: 2, X2', alias=alias, genome=dict(GENOME, X2=GENOME['2']))
 
+    def test_a_name_in_two_alias_rows_stops(self):
+        alias = ALIAS + ['chr2_random\tCM000663.2']  # CM000663.2 also names chr1
+        self.stops('alias.txt: 1 names are in several rows: CM000663.2', alias=alias)
+
+    def test_bed_blocks_must_tile_the_gene(self):
+        rows = [bed_row(n) for n in GENES]
+        rows[1][10] = '35,38,'  # tRNA-Tyr's last block runs one base past the gene's end
+        self.stops('BED row of tRNA-Tyr-GTA-1-1: blocks [(200, 235), (255, 293)] do not tile 200-292 in order', bed=rows)
+
     def test_an_unexpected_header_stops(self):
         genes = {n: (header(n), gene_sequence(GENOME, n)) for n in GENES}
         genes['tRNA-Ala-AGC-1-1'] = ('>Homo_sapiens_tRNA-Ala-AGC-1-1 Ala (AGC) 72 bp', genes['tRNA-Ala-AGC-1-1'][1])

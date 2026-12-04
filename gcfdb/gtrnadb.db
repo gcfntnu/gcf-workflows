@@ -59,7 +59,11 @@ rule gtrnadb_set:
     shell:
         """
         wget {params.proxy} -q -O {output.archive}.part {params.archive} && mv {output.archive}.part {output.archive}
-        wget {params.proxy} -q -O {output.alias}.part {params.alias} && mv {output.alias}.part {output.alias}
+        # An error page served with HTTP success is not a table: UCSC's start with a `#` header and have tab-separated rows.
+        wget {params.proxy} -q -O {output.alias}.part {params.alias}
+        awk -F'\t' 'NR == 1 {{ok = /^# /}} NR > 1 && NF < 2 {{ok = 0}} END {{exit !(ok && NR > 1)}}' {output.alias}.part \
+            || {{ echo "{params.alias} is not a UCSC alias table" >&2; exit 1; }}
+        mv {output.alias}.part {output.alias}
         # -m: the extracted files get the extraction time, not the archive's member times.
         tar -xzmf {output.archive} -C $(dirname {output.archive}) $(basename {output.genes}) $(basename {output.mature}) $(basename {output.bed})
         printf 'source\\tfile\\turl\\tsha256\\tretrieved\\n' > {output.sources}

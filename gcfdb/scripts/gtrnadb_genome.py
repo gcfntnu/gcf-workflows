@@ -107,7 +107,8 @@ def read_bed(path, genes):
 
 
 def read_alias(path):
-    """{name: [indexes of the rows naming it]} and the rows of a UCSC chromAlias table."""
+    """{name: [index of the row naming it]} and the rows of a UCSC chromAlias table; a name in two rows stops (UCSC's
+    tables have none), so a genome name can never stand for two UCSC sequences."""
     rows = []
     with open(path) as fh:
         for line in fh:
@@ -118,19 +119,27 @@ def read_alias(path):
         fail('{}: no rows'.format(path))
     index = collections.defaultdict(list)
     for i, row in enumerate(rows):
-        for name in row:
+        for name in set(row):
             index[name].append(i)
+    twice = sorted(name for name, found in index.items() if len(found) > 1)
+    if twice:
+        fail('{}: {} names are in several rows: {}'.format(path, len(twice), examples(twice)))
     return index, rows
 
 
 def blocks(row):
-    """[(start, end)] 0-based, end exclusive, of a BED12 row's blocks."""
-    start = int(row[1])
+    """[(start, end)] 0-based, end exclusive, of a BED12 row's blocks: positive, in order, not overlapping, the first
+    starting at the row's start and the last ending at its end, as BED12 requires."""
+    start, end = int(row[1]), int(row[2])
     sizes = [int(x) for x in row[10].rstrip(',').split(',')]
     starts = [int(x) for x in row[11].rstrip(',').split(',')]
     if len(sizes) != int(row[9]) or len(starts) != int(row[9]):
         fail('BED row of {}: {} blocks, but {} sizes and {} starts'.format(row[3], row[9], len(sizes), len(starts)))
-    return [(start + s, start + s + z) for s, z in zip(starts, sizes)]
+    spans = [(start + s, start + s + z) for s, z in zip(starts, sizes)]
+    if (not spans or spans[0][0] != start or spans[-1][1] != end or any(e <= s for s, e in spans)
+            or any(spans[i][1] > spans[i + 1][0] for i in range(len(spans) - 1))):
+        fail('BED row of {}: blocks {} do not tile {}-{} in order'.format(row[3], spans, start, end))
+    return spans
 
 
 def genome_pieces(path, genes, rows, alias):
