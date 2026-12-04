@@ -62,7 +62,10 @@ rule unitas:
         fastq = get_unitas_seq,
         refseq = get_unitas_refseq,
         db = rules.unitas_db.output.db,
-        db_log = rules.unitas_db.log
+        db_log = rules.unitas_db.log,
+        # The dump's checks (unitas_reference: miRNA release, Ensembl release) pass before any sample is quantified, also
+        # when only a count table is requested.
+        reference = join(QUANT_INTERIM, 'unitas', 'reference.tsv')
     output:
         html = join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'results.html'),
         trftable = join(QUANT_INTERIM, 'unitas',  'unitas', '{sample}', 'unitas.tRF-table.simplified.txt'),
