@@ -247,6 +247,18 @@ There is no complete schema validation of the configuration.
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.
 
+## Statistical models
+
+`models:` and `models_file:` configure the statistical models of Level 3 analyses ([models.md](models.md)).
+Analysis entry files (`<workflow>/analysis/<name>.smk`) read them, and a model name in both `models:` and the models
+file is an error when an analysis call is planned.
+Production does not include entry files; microbiome's older analysis rules, part of its production, still read
+`models:` in a format of their own.
+An analysis's defaults are in a file next to its entry file, not in the workflow configuration, so production never
+merges them.
+rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models, until rnaseq
+moves onto `models_file`.
+
 ## Project YAML attachments
 
 ConfigMaker applies the project-scoped SampleSheet attachment when it initializes
