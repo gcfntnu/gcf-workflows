@@ -189,8 +189,9 @@ hairpin names (`names_release` `22`) and its terms as "TransmiR v3.0 is freely a
   human line) and names miRBase had renamed by release 20 (`hsa-mir-203`, `hsa-mir-203a` in 20 to 23.1) too. The limit is 15 %
   of an organism's names: in 3.0 human leaves 11.9 % unresolved, mouse 10.7 % and rat 8.0 %. Names resolve alike in
   releases 20 to 23.1, so the limit guards the build rather than telling releases apart.
-- The source is kept as downloaded under `EXT_DIR/transmir/<release>/`, pinned in `gcfdb/checksums/transmir.sha256`
-  and checked before every build: TransmiR serves it over HTTP only. The tables are written to
+- The source is downloaded from the release store (`winecellar.url`, `transmir/<release>/`), where it was archived
+  from TransmiR's site, which serves it over HTTP only. It is kept as downloaded under `EXT_DIR/transmir/<release>/`,
+  pinned in `gcfdb/checksums/transmir.sha256` and checked before every build. The tables are written to
   `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`, named by a digest of the checksum file, the prepare
   script, the table writer and the name table's identity; the build's counts are in `logs/transmir.<digest>.tsv` beside
   them.
@@ -222,10 +223,10 @@ no terms of use for the data (`none stated`); its authors ask to be cited.
 - **Term labels:** the sets are named by term ID (`GO:0042127`, `R-HSA-…`, `WP…`). The release's `pathway_labels.tsv`
   is kept beside the archive, so readers can name them offline; every term in a set must have a label of its family
   there, or the build stops.
-- The archive (`enrichment_retained.tar.gz`, about 200 MB) and the labels are kept as downloaded under
-  `EXT_DIR/mirpathdb/<release>/`, pinned in `gcfdb/checksums/mirpathdb.sha256` with the SHA-256 the release lists, and
-  checked before every build. The site's download links carry no release, so a later revision of the files stops the
-  download. The archive is read as a stream, without extracting it. The tables are written to
+- The archive (`enrichment_retained.tar.gz`, about 200 MB) and the labels are downloaded from the release store
+  (`winecellar.url`, `mirpathdb/<release>/`), where they were archived because the site's download links carry no
+  release. They are kept as downloaded under `EXT_DIR/mirpathdb/<release>/`, pinned in `gcfdb/checksums/mirpathdb.sha256`
+  with the SHA-256 the release lists, and checked before every build. The archive is read as a stream, without extracting it. The tables are written to
   `EXT_DIR/mirpathdb/<release>/<organism>/mirpathdb.<digest>/`, named by a digest of the checksum file, the prepare
   script, the table writer and the name table's identity; the build's counts are in `logs/mirpathdb.<digest>.tsv` beside
   them.

@@ -173,9 +173,10 @@ class BuildTests(unittest.TestCase):
                 self.assertFalse((self.base / 'out').exists())
 
 
-def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowed_rules=(), release='2027.1'):
+def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowed_rules=(), release='2027.1', store='https://wine.example/gcf'):
     settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / ext),
-                'db': {'mirbase': {'release': '23.1'}, 'mirpathdb': {'release': release}}, 'docker': {'default': 'example/default:1'}}
+                'db': {'mirbase': {'release': '23.1'}, 'mirpathdb': {'release': release}}, 'docker': {'default': 'example/default:1'},
+                'winecellar': {'url': store}}
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
                                     f'include: {str(ROOT / "utils.py")!r}\n'
                                     f'include: {str(ROOT / "gcfdb/mirpathdb.db")!r}\n'
@@ -196,9 +197,9 @@ class GetterTests(unittest.TestCase):
             self.assertEqual(returncode, 0, output)
             for job, count in (('mirpathdb', 1), ('mirpathdb_download', 2), ('mirbase_names', 1), ('mirbase_names_download', 12)):
                 self.assertRegex(output, r'\b{}\s+{}\b'.format(job, count))
-            for name, artifact in (('enrichment_retained.tar.gz', 2), ('pathway_labels.tsv', 1)):
-                self.assertIn('wget  -q -O {}.download https://web.ccb.uni-saarland.de/mirpathdb/download/artifact/{}/'.format(
-                    work / 'ext/mirpathdb/2027.1' / name, artifact), output)
+            for name in ('enrichment_retained.tar.gz', 'pathway_labels.tsv'):
+                self.assertIn('wget  -q -O {}.download https://wine.example/gcf/mirpathdb/2027.1/{}'.format(
+                    work / 'ext/mirpathdb/2027.1' / name, name), output)
             self.assertIn('f9dd95e7e388bbbafaf4ada00b5427fe889bca2017ac57eaee2bb6f0478c5e9c', output)
             self.assertRegex(output, re.escape(str(work / 'ext/mirpathdb/2027.1/homo_sapiens')) + r'/mirpathdb\.[0-9a-f]{12}/sets\.tsv')
             self.assertIn('--release 2027.1 --organism homo_sapiens', output)
@@ -231,6 +232,14 @@ class GetterTests(unittest.TestCase):
             self.assertIn('--organism mus_musculus', output)
             self.assertIn('mirpathdb/2027.1/mus_musculus/mirpathdb.', output)
             self.assertRegex(output, r'\bmirpathdb_download\s+2\b')
+
+    def test_the_store_url_is_one_shell_argument(self):
+        """A store URL with a shell metacharacter reaches wget, the error message and the log quoted, as one argument."""
+        with tempfile.TemporaryDirectory() as directory:
+            returncode, output = snakemake_run(Path(directory), store='https://wine.example/a&b')
+            self.assertEqual(returncode, 0, output)
+            self.assertIn(".download 'https://wine.example/a&b/mirpathdb/2027.1/enrichment_retained.tar.gz'", output)
+            self.assertNotRegex(output, r"[^']https://wine\.example/a&b")
 
     def test_a_release_that_is_not_served_stops_the_workflow(self):
         with tempfile.TemporaryDirectory() as directory:
