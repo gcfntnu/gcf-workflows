@@ -305,6 +305,31 @@ def test_gtrnadb_set_follows_the_genome_assembly_only_when_asked(tmp_path, updat
     assert 'rule gtrnadb' not in output
 
 
+def human(settings):
+    settings.update(organism='homo_sapiens')
+
+
+@pytest.mark.parametrize('update, ref, source', [
+    (human, 'release-116/homo_sapiens/GRCh38', '--seqid KY962518.1 --start 1 --end 13332 '),
+    (lambda settings: None, 'release-116/mus_musculus/GRCm39', '--seqid BK000964.3 --start 1 --end 13403 '),
+    (rat, 'release-113/rattus_norvegicus/mRatBN7.2', '--seqid 3 --start 2227541 --end 2240998 ')], ids=['human', 'mouse', 'rat'])
+def test_rdna_mask_is_planned_on_the_genome_only_when_asked(tmp_path, update, ref, source):
+    """The 45S rDNA unit and the genome's copies of it (#585): the unit from its GenBank record (human, mouse) or the
+    genome (rat), minimap2 against the genome, the mask with the Ensembl genes it covers, all under the genome's
+    reference directory; the delivery does not request it yet."""
+    returncode, output = dry_run(tmp_path, update, printshell=True, target='rdna_mask_all')
+    assert returncode == 0, output
+    assert ('rule rdna_record:' in output) == (update is not rat)
+    unit = rule_block(output, 'rdna_unit')
+    assert source in unit and '{}/anno/rdna-'.format(ref) in unit
+    assert 'minimap2 -t ' in rule_block(output, 'rdna_hits') and ' -c -x asm20 -N 1000 -p 0.1 --secondary=yes ' in output
+    mask = rule_block(output, 'rdna_mask')
+    assert '--min-length 1000 --min-identity 0.9 ' in mask and '{}/anno/genes.gtf'.format(ref) in mask
+    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule rdna' not in output
+
+
 def test_rat_placement_stops_for_another_mirbase_release(tmp_path):
     """The placement (#587) is checked for miRBase 23.1 only; a request with another release stops before scheduling."""
     def rat_mirbase_22(settings):

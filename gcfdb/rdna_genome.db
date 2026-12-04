@@ -1,0 +1,170 @@
+#-*- mode:snakemake -*-
+"""The 45S rDNA unit and the genome's copies of it (#585), for a reference that masks the copies and adds one
+annotated unit, so every rRNA read aligns to the unit once and gets its part (biocore 2.0's extended reference, #526).
+
+The unit (RDNA_UNITS) is the transcribed 45S region, 5'ETS to 3'ETS, without the intergenic spacer:
+
+- human: GenBank KY962518.1, 1-13332, parts from the record;
+- mouse: GenBank BK000964.3, 1-13403, parts from the record (its 28S and 3'ETS share base 12852, given to the 28S);
+- rat: no complete record exists (RefSeq NR_046239.1 lacks the ETS), so it is the chr3 copy of mRatBN7.2, one of its
+  three, from the TSS to the 3'ETS end (2227541-2240998). Both ends and the parts were transferred from the mouse
+  record by alignment, the same on all three copies within a base; the 3'ETS end rests on a short alignment of the
+  terminator region and is approximate.
+
+Each unit is checked against its pinned SHA-256, so a changed record or another genome stops the build.
+
+The genome's copies are found by aligning the unit to the genome (minimap2 -x asm20, every copy kept). Each alignment
+spanning at least RDNA_MASK['min_length'] bases of the genome at an identity of at least RDNA_MASK['min_identity']
+becomes part of the mask (scripts/rdna_mask.py). The Ensembl genes the mask covers are listed for review before the
+mask is used, as masking moves their reads to the unit.
+
+Outputs, under the genome's reference directory in `anno/rdna-<id>/` (RDNA_DIR), <id> a digest of the unit, the mask
+settings, the aligner image and the two scripts, so a change to any builds its own:
+
+- `unit.fa` and `unit.gtf` (the parts as genes `45S-5ETS`, `45S-18S`, `45S-ITS1`, `45S-5.8S`, `45S-ITS2`,
+  `45S-28S`, `45S-3ETS`, biotype rRNA, on the sequence `rDNA_45S`);
+- `hits.paf`, `mask.bed`, `mask_alignments.tsv` and `mask_overlaps.tsv`;
+- `sources/` (human, mouse): the GenBank record and `sources.tsv` (URL, SHA-256, retrieval time).
+
+Nothing reads them yet. Target: rdna_mask_all.
+"""
+import hashlib
+import json
+
+RDNA_PARTS = ('5ETS', '18S', 'ITS1', '5.8S', 'ITS2', '28S', '3ETS')
+RDNA_UNITS = {
+    'homo_sapiens': {'record': 'KY962518.1', 'seqid': 'KY962518.1', 'start': 1, 'end': 13332, 'strand': '+',
+                     'ends': (3657, 5526, 6596, 6753, 7920, 12971, 13332),
+                     'sha256': '302e7fa28b9ffd642c6babb8ba70c0223b7ee1aec78f8f19528caaee7ecab6ad'},
+    'mus_musculus': {'record': 'BK000964.3', 'seqid': 'BK000964.3', 'start': 1, 'end': 13403, 'strand': '+',
+                     'ends': (4007, 5877, 6877, 7034, 8122, 12852, 13403),
+                     'sha256': 'bc848b6bd0b12f7d358b1a0a2a48ebdb3ee5a0c60fd7cfb8763cc0f531b3e43a'},
+    'rattus_norvegicus': {'assembly': 'mRatBN7.2', 'seqid': '3', 'start': 2227541, 'end': 2240998, 'strand': '+',
+                          'ends': (4267, 6138, 7209, 7366, 8140, 12957, 13458),
+                          'sha256': '10847f17a44ca1d737227604755223d05642f098234b604c409b54307d31d4f4'},
+}
+RDNA_MASK = {'min_length': 1000, 'min_identity': 0.9}
+RDNA_EFETCH = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id={}&rettype=fasta&retmode=text'
+
+if ORG in RDNA_UNITS:
+    RDNA_UNIT = RDNA_UNITS[ORG]
+
+    def rdna_id():
+        """The first 12 hex digits of a SHA-256 over the unit, the mask settings, the aligner image and the scripts."""
+        digest = hashlib.sha256(json.dumps([RDNA_UNIT, RDNA_MASK, config['docker']['minimap2']], sort_keys=True).encode())
+        for name in ('scripts/rdna_unit.py', 'scripts/rdna_mask.py'):
+            with open(src_gcf(name), 'rb') as source:
+                digest.update(hashlib.sha256(source.read()).digest())
+        return digest.hexdigest()[:12]
+
+    def rdna_parts():
+        """`name:start-end,...` of the unit's parts, from their ends."""
+        starts = (1,) + tuple(end + 1 for end in RDNA_UNIT['ends'][:-1])
+        return ','.join('{}:{}-{}'.format(p, s, e) for p, s, e in zip(RDNA_PARTS, starts, RDNA_UNIT['ends']))
+
+    def rdna_genome_unit(wildcards):
+        """No input; stops a request for a unit cut from the genome when the genome is on another assembly."""
+        if RDNA_UNIT.get('assembly', ENS_ASSEMBLY) != ENS_ASSEMBLY:
+            raise ValueError('the {} rDNA unit (#585) is cut from {}, but the genome is {!r}'.format(
+                ORG, RDNA_UNIT['assembly'], ENS_ASSEMBLY))
+        return []
+
+    RDNA_DIR = join(REF_DIR, 'anno', 'rdna-{}'.format(rdna_id()))
+    if 'record' in RDNA_UNIT:
+        RDNA_LABEL = 'GenBank {}:{}-{}'.format(RDNA_UNIT['record'], RDNA_UNIT['start'], RDNA_UNIT['end'])
+    else:
+        RDNA_LABEL = '{} {}:{}-{}({})'.format(RDNA_UNIT['assembly'], RDNA_UNIT['seqid'], RDNA_UNIT['start'],
+                                                RDNA_UNIT['end'], RDNA_UNIT['strand'])
+
+    if 'record' in RDNA_UNIT:
+        rule rdna_record:
+            output:
+                fasta = join(RDNA_DIR, 'sources', '{}.fa'.format(RDNA_UNIT['record'])),
+                sources = join(RDNA_DIR, 'sources', 'sources.tsv')
+            params:
+                url = RDNA_EFETCH.format(RDNA_UNIT['record']),
+                record = RDNA_UNIT['record'],
+                proxy = config.get('proxy', {}).get('wget', '')
+            log:
+                join(RDNA_DIR, 'logs', 'rdna_record.log')
+            shell:
+                """
+                wget {params.proxy} -q -O {output.fasta}.part "{params.url}"
+                grep -q "^>{params.record} " {output.fasta}.part || {{ echo "{params.url} is not the FASTA of {params.record}" >&2; exit 1; }}
+                mv {output.fasta}.part {output.fasta}
+                printf 'source\\tfile\\turl\\tsha256\\tretrieved\\n' > {output.sources}
+                printf 'record\\t%s\\t%s\\t%s\\t%s\\n' $(basename {output.fasta}) "{params.url}" $(sha256sum {output.fasta} | cut -d' ' -f1) $(date -u +%Y-%m-%dT%H:%M:%SZ) >> {output.sources}
+                echo "NCBI nucleotide,{params.record},{params.url},$(date +%d-%m-%Y)" > {log}
+                """
+
+    rule rdna_unit:
+        input:
+            assembly = rdna_genome_unit,
+            source = rules.rdna_record.output.fasta if 'record' in RDNA_UNIT else join(REF_DIR, 'fasta', 'genome.fa')
+        output:
+            fasta = join(RDNA_DIR, 'unit.fa'),
+            gtf = join(RDNA_DIR, 'unit.gtf')
+        params:
+            script = src_gcf('scripts/rdna_unit.py'),
+            seqid = RDNA_UNIT['seqid'],
+            start = RDNA_UNIT['start'],
+            end = RDNA_UNIT['end'],
+            strand = RDNA_UNIT['strand'],
+            sha256 = RDNA_UNIT['sha256'],
+            parts = rdna_parts(),
+            label = RDNA_LABEL
+        resources:
+            mem_mb = 2000
+        log:
+            join(RDNA_DIR, 'logs', 'rdna_unit.log')
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'python {params.script} --source {input.source} --seqid {params.seqid} --start {params.start} --end {params.end} '
+            '--strand "{params.strand}" --sha256 {params.sha256} --parts {params.parts} --name rDNA_45S --label "{params.label}" '
+            '--out-fasta {output.fasta} --out-gtf {output.gtf} > {log} 2>&1'
+
+    rule rdna_hits:
+        input:
+            genome = join(REF_DIR, 'fasta', 'genome.fa'),
+            unit = rules.rdna_unit.output.fasta
+        output:
+            join(RDNA_DIR, 'hits.paf')
+        threads:
+            8
+        resources:
+            mem_mb = 20000
+        log:
+            join(RDNA_DIR, 'logs', 'rdna_hits.log')
+        container:
+            'docker://' + config['docker']['minimap2']
+        shell:
+            'minimap2 -t {threads} -c -x asm20 -N 1000 -p 0.1 --secondary=yes {input.genome} {input.unit} > {output} 2> {log}'
+
+    rule rdna_mask:
+        input:
+            paf = rules.rdna_hits.output,
+            gtf = join(REF_DIR, 'anno', 'genes.gtf')
+        output:
+            bed = join(RDNA_DIR, 'mask.bed'),
+            alignments = join(RDNA_DIR, 'mask_alignments.tsv'),
+            overlaps = join(RDNA_DIR, 'mask_overlaps.tsv')
+        params:
+            script = src_gcf('scripts/rdna_mask.py'),
+            min_length = RDNA_MASK['min_length'],
+            min_identity = RDNA_MASK['min_identity']
+        resources:
+            mem_mb = 2000
+        log:
+            join(RDNA_DIR, 'logs', 'rdna_mask.log')
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'python {params.script} --paf {input.paf} --gtf {input.gtf} --min-length {params.min_length} '
+            '--min-identity {params.min_identity} --out-bed {output.bed} --out-alignments {output.alignments} '
+            '--out-overlaps {output.overlaps} > {log} 2>&1'
+
+    rule rdna_mask_all:
+        input:
+            rules.rdna_unit.output,
+            rules.rdna_mask.output
