@@ -205,10 +205,12 @@ class Evaluation:
         return out
 
     def decoys(self, name, kind='decoy'):
-        """{unit: (share, decoy reads, {miRNA: reads})} of the decoy probe samples (#412 PR 2; kind `decoy`, one class
-        and source each; kind `overlap`, one class each): the method's reads on miRNAs other than the carrier, minus the
-        control's on them (scaled to the number of samples), over the decoy reads they hold, and those reads per miRNA
-        (above the control's)."""
+        """{unit: (share, decoy reads, {miRNA: reads}, {miRNA: signed reads})} of the decoy probe samples (#412 PR 2;
+        kind `decoy`, one class and source each; kind `overlap`, one class each): the method's reads on miRNAs other than
+        the carrier, minus the control's on them (scaled to the number of samples), over the decoy reads they hold; those
+        reads per miRNA above the control's (for display), and per miRNA signed, as the share sums them (#577 review: a
+        pooled or stratum score sums the signed values, as the share does). The miRNAs are those the method counts in the
+        unit's samples or in the control (#577 review: a control's miRNA the probe samples lack is subtracted too)."""
         control = [s for s, row in self.samples.items() if row['kind'] == 'control']
         by_unit = collections.defaultdict(list)
         for s, row in self.samples.items():
@@ -218,11 +220,11 @@ class Evaluation:
         obs = lambda s, i: self.observed.get((name, s, i), 0.0) if name != 'truth' else self.truth.get((s, i), 0.0)
         out = {}
         for unit, samples in sorted(by_unit.items()):
-            seen = {i for (m, s, i) in self.observed if m == name and s in samples} - carriers if name != 'truth' else set()
+            seen = {i for (m, s, i) in self.observed if m == name and (s in samples or s in control)} - carriers if name != 'truth' else set()
             scale = len(samples) / max(len(control), 1)
             landed = {i: sum(obs(s, i) for s in samples) - sum(obs(cs, i) for cs in control) * scale for i in seen}
             reads = sum(self.decoy_reads[s] for s in samples)
-            out[unit] = (sum(landed.values()) / reads if reads else float('nan'), reads, {i: v for i, v in landed.items() if v > 0})
+            out[unit] = (sum(landed.values()) / reads if reads else float('nan'), reads, {i: v for i, v in landed.items() if v > 0}, landed)
         return out
 
     def overlaps(self, name):
@@ -230,7 +232,7 @@ class Evaluation:
         (#412 PR 2): fragments of other-class molecules overlapping an embedded mature, counted as miRNAs (control
         subtracted) on the miRNAs they overlap, and on any; not false positives."""
         out = {}
-        for cls, (share, reads, landed) in self.decoys(name, 'overlap').items():
+        for cls, (share, reads, landed, _) in self.decoys(name, 'overlap').items():
             on = sum(v for i, v in landed.items() if i in self.overlapped[cls]) / reads if reads else float('nan')
             out[cls] = (on, share, reads, landed)
         return out

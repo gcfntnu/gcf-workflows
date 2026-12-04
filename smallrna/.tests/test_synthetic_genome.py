@@ -203,12 +203,18 @@ def test_near_identical_pairs_and_counts_follow_the_design(mirbase):
     assert math.isclose(pair[1] / pair[0], 100, rel_tol=1e-9)
     scores, loadings = sg.structure(chosen, base, u, spec, spec['groups'], rng)
     assert [s[0] for s in scores] == ['control'] * 3 + ['case'] * 3 and sum(1 for f, _ in loadings.values() if f) == 4
-    table, library, phi = sg.counts(chosen, base, loadings, scores, spec, rng)
+    table, library, phi, per_base = sg.counts(chosen, base, loadings, scores, spec, rng)
     case, control = [j for j, s in enumerate(scores) if s[0] == 'case'], [j for j, s in enumerate(scores) if s[0] == 'control']
     observed = {r: math.log2(sum(table[(j, r)] for j in case) / sum(table[(j, r)] for j in control))
                 for r in chosen if base[r] > 2000}
     shift = float(np.median([v for r, v in observed.items() if not loadings[r][0]]))
     assert len(observed) > 4 and all(abs(v - shift - loadings[r][0]) < 0.1 for r, v in observed.items())
+    # #577 review: per_base is what an unchanged miRNA gets per unit of base, so an extra one drawn with it shifts as they do
+    assert abs(math.log2(sum(per_base[j] for j in case) / sum(per_base[j] for j in control)) - shift) < 0.05
+    unchanged = [r for r in chosen if base[r] > 2000 and not loadings[r][0] and not loadings[r][1]]
+    assert len(unchanged) > 2
+    for r in unchanged:
+        assert all(abs(table[(j, r)] / (base[r] * per_base[j]) - 1) < 0.1 for j in range(len(scores)))
 
 
 def test_probe_samples_hold_a_carrier_and_one_read_class(tmp_path, mirbase):
@@ -316,10 +322,12 @@ def test_loader_and_fill_for_genome_mode(tmp_path):
     assert fill.fill(spec, tmp_path, log=lambda *_: None, fetch=fetch) == 0      # a second fill skips every file
 
 
-def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=()):
+def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=(), lookalikes=None, edited=None):
     """A prepared genome-wide synthetic project whose method tinyrna counts every read on its miRNA; with `declared`, the
     dataset's `de:`; `methods`, the dataset's methods, whose outputs other than tinyrna's the caller writes; with_decoys,
-    DECOYS on fake sources filled in place (#412 PR 2). (project, the benchmark.py command)."""
+    DECOYS on fake sources filled in place (#412 PR 2); `lookalikes`, the declaration's (#550), with the sources' planted
+    look-alike; `edited`, the declaration's `synthetic.edited` (#550), its site table the first A in each fake mature's seed.
+    (project, the benchmark.py command)."""
     ext = tmp_path / 'ext'
     files, matures = fake_mirbase(ext / 'benchmark/smallrna/syn_genome/mirbase/23.1')
     spec = {'name': 'syn_genome', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'Bioo Scientific NEXTflex Small RNA-Seq Kit v4',
@@ -331,16 +339,22 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
         spec['de'] = declared
     if with_decoys:
         spec['synthetic']['decoys'] = copy.deepcopy(DECOYS)
-        for key, path in fake_decoy_sources(ext / 'benchmark/smallrna/syn_genome/decoys', matures).items():
+        if lookalikes:
+            spec['synthetic']['lookalikes'] = copy.deepcopy(lookalikes)
+        for key, path in fake_decoy_sources(ext / 'benchmark/smallrna/syn_genome/decoys', matures, lookalikes=bool(lookalikes)).items():
             path.rename(fill.decoy_path(spec, ext, key, spec['synthetic']['decoys']['sources'][key].get('url')))
     dataset = tmp_path / 'ds.yaml'
+    if edited:
+        spec['synthetic']['edited'] = dict(edited)
+        site_table(tmp_path / edited['sites'], [('MIMAT9{:06d}'.format(i), 'hsa-miR-T{}-5p'.format(i), seq.index('A', 1) + 1, seq.replace('U', 'T'))
+                                               for i, seq in sorted(matures.items()) if 'A' in seq[1:8]])
     dataset.write_text(yaml.safe_dump(spec, sort_keys=False))  # the groups in their order: control, then case
     project = tmp_path / 'project'
     cmd = [sys.executable, str(BENCH / 'benchmark.py')]
     result = subprocess.run(cmd + ['prepare', '--dataset', str(dataset), '--project', str(project), '--ext-dir', str(ext), *extra],
                             capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    assert '6 mixed samples' in result.stdout and ('12 probe samples' in result.stdout or with_decoys or extra)
+    assert '6 mixed samples' in result.stdout and ('12 probe samples' in result.stdout or with_decoys or extra or edited)
     config = yaml.safe_load((project / 'config.yaml').read_text())
     assert config['db'] == {'mirbase': {'release': '23.1'}}  # the standard references, on the declaration's release
     # drawn at the kit's filter minimum, recorded with the draw (#500)
@@ -348,7 +362,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     minimum = kit['filter']['trim']['cutadapt']['minimum_length']
     assert yaml.safe_load((project / 'benchmark/dataset.yaml').read_text())['synthetic']['min_length'] == minimum
     assert min(len(row['sequence']) for row in benchmark.read_tsv(project / 'benchmark/truth.tsv')) >= minimum
-    assert len(config['samples']) == 18 or with_decoys or extra  # mixed + probe + control
+    assert len(config['samples']) == 18 or with_decoys or extra or edited  # mixed + probe + control
     bench = project / 'benchmark'
     truth = benchmark.read_tsv(bench / 'truth.tsv')
     counts = collections.defaultdict(float)
@@ -545,10 +559,19 @@ DECOYS = {'sources': {key: {'genome': 'genome.fa', 'sha256': 'unused'} if key in
           'load': {unit: 0.1 for unit in decoys.UNITS}, 'fragments': 40, 'nuisance': 0.5, 'probe': {'reads': 200}}
 
 
-def fake_decoy_sources(folder, matures, seed=5):
+def substituted(seq, *positions):
+    """seq with a fixed other base at each position."""
+    out = list(seq)
+    for i in positions:
+        out[i] = 'A' if seq[i] != 'A' else 'C'
+    return ''.join(out)
+
+
+def fake_decoy_sources(folder, matures, seed=5, lookalikes=False):
     """{source: path} of small decoy sources: RefSeq rRNAs whose 28S holds miR-T20 and miR-T22, GtRNAdb tRNAs (one
     holding miR-T21), Ensembl ncRNA (Y RNA, snoRNA, snRNA, mitochondrial tRNA and rRNA, a 5S gene, a lncRNA that no
-    unit takes) and cDNA (protein-coding and a nonsense-mediated decay transcript), and two piRNA clusters."""
+    unit takes) and cDNA (protein-coding and a nonsense-mediated decay transcript), and two piRNA clusters. With
+    `lookalikes` (#550), a snoRNA holding miR-T23 with one substitution and miR-T24 with two."""
     rng = random.Random(seed)
     rand = lambda k, alphabet='ACGT': ''.join(rng.choice(alphabet) for _ in range(k))
     folder.mkdir(parents=True, exist_ok=True)
@@ -566,6 +589,9 @@ def fake_decoy_sources(folder, matures, seed=5):
              'ENST6.1 ncrna gene_biotype:rRNA transcript_biotype:rRNA gene_symbol:RNA5S1': rand(120),
              'ENST7.1 ncrna gene_biotype:lncRNA transcript_biotype:lncRNA gene_symbol:LINC1': rand(400),
              'ENST11.1 ncrna gene_biotype:snRNA transcript_biotype:snRNA gene_symbol:RNU6-346P': 'GATTACAGGC' * 12}   # a pseudogene (#509)
+    if lookalikes:
+        ncrna['ENST12.1 ncrna gene_biotype:snoRNA transcript_biotype:snoRNA gene_symbol:SNORD99'] = \
+            'GATTACAGGC' * 3 + substituted(matures[23], 10) + 'GATTACAGGC' * 3 + substituted(matures[24], 5, 15) + 'GATTACAGGC' * 3
     cdna = {'ENST8.1 cdna transcript_biotype:protein_coding gene_symbol:GENEA': rand(500),
             'ENST9.1 cdna transcript_biotype:protein_coding gene_symbol:GENEB': rand(500),
             'ENST10.1 cdna transcript_biotype:nonsense_mediated_decay gene_symbol:GENEC': rand(500)}
@@ -823,10 +849,23 @@ def test_decoy_scores_on_hand_made_counts(tmp_path, mirbase):
     lossy = [('lossy',) + row[1:] for row in perfect if not (row[1] in embedded and row[3] in ('MIMAT9000020', 'MIMAT9000021', 'MIMAT9000022'))]
     ev = gm.Evaluation(perfect + leaky + lossy, truth, samples, mirnas, ['perfect', 'leaky', 'lossy'])
     decoy_reads = sum(float(t['count']) for t in truth if t['sample'] == 'P_decoy_tRNA-gtrnadb_1' and not t['mature_id'])
-    assert ev.decoys('perfect')['tRNA-gtrnadb'][0] == 0 and ev.decoys('truth')['rRNA-refseq'] == (0.0, ev.decoys('truth')['rRNA-refseq'][1], {})
-    share, reads, landed = ev.decoys('leaky')['tRNA-gtrnadb']
+    assert ev.decoys('perfect')['tRNA-gtrnadb'][0] == 0 and ev.decoys('truth')['rRNA-refseq'] == (0.0, ev.decoys('truth')['rRNA-refseq'][1], {}, {})
+    share, reads, landed, signed = ev.decoys('leaky')['tRNA-gtrnadb']
     assert reads == decoy_reads and share == pytest.approx(30 / decoy_reads) and landed == {x: 30.0}  # y is the control's too
-    assert ev.decoys('leaky')['rRNA-refseq'][0] == 0
+    # #577 review: a miRNA the control has more of gives a negative residual; the share and a pooled score sum it signed
+    below = gm.Evaluation(perfect + [('below',) + row[1:] for row in perfect] + [('below', 'P_decoy_tRNA-gtrnadb_1', '', x, 40)] +
+                          [('below', 'P_decoy_tRNA-gtrnadb_1', '', y, 5), ('below', 'P_control', '', y, 30)], truth, samples, mirnas, ['perfect', 'below'])
+    share, reads, landed, signed = below.decoys('below')['tRNA-gtrnadb']
+    assert landed == {x: 40.0} and signed[y] < 0 and share < 40 / reads and share == pytest.approx(sum(signed.values()) / reads)
+    # #577 review: a miRNA only the control has is subtracted too (30 on x in the probe, 20 on y in the control only)
+    absent = gm.Evaluation(perfect + [('absent',) + row[1:] for row in perfect] + [('absent', 'P_decoy_tRNA-gtrnadb_1', '', x, 30),
+                           ('absent', 'P_control', '', y, 20)], truth, samples, mirnas, ['perfect', 'absent'])
+    share, reads, landed, signed = absent.decoys('absent')['tRNA-gtrnadb']
+    n_control = sum(1 for s in samples if s['kind'] == 'control')
+    assert signed[y] == pytest.approx(-20 / n_control) and share == pytest.approx((30 - 20 / n_control) / reads)
+    rrna = [s['sample'] for s in samples if s['kind'] == 'decoy' and s['probe_class'] == 'rRNA-refseq']
+    share, reads, _, signed = ev.decoys('leaky')['rRNA-refseq']   # the control's 10 on y, not in its samples, subtracted
+    assert signed == {y: pytest.approx(-10 * len(rrna) / n_control)} and share == pytest.approx(-10 * len(rrna) / n_control / reads)
     overlap = {s['probe_class']: s['sample'] for s in samples if s['kind'] == 'overlap' and s['replicate'] == '1'}
     cls = sorted(overlap)[0]
     target = sorted(ev.overlapped[cls])[0]
@@ -1020,3 +1059,489 @@ def test_prepare_takes_the_minimum_from_the_kit_or_the_declaration(tmp_path, mon
                              '--project', str(tmp_path / 'project'), '--ext-dir', str(ext)], capture_output=True, text=True, timeout=120)
     assert result.returncode != 0 and 'synthetic.min_length is recorded by prepare' in result.stderr
     assert not (tmp_path / 'project').exists()
+
+
+# Near look-alikes (#550)
+LOOKALIKES = {'load': {'tRNA-lookalike': 0.05, 'rRNA-lookalike': 0.05, 'snoRNA-lookalike': 0.05}, 'probe': {'reads': 100}}
+
+
+def test_the_scan_finds_a_one_substitution_lookalike_and_ignores_two():
+    """#550: a window one substitution from a mature is a look-alike, two are not (unless declared); so is the mature
+    with its hairpin's next base and up to three other bases, but not the mature alone or its templated extension alone."""
+    mature = 'TGAGGTAGTAGGTTGTATAGTT'
+    one, two = substituted(mature, 5), substituted(mature, 5, 15)
+    mols = [('one', 'AAAA' + one + 'AAAA', None), ('two', 'CCCC' + two + 'CCCC', None), ('host', 'GGG' + mature + 'CGGTTTT', None)]
+    found = decoys.scan(mols, {'m': mature}, {'m': ['CTTAGG']})
+    assert found == {one: [('m', 'sub1', 'one')], mature + 'CG': [('m', 'tail1', 'host')], mature + 'CGG': [('m', 'tail2', 'host')],
+                     mature + 'CGGT': [('m', 'tail3', 'host')]}
+    assert decoys.scan(mols, {'m': mature}, {'m': ['CTTAGG']}, substitutions=2)[two] == [('m', 'sub2', 'two')]
+    # a hairpin with no known next base: every base after the mature is a tail
+    assert decoys.scan(mols[2:], {'m': mature}, {'m': [None]}, tail=1) == {mature + 'C': [('m', 'tail1', 'host')]}
+    with pytest.raises(ValueError, match='substitutions must be 1 or 2'):
+        decoys.scan(mols, {'m': mature}, {}, substitutions=3)
+
+
+def lookalike_spec(**changes):
+    spec = decoy_spec()
+    spec['lookalikes'] = dict(copy.deepcopy(LOOKALIKES), **changes)
+    return spec
+
+
+def test_lookalike_and_edited_probes_are_the_same_whatever_the_mixed_samples(tmp_path, mirbase):
+    """#577 review: the look-alike and edited probe samples draw and write from streams of their own, so a scenario that
+    changes the mixed samples' look-alike load and edited share keeps them, FASTQ record for record (qualities, UMIs)."""
+    files, matures = mirbase
+    _, _, mirnas0, _ = generate(tmp_path / 'plain', files)
+    sites = a_sites(mirnas0, matures, 2)
+    sources = fake_decoy_sources(tmp_path / 'src', matures, lookalikes=True)
+    runs = {}
+    for name, load, share in (('base', 0.05, 0.1), ('other', 0.4, 0.4)):
+        spec = lookalike_spec(load={u: load for u in LOOKALIKES['load']})
+        spec['edited'] = {'sites': 'sites.tsv', 'share': share}
+        out = tmp_path / name
+        _, samples, _ = sg.generate(spec, *files, 'hsa-', ADAPTER, 4, lambda s: out / '{}_R1.fastq.gz'.format(s), sources, {}, sites)
+        probes = sorted(s[0] for s in samples if s[0].startswith(('P_edited_', 'P_decoy_')) and ('lookalike' in s[0] or 'edited' in s[0]))
+        runs[name] = (probes, {p: fastq_records(out, p) for p in probes}, fastq_records(out, 'M1'))
+    assert runs['base'][0] == runs['other'][0] and any('lookalike' in p for p in runs['base'][0]) and 'P_edited_1' in runs['base'][0]
+    assert runs['base'][1] == runs['other'][1]
+    assert runs['base'][2] != runs['other'][2]   # the mixed samples did change
+
+
+def test_a_modified_lookalike_resembles_what_its_own_sequence_resembles(tmp_path, mirbase):
+    """#577 review: a tRNA look-alike with a modified base resembles the matures its own sequence is within the scan's
+    tolerances of, not those of the window it came from (which its origin keeps)."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'src', matures, lookalikes=True)
+    tables = {}
+    sg.generate(lookalike_spec(modification=0.5), *files, 'hsa-', ADAPTER, 0, lambda s: tmp_path / 'fq' / '{}_R1.fastq.gz'.format(s), sources, tables)
+    rows = [dict(zip(decoys.LOOKALIKE_COLUMNS, r)) for r in tables['lookalikes.tsv'][1]]
+    universe = sg.Universe(*files, 'hsa-')
+    mature_seqs = {rep: m['sequence'] for rep, m in universe.mirnas.items() if m['loci']}
+    downstream = {rep: [f[1] if f else None for f in m['flanks']] for rep, m in universe.mirnas.items()}
+    modified = [r for r in rows if r['kind'].startswith('modified')]
+    assert modified, 'the fixture has no modified tRNA look-alike'
+    for r in modified:
+        own = decoys.scan([('m', r['read'], None)], mature_seqs, downstream, 1, 2, 3).get(r['read'], [])
+        assert r['resembles'] == ','.join(sorted({k for k, _, _ in own}))
+
+
+def test_lookalikes_leave_every_other_read_as_it_was(tmp_path, mirbase):
+    """Look-alikes draw from a stream of their own after every other draw: the truth, samples, miRNAs and FASTQ records
+    without them are those with them, less the look-alike reads (after the others in each mixed sample) and their probe
+    samples (at the end); every look-alike read resembles a mature, and the planted one-substitution window is found."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    out0, out1 = tmp_path / 'without', tmp_path / 'with'
+    truth0, samples0, mirnas0 = sg.generate(decoy_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: out0 / '{}_R1.fastq.gz'.format(s), sources)
+    extra = {}
+    truth1, samples1, mirnas1 = sg.generate(lookalike_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: out1 / '{}_R1.fastq.gz'.format(s), sources, extra)
+    look_samples = {s[0] for s in samples1[len(samples0):]}
+    added = collections.Counter()
+    for t in truth1:
+        if t[7] == 'lookalike' and t[0].startswith('M'):
+            added[t[0]] += t[5]
+    assert [s[:5] + (s[5] - added[s[0]],) + s[6:] for s in samples1[:len(samples0)]] == samples0 and mirnas1 == mirnas0
+    assert sorted(look_samples) == ['P_decoy_{}_1'.format(u) for u in sorted(LOOKALIKES['load'])]
+    assert all(s[1] == 'decoy' and s[3] in LOOKALIKES['load'] for s in samples1[len(samples0):])
+    is_look = lambda t: t[7] == 'lookalike'
+    assert [t for t in truth1 if t[0] not in look_samples and not is_look(t)] == truth0
+    for sample, *_ in samples0:
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert after[:len(before)] == before
+        assert len(after) - len(before) == sum(t[5] for t in truth1 if t[0] == sample and is_look(t))
+    assert any(is_look(t) for t in truth1 if t[0].startswith('M'))
+    for sample in look_samples:   # every read of a probe sample has its truth
+        inserts = collections.Counter(r[1][:-len(ADAPTER)] for r in fastq_records(out1, sample))
+        assert inserts == collections.Counter({t[4]: t[5] for t in truth1 if t[0] == sample})
+    columns, rows = extra['lookalikes.tsv']
+    assert columns == decoys.LOOKALIKE_COLUMNS
+    table = [dict(zip(columns, r)) for r in rows]
+    planted = [r for r in table if r['read'] == substituted(matures[23], 10)]
+    assert [{k: v for k, v in r.items() if k != 'weight'} for r in planted] == [
+        {'unit': 'snoRNA-lookalike', 'read': substituted(matures[23], 10), 'molecules': 'SNORD99', 'kind': 'sub1',
+         'resembles': 'MIMAT9000023', 'resembles_name': 'hsa-miR-T23-5p'}]
+    assert not any('MIMAT9000024' in r['resembles'] for r in table)   # two substitutions
+    assert {r['resembles'] for r in table if r['unit'] == 'rRNA-lookalike'} == {'MIMAT9000020', 'MIMAT9000022'}
+    # tails: a one-base A or U tail is a read the miRNA could give, and its hairpin's next base a templated read
+    assert {'tail2', 'tail3'} <= {r['kind'] for r in table if r['unit'] == 'rRNA-lookalike'} <= {'tail1', 'tail2', 'tail3'}
+    # a modified tRNA window resembles what its own sequence resembles (#577 review): here two substitutions from it, none
+    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike' and not r['kind'].startswith('modified')} == {'MIMAT9000021'}
+    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike' and r['kind'].startswith('modified')} <= {'', 'MIMAT9000021'}
+    for unit in LOOKALIKES['load']:
+        assert sum(float(r['weight']) for r in table if r['unit'] == unit) == pytest.approx(1, abs=1e-4)
+    looks = {r['read']: r['resembles'] for r in table}
+    carriers = {m[0] for m in mirnas1 if 'carrier' in m[MIRNA_INDEX['probe_classes']].split(',')}
+    for t in truth1:
+        if is_look(t):
+            assert t[1] + '-lookalike' in LOOKALIKES['load'] and (t[4] in looks or t[6] > 0)   # a window, or one with errors
+            if t[0] in look_samples:
+                assert t[4] in looks and not set(looks[t[4]].split(',')) & carriers and t[6] == 0
+    again = sg.generate(lookalike_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: tmp_path / 'again' / '{}_R1.fastq.gz'.format(s), sources)
+    assert again[0] == truth1   # deterministic
+
+
+def test_lookalike_load_follows_the_library_the_nuisance_and_the_group(tmp_path, mirbase):
+    """The DE scenario's look-alike change (#550): the load times 2^(group x the group score), so the second group's
+    over the first's is 2^group, beside the nuisance."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    universe = sg.Universe(*files, 'hsa-')
+    reads = sg.Reads(universe, [], SPEC, np.random.default_rng(1))
+    look = decoys.LookAlikes(dict(LOOKALIKES, group=2, nuisance=0.5), sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
+    total = sum(LOOKALIKES['load'].values())
+    for library, group, nuisance in ((200000, -0.5, 0.0), (200000, 0.5, 0.0), (100000, 0.5, 1.0)):
+        drawn = sum(row[4] for row in look.mixed(library, group, nuisance))
+        assert drawn / (library * total) == pytest.approx(2 ** (2 * group + 0.5 * nuisance), rel=0.05)
+    with pytest.raises(ValueError, match='no window of Y_RNA-lookalike'):
+        decoys.LookAlikes({'load': {'Y_RNA-lookalike': 0.1}}, sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
+
+
+def test_no_lookalike_read_is_a_designed_edited_read(tmp_path, mirbase):
+    """#577 review: a look-alike window, modified window or error read that equals an edited read would pass as the
+    edit; with the edited reads to avoid, none is one, and the miRNA reads' own forbidden set is left as it was."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    universe = sg.Universe(*files, 'hsa-')
+    hairpins = sg.hairpin_records(files[1], 'hsa-', universe)
+    reads = sg.Reads(universe, [], SPEC, np.random.default_rng(1))
+    before = set(reads.forbidden)
+    plain = decoys.LookAlikes(LOOKALIKES, sources, universe, hairpins, reads, 7)
+    windows = [read for read, _, _ in plain.catalogue['tRNA-lookalike'][0]]
+    errors = {r for row in plain.mixed(400000, 0.0, 0.0) for r in [row[3]] if row[5]}
+    assert errors
+    avoid = {windows[0]} | set(sorted(errors)[:3])
+    look = decoys.LookAlikes(LOOKALIKES, sources, universe, hairpins, reads, 7, avoid)
+    assert not avoid & {read for unit in look.catalogue for read, _, _ in look.catalogue[unit][0]}
+    assert not avoid & {row[3] for _ in range(3) for row in look.mixed(400000, 0.0, 0.0)}
+    assert reads.forbidden == before   # the miRNA reads' errors are drawn as before
+    decoy = decoys.Decoys(decoy_spec()['decoys'], sources, universe, hairpins, reads, 7, avoid)
+    assert avoid <= decoy.forbidden and reads.forbidden == before
+
+
+def test_lookalike_declaration_is_checked(tmp_path):
+    def load(lookalikes, decoy_sources=None):
+        synthetic = decoy_spec()
+        synthetic['lookalikes'] = lookalikes
+        if decoy_sources is not None:   # decoys of the units these sources give
+            synthetic['decoys']['sources'] = decoy_sources
+            synthetic['decoys']['load'] = {u: 0.1 for u, s in decoys.UNITS.items() if s in decoy_sources}
+        spec = {'name': 'g', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'k', 'adapter': ADAPTER, 'methods': ['tinyrna'],
+                'data': 'd', 'synthetic': synthetic,
+                'mirbase': {'release': '23.1', 'url': 'u', 'sha256': 'a', 'hairpin': {'url': 'u', 'sha256': 'b'}, 'gff': {'url': 'u', 'sha256': 'c'}}}
+        path = tmp_path / 'd.yaml'
+        path.write_text(yaml.safe_dump(spec))
+        return benchmark.load_dataset(path)
+    assert load(copy.deepcopy(LOOKALIKES))['synthetic']['lookalikes']['load'] == LOOKALIKES['load']
+    for lookalikes, message in (({'load': {'tRNA-gtrnadb': 0.1}}, 'lookalikes.load must give'), ({'load': {'tRNA-lookalike': -1}}, 'lookalikes.load must give'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'colour': 1}, 'synthetic.lookalikes takes'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'probe': {'reads': 1.5}}, 'lookalikes.probe takes reads'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'substitutions': 3}, 'substitutions must be 1 or 2'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'tail': -1}, 'substitutions must be 1 or 2'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'group': 'up'}, 'nuisance and group numbers'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'modification': 2}, 'modification must be a share')):
+        with pytest.raises(SystemExit, match=re.escape(message)):
+            load(lookalikes)
+    sources = {k: v for k, v in DECOYS['sources'].items() if k != 'refseq_rrna'}
+    with pytest.raises(SystemExit, match='reads the sources ensembl_ncrna, refseq_rrna of synthetic.decoys'):
+        load({'load': {'rRNA-lookalike': 0.1, 'snoRNA-lookalike': 0.1}}, sources)
+
+
+def test_lookalike_calls_score_the_unchanged_entries_alone():
+    """#550: of the look-alike entries unchanged by design, the share a test calls; a designed change and a miRNA no
+    look-alike resembles are not scored, an untested entry is not called."""
+    import de
+    features = [('a', 0.0), ('b', 0.0), ('c', 2.0), ('d', 0.0), ('e', 0.0)]
+    fit = {'a': (1.5, 0.001, 0.01), 'b': (0.1, 0.5, 0.9), 'c': (2.0, 0.001, 0.01), 'd': (1.0, 0.001, 0.01), 'e': (None, None, None)}
+    results = {(row, test, f): fit[f] if row == 'm' else (0.0, 1.0, 1.0) for row in ('truth', 'm') for test in de.TESTS for f in fit}
+    out = de.entry_calls(results, features, ['truth', 'm'], {'a', 'b', 'c', 'e'}, 'lookalike', '.adjusted')
+    assert out == {'truth': {t + '_lookalike_calls.adjusted': 0.0 for t in de.TESTS},
+                   'm': {t + '_lookalike_calls.adjusted': round(1 / 3, 4) for t in de.TESTS}}
+    assert math.isnan(de.entry_calls(results, features, ['m'], set(), 'edited')['m']['voom_edited_calls'])   # none scored
+
+
+def test_prepare_and_evaluate_with_lookalikes(tmp_path):
+    """#550: prepare writes the look-alike windows; a route that counts every look-alike read on the mature it resembles
+    has decoy_as_mirna_<class>-lookalike 1 and lookalike_as_mirna 1, the other decoys' pooled share unchanged; by
+    MirGeneDB stratum all of it lands on miRBase-only entries here; the report shows the section."""
+    project, cmd = genome_project(tmp_path, with_decoys=True, lookalikes=LOOKALIKES)
+    bench = project / 'benchmark'
+    looks = benchmark.read_tsv(bench / 'lookalikes.tsv')
+    assert {r['unit'] for r in looks} == set(LOOKALIKES['load']) and any(r['kind'] == 'sub1' and r['resembles'] == 'MIMAT9000023' for r in looks)
+    resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
+    truth = benchmark.read_tsv(bench / 'truth.tsv')
+    probes = {r['sample'] for r in truth if r['sample'].startswith('P_decoy_') and r['sample'].split('_')[2].endswith('-lookalike')}
+    assert probes == {'P_decoy_{}_1'.format(u) for u in LOOKALIKES['load']}
+    # tolerant: the look-alike probe reads counted on the mature each resembles
+    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    lines = table_path.read_text().splitlines()
+    samples = lines[0].split('\t')[3:]
+    counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
+    expected = collections.defaultdict(lambda: [0.0, 0.0])   # per unit: (reads that resemble a mature, all reads)
+    for r in truth:
+        if r['sample'] in probes and r['source'] == 'lookalike':
+            unit = r['sample'].split('_')[2]
+            expected[unit][1] += float(r['count'])
+            if resembles[r['sequence']]:   # a modified window two substitutions from every mature resembles none (#577 review)
+                expected[unit][0] += float(r['count'])
+                row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
+                row[samples.index(r['sample'])] += float(r['count'])
+    table_path.write_text('\n'.join([lines[0]] + ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(v) for v in row)
+                                                  for i, row in sorted(counts.items())]) + '\n')
+    (table_path.parent / 'reference.tsv').write_text('field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n'
+                                                     'table_sha256\t{}\tx\n'.format(adapters.table_sha256('tinyrna', table_path.parents[1])))
+    gff = tmp_path / 'MirGeneDB.gff3'
+    gff.write_text('chr1\t.\tmiRNA\t1\t22\t.\t+\t.\tID=Hsa-Mir-X_5p;Alias=MIMAT9999999\n')
+    result = subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '0', '--mirgenedb', str(gff)],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
+    for u in LOOKALIKES['load']:
+        assert float(table['decoy_as_mirna_' + u][0]) == 0 and float(table['decoy_as_mirna_' + u][1]) == pytest.approx(
+            expected[u][0] / expected[u][1], abs=1e-4)
+    pooled = sum(v[0] for v in expected.values()) / sum(v[1] for v in expected.values())
+    assert float(table['lookalike_as_mirna'][1]) == pytest.approx(pooled, abs=1e-4) == float(table['lookalike_as_mirna_mirbase_only'][1])
+    assert table['lookalike_as_mirna_mirgenedb'] == ['0.0', '0.0'] and table['decoy_as_mirna'] == ['0.0', '0.0']
+    report = (bench / 'report.md').read_text()
+    assert '## Near look-alikes counted as miRNAs' in report and '| snoRNA-lookalike |' in report and 'hsa-miR-T23-5p' in report
+    assert 'the matures resembled are' in report
+    assert '| tRNA-lookalike |' not in report.split('## Near look-alikes')[0]   # not among the other decoys
+
+
+# Edited isomiRs (#550)
+def site_table(path, sites):
+    path.write_text('# test sites\nmature_id\tmirna\tmature\tposition\tsource\n' +
+                    ''.join('{}\t{}\t{}\t{}\tdoi:test\n'.format(a, n, m, p) for a, n, p, m in sites))
+    return path
+
+
+def a_sites(mirnas, matures, n):
+    """n (accession, name, position, mature) of an A in chosen miRNAs (abundant first, so they are probe-eligible)."""
+    chosen = sorted((m for m in mirnas if float(m[MIRNA_INDEX['base_per_million']]) > 0 and not m[MIRNA_INDEX['near_identical']]),
+                    key=lambda m: -float(m[MIRNA_INDEX['base_per_million']]))
+    out = []
+    for m in chosen:
+        seq = m[MIRNA_INDEX['sequence']]
+        if 'A' in seq[1:8]:
+            out.append((m[0], m[1], seq.index('A', 1) + 1, seq))
+        if len(out) == n:
+            return out
+    raise AssertionError('too few chosen miRNAs with an A in the seed')
+
+
+def test_an_edited_read_keeps_its_mirna_and_every_other_read_is_as_it_was(tmp_path, mirbase):
+    """#550: edited reads replace canonical reads of the site miRNAs in place: the FASTQ records are the same but for the
+    edited base, every truth row of another miRNA or class is the same, and an edited read keeps its miRNA in the
+    truth; the probe sample P_edited_1 holds the carrier and the edited reads; the site table goes to edited_sites.tsv."""
+    files, matures = mirbase
+    truth0, samples0, mirnas0, out0 = generate(tmp_path / 'without', files)
+    sites = a_sites(mirnas0, matures, 2)
+    spec = copy.deepcopy(SPEC)
+    spec['edited'] = {'sites': 'sites.tsv', 'share': 0.3}
+    out1, extra = tmp_path / 'with', {}
+    truth1, samples1, mirnas1 = sg.generate(spec, *files, 'hsa-', ADAPTER, 0, lambda s: out1 / '{}_R1.fastq.gz'.format(s), None, extra, sites)
+    site_ids = {s[0] for s in sites}
+    edited_rows = [t for t in truth1 if t[1] == 'edited']
+    assert edited_rows and {t[3] for t in edited_rows} == site_ids and all(t[6] == 0 and t[8].startswith('A-to-I:') for t in edited_rows)
+    seq = {m[0]: m[MIRNA_INDEX['sequence']] for m in mirnas1}
+    for t in edited_rows:   # its miRNA's canonical read with G at the site
+        p = int(t[8].split(':')[1])
+        assert t[4] == seq[t[3]][:p - 1] + 'G' + seq[t[3]][p:] and seq[t[3]][p - 1] == 'A'
+    # in the mixed samples: the same reads per miRNA and class (edited counted with canonical), every other row unchanged
+    mixed = {s[0] for s in samples0 if s[1] == 'mixed'}
+    key = lambda t: (t[0], t[3], 'canonical' if t[1] == 'edited' else t[1], t[6])
+    total = lambda rows: collections.Counter({key(t): 0 for t in rows}) + collections.Counter(
+        {k: sum(t[5] for t in rows if key(t) == k) for k in {key(t) for t in rows}})
+    assert total([t for t in truth1 if t[0] in mixed]) == total([t for t in truth0 if t[0] in mixed])
+    assert [t for t in truth1 if t[3] not in site_ids and t[0] != 'P_edited_1'] == [t for t in truth0 if t[3] not in site_ids]
+    share = sum(t[5] for t in edited_rows if t[0] in mixed) / sum(t[5] for t in truth1 if t[0] in mixed and t[3] in site_ids
+                                                                    and t[1] in ('canonical', 'edited') and t[6] == 0)
+    assert 0.2 < share < 0.4
+    for sample in sorted(mixed):   # the same records but for the edited base
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert len(before) == len(after) and [(r[0], r[2], r[3]) for r in before] == [(r[0], r[2], r[3]) for r in after]
+        changed = [(b[1], a[1]) for b, a in zip(before, after) if b[1] != a[1]]
+        assert len(changed) == sum(t[5] for t in edited_rows if t[0] == sample)
+        assert all(sum(x != y for x, y in zip(b, a)) == 1 for b, a in changed)
+    assert samples1[:len(samples0)] == samples0 and samples1[-1][:4] == ('P_edited_1', 'probe', '', 'edited')
+    probe = [t for t in truth1 if t[0] == 'P_edited_1']
+    assert {t[1] for t in probe} == {'carrier', 'edited'} and {t[3] for t in probe if t[1] == 'edited'} <= site_ids
+    inserts = collections.Counter(r[1][:-len(ADAPTER)] for r in fastq_records(out1, 'P_edited_1'))
+    assert inserts == collections.Counter({t[4]: t[5] for t in probe})
+    members = {m[0] for m in mirnas1 if 'edited' in m[MIRNA_INDEX['probe_classes']].split(',')}
+    assert members and members <= site_ids
+    columns, rows = extra['edited_sites.tsv']
+    assert {(r[0], r[2]) for r in rows} == {(s[0], s[2]) for s in sites}
+
+
+def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase):
+    """The edited share times 2^(group x the group score); a site that is not an A of the mature stops, one whose edited
+    read is another miRNA's possible read is left out; the site table needs its columns, a position and a source."""
+    files, matures = mirbase
+    universe = sg.Universe(*files, 'hsa-')
+    rep = 'MIMAT9000030'
+    seq = universe.mirnas[rep]['sequence']
+    position = seq.index('A') + 1
+    reads = sg.Reads(universe, [rep], SPEC, np.random.default_rng(1))
+    edit = sg.Edited({'share': 0.2, 'group': 2}, [(rep, 'hsa-miR-T30-5p', position, seq)], universe, reads, 3)
+    for score, expected in ((-0.5, 0.1), (0.5, 0.4)):
+        parts = edit.split(rep, seq, 100000, score)
+        assert sum(k for _, k, c, _ in parts if c == 'edited') / 100000 == pytest.approx(expected, rel=0.05)
+        assert sum(k for _, k, _, _ in parts) == 100000
+    not_a = next(i for i, b in enumerate(seq) if b != 'A') + 1
+    with pytest.raises(ValueError, match='not an A of the mature'):
+        sg.Edited({}, [(rep, 'x', not_a, seq)], universe, reads, 3)
+    # another release: the table's mature differs from the release's, or is missing, so its sites are left out
+    assert sg.Edited({}, [(rep, 'x', position, 'C' + seq), ('MIMAT1', 'y', 2, 'AAA')], universe, reads, 3).left_out == \
+        [('x', position, 'mature differs in this release'), ('y', 2, 'mature not in this release')]
+    # #577 review: a mature shorter than the minimum read length gives edited reads no route sees
+    short = sg.Reads(universe, [rep], SPEC, np.random.default_rng(1))
+    short.min_length = len(seq) + 1
+    assert sg.Edited({}, [(rep, 'x', position, seq)], universe, short, 3).left_out == [('x', position, 'shorter than the minimum read length')]
+    # T3 and T4 differ at one position: T4's base there edited to T3's is T3's mature
+    m3, m4 = universe.mirnas['MIMAT9000003']['sequence'], universe.mirnas['MIMAT9000004']['sequence']
+    if m4[10] == 'A' and m3[10] == 'G':
+        assert sg.Edited({}, [('MIMAT9000004', 'T4', 11, m4)], universe, reads, 3).left_out == [('T4', 11, 'another miRNA\'s read')]
+    (tmp_path / 'b.tsv').write_text('a\tb\n')
+    with pytest.raises(ValueError, match='columns mature_id, mirna, mature, position, source'):
+        sg.read_sites(tmp_path / 'b.tsv')
+    assert sg.read_sites(site_table(tmp_path / 'a.tsv', [(rep, 'T30', position, seq)])) == [(rep, 'T30', position, seq)]
+    (tmp_path / 'c.tsv').write_text('mature_id\tmirna\tmature\tposition\tsource\nMIMAT1\tx\tAAA\t5\t\n')
+    with pytest.raises(ValueError, match='a whole-number position, its mature sequence and a source'):
+        sg.read_sites(tmp_path / 'c.tsv')
+
+
+@pytest.mark.parametrize('name', ['truth.tsv', 'common.tsv', 'isomirs.tsv'])
+def test_an_input_list_named_like_a_written_file_stops(tmp_path, name):
+    """#577 review: a site table (or knockout list) named like a file the benchmark writes (truth.tsv by prepare;
+    common.tsv and isomirs.tsv only when evaluating) would be overwritten, so the declaration is refused."""
+    (tmp_path / name).write_text('mature_id\tmirna\tmature\tposition\tsource\n')
+    with pytest.raises(SystemExit, match="'{}', a file the benchmark writes".format(name)):
+        benchmark.check_edited({'edited': {'sites': name}}, tmp_path / 'ds.yaml')
+
+
+def test_prepare_and_evaluate_with_edited_reads(tmp_path):
+    """#550: prepare keeps the site table by dataset.yaml and draws the edited reads; evaluate scores the probe class
+    `edited` (a route that counts every read on its miRNA recovers it all)."""
+    project, cmd = genome_project(tmp_path, edited={'sites': 'sites_hsa.tsv', 'share': 0.2})
+    bench = project / 'benchmark'
+    assert (bench / 'sites_hsa.tsv').read_text() == (tmp_path / 'sites_hsa.tsv').read_text() and (bench / 'edited_sites.tsv').is_file()
+    truth = benchmark.read_tsv(bench / 'truth.tsv')
+    assert any(r['class'] == 'edited' and r['sample'].startswith('M') for r in truth)
+    result = subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '0'], capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
+    assert table['probe_edited'] == ['1.0', '1.0'] and '| edited |' in (bench / 'report.md').read_text()
+    # every name prepare and evaluate wrote is reserved, so no input list can take one (#577 review)
+    assert {p.name for p in bench.iterdir()} - {'sites_hsa.tsv'} <= benchmark.WRITTEN
+
+
+def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirbase):
+    """#550: a site miRNA that is not drawn joins the truth without a designed change, with an abundance of at least
+    the probe floor; its reads follow every other read of a mixed sample (the FASTQ records before them are the same),
+    and it is an edited probe miRNA. A carrier (as one with a near-identical relative) is left out."""
+    files, matures = mirbase
+    truth0, samples0, mirnas0, out0 = generate(tmp_path / 'without', files)
+    chosen = {m[0] for m in mirnas0 if float(m[MIRNA_INDEX['base_per_million']]) > 0}
+    carriers = {m[0] for m in mirnas0 if 'carrier' in m[MIRNA_INDEX['probe_classes']]}
+    universe = sg.Universe(*files, 'hsa-')
+    free = [r for r in universe.annotated() if r not in chosen | carriers and not universe.near[r] and 'A' in universe.mirnas[r]['sequence'][1:8]][:2]
+    near = next(r for r in sorted(carriers) if 'A' in universe.mirnas[r]['sequence'][1:8])   # a carrier: not addable either
+    sites = [(r, universe.mirnas[r]['name'], universe.mirnas[r]['sequence'].index('A', 1) + 1, universe.mirnas[r]['sequence']) for r in free + [near]]
+    spec = copy.deepcopy(SPEC)
+    spec['edited'] = {'sites': 'sites.tsv', 'share': 0.3}
+    out1, extra = tmp_path / 'with', {}
+    truth1, samples1, mirnas1 = sg.generate(spec, *files, 'hsa-', ADAPTER, 0, lambda s: out1 / '{}_R1.fastq.gz'.format(s), None, extra, sites)
+    mixed = [s[0] for s in samples0 if s[1] == 'mixed']
+    assert [t for t in truth1 if t[3] not in free and t[0] != 'P_edited_1'] == truth0
+    for sample in mixed:
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert after[:len(before)] == before and len(after) - len(before) == sum(t[5] for t in truth1 if t[0] == sample and t[3] in free)
+    assert {t[3] for t in truth1 if t[0] in mixed and t[1] == 'edited'} == set(free)
+    rows = {m[0]: m for m in mirnas1}
+    for r in free:
+        assert rows[r][MIRNA_INDEX['probe_classes']].split(',')[:2] == ['extra', 'edited']
+        assert float(rows[r][MIRNA_INDEX['base_per_million']]) >= sg.FLOOR and rows[r][MIRNA_INDEX['log2fc']] == 0.0
+    assert 'edited' not in rows[near][MIRNA_INDEX['probe_classes']] and [m for m in mirnas1 if m[0] not in free] == mirnas0
+    assert samples1[:len(samples0)] == [s[:5] + (s[5] + sum(t[5] for t in truth1 if t[0] == s[0] and t[3] in free),) + s[6:] for s in samples0]
+    states = {(r[0], r[4]) for r in extra['edited_sites.tsv'][1]}
+    assert {(r, 'extra, probe') for r in free} <= states and ('', 'left out: not drawn and not addable') in states
+
+
+def fake_de_outputs(bench, folder, formula, rows, fit):
+    """de.smk's outputs for a set, every feature of its counts fitted by fit(row, feature) -> (log2fc, p, padj)."""
+    import de
+    base = bench / 'de' / folder
+    texts = {name: (base / 'input' / name).read_text() for name in de.INPUTS + (de.FILTER_SIZES,) if (base / 'input' / name).is_file()}
+    features = sorted({line.split('\t')[1] for line in texts['counts.tsv'].splitlines()[1:]})
+    table = '\n'.join(['\t'.join(de.RESULT_HEADER)] + ['\t'.join([row, test, i] + [str(v) for v in fit(row, i)])
+                                                     for row in rows for test in de.TESTS for i in features]) + '\n'
+    (base / 'results.tsv').write_text(table)
+    record = {'md5_' + Path(name).stem: de.md5(text) for name, text in texts.items()}
+    record.update(md5_script=de.md5(de.SCRIPT.read_bytes()), md5_results=de.md5(table), R='R version 4.5.3', edgeR='4.10.7',
+                  limma='3.68.5', formula=formula, min_mean='10', edger='exact test', edger_glm='GLM test', voom='voom')
+    fields = dict(line.split('\t', 1) for line in texts['model.tsv'].splitlines()[1:])
+    record.update(normalisation='{} factors (calcNormFactors) on the library sizes'.format(de.NORMALISATIONS[fields['normalisation']])
+                  if 'normalisation' in fields else 'none: the library sizes as given',
+                  filter='filterByExpr(design = model, min.count = {}) on the library sizes'.format(fields['min_count']) if 'filter' in fields else 'none')
+    (base / 'record.tsv').write_text('field\tvalue\n' + ''.join('{}\t{}\n'.format(k, v) for k, v in record.items()))
+
+
+def test_lookalike_de_targets_are_the_windows_that_reach_the_mixed_samples():
+    """#577 review: a window of a unit without mixed-sample load, or of weight 0, supplies no read, so the matures it
+    resembles are no look-alike DE targets."""
+    looks = [{'unit': 'rRNA-lookalike', 'resembles': 'MIMAT1,MIMAT2', 'weight': '0.5'},
+             {'unit': 'rRNA-lookalike', 'resembles': 'MIMAT3', 'weight': '0.0'},
+             {'unit': 'tRNA-lookalike', 'resembles': 'MIMAT4', 'weight': '1.0'},
+             {'unit': 'snoRNA-lookalike', 'resembles': '', 'weight': '1.0'}]
+    spec = {'synthetic': {'lookalikes': {'load': {'rRNA-lookalike': 0.001, 'tRNA-lookalike': 0, 'snoRNA-lookalike': 0.001}}}}
+    assert benchmark.lookalike_targets(looks, spec) == {'MIMAT1', 'MIMAT2'}
+    assert benchmark.lookalike_targets(looks, {}) == set()
+
+
+@pytest.mark.parametrize('extra', [(), ('--no-probes',)])
+def test_de_scores_calls_on_lookalike_entries_and_edited_site_mirnas(tmp_path, extra):
+    """#550: with DE fits, `<test>_lookalike_calls` and `<test>_edited_calls` reach metrics.tsv, the report's table and
+    de.md: a route whose tests call every resembled mature and site miRNA has 1 (of those unchanged by design), the
+    truth 0. Also for a project of the mixed samples alone (--no-probes, #577 review), whose mixed samples carry
+    look-alike reads."""
+    import de
+    project, cmd = genome_project(tmp_path, {}, with_decoys=True, lookalikes=LOOKALIKES, edited={'sites': 'sites_hsa.tsv', 'share': 0.2},
+                                  extra=extra)
+    bench = project / 'benchmark'
+    looks = benchmark.read_tsv(bench / 'lookalikes.tsv')
+    resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
+    truth = benchmark.read_tsv(bench / 'truth.tsv')
+    # tolerant: every look-alike read counted on the mature it resembles (errors aside), in every sample
+    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    lines = table_path.read_text().splitlines()
+    samples = lines[0].split('\t')[3:]
+    counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
+    for r in truth:
+        if r['source'] == 'lookalike' and r['sequence'] in resembles:
+            row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
+            row[samples.index(r['sample'])] += float(r['count'])
+    table_path.write_text('\n'.join([lines[0]] + ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(v) for v in row)
+                                                  for i, row in sorted(counts.items())]) + '\n')
+    (table_path.parent / 'reference.tsv').write_text('field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n'
+                                                     'table_sha256\t{}\tx\n'.format(adapters.table_sha256('tinyrna', table_path.parents[1])))
+    evaluate = lambda *args: subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '5', *args],
+                                            capture_output=True, text=True, timeout=180)
+    result = evaluate()
+    assert result.returncode == 0, result.stderr
+    mirnas = {row['mature_id']: row for row in benchmark.read_tsv(bench / 'mirnas.tsv')}
+    entries = set(resembles.values()) | {r['mature_id'] for r in benchmark.read_tsv(bench / 'edited_sites.tsv') if r['mature_id']}
+    fit = lambda row, i: (2.0, 0.001, 0.01) if row == 'tinyrna' and i in entries else \
+        (float(mirnas[i]['log2fc']), 0.001, 0.01) if mirnas.get(i, {}).get('de') == '1' else (0.05, 0.5, 0.9)
+    fake_de_outputs(bench, '', '~group', ['truth', 'tinyrna'], fit)
+    fake_de_outputs(bench, 'adjusted/nuisance', '~nuisance + group', ['truth', 'tinyrna'], fit)
+    for arm in de.PRESET_ARMS:
+        fake_de_outputs(bench, 'arm/' + arm, '~group', ['truth', 'tinyrna'], fit)
+    result = evaluate('--de')
+    assert result.returncode == 0, result.stderr
+    table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
+    for kind in ('lookalike', 'edited'):
+        for test in de.TESTS:
+            assert table['{}_{}_calls'.format(test, kind)] == ['0.0', '1.0'] and table['{}_{}_calls.adjusted'.format(test, kind)] == ['0.0', '1.0']
+    report = (bench / 'report.md').read_text()
+    assert '| voom_lookalike_calls | 0.0 | 1.0 |' in report and '| voom_edited_calls | 0.0 | 1.0 |' in report
+    assert '`<test>_lookalike_calls` (#550)' in (bench / 'de.md').read_text() and '`<test>_edited_calls` (#550)' in (bench / 'de.md').read_text()

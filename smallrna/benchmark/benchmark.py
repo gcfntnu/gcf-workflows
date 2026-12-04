@@ -137,6 +137,10 @@ def load_dataset(path, mirbase_release=None):
         fail('{}: a genome-wide synthetic dataset needs mirbase.hairpin and mirbase.gff, each with url and sha256'.format(path))
     if genome and spec['synthetic'].get('decoys') is not None:
         check_decoys(spec['synthetic'], path)
+    if genome and spec['synthetic'].get('lookalikes') is not None:
+        check_lookalikes(spec['synthetic'], path)
+    if genome and spec['synthetic'].get('edited') is not None:
+        check_edited(spec['synthetic'], path)
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -226,6 +230,7 @@ def check_knockout(spec, path):
     if expected is not None:
         if not isinstance(expected, str) or not expected or Path(expected).name != expected:
             fail('{}: knockout.expected names a file next to the declaration, got {!r}'.format(path, expected))
+        check_list_name(expected, '{}: knockout.expected'.format(path))
         if not (Path(path).parent / expected).is_file():
             fail('{}: knockout.expected: {} not found; prepare copies the list next to a project\'s dataset.yaml (for a project '
                  'prepared before #478, copy it from smallrna/benchmark/datasets/)'.format(path, Path(path).parent / expected))
@@ -529,8 +534,11 @@ def prepare(args):
         staged = Path(temporary) / 'project'
         message = prepare_dataset(spec, staged, ext_dir, methods, args)
         expected = (spec.get('knockout') or {}).get('expected')
-        if expected:  # the project keeps the list it is evaluated with, next to its dataset.yaml
-            shutil.copyfile(Path(args.dataset).parent / expected, staged / 'benchmark' / expected)
+        sites = ((spec.get('synthetic') or {}).get('edited') or {}).get('sites')   # #550
+        for listed in filter(None, (expected, sites)):  # the project keeps the lists it is made and evaluated with, by its dataset.yaml
+            if (staged / 'benchmark' / listed).exists():  # a file prepare wrote: never overwrite it with the input (#577 review)
+                fail('{} names {}, a file prepare wrote in the project; give the list another name'.format(args.dataset, listed))
+            shutil.copyfile(Path(args.dataset).parent / listed, staged / 'benchmark' / listed)
         if project.exists() or project.is_symlink():
             fail('{} exists; choose a new project directory'.format(project))
         # A completed project is nonempty. A concurrent prepare can win the
@@ -590,6 +598,82 @@ def check_decoys(syn, path):
     if not (type(d.get('fragments', 1)) is int and d.get('fragments', 1) > 0) or not number(d.get('weight_sd', 0)) or \
             d.get('weight_sd', 0) < 0 or not number(d.get('nuisance', 0)):
         fail('{}: fragments must be a whole number above 0, weight_sd a number of at least 0 and nuisance a number'.format(where))
+
+
+def check_lookalikes(syn, path):
+    """`synthetic.lookalikes` of a genome-wide synthetic declaration (#550; decoys.LookAlikes): `load` {unit: reads per
+    read of the library} of units in decoys.LOOKALIKE_UNITS, whose sources `synthetic.decoys` declares, `probe.reads`
+    (default the decoys'), the scan's tolerances and the optional draw settings; `group`, the log2 change of the load
+    between the groups (the second group's over the first's)."""
+    d = syn['lookalikes']
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    where = '{}: synthetic.lookalikes'.format(path)
+    known = {'load', 'probe'} | set(decoys.LOOKALIKE_DEFAULTS)
+    if not isinstance(d, dict) or set(d) - known:
+        fail('{} takes {}, got {!r}'.format(where, ', '.join(sorted(known)), sorted(d) if isinstance(d, dict) else d))
+    load = d.get('load')
+    if not isinstance(load, dict) or not load or set(load) - set(decoys.LOOKALIKE_UNITS) or not all(number(v) and v >= 0 for v in load.values()):
+        fail('{}.load must give reads per read of the library (a number of at least 0) for units of {}, got {!r}'.format(
+            where, ', '.join(decoys.LOOKALIKE_UNITS), load))
+    sources = (syn.get('decoys') or {}).get('sources') or {}
+    needed = sorted({decoys.UNITS[u] for unit in load for u in decoys.LOOKALIKE_UNITS[unit]})
+    if set(needed) - set(sources):
+        fail('{} reads the sources {} of synthetic.decoys, which declares {}'.format(where, ', '.join(needed), ', '.join(sorted(sources)) or 'none'))
+    reads = (d.get('probe') or {}).get('reads', 0)
+    if set(d.get('probe') or {}) - {'reads'} or type(reads) is not int or reads < 0 or (reads and not syn.get('probes')):
+        fail('{}.probe takes reads, a whole number of at least 0 that needs synthetic.probes, got {!r}'.format(where, d.get('probe')))
+    if d.get('substitutions', 1) not in (1, 2) or isinstance(d.get('substitutions', 1), bool) or \
+            not all(type(d.get(k, 0)) is int and d.get(k, 0) >= 0 for k in ('templated', 'tail')):
+        fail('{}: substitutions must be 1 or 2, templated and tail whole numbers of at least 0'.format(where))
+    if not (number(d.get('modification', 0)) and 0 <= d.get('modification', 0) <= 1) or not number(d.get('weight_sd', 0)) or \
+            d.get('weight_sd', 0) < 0 or not number(d.get('nuisance', 0)) or not number(d.get('group', 0)):
+        fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
+
+
+# Files and folders the benchmark itself writes in a project's benchmark folder (prepare, evaluate and its writers,
+# de, depth, imbalance): a declared input list (knockout.expected, synthetic.edited.sites) must not take one of these
+# names, or a later step would overwrite it (#577 review). test_synthetic_genome checks that an evaluation writes no
+# other name there.
+WRITTEN = {'dataset.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv', 'edited_sites.tsv',
+           'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
+           'common.tsv', 'unitas_names.tsv', 'isomirs.tsv', 'per_mirna.tsv', 'per_sequence.tsv', 'filter_stages.tsv', 'other_rna.tsv',
+           'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
+
+
+def lookalike_targets(looks, spec):
+    """The matures that look-alike reads in the mixed samples resemble (#550): of the windows in `looks`
+    (lookalikes.tsv) with a weight above 0, in a unit whose mixed-sample load is above 0 (#577 review: a window that
+    supplies no read is no reason for a call)."""
+    load = (((spec.get('synthetic') or {}).get('lookalikes') or {}).get('load') or {})
+    return {i for row in looks if float(load.get(row['unit'], 0)) > 0 and float(row['weight']) > 0
+            for i in row['resembles'].split(',') if i}
+
+
+def check_list_name(name, where):
+    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself."""
+    if name in WRITTEN:
+        fail('{} is {!r}, a file the benchmark writes in a project\'s benchmark folder; give the list another name'.format(where, name))
+
+
+def check_edited(syn, path):
+    """`synthetic.edited` of a genome-wide synthetic declaration (#550; synthetic_genome.Edited): `sites`, the A-to-I site
+    table beside the declaration (synthetic_genome.read_sites), `share` of a site miRNA's canonical reads edited, and
+    `group`, its log2 change between the groups."""
+    d = syn['edited']
+    where = '{}: synthetic.edited'.format(path)
+    if not isinstance(d, dict) or set(d) - {'sites', 'share', 'group'} or 'sites' not in d:
+        fail('{} takes sites, share and group, got {!r}'.format(where, d))
+    sites = Path(path).parent / str(d['sites'])
+    if Path(str(d['sites'])).name != str(d['sites']) or not sites.is_file():
+        fail('{}.sites must name a site table beside the declaration, got {!r}'.format(where, d['sites']))
+    check_list_name(str(d['sites']), where + '.sites')
+    try:
+        synthetic_genome.read_sites(sites)
+    except (OSError, ValueError) as error:
+        fail('{}.sites: {}'.format(where, error))
+    share, group = d.get('share', 0.1), d.get('group', 0)
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share < 1 or isinstance(group, bool) or not isinstance(group, (int, float)):
+        fail('{}: share must be a share between 0 and 1 (not either), group a number, got {!r} and {!r}'.format(where, share, group))
 
 
 OTHER_RNA_SOURCES = ('refseq_rrna', 'gtrnadb', 'ensembl_ncrna')  # the sources of the embedding classes' molecules (#415)
@@ -720,13 +804,18 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     if args.reads:  # --reads sets the mean reads of a mixed sample, for a quick run
         syn['reads'] = dict(syn['reads'], mean=args.reads)
     umi = int(spec.get('umi', 0))
+    tables = {}
+    edited = syn.get('edited')   # #550: its site table beside the declaration
+    sites = synthetic_genome.read_sites(Path(args.dataset).parent / edited['sites']) if edited else None
     truth, samples, mirnas = synthetic_genome.generate(syn, *files, PREFIX[spec['organism']], spec['adapter'], umi,
-                                                       lambda sample: project_fastq(project, spec, sample), sources)
+                                                       lambda sample: project_fastq(project, spec, sample), sources, tables, sites)
     read_length = max(len(row[4]) for row in truth) + 2 * umi + len(spec['adapter'])
     bench = write_project(project, spec, ext_dir, [s[0] for s in samples], read_length, methods)
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)
     synthetic_genome.write_table(bench / 'samples.tsv', synthetic_genome.SAMPLE_COLUMNS, samples)
     synthetic_genome.write_table(bench / 'mirnas.tsv', synthetic_genome.MIRNA_COLUMNS, mirnas)
+    for name, (columns, rows) in tables.items():   # lookalikes.tsv (#550)
+        synthetic_genome.write_table(bench / name, columns, rows)
     mixed = [s for s in samples if s[1] == 'mixed']
     return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; run `snakemake quant_all` '
             'there, then `benchmark.py evaluate --project {}`'.format(args.project, len(mixed), round(sum(s[5] for s in mixed) / len(mixed)),
@@ -1850,6 +1939,44 @@ GENOME_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'unplaced', 'ne
 GENOME_CI_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'near_spill', 'deviation_correlation']
 
 
+def lookalike_lines(units, looks, scores, rows, methods, point, stratum, label, rnd):
+    """The report's section on the near look-alike probe samples (#550): per unit its windows, the matures they
+    resemble and each method's share counted as miRNAs; by the MirGeneDB stratum of the miRNA they land on; and the
+    miRNAs with the most of them."""
+    resembled = collections.defaultdict(set)
+    for row in looks:
+        resembled[row['unit']].update(i for i in row['resembles'].split(',') if i)
+    windows = collections.Counter(row['unit'] for row in looks)
+    lines = ['', '## Near look-alikes counted as miRNAs', '',
+             'Probe samples of windows of other RNA classes one substitution from a miRBase mature, or the mature with a '
+             'templated extension and a short tail (#550; `P_decoy_<class>-lookalike_*`, windows in `lookalikes.tsv`): the reads '
+             'a method counts on miRNAs other than the carrier, minus the control\'s, over the look-alike reads '
+             '(`decoy_as_mirna_<class>-lookalike`; `lookalike_as_mirna` pools them). Every such read is false: an exact route '
+             'counts none, a substitution- or tail-tolerant one counts them on the mature they resemble.', '']
+    lines += md_table(['class', 'windows', 'matures resembled', 'reads'] + methods,
+                      [[u, windows[u], len(resembled[u]), '{:.0f}'.format(scores['truth'][u][1])] + [rnd(scores[r][u][0]) for r in methods]
+                       for u in units])
+    if stratum:
+        lines += ['', 'By the MirGeneDB stratum (#493) of the miRNA they land on (`lookalike_as_mirna_<stratum>`); the matures '
+                  'resembled are {}.'.format(', '.join('{} {}'.format(n, s) for s, n in sorted(collections.Counter(
+                      stratum(i) for u in units for i in resembled[u]).items()))), '']
+        lines += md_table(['stratum'] + methods, [[s] + [rnd(point[r].get('lookalike_as_mirna_' + s, float('nan'))) for r in methods]
+                                                   for s in mirgenedb.STRATA])
+    every = set().union(*resembled.values()) if resembled else set()
+    landed_lines = []
+    for name in methods:
+        total = collections.Counter()
+        for u in units:
+            total.update(scores[name][u][2])
+        top = [(i, v) for i, v in sorted(total.items(), key=lambda item: (-round(item[1], 6), item[0]))[:8] if v >= 1]
+        if top:
+            landed_lines.append('- {}: '.format(name) + '; '.join('{} {:.0f}{}'.format(label(i), v, '' if i in every else ' (resembled by none)')
+                                                                  for i, v in top))
+    if landed_lines:
+        lines += ['', 'The miRNAs with the most look-alike reads (control subtracted):', ''] + landed_lines
+    return lines
+
+
 def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     """The genome-wide synthetic dataset (#412): genome_metrics on the collapsed common table against truth.tsv, with
     the design tables samples.tsv and mirnas.tsv written by prepare."""
@@ -1880,7 +2007,10 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
             point[name]['probe_' + c] = probes[name].get(c, (float('nan'),))[0]
     keys = GENOME_KEYS + ['probe_' + c for c in classes]
     decoy_scores = {name: ev.decoys(name) for name in rows}  # decoy reads counted as miRNAs (#412 PR 2)
-    decoy_units = sorted({u for v in decoy_scores.values() for u in v})
+    every_unit = sorted({u for v in decoy_scores.values() for u in v})
+    decoy_units = [u for u in every_unit if u not in decoys.LOOKALIKE_UNITS]
+    look_units = [u for u in every_unit if u in decoys.LOOKALIKE_UNITS]   # near look-alikes (#550): pooled on their own
+    stratum, source = mirgenedb_strata(args, groups)
     if decoy_units:
         for name in rows:
             scored = decoy_scores[name]
@@ -1894,6 +2024,22 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         for c in overlap_classes:
             point[name]['overlap_on_mirna_' + c], point[name]['overlap_as_mirna_' + c] = overlap_scores[name][c][:2]
     keys += [k + c for c in overlap_classes for k in ('overlap_on_mirna_', 'overlap_as_mirna_')]
+    # the catalogue also for the DE calls of a project without probe samples (--no-probes), whose mixed samples carry
+    # look-alike reads too (#577 review)
+    looks = read_tsv(bench / 'lookalikes.tsv') if (bench / 'lookalikes.tsv').is_file() else []
+    if look_units:
+        for name in rows:
+            scored = decoy_scores[name]
+            reads = sum(scored[u][1] for u in look_units)
+            landed = collections.Counter()
+            for u in look_units:
+                point[name]['decoy_as_mirna_' + u] = scored[u][0]
+                landed.update(scored[u][3])   # signed, as each class's share sums them (#577 review)
+            point[name]['lookalike_as_mirna'] = sum(landed.values()) / reads if reads else float('nan')
+            for s in (mirgenedb.STRATA if stratum else ()):   # by the stratum of the miRNA the reads land on
+                point[name]['lookalike_as_mirna_' + s] = sum(v for i, v in landed.items() if stratum(i) == s) / reads if reads else float('nan')
+        keys += ['lookalike_as_mirna'] + (['lookalike_as_mirna_' + s for s in mirgenedb.STRATA] if stratum else []) + \
+            ['decoy_as_mirna_' + u for u in look_units]
     iso_rows, no_isomirs = isomir_table(args, project, bench, spec, methods, mature, gff, raw, pending)
     with_isomirs = [m for m in methods if m not in no_isomirs]
     iso_tallies, iso_classes = isomirs.synthetic_tallies(truth, iso_rows, samples, with_isomirs, isomirs.representatives(id_to_seq))
@@ -1903,6 +2049,9 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     keys += isomirs.synthetic_keys(iso_classes)
     de_texts = de_results = None
     de_keys, de_lines, de_features = [], [], []
+    entries, look_keys = lookalike_targets(looks, spec), []
+    sites_path = bench / 'edited_sites.tsv'
+    edited_entries = {row['mature_id'] for row in read_tsv(sites_path) if row['mature_id']} if sites_path.is_file() else set()
     de_way = 0
     if 'de' in spec:  # the tests of the ratiometric pools (de.R) on the mixed samples (#447)
         units = de_units(spec, samples)
@@ -1929,6 +2078,18 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         if not any(m.get('de') == '1' for m in ev.mirnas.values()):  # a null scenario (#453): the design, not only the scored
             intro += (' No miRNA is designed to change here, so every call is false: the false-call rate under the generator\'s '
                       'variance alone, not the workflow\'s on real samples (for that, the null comparisons of biological datasets, #449).')
+        # #550: calls on the matures near look-alikes resemble, and on the A-to-I site miRNAs, unchanged by design: false
+        # by construction (also among the unchanged miRNAs of `false_calls`); without intervals, not resampled
+        for kind, members, what in (('lookalike', entries, 'miRBase matures that near look-alike reads of other RNA classes resemble'),
+                                    ('edited', edited_entries, 'A-to-I site miRNAs, whose edited share may differ between the groups')):
+            if not members:
+                continue
+            for suffix, results in de_results.items():
+                for name, values in de.entry_calls(results, de_features, rows, members, kind, suffix).items():
+                    point[name].update(values)
+            look_keys += [test + '_{}_calls'.format(kind) for test in de.TESTS]
+            intro += (' `<test>_{}_calls` (#550): the share of the {} {}, unchanged by design, that a test calls (also among the '
+                      'unchanged miRNAs of `false_calls`).'.format(kind, len([f for f, d in de_features if f in members and d == 0]), what))
         de_lines = de.report_lines(de_results[''], de_features, rows, *de_reports[''][:2], intro)
         de_lines += ['', rounding_line(count, methods, ev.units, ev.mixed, 'miRNAs')]
         de_lines += de.set_lines(
@@ -1942,8 +2103,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     for s in sets if s.suffix and s.arm is None], point, rows, 'truth')
         de_lines += de.arm_lines([(s.suffix[1:], s.folder, de_reports[s.suffix][2], de_reports[s.suffix][1], de_reports[s.suffix][0])
                                   for s in sets if s.suffix == '' or s.arm], point, rows, 'truth', preset=True)
-    table_keys = keys + de.metric_keys(reference='truth') if de_results else keys  # the report's table: other sets have their section
-    keys = keys + de_keys
+    table_keys = keys + de.metric_keys(reference='truth') + look_keys if de_results else keys  # the report's table: other sets have their section
+    keys = keys + de_keys + [k + suffix for suffix in (de_results or {}) for k in look_keys]   # look-alike calls: no intervals
     rnd = lambda v: round(v, 4) if isinstance(v, float) and not math.isnan(v) else ('' if isinstance(v, float) else v)
     metric_rows = [[k] + [rnd(point[name].get(k, float('nan'))) for name in rows] for k in keys]
     per = []
@@ -1970,7 +2131,6 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                  'DE (`edger_*`, `edger_glm_*`, `voom_*`): the section below.' if de_results else
                  'DE: run de.smk, then `evaluate --de` (#447).' if 'de' in spec else ''), '']
     lines += md_table(['metric'] + rows, [row for row in metric_rows if row[0] in table_keys])
-    stratum, source = mirgenedb_strata(args, groups)
     extra_strata = {s: {i for i in ev.units if stratum(i) == s} for s in mirgenedb.STRATA} if stratum else None  # #493
     strata = {name: ev.strata(name, extra_strata) for name in rows}
     names = sorted({k for v in strata.values() for k in v})
@@ -2007,6 +2167,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     label(i), v, ', '.join('{} {:.0f}'.format(u, c) for u, c in ranked(by[i], 3))) for i, v in top))
         if landed_lines:
             lines += ['', 'The miRNAs with the most decoy reads (control subtracted), by class and source:', ''] + landed_lines
+    if look_units:
+        lines += lookalike_lines(look_units, looks, decoy_scores, rows, methods, point, stratum, label, rnd)
     embedded = [c for c in classes if c.startswith('embedded_')]
     if embedded:
         lines += ['', '## miRNAs inside other RNA classes', '',

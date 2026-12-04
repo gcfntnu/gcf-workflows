@@ -244,6 +244,26 @@ def functional(name):
     return not GENERIC_LOCUS.fullmatch(name)
 
 
+def kmer_index(mols):
+    """{5-mer: [(molecule index, offset)]} of molecules [(name, sequence, extra)]."""
+    index = collections.defaultdict(list)
+    for m, (_, seq, _) in enumerate(mols):
+        for i in range(len(seq) - 4):
+            index[seq[i:i + 5]].append((m, i))
+    return index
+
+
+def candidates(index, query):
+    """The distinct (molecule index, offset) at which `query` (at least 15 nt) may lie with at most two differences in its
+    first 15 bases: one of its three disjoint 5-mers there is exact."""
+    tried = set()
+    for start in (0, 5, 10):
+        for m, i in index.get(query[start:start + 5], ()):
+            if (m, i - start) not in tried:
+                tried.add((m, i - start))
+                yield m, i - start
+
+
 def near_embedded(molecules_by_unit, matures):
     """{class: {key: [(molecule name, differences)]}}: the matures ({key: sequence}) that lie inside a molecule of an
     EMBEDDING class exactly or with at most allowed_differences: mismatches, or bases beyond either end of the
@@ -257,10 +277,7 @@ def near_embedded(molecules_by_unit, matures):
         cls = unit_class(unit)
         if cls not in EMBEDDING:
             continue
-        index = collections.defaultdict(list)
-        for m, (_, seq, _) in enumerate(mols):
-            for i in range(len(seq) - 4):
-                index[seq[i:i + 5]].append((m, i))
+        index = kmer_index(mols)
         for key, mature in matures.items():
             length, limit = len(mature), allowed_differences(len(mature))
             if length < 15:  # too short for the three seeds; exact only, as allowed_differences gives
@@ -268,29 +285,72 @@ def near_embedded(molecules_by_unit, matures):
                     if mature in seq:
                         out[cls][key][name] = 0
                 continue
-            tried = set()
-            for start in (0, 5, 10):
-                for m, i in index.get(mature[start:start + 5], ()):
-                    offset = i - start
-                    if (m, offset) in tried:
-                        continue
-                    tried.add((m, offset))
-                    name, seq, _ = mols[m]
-                    if not functional(name):
-                        limit_here = 0
-                    else:
-                        limit_here = limit
-                    diff = 0
-                    for j, base in enumerate(mature):
-                        k = offset + j
-                        if not 0 <= k < len(seq) or seq[k] != base:
-                            diff += 1
-                            if diff > limit_here:
-                                break
-                    if diff <= limit_here and diff < out[cls][key].get(name, limit + 1):
-                        out[cls][key][name] = diff
+            for m, offset in candidates(index, mature):
+                name, seq, _ = mols[m]
+                if not functional(name):
+                    limit_here = 0
+                else:
+                    limit_here = limit
+                diff = 0
+                for j, base in enumerate(mature):
+                    k = offset + j
+                    if not 0 <= k < len(seq) or seq[k] != base:
+                        diff += 1
+                        if diff > limit_here:
+                            break
+                if diff <= limit_here and diff < out[cls][key].get(name, limit + 1):
+                    out[cls][key][name] = diff
     return {cls: {key: sorted(names.items()) for key, names in keys.items() if names} for cls, keys in out.items()
             if any(keys.values())}
+
+
+def common_prefix(a, b):
+    n = 0
+    for x, y in zip(a, b):
+        if x != y:
+            break
+        n += 1
+    return n
+
+
+def scan(mols, matures, downstream, substitutions=1, templated=2, tail=3):
+    """{window: [(key, kind, molecule name)]}: the windows of molecules [(name, sequence, extra)] that a substitution- or
+    tail-tolerant route could count as a mature ({key: sequence}; `downstream` {key: [the bases after the mature in each
+    of its hairpins]}), #550:
+
+    - `sub<k>`: the mature's length with k (1 to `substitutions`, at most 2) mismatches, from 15 nt (the seeds);
+    - `tail<t>`: the mature, exact, then up to `templated` bases its hairpin has next (a templated extension), then t (1 to
+      `tail`) bases that do not continue it.
+
+    Exact matures are not windows (they are the embedded matures); a window may resemble several matures."""
+    if not 1 <= substitutions <= 2:
+        raise ValueError('scan: substitutions must be 1 or 2 (the seeds find no more), got {!r}'.format(substitutions))
+    out = collections.defaultdict(list)
+    index = kmer_index(mols)
+    for key, mature in sorted(matures.items()):
+        length = len(mature)
+        for m, offset in (candidates(index, mature) if length >= 15 else ()):
+            name, seq, _ = mols[m]
+            if offset < 0 or offset + length > len(seq):
+                continue
+            window = seq[offset:offset + length]
+            diff = sum(a != b for a, b in zip(window, mature))
+            if 1 <= diff <= substitutions and (key, 'sub{}'.format(diff), name) not in out[window]:
+                out[window].append((key, 'sub{}'.format(diff), name))
+        nexts = [d or '' for d in downstream.get(key) or []]
+        for m, (name, seq, _) in enumerate(mols):
+            at = seq.find(mature)
+            while at >= 0:
+                after = seq[at + length:at + length + templated + tail]
+                for e in range(1, len(after) + 1):
+                    ext = after[:e]
+                    k = max((common_prefix(ext, d) for d in nexts), default=0)   # its templated bases
+                    if k <= templated and 1 <= e - k <= tail:
+                        entry = (key, 'tail{}'.format(e - k), name)
+                        if entry not in out[mature + ext]:
+                            out[mature + ext].append(entry)
+                at = seq.find(mature, at + 1)
+    return dict(out)
 
 
 def contained(molecules_by_unit, sequences):
@@ -320,11 +380,13 @@ def shares_of(parts):
 class Decoys:
     """The declared units' fragment catalogues, the embedded miRNAs, and the decoy rows of mixed and probe samples."""
 
-    def __init__(self, spec, sources, universe, hairpins, reads, seed):
+    def __init__(self, spec, sources, universe, hairpins, reads, seed, avoid=()):
         self.spec = dict(DEFAULTS, **spec)
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(1,)))
         self.reads = reads.fork(self.rng)  # the miRNA reads' error and quality model, on this stream
-        self.forbidden, self.min_length = reads.forbidden, reads.min_length
+        # `avoid`: the designed edited reads (#577 review), which no fragment and none of its error reads may be
+        self.forbidden, self.min_length = reads.forbidden | set(avoid), reads.min_length
+        self.reads.forbidden = self.forbidden
         if self.spec['length'][0] < self.min_length:
             raise ValueError('decoys: length starts at {}, below the filter\'s minimum read length {}; such reads never reach '
                              'a route'.format(self.spec['length'][0], self.min_length))
@@ -557,3 +619,122 @@ class Decoys:
         """[(class, source, origin, read, count, ())] of a probe sample's n reads of one unit, without errors."""
         cls, source = unit.rsplit('-', 1)
         return [(cls, source, self.catalogue[unit][0][i][1], self.catalogue[unit][0][i][0], k, ()) for i, k in self.draw(unit, n).items()]
+
+
+# Near look-alike decoys (#550): the classes' windows that a substitution- or tail-tolerant route could count as a
+# miRBase mature (scan), a unit `<class>-lookalike` per class, declared under `synthetic.lookalikes`.
+LOOKALIKE_UNITS = {'tRNA-lookalike': ('tRNA-gtrnadb', 'tRNA-trailer'), 'rRNA-lookalike': ('rRNA-refseq',), 'Y_RNA-lookalike': ('Y_RNA-ensembl',),
+                   'snoRNA-lookalike': ('snoRNA-ensembl',), 'other_ncRNA-lookalike': ('other_ncRNA-ensembl',)}
+LOOKALIKE_DEFAULTS = {'substitutions': 1, 'templated': 2, 'tail': 3, 'weight_sd': 1.5, 'modification': 0.2, 'nuisance': 0.0, 'group': 0.0}
+LOOKALIKE_COLUMNS = ('unit', 'read', 'molecules', 'kind', 'resembles', 'resembles_name', 'weight')
+
+
+class LookAlikes:
+    """The look-alike units (#550): each unit's windows (scan over its classes' molecules, functional genes only) that
+    are not a read any miRNA could give, a tRNA window that covers m1A58 or m1G9 also with a mismatch there (a share
+    `modification` of its reads), with lognormal weights (`weight_sd`). Mixed samples get `load[unit]` reads per read of
+    the library, times 2^(`nuisance` x the nuisance score) and 2^(`group` x the group score, -1/2 or +1/2: a change between
+    the groups, #550's DE scenario), Poisson, with sequencing errors; probe samples the unit's reads without errors. All
+    drawn from a stream of their own, after every other draw, so the other reads are the same with or without them."""
+
+    def __init__(self, spec, sources, universe, hairpins, reads, seed, avoid=()):
+        self.spec = dict(LOOKALIKE_DEFAULTS, **spec)
+        self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(5,)))
+        self.reads = reads.fork(self.rng)
+        # the probe samples draw and write from a stream of their own, so a scenario's mixed samples (their load, their
+        # number) leave them as they are, read for read and in their qualities (#577 review)
+        self.probe_rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(8,)))
+        self.probe_reads = reads.fork(self.probe_rng)
+        # `avoid`: the designed edited reads (#577 review): no window, modified window or error read of one may be such a
+        # read, or a route that counts it on the miRNA would seem to recover the edit
+        self.forbidden, self.min_length = reads.forbidden | set(avoid), reads.min_length
+        self.reads.forbidden = self.probe_reads.forbidden = self.forbidden
+        self.units = list(self.spec['load'])
+        self.names = {rep: m['name'] for rep, m in universe.mirnas.items()}
+        matures = {rep: m['sequence'] for rep, m in universe.mirnas.items() if m['loci']}
+        downstream = {rep: [f[1] if f else None for f in m['flanks']] for rep, m in universe.mirnas.items()}
+        self.catalogue, self.table = {}, []
+        for unit in self.units:
+            mols = [m for u in LOOKALIKE_UNITS[unit] for m in molecules(u, sources.get(UNITS[u]), hairpins, functional_only=True)]
+            found = scan(mols, matures, downstream, int(self.spec['substitutions']), int(self.spec['templated']), int(self.spec['tail']))
+            entries = []   # (read, origin, resembled representatives, modified, hits)
+            settings = (int(self.spec['substitutions']), int(self.spec['templated']), int(self.spec['tail']))
+            for window in sorted(found):
+                if not self.acceptable(window):
+                    continue
+                hits = found[window]
+                reps = sorted({k for k, _, _ in hits})
+                origin = '{}:{}:{}'.format(hits[0][2], hits[0][1], ','.join(reps))
+                entries.append((window, origin, reps, False, hits))
+                sites = self.sites(unit, mols, window)
+                if sites:
+                    p = max(sites)   # m1A58 where both, as decoys draw them
+                    modified = window[:p] + self.rng.choice([b for b in 'ACGT' if b != window[p]]) + window[p + 1:]
+                    if self.acceptable(modified):
+                        # the matures the modified read itself resembles, with the same tolerances: the substitution can
+                        # move it away from the window's mature or towards another (#577 review); the origin keeps the
+                        # window it came from
+                        mhits = [(k, kind, hits[0][2]) for k, kind, _ in
+                                 scan([('modified', modified, None)], matures, downstream, *settings).get(modified, [])]
+                        entries.append((modified, origin + ':modified', sorted({k for k, _, _ in mhits}), True, mhits))
+            if not entries:
+                raise ValueError('lookalikes: no window of {} resembles a miRBase mature'.format(unit))
+            weights = np.exp(self.rng.normal(0, float(self.spec['weight_sd']), len(entries)))
+            share = float(self.spec['modification'])
+            for i, (_, origin, _, modified, _) in enumerate(entries):   # a modified window takes its share of the window's weight
+                if modified:
+                    weights[i] = weights[i - 1] * share
+                    weights[i - 1] *= 1 - share
+            weights /= weights.sum()
+            self.catalogue[unit] = ([(read, origin, reps) for read, origin, reps, _, _ in entries], weights)
+            for (read, origin, reps, modified, hits), w in zip(entries, weights):
+                kinds = sorted({kind for _, kind, _ in hits})
+                self.table.append((unit, read, ','.join(sorted({n for _, _, n in hits})) or origin.split(':', 1)[0],
+                                   ','.join((['modified'] if modified else []) + kinds), ','.join(reps),
+                                   ','.join(self.names[r] for r in reps), round(float(w), 6)))
+
+    def acceptable(self, read):
+        return self.min_length <= len(read) <= MAX_LENGTH and not set(read) - set('ACGT') and read not in self.forbidden
+
+    @staticmethod
+    def sites(unit, mols, window):
+        """0-based positions in the window of m1G9 and m1A58 of a mature tRNA (gtrnadb) it lies in; none for other units."""
+        if unit != 'tRNA-lookalike':
+            return []
+        for name, seq, extra in mols:
+            if extra is None:   # trailers
+                continue
+            at = seq.find(window)
+            if at >= 0:
+                return [p - at for p in TRNA_MODIFIED if at <= p < at + len(window)]
+        return []
+
+    def draw(self, unit, n, excluded=(), rng=None):
+        """{catalogue index: reads} of n reads of a unit; windows resembling an `excluded` miRNA (the carrier) left out;
+        drawn from `rng` (default the mixed samples' stream)."""
+        reads, weights = self.catalogue[unit]
+        weights = np.array([0.0 if set(reps) & set(excluded) else w for (_, _, reps), w in zip(reads, weights)])
+        if not weights.sum():
+            return {}
+        drawn = (rng or self.rng).multinomial(n, weights / weights.sum())
+        return {i: int(k) for i, k in enumerate(drawn) if k}
+
+    def mixed(self, library, group, nuisance):
+        """[(class, source, origin, read, count, error positions)] of a mixed sample of library size `library`, its group
+        score (-1/2 or +1/2) and nuisance score."""
+        rows = []
+        factor = 2 ** (float(self.spec['nuisance']) * nuisance + float(self.spec['group']) * group)
+        for unit in self.units:
+            n = int(self.rng.poisson(float(self.spec['load'][unit]) * library * factor))
+            cls, source = unit.rsplit('-', 1)
+            for i, k in self.draw(unit, n).items():
+                read, origin, _ = self.catalogue[unit][0][i]
+                rows += [(cls, source, origin, r, c, hits) for r, c, hits in self.reads.with_errors(read, k)]
+        return rows
+
+    def probe(self, unit, n, excluded=()):
+        """[(class, source, origin, read, count, ())] of a probe sample's n reads of one unit, without errors, from the
+        probe stream."""
+        cls, source = unit.rsplit('-', 1)
+        return [(cls, source, self.catalogue[unit][0][i][1], self.catalogue[unit][0][i][0], k, ())
+                for i, k in self.draw(unit, n, excluded, self.probe_rng).items()]

@@ -321,6 +321,16 @@ def scores(results, features, rows, suffix='', reference='oracle', way=None):
     return out
 
 
+def entry_calls(results, features, rows, entries, name, suffix=''):
+    """{row: {<test>_<name>_calls<suffix>: share}} (#550): of the `entries` among the features unchanged by design, the
+    share each test calls; an untested entry is not called. `lookalike`: the miRBase matures near look-alike reads of
+    other RNA classes resemble, whose changes come from the look-alike reads a route counts on them; `edited`: the
+    A-to-I site miRNAs, whose edited share, not their total, changes: every such call is false."""
+    scored = [feature for feature, d in features if feature in entries and d == 0]
+    return {row: {'{}_{}_calls{}'.format(test, name, suffix): share([significant(results[(row, test, f)]) for f in scored]) for test in TESTS}
+            for row in rows}
+
+
 POOL_INTRO = (
     'Pool A against pool B over the {} scored `exact` sequences (#414). Library sizes are all the miRNA reads a method '
     'reported in a sample, as the workflow scales counts per million (the oracle: its pool reads), without normalisation '
