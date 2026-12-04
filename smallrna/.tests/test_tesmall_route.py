@@ -10,7 +10,7 @@ import time
 
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, mirbase_gff_id, rule_block, snakemake
+from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, mirbase_gff_id, rat, rule_block, snakemake
 
 ROOT = Path(__file__).resolve().parents[2]
 REF = 'data/ext/tesmall/mirbase-23.1_ensembl-116/mus_musculus'
@@ -84,7 +84,7 @@ def test_no_shared_minimum_length_gives_tesmall_none(tmp_path):
 
 
 def test_rat_database_uses_rnor6_sources(tmp_path):
-    returncode, output = dry_run(tmp_path, 'tesmall', lambda s: s.update(organism='rattus_norvegicus'), printshell=True)
+    returncode, output = dry_run(tmp_path, 'tesmall', rat, printshell=True)
     assert returncode == 0, output
     assert 'Rnorv6/rn6-tRNAs.tar.gz' in rule_block(output, 'tesmall_gtrnadb') and 'id=NR_046239.1' in rule_block(output, 'tesmall_rdna')
     assert 'data/ext/tesmall/mirbase-23.1_ensembl-104/rattus_norvegicus/' in rule_block(output, 'tesmall_db')
@@ -310,7 +310,7 @@ def test_rnacentral_structural_entries_make_a_database_of_their_own(tmp_path):
     returncode, output = dry_run(tmp_path / 'off', 'tesmall', printshell=True)
     assert returncode == 0, output
     assert 'rule tesmall_rnacentral' not in output and f'db=$(realpath {DUMP}/db)' in rule_block(output, 'tesmall_quant')
-    returncode, output = dry_run(tmp_path / 'rat', 'tesmall', lambda s: (on(s), s.update(organism='rattus_norvegicus')))
+    returncode, output = dry_run(tmp_path / 'rat', 'tesmall', lambda s: (on(s), rat(s)))
     assert returncode != 0 and 'RNAcentral 28.0 has coordinates for homo_sapiens and mus_musculus on GRCh38 and GRCm39' in output
     returncode, output = dry_run(tmp_path / 'text', 'tesmall', lambda s: s['quant'].setdefault('tesmall', {}).update(structural_rnacentral='no'))
     assert returncode != 0 and "quant.tesmall.structural_rnacentral must be true or false, got 'no'" in output

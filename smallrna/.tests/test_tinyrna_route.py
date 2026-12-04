@@ -11,7 +11,7 @@ import sys
 import pytest
 import yaml
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rule_block
+from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rat, rule_block
 
 ROOT = Path(__file__).resolve().parents[2]
 SCRIPT = ROOT / 'smallrna/rules/quant/scripts/tinyrna.py'
@@ -76,7 +76,7 @@ def test_settings_reach_the_script_as_written(tmp_path):
 
 
 def test_rat_uses_its_mirflowz_reference(tmp_path):
-    returncode, output = dry_run(tmp_path, 'tinyrna', lambda s: s.update(organism='rattus_norvegicus'), printshell=True)
+    returncode, output = dry_run(tmp_path, 'tinyrna', rat, printshell=True)
     assert returncode == 0, output
     assert f'--output data/ext/tinyrna/mirbase-23.1_ensembl-104/rattus_norvegicus/gff-{MIRBASE_GFF_ID}/mirna.v2.gff3' in rule_block(output, 'tinyrna_gff')
 

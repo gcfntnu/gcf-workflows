@@ -238,6 +238,7 @@ There is no complete schema validation of the configuration.
   - gcf-tools validates SampleSheets, submission forms and kit selection at initialization.
   - `utils.py` rejects unknown kits, read-geometry conflicts and inconsistent selection diagnostics with a nonzero exit status.
   - singlecell validates `quant.assay` and the TCR settings (`singlecell/rules/immune_config.py`).
+  - smallrna runs rat only on Ensembl 113 (mRatBN7.2) and stops at load otherwise; `db.ensembl.release` is one value for all organisms, so a rat smallrna project sets `113` in its configuration, as does its rnaseq run when the project needs one rat reference in both ([smallrna guide](../smallrna/README.md#key-configuration), #588).
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.
 

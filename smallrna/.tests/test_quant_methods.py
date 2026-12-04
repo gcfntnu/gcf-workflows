@@ -34,6 +34,12 @@ def corrected_mirbase_gff(ext='data/ext', organism='mus_musculus', release='23.1
 MIRBASE_GFF = corrected_mirbase_gff()
 
 
+def rat(settings):
+    """A rat project: smallrna runs rat on Ensembl 113 only (#588), which the project sets."""
+    settings.update(organism='rattus_norvegicus')
+    settings.setdefault('db', {}).setdefault('ensembl', {})['release'] = '113'
+
+
 def configure(tmp_path, method, update=None):
     if not (tmp_path / 'Snakefile').exists():
         shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True,
