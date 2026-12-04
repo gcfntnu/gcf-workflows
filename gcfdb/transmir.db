@@ -3,9 +3,10 @@
 the literature, prepared as a knowledge resource (smallrna/docs/knowledge-resources.md) with sets by TF, unsigned and
 signed. The release is `db.transmir.release`.
 
-The source is kept as downloaded under `EXT_DIR/transmir/<release>/` and must have the SHA-256 in
-checksums/transmir.sha256, checked when downloaded and again before every build. TransmiR serves it over HTTP only (its
-HTTPS certificate has expired), so the pin is what makes the download trustworthy. Names are resolved with the miRBase
+The source is downloaded from the release store (`<winecellar.url>/transmir/<release>/`), where it was archived from
+TransmiR's site (HTTP only, its HTTPS certificate expired) on 04-12-2026. It is kept as downloaded under
+`EXT_DIR/transmir/<release>/` and must have the SHA-256 in checksums/transmir.sha256, checked when downloaded and again
+before every build. Names are resolved with the miRBase
 name table (mirbase_names.db). The tables are named by a digest of the checksum file, the prepare script, the table
 writer and the name table's identity (TRANSMIR_ID): a change to any of them gives new tables beside the old ones.
 """
@@ -15,21 +16,21 @@ include:
     'mirbase_names.db'
 
 TRANSMIR_RELEASE = str(config['db']['transmir']['release'])
-TRANSMIR_URLS = {'3.0': 'http://www.cuilab.cn/files/transmir3/download/db_literaturev3.txt'}
+TRANSMIR_FILES = {'3.0': 'db_literaturev3.txt'}
 TRANSMIR_CHECKSUMS = src_gcf('checksums/transmir.sha256')
 
 
 def transmir_checksums():
-    """The SHA-256 of the configured release's file in checksums/transmir.sha256; the release must be served and pinned."""
-    if TRANSMIR_RELEASE not in TRANSMIR_URLS:
-        raise ValueError('db.transmir.release: one of {}, got {!r}'.format(', '.join(TRANSMIR_URLS), TRANSMIR_RELEASE))
+    """The SHA-256 of the configured release's file in checksums/transmir.sha256; the release must be known and pinned."""
+    if TRANSMIR_RELEASE not in TRANSMIR_FILES:
+        raise ValueError('db.transmir.release: one of {}, got {!r}'.format(', '.join(TRANSMIR_FILES), TRANSMIR_RELEASE))
     sums = {}
     with open(TRANSMIR_CHECKSUMS) as fh:
         for line in fh:
             if line.strip() and not line.startswith('#'):
                 digest, path = line.split()
                 sums[path] = digest
-    pinned = '{}/{}'.format(TRANSMIR_RELEASE, basename(TRANSMIR_URLS[TRANSMIR_RELEASE]))
+    pinned = '{}/{}'.format(TRANSMIR_RELEASE, TRANSMIR_FILES[TRANSMIR_RELEASE])
     if pinned not in sums:
         raise ValueError('{} has no SHA-256 for {}'.format(TRANSMIR_CHECKSUMS, pinned))
     return sums[pinned]
@@ -49,7 +50,7 @@ def transmir_id():
 TRANSMIR_SHA256 = transmir_checksums()
 TRANSMIR_ID = transmir_id()
 TRANSMIR_EXT = join(EXT_DIR, 'transmir', TRANSMIR_RELEASE)
-TRANSMIR_SOURCE = join(TRANSMIR_EXT, basename(TRANSMIR_URLS[TRANSMIR_RELEASE]))
+TRANSMIR_SOURCE = join(TRANSMIR_EXT, TRANSMIR_FILES[TRANSMIR_RELEASE])
 TRANSMIR = join(TRANSMIR_EXT, ORG, 'transmir.{}'.format(TRANSMIR_ID))
 
 
@@ -57,7 +58,7 @@ rule transmir_download:
     output:
         TRANSMIR_SOURCE
     params:
-        url = TRANSMIR_URLS[TRANSMIR_RELEASE],
+        url = join(config.get('winecellar', {}).get('url', ''), 'transmir', TRANSMIR_RELEASE, TRANSMIR_FILES[TRANSMIR_RELEASE]),
         release = TRANSMIR_RELEASE,
         sha256 = TRANSMIR_SHA256,
         proxy = config.get('proxy', {}).get('wget', ''),

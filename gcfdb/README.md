@@ -122,15 +122,16 @@ The digest covers the prepare script, the table writer and the identities of the
 
 **TransmiR**'s literature set ([`transmir.db`](transmir.db), [`transmir.py`](scripts/transmir.py), `db.transmir.release`)
 gives transcription factor → miRNA statements for human, mouse and rat, with sets by TF, unsigned and signed. Its file is
-kept as downloaded under `EXT_DIR/transmir/<release>/` with the SHA-256 in
-[`checksums/transmir.sha256`](checksums/transmir.sha256), checked when downloaded and before every build (the host
-serves HTTP only); the tables are written to `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`.
+downloaded from the winecellar release store (`transmir/<release>/`, archived from TransmiR's HTTP-only site) and kept as
+downloaded under `EXT_DIR/transmir/<release>/` with the SHA-256 in [`checksums/transmir.sha256`](checksums/transmir.sha256),
+checked when downloaded and before every build; the tables are written to `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`.
 
 **miRPathDB**'s pathway sets ([`mirpathdb.db`](mirpathdb.db), [`mirpathdb.py`](scripts/mirpathdb.py),
 `db.mirpathdb.release`) give, for human, mouse and rat, one collection per family (GO BP, CC, MF, Reactome,
 WikiPathways): the miRNAs associated with each term at the release's High tier with adjusted P at or below 0.05. The
-enrichment archive and the term labels are kept as downloaded under `EXT_DIR/mirpathdb/<release>/` with the SHA-256
-the release lists, in [`checksums/mirpathdb.sha256`](checksums/mirpathdb.sha256), checked when downloaded and before
+enrichment archive and the term labels are downloaded from the winecellar release store (`mirpathdb/<release>/`,
+archived from miRPathDB's unversioned download links) and kept as downloaded under `EXT_DIR/mirpathdb/<release>/` with
+the SHA-256 the release lists, in [`checksums/mirpathdb.sha256`](checksums/mirpathdb.sha256), checked when downloaded and before
 every build; the tables are written to `EXT_DIR/mirpathdb/<release>/<organism>/mirpathdb.<digest>/`.
 
 Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`](mirbase_names.db),

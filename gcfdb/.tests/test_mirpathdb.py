@@ -175,7 +175,8 @@ class BuildTests(unittest.TestCase):
 
 def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowed_rules=(), release='2027.1'):
     settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / ext),
-                'db': {'mirbase': {'release': '23.1'}, 'mirpathdb': {'release': release}}, 'docker': {'default': 'example/default:1'}}
+                'db': {'mirbase': {'release': '23.1'}, 'mirpathdb': {'release': release}}, 'docker': {'default': 'example/default:1'},
+                'winecellar': {'url': 'https://wine.example/gcf'}}
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
                                     f'include: {str(ROOT / "utils.py")!r}\n'
                                     f'include: {str(ROOT / "gcfdb/mirpathdb.db")!r}\n'
@@ -196,9 +197,9 @@ class GetterTests(unittest.TestCase):
             self.assertEqual(returncode, 0, output)
             for job, count in (('mirpathdb', 1), ('mirpathdb_download', 2), ('mirbase_names', 1), ('mirbase_names_download', 12)):
                 self.assertRegex(output, r'\b{}\s+{}\b'.format(job, count))
-            for name, artifact in (('enrichment_retained.tar.gz', 2), ('pathway_labels.tsv', 1)):
-                self.assertIn('wget  -q -O {}.download https://web.ccb.uni-saarland.de/mirpathdb/download/artifact/{}/'.format(
-                    work / 'ext/mirpathdb/2027.1' / name, artifact), output)
+            for name in ('enrichment_retained.tar.gz', 'pathway_labels.tsv'):
+                self.assertIn('wget  -q -O {}.download https://wine.example/gcf/mirpathdb/2027.1/{}'.format(
+                    work / 'ext/mirpathdb/2027.1' / name, name), output)
             self.assertIn('f9dd95e7e388bbbafaf4ada00b5427fe889bca2017ac57eaee2bb6f0478c5e9c', output)
             self.assertRegex(output, re.escape(str(work / 'ext/mirpathdb/2027.1/homo_sapiens')) + r'/mirpathdb\.[0-9a-f]{12}/sets\.tsv')
             self.assertIn('--release 2027.1 --organism homo_sapiens', output)

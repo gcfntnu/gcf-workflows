@@ -165,7 +165,8 @@ class BuildTests(unittest.TestCase):
 
 def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowed_rules=(), release='3.0'):
     settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / ext),
-                'db': {'mirbase': {'release': '23.1'}, 'transmir': {'release': release}}, 'docker': {'default': 'example/default:1'}}
+                'db': {'mirbase': {'release': '23.1'}, 'transmir': {'release': release}}, 'docker': {'default': 'example/default:1'},
+                'winecellar': {'url': 'https://wine.example/gcf'}}
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
                                     f'include: {str(ROOT / "utils.py")!r}\n'
                                     f'include: {str(ROOT / "gcfdb/transmir.db")!r}\n'
@@ -186,7 +187,7 @@ class GetterTests(unittest.TestCase):
             self.assertEqual(returncode, 0, output)
             for job, count in (('transmir', 1), ('transmir_download', 1), ('mirbase_names', 1), ('mirbase_names_download', 12)):
                 self.assertRegex(output, r'\b{}\s+{}\b'.format(job, count))
-            self.assertIn('wget  -q -O {}.download http://www.cuilab.cn/files/transmir3/download/db_literaturev3.txt'.format(
+            self.assertIn('wget  -q -O {}.download https://wine.example/gcf/transmir/3.0/db_literaturev3.txt'.format(
                 work / 'ext/transmir/3.0/db_literaturev3.txt'), output)
             self.assertIn('2755c291876569e5f17f0fd0593b2d593dd01fd964094e4c18acb873d982e79f', output)
             self.assertRegex(output, re.escape(str(work / 'ext/transmir/3.0/homo_sapiens')) + r'/transmir\.[0-9a-f]{12}/interactions\.tsv')

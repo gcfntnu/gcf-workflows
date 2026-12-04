@@ -3,10 +3,10 @@
 at the release's highest evidence tier, prepared as a knowledge resource (smallrna/docs/knowledge-resources.md), one
 collection per pathway family. The release is `db.mirpathdb.release`.
 
-The enrichment archive and the term labels are kept as downloaded under `EXT_DIR/mirpathdb/<release>/` and must have
-the SHA-256 in checksums/mirpathdb.sha256 (the release's own checksum list), checked when downloaded and again before
-every build. The site's download links carry no release, so a later revision of the files stops the download rather
-than replacing them. Names are resolved with the miRBase name table (mirbase_names.db). The tables are named by a
+The enrichment archive and the term labels are downloaded from the release store (`<winecellar.url>/mirpathdb/<release>/`),
+where they were archived from miRPathDB's download links, which carry no release, on 04-12-2026. They are kept as
+downloaded under `EXT_DIR/mirpathdb/<release>/` and must have the SHA-256 in checksums/mirpathdb.sha256 (the release's
+own checksum list), checked when downloaded and again before every build. Names are resolved with the miRBase name table (mirbase_names.db). The tables are named by a
 digest of the checksum file, the prepare script, the table writer and the name table's identity (MIRPATHDB_ID): a
 change to any of them gives new tables beside the old ones.
 """
@@ -17,22 +17,21 @@ include:
     'mirbase_names.db'
 
 MIRPATHDB_RELEASE = str(config['db']['mirpathdb']['release'])
-MIRPATHDB_URLS = {'2027.1': {'enrichment_retained.tar.gz': 'https://web.ccb.uni-saarland.de/mirpathdb/download/artifact/2/',
-                             'pathway_labels.tsv': 'https://web.ccb.uni-saarland.de/mirpathdb/download/artifact/1/'}}
+MIRPATHDB_FILES = {'2027.1': ('enrichment_retained.tar.gz', 'pathway_labels.tsv')}
 MIRPATHDB_CHECKSUMS = src_gcf('checksums/mirpathdb.sha256')
 
 
 def mirpathdb_checksums():
-    """{file: SHA-256} of the configured release in checksums/mirpathdb.sha256; the release must be served and pinned."""
-    if MIRPATHDB_RELEASE not in MIRPATHDB_URLS:
-        raise ValueError('db.mirpathdb.release: one of {}, got {!r}'.format(', '.join(MIRPATHDB_URLS), MIRPATHDB_RELEASE))
+    """{file: SHA-256} of the configured release in checksums/mirpathdb.sha256; the release must be known and pinned."""
+    if MIRPATHDB_RELEASE not in MIRPATHDB_FILES:
+        raise ValueError('db.mirpathdb.release: one of {}, got {!r}'.format(', '.join(MIRPATHDB_FILES), MIRPATHDB_RELEASE))
     sums = {}
     with open(MIRPATHDB_CHECKSUMS) as fh:
         for line in fh:
             if line.strip() and not line.startswith('#'):
                 digest, path = line.split()
                 sums[path] = digest
-    pinned = {name: sums.get('{}/{}'.format(MIRPATHDB_RELEASE, name)) for name in MIRPATHDB_URLS[MIRPATHDB_RELEASE]}
+    pinned = {name: sums.get('{}/{}'.format(MIRPATHDB_RELEASE, name)) for name in MIRPATHDB_FILES[MIRPATHDB_RELEASE]}
     missing = sorted(name for name, digest in pinned.items() if digest is None)
     if missing:
         raise ValueError('{} has no SHA-256 for {}'.format(MIRPATHDB_CHECKSUMS, ', '.join('{}/{}'.format(MIRPATHDB_RELEASE, n) for n in missing)))
@@ -60,7 +59,7 @@ rule mirpathdb_download:
     output:
         join(MIRPATHDB_EXT, '{name}')
     params:
-        url = lambda wildcards: MIRPATHDB_URLS[MIRPATHDB_RELEASE][wildcards.name],
+        url = lambda wildcards: join(config.get('winecellar', {}).get('url', ''), 'mirpathdb', MIRPATHDB_RELEASE, wildcards.name),
         release = MIRPATHDB_RELEASE,
         sha256 = lambda wildcards: MIRPATHDB_SHA256[wildcards.name],
         proxy = config.get('proxy', {}).get('wget', ''),
