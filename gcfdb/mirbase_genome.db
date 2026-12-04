@@ -1,0 +1,112 @@
+#-*- mode:snakemake -*-
+"""miRBase's hairpins and mature miRNAs on smallrna's rat genome, placed by sequence (#587).
+
+miRBase 23.1 annotates rat on Rnor_6.0, while smallrna runs rat on Ensembl 113, mRatBN7.2 (#588). The rat hairpins
+are placed on the genome by sequence with Bowtie 1 (every full-length, ungapped locus in the best class: exact, else 1,
+else 2 mismatches; the genome's shared Bowtie index, gcfdb/indexes.smk), the mature miRNAs by their position in the
+hairpin, and the placements are checked against the genome and, through UCSC's rn6-to-rn7 chain, against miRBase's
+own Rnor_6.0 loci (scripts/mirbase_place.py). The GFF3 and its record are named by a digest of the placement code and
+the corrected miRBase GFF3's identity (MIRBASE_GFF_ID, #438), so another code version builds its own.
+
+Nothing in the workflow reads the placed GFF3 yet: biocore 2.0 (#526) and the extended reference (#585) will. Human and
+mouse, whose miRBase GFF3 is on the genome's assembly, get their interface with #526. Target: mirbase_genome_gff.
+"""
+import hashlib
+
+if ORG == 'rattus_norvegicus':
+    if ENS_ASSEMBLY != 'mRatBN7.2':
+        raise ValueError('the placed miRBase annotation (#587) is for rat on mRatBN7.2 (Ensembl 113), got assembly {!r}'.format(
+            ENS_ASSEMBLY))
+
+    def mirbase_genome_id():
+        """The first 12 hex digits of a SHA-256 over the placement code and MIRBASE_GFF_ID."""
+        digest = hashlib.sha256(MIRBASE_GFF_ID.encode())
+        for name in ('scripts/mirbase_place.py', 'scripts/miraligner_db.py'):
+            with open(src_gcf(name), 'rb') as source:
+                digest.update(hashlib.sha256(source.read()).digest())
+        return digest.hexdigest()[:12]
+
+    def mirbase_genome_release(wildcards):
+        """No input; stops a request for the placement with another miRBase release than the one it is checked for."""
+        if MIRBASE_RELEASE != '23.1':
+            raise ValueError('the placed miRBase annotation (#587) is checked for miRBase 23.1 only, got db.mirbase.release '
+                             '{!r}'.format(MIRBASE_RELEASE))
+        return []
+
+    MIRBASE_GENOME_DIR = join(REF_DIR, 'anno', 'mirbase-{}'.format(MIRBASE_RELEASE))
+    MIRBASE_GENOME_ID = mirbase_genome_id()
+    MIRBASE_GENOME_INDEX = join(REF_DIR, 'index', 'genome', 'bowtie', 'genome')
+    # UCSC's files carry no version: the record keeps their URL, SHA-256 and download date.
+    MIRBASE_GENOME_URLS = {'chain': 'https://hgdownload.soe.ucsc.edu/goldenPath/rn6/liftOver/rn6ToRn7.over.chain.gz',
+                           'alias': 'https://hgdownload.soe.ucsc.edu/goldenPath/rn7/bigZips/rn7.chromAlias.txt'}
+
+    rule mirbase_genome_sources:
+        output:
+            chain = join(MIRBASE_GENOME_DIR, 'sources', 'rn6ToRn7.over.chain.gz'),
+            alias = join(MIRBASE_GENOME_DIR, 'sources', 'rn7.chromAlias.txt'),
+            record = join(MIRBASE_GENOME_DIR, 'sources', 'sources.tsv')
+        params:
+            chain = MIRBASE_GENOME_URLS['chain'],
+            alias = MIRBASE_GENOME_URLS['alias'],
+            proxy = config.get('proxy', {}).get('wget', '')
+        shell:
+            """
+            wget {params.proxy} -q -O {output.chain} {params.chain}
+            wget {params.proxy} -q -O {output.alias} {params.alias}
+            # The readers take the whole stream: one that stops at the first line breaks gzip's pipe under pipefail.
+            gzip -cd {output.chain} | awk 'NR == 1 {{ok = /^chain /}} END {{exit !ok}}' || {{ echo "{params.chain} is not a chain file" >&2; exit 1; }}
+            awk 'NR == 1 {{ok = /^# ucsc\\t/}} END {{exit !ok}}' {output.alias} || {{ echo "{params.alias} is not a UCSC alias table" >&2; exit 1; }}
+            printf 'file\\turl\\tsha256\\tretrieved\\n' > {output.record}
+            for f in chain alias; do
+                if [ $f = chain ]; then p={output.chain} u={params.chain}; else p={output.alias} u={params.alias}; fi
+                printf '%s\\t%s\\t%s\\t%s\\n' "$(basename $p)" "$u" "$(sha256sum $p | cut -d' ' -f1)" "$(date -u +%Y-%m-%dT%H:%M:%SZ)" >> {output.record}
+            done
+            """
+
+    rule mirbase_genome_hits:
+        input:
+            release = mirbase_genome_release,
+            hairpins = rules.mirbase_hairpin_fasta.output.fasta,
+            index = multiext(MIRBASE_GENOME_INDEX, '.1.ebwt', '.2.ebwt', '.3.ebwt', '.4.ebwt', '.rev.1.ebwt', '.rev.2.ebwt')
+        output:
+            join(MIRBASE_GENOME_DIR, 'hairpin_hits.tsv')
+        params:
+            index = MIRBASE_GENOME_INDEX
+        threads:
+            4
+        resources:
+            mem_mb = 8000
+        log:
+            join(MIRBASE_GENOME_DIR, 'logs', 'hairpin_hits.log')
+        container:
+            'docker://' + config['docker']['bowtie']
+        shell:
+            'bowtie -f -v 2 -a --best --strata -p {threads} {params.index} {input.hairpins} > {output} 2> {log}'
+
+    rule mirbase_genome_gff:
+        input:
+            hairpins = rules.mirbase_hairpin_fasta.output.fasta,
+            matures = rules.mirbase_mature_fasta.output.fasta,
+            gff = rules.mirbase_gff.output,
+            hits = rules.mirbase_genome_hits.output,
+            genome = join(REF_DIR, 'fasta', 'genome.fa'),
+            chain = rules.mirbase_genome_sources.output.chain,
+            alias = rules.mirbase_genome_sources.output.alias
+        output:
+            gff = join(MIRBASE_GENOME_DIR, 'genes.placed.{}.gff3'.format(MIRBASE_GENOME_ID)),
+            record = join(MIRBASE_GENOME_DIR, 'genes.placed.{}.tsv'.format(MIRBASE_GENOME_ID))
+        params:
+            script = src_gcf('scripts/mirbase_place.py'),
+            species = MIR_ORG[ORG],
+            assembly = ENS_ASSEMBLY,
+            release = MIRBASE_RELEASE
+        resources:
+            mem_mb = 4000
+        log:
+            join(MIRBASE_GENOME_DIR, 'logs', 'genes.placed.{}.log'.format(MIRBASE_GENOME_ID))
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'python {params.script} --species {params.species} --hairpins {input.hairpins} --matures {input.matures} '
+            '--gff {input.gff} --hits {input.hits} --genome {input.genome} --chain {input.chain} --alias {input.alias} '
+            '--assembly {params.assembly} --release {params.release} --output {output.gff} --record {output.record} > {log} 2>&1'
