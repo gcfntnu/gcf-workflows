@@ -100,6 +100,7 @@ def test_reads_go_to_the_features_unitas_names_them_after(route):
     header, samples, rows = mirgff3.read(route / 'unitas.mirgff3.gff')
     assert samples == SAMPLES and header['source-ontology'].startswith('miRBase 22')
     assert header['TOOLS'] == 'unitas gcfntnu/unitas:test' and 'sha256' in header['REFERENCE']
+    assert mirgff3.window(header) == {'max_offset': mirgff3.MAX_OFFSET, 'max_added': mirgff3.MAX_ADDED, 'max_substitutions': mirgff3.MAX_SUBSTITUTIONS}
     by = {(r['read'], r['mirna']): r for r in rows}
     tail = tail_for(LET7, H1)
     assert by[(LET7, 'let-7z-5p')]['counts'] == {0: 7, 1: 14} and by[(LET7, 'let-7z-5p')]['variant'] == 'NA'

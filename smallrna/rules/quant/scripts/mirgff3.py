@@ -67,6 +67,24 @@ def in_layer(layer, row):
     raise ValueError('unknown layer {!r}'.format(layer))
 
 
+WINDOW_KEYS = ('max_offset', 'max_added', 'max_substitutions')
+
+
+def window_header():
+    """The header line (without `## `) that records the window place() works in."""
+    return 'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(MAX_OFFSET, MAX_ADDED, MAX_SUBSTITUTIONS)
+
+
+def window(header):
+    """The placement window a mirGFF3 file was written with, from the PLACEMENT line of its read() header: {max_offset:
+    nt from either end of the mature, max_added: non-templated 3' bases, max_substitutions}. The file's own record, not
+    this module's constants: the reads were placed when the file was written."""
+    match = re.fullmatch(r'.*\bMAX_OFFSET (\d+), MAX_ADDED (\d+), MAX_SUBSTITUTIONS (\d+)', header.get('PLACEMENT', ''))
+    if not match:
+        raise ValueError('no placement window in the header (## PLACEMENT: ..., MAX_OFFSET n, MAX_ADDED n, MAX_SUBSTITUTIONS n)')
+    return dict(zip(WINDOW_KEYS, (int(n) for n in match.groups())))
+
+
 Placement = collections.namedtuple('Placement', 'hairpin start end iso_5p iso_3p add snv_pos snv_ref snv_alt')
 
 

@@ -21,8 +21,8 @@ Each modality is an ordinary AnnData, so a reader of one level reads that modali
 (`mudata.read_h5ad(path, 'mirna')`); Bioconductor's MuData package reads the file into a MultiAssayExperiment.
 Only the container library `mudata` is needed, not `muon`.
 
-The object holds what downstream analysis needs: counts, the sample design, library sizes, and the annotation of the
-features and isomiRs. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
+The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the
+features and isomiRs, and the window the isomiRs were placed in. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
 are recorded outside it; the route's mirGFF3 header keeps its tools and reference checksums.
 
 ## The object
@@ -35,7 +35,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 | `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns, library sizes |
 | `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields |
-| `uns` | contract version, route, the miRNA database and release, the layer rules |
+| `uns` | contract version, route, the miRNA database and release, the layer rules, the placement window |
 
 ## 1. Observations
 
@@ -122,6 +122,9 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   3 nt from either end of the mature, 3 non-templated 3' bases and 1 substitution.
   Bases that match the hairpin are templated.
   A read outside the window is still counted on its miRNA, without variant fields.
+  The object records the window its reads were placed in (`uns['placement_window']`): it bounds the offsets and tails
+  a placed row can have and decides which reads are `beyond_limits`, so the absence of a longer tail or a larger offset
+  among the placed rows is the window's doing, not a measurement.
   Signs follow mirGFF3: `+` is a shift towards the 3' end.
 - **`var`**: the variant fields (`iso_5p` to `variant` below) are missing (NA) on every row without placement, and
   only there, so a filter on them alone cannot take an unplaced read for the mature sequence (`iso_5p == 0` is NA,
@@ -170,7 +173,7 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | a line: `Read`, `Name`, `Parent`, start/end, `Hits`, `Filter` | a row of `mod['isomir'].var` (`read`, `mirna`, `hairpin`, `start`, `end`, `hits`) |
 | `Variant` (with `Cigar` and `Read` for the details) | the typed variant columns (`Cigar` stays in the file) |
 | `COLDATA` | the shared `obs` |
-| header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | the miRNA database and release in `uns['reference']`; the rest stays in the file |
+| header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | the miRNA database and release in `uns['reference']` and the placement window in `uns['placement_window']`; the rest stays in the file |
 | `placement`, `weight` (this workflow's attributes) | the same columns; `route_name` and `route_hits` (the route's own names and hits for the read) stay in the file |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
@@ -215,7 +218,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types, missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 4, `hits`
-  and `weight`, library sizes, the `uns` keys, no sparse `obsm`.
+  and `weight`, library sizes, the `uns` keys, placed rows inside the placement window, no sparse `obsm`;
+- a mirGFF3 file whose header does not record the placement window.
 
 ## 6. `uns`
 
@@ -225,6 +229,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | `route` | e.g. `unitas` |
 | `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
+| `placement_window` | `max_offset` (nt from either end of the mature), `max_added` (non-templated 3' bases) and `max_substitutions`: the window the reads were placed in, from the mirGFF3 header's `PLACEMENT` line |
 | `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
 
 "Canonical" depends on the reference: a miRNA's dominant 5' form can be an `iso_5p` against miRBase and the mature in

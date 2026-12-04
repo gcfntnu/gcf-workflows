@@ -450,8 +450,7 @@ def main(argv=None):
     identifiers = '; {} sha256 {}'.format(os.path.basename(args.mirbase_hairpins[0]), sha256(args.mirbase_hairpins[0])) if args.mirbase_hairpins else ''
     header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}{}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name,
                                                                          sha256(hairpin_file), identifiers),
-              'PLACEMENT: gcf-workflows mirgff3.py, MAX_OFFSET {}, MAX_ADDED {}, MAX_SUBSTITUTIONS {}'.format(
-                  mirgff3.MAX_OFFSET, mirgff3.MAX_ADDED, mirgff3.MAX_SUBSTITUTIONS)]
+              mirgff3.window_header()]
     mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
     with open(args.features, 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')

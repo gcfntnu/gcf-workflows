@@ -167,6 +167,25 @@ def isomir_var(rows):
     return var
 
 
+def window_errors(window, placed):
+    """The contract's rules for uns['placement_window'] (mirgff3.WINDOW_KEYS, whole numbers) and the placed isomiR
+    rows, which must lie inside it."""
+    try:
+        limits = {key: int(window[key]) for key in mirgff3.WINDOW_KEYS}
+        if set(window) != set(limits) or any(limits[key] != window[key] or limits[key] < 0 for key in limits):
+            raise ValueError
+    except (KeyError, TypeError, ValueError):
+        return ["uns['placement_window'] must record {} as whole numbers".format(', '.join(mirgff3.WINDOW_KEYS))]
+    fields = placed[['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']]
+    if fields.isna().any().any():
+        return []  # reported as missing variant fields
+    fields = fields.astype('int64')
+    if (fields[['iso_5p', 'iso_3p']].abs() > limits['max_offset']).any().any() or (fields['iso_add3p'] > limits['max_added']).any() or \
+            (fields['iso_snv'] > limits['max_substitutions']).any():
+        return ["isomir: a placed row lies outside uns['placement_window']"]
+    return []
+
+
 def grouping(isomirs, mirna_names):
     """Sparse isomiR-by-miRNA indicator matrix."""
     index = pd.Index(mirna_names)
@@ -191,7 +210,7 @@ def build(gff, features, sample_info, class_summary, reference, route):
     import anndata as ad
     import mudata
 
-    _, samples, rows = mirgff3.read(gff)
+    header, samples, rows = mirgff3.read(gff)
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
@@ -221,6 +240,12 @@ def build(gff, features, sample_info, class_summary, reference, route):
     mdata.uns['reference'] = {'mirna_database': ref['mirna_database'], 'mirna_release': ref['mirna_release']}
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
+    # The window the reads were placed in (the mirGFF3 header's record): it bounds the offsets and tails a placed row can
+    # have, and decides which reads are beyond_limits, so an analysis of the variant fields needs it.
+    try:
+        mdata.uns['placement_window'] = mirgff3.window(header)
+    except ValueError as error:
+        fail('{}: {}'.format(gff, error))
     if names:
         mdata.uns['obs_column_names'] = names
     return mdata
@@ -339,6 +364,7 @@ def check(mdata):
     if (placed['iso_add3p'].astype('int64') != placed['iso_add3p_nt'].astype(str).str.len()).any() or \
             (placed['iso_snv'].astype('int64') != (placed['iso_snv_pos'].astype('int64') > 0)).any():
         errors.append('isomir: iso_add3p or iso_snv disagree with their details')
+    errors += window_errors(mdata.uns.get('placement_window'), placed)
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
     per_read = var.groupby('read', sort=False)
