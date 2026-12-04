@@ -18,6 +18,9 @@ include:
 # Rat only: miRBase placed by sequence on the genome (#587); built by nothing in the workflow yet.
 include:
     join(GCFDB_DIR, 'mirbase_genome.db')
+# GtRNAdb tRNA genes on the genome (#585); built by nothing in the workflow yet.
+include:
+    join(GCFDB_DIR, 'gtrnadb.db')
 include:
     join(GCFDB_DIR, 'mirbase_names.db')
 include:

@@ -74,6 +74,13 @@ hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workf
 reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outcome are in
 [smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
 
+### GtRNAdb tRNA genes
+
+[`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
+assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high-confidence genes on the genome, every
+gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
+`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+
 ### Small-RNA quantifier references
 
 The smallrna quantification routes each use their own reference under `EXT_DIR`; the getter files' docstrings give
