@@ -12,6 +12,7 @@ prepared again, not migrated. The tables hold nothing specific to small RNA; the
 | Part | Code | Tests |
 |---|---|---|
 | Rules and the one writer of the tables | [`gcfdb/scripts/mirna_knowledge.py`](../../gcfdb/scripts/mirna_knowledge.py) (`validate`, `write`; standard library only) | `gcfdb/.tests/test_mirna_knowledge.py` |
+| miRBase name table and name resolution | [`gcfdb/mirbase_names.db`](../../gcfdb/mirbase_names.db), [`gcfdb/scripts/mirbase_names.py`](../../gcfdb/scripts/mirbase_names.py) (`build`, `NameTable`; standard library only) | `gcfdb/.tests/test_mirbase_names.py` |
 | Join to a route's object, with coverage | [`smallrna_knowledge.py`](../rules/quant/scripts/smallrna_knowledge.py) (`join`) | `smallrna/.tests/test_smallrna_knowledge.py` |
 
 Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. No
@@ -19,8 +20,8 @@ resource is prepared yet; #582 lists the first ones.
 
 ## The tables
 
-A prepared resource is a directory with `collections.tsv` and `sets.tsv`, and `interactions.tsv` when the resource
-states regulator–target relations. A collection is one kind of set from one resource release for one organism, for
+A prepared resource is a directory with `collections.tsv` and `sets.tsv`, `interactions.tsv` when the resource
+states regulator–target relations, and `unresolved.tsv` when names of a collection could not be resolved. A collection is one kind of set from one resource release for one organism, for
 example a transcription factor's miRNAs, or the miRNAs associated with a GO term.
 
 ### `sets.tsv`
@@ -73,6 +74,20 @@ One row per statement of the source.
 
 Sets are derived from the statements by the collection's `rule`.
 
+### `unresolved.tsv`
+
+One row per name of a collection's source that was not resolved to an accession ([Identifiers](#identifiers)).
+
+| Column | Value |
+|---|---|
+| `collection` | the collection |
+| `name` | the name as the source writes it |
+| `status` | `unresolved` (not a name of `names_release`) or `ambiguous` (a name with more than one accession there) |
+| `accessions` | for `ambiguous`, its accessions at the collection's level, sorted, comma-separated; empty for `unresolved` |
+
+Each collection's rows agree with its `unresolved` and `ambiguous` counts; without the table, every collection counts
+none.
+
 ### Rules for every table
 
 - UTF-8, tab-separated text with a line feed after every line, the last too, no quoting; the header exactly as above;
@@ -91,8 +106,35 @@ whole: a reader finds the old tables or the new ones, never a mixture, and a fai
 
 The key is the miRBase accession, never a name. Accessions are kept across miRBase releases, names are not: between
 releases 22 and 23.1 nearly a third of the human mature names changed (`hsa-miR-107` became `hsa-miR-107-3p`, both
-`MIMAT0000104`), while most resources use the names of release 22 or older. A resource's names are resolved in the
-release it uses (`names_release`) only, and the record counts what could not be resolved.
+`MIMAT0000104`), while most resources use the names of release 22 or older.
+
+Names are resolved with the organism's **miRBase name table** (`gcfdb/mirbase_names.db`): every name and accession of
+its matures and hairpins in each release the miRBase getter serves (20, 21, 22, 23.1), built from that release's
+`mature.fa` and `hairpin.fa`.
+
+- **One release only.** A resource's names are resolved in the release it uses (`names_release`), never in the union of
+  releases: the same name can stand for different accessions in different releases.
+- **Exact names.** A name is matched as the source writes it; any clean-up is the prepare script's, stated in its
+  collection's `rule`.
+- **Ambiguous names** have more than one accession in the release (a rat mature name in 23.1). They are not resolved.
+- **A limit per resource.** The build stops when the share of names not resolved (unresolved and ambiguous) is above the
+  resource's limit, which is how a wrongly declared release shows. The record counts every name; `unresolved.tsv` lists
+  those not resolved.
+
+**Hairpins to matures.** A resource that names hairpins has them resolved to accessions, then to their matures, by the
+table's links of the same release:
+
+- `gff3`: the mature's GFF3 row derives from the hairpin, miRBase's own annotation;
+- `sequence`: for a mature without a GFF3 row in that release (its hairpin is not on the genome), every hairpin of the
+  organism whose sequence holds the mature's sequence. A mature with a GFF3 row is never linked by sequence.
+
+The links are not found by sequence alone, because a short mature also lies by chance inside unrelated hairpins.
+GFF3 links to an accession missing from the release's FASTA are left out; the build's record counts them.
+
+The sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` with their SHA-256 pinned in
+`gcfdb/checksums/mirbase_names.sha256`, checked when downloaded and again before every build. The table is named by a digest of that file and the build scripts
+(`EXT_DIR/mirbase/<organism>/names/mirbase_names.<digest>.tsv`, with `mirbase_hairpin_matures.<digest>.tsv`), so a
+change to any of them gives new files beside the old ones.
 
 ## Weights
 

@@ -5,8 +5,9 @@
     mirna_knowledge.py validate <directory>
 
 A prepared directory holds `collections.tsv` (one row per collection), `sets.tsv` (one row per set member, keyed by the
-mature's miRBase accession) and, for a resource that states regulator-target relations, `interactions.tsv` (one row per
-statement of the source). The tables are UTF-8 text. `validate` lists every failed rule of the tables, once each table
+mature's miRBase accession), for a resource that states regulator-target relations `interactions.tsv` (one row per
+statement of the source), and for collections with names that could not be resolved `unresolved.tsv` (one row per
+name, scripts/mirbase_names.py). The tables are UTF-8 text. `validate` lists every failed rule of the tables, once each table
 can be read; a table it cannot read (missing, header, line ends, field count, encoding) stops it with that error. `write`
 sorts the rows, writes them into a staged directory, validates them as read back, and only then replaces the previous
 tables as a whole, so a failed write changes nothing. Standard library only: the getters run it where Snakemake runs.
@@ -24,11 +25,12 @@ SETS = ('collection', 'source', 'target', 'weight')
 COLLECTIONS = ('collection', 'resource', 'release', 'organism', 'level', 'set', 'rule', 'signed', 'names_release', 'names',
                'resolved', 'unresolved', 'ambiguous', 'sources', 'terms', 'terms_url')
 INTERACTIONS = ('regulator', 'regulator_type', 'target', 'target_level', 'direction', 'evidence', 'reference', 'context')
-TABLES = {'collections.tsv': COLLECTIONS, 'sets.tsv': SETS, 'interactions.tsv': INTERACTIONS}
-OPTIONAL = ('interactions.tsv',)
+UNRESOLVED = ('collection', 'name', 'status', 'accessions')
+TABLES = {'collections.tsv': COLLECTIONS, 'sets.tsv': SETS, 'interactions.tsv': INTERACTIONS, 'unresolved.tsv': UNRESOLVED}
+OPTIONAL = ('interactions.tsv', 'unresolved.tsv')
 # Fields that may be empty; every other field of every table has a value.
 MAY_BE_EMPTY = {'collections.tsv': ('names_release', 'terms_url'), 'sets.tsv': (),
-                'interactions.tsv': ('evidence', 'reference', 'context')}
+                'interactions.tsv': ('evidence', 'reference', 'context'), 'unresolved.tsv': ('accessions',)}
 ACCESSION = {'mature': re.compile(r'MIMAT[0-9]{7}'), 'hairpin': re.compile(r'MI[0-9]{7}')}  # ASCII digits, as in the object
 COLLECTION_ID = re.compile(r'[a-z0-9_]+')
 ORGANISM = re.compile(r'[a-z]+(_[a-z]+)+')
@@ -157,20 +159,54 @@ def interaction_errors(interactions):
     return errors
 
 
-def check(records, sets, interactions=None):
-    """The failed rules of a resource's tables (lists of dicts of strings), as messages; none when they are valid."""
-    tables = [('collections.tsv', records), ('sets.tsv', sets)] + ([('interactions.tsv', interactions)] if interactions is not None else [])
+def unresolved_errors(records, unresolved):
+    """unresolved.tsv lists exactly the names each collection record counts as unresolved and ambiguous."""
+    errors, unresolved = [], unresolved or []
+    by_name = {c['collection']: c for c in records}
+    unknown = {u['collection'] for u in unresolved} - set(by_name)
+    if unknown:
+        errors.append('unresolved.tsv: no record in collections.tsv for {}'.format(_shown(unknown)))
+    repeated = _repeated((u['collection'], u['name']) for u in unresolved)
+    if repeated:
+        errors.append('unresolved.tsv: a name is listed more than once for its collection: {}'.format(_shown(' '.join(k) for k in repeated)))
+    for u in unresolved:
+        level = by_name.get(u['collection'], {}).get('level')
+        accessions = u['accessions'].split(',') if u['accessions'] else []
+        if u['status'] not in ('unresolved', 'ambiguous'):
+            errors.append('unresolved.tsv, {} {}: status is unresolved or ambiguous'.format(u['collection'], u['name']))
+        elif u['status'] == 'unresolved' and accessions:
+            errors.append('unresolved.tsv, {} {}: an unresolved name has no accessions'.format(u['collection'], u['name']))
+        elif u['status'] == 'ambiguous' and level in ACCESSION and (
+                len(accessions) < 2 or accessions != sorted(set(accessions)) or not all(ACCESSION[level].fullmatch(a) for a in accessions)):
+            errors.append('unresolved.tsv, {} {}: an ambiguous name has two or more {} accessions, sorted, comma-separated'.format(
+                u['collection'], u['name'], level))
+    for c in records:
+        listed = collections.Counter(u['status'] for u in unresolved if u['collection'] == c['collection'])
+        if set(listed) - {'unresolved', 'ambiguous'}:
+            continue  # reported as a wrong status
+        if COUNT.fullmatch(c['unresolved']) and COUNT.fullmatch(c['ambiguous']) and \
+                (listed['unresolved'], listed['ambiguous']) != (int(c['unresolved']), int(c['ambiguous'])):
+            errors.append('unresolved.tsv: {} lists {} unresolved and {} ambiguous names, collections.tsv counts {} and {}'.format(
+                c['collection'], listed['unresolved'], listed['ambiguous'], c['unresolved'], c['ambiguous']))
+    return errors
+
+
+def check(records, sets, interactions=None, unresolved=None):
+    """The failed rules of a resource's tables (lists of dicts of strings), as messages; none when they are valid.
+    Without `unresolved` no collection may count unresolved or ambiguous names."""
+    tables = [('collections.tsv', records), ('sets.tsv', sets)] + \
+             [(name, rows) for name, rows in (('interactions.tsv', interactions), ('unresolved.tsv', unresolved)) if rows is not None]
     errors = [e for name, rows in tables for e in field_errors(name, rows)]
     if not records:
         errors.append('collections.tsv: no collection')
-    errors += collection_errors(records) + set_errors(records, sets)
+    errors += collection_errors(records) + set_errors(records, sets) + unresolved_errors(records, unresolved)
     if interactions is not None:
         errors += interaction_errors(interactions)
     return errors
 
 
 def read(directory):
-    """(collection records, sets, interactions or None) of a prepared directory."""
+    """(collection records, sets, interactions or None, unresolved or None) of a prepared directory."""
     tables = []
     for name, columns in TABLES.items():
         path = os.path.join(directory, name)
@@ -201,14 +237,18 @@ def _rows(name, rows):
     return sorted(out, key=_key(columns))
 
 
-def write(directory, records, sets, interactions=None):
+def write(directory, records, sets, interactions=None, unresolved=None):
     """Write a resource's tables as `directory`: rows sorted, every value as text, checked first, then staged beside it,
     validated as read back and put in place of the previous tables as a whole (an optional table not given is gone).
-    Nothing changes when a rule fails, or when the directory holds other files than the tables."""
+    Nothing changes when a rule fails, or when the directory holds other files than the tables. `unresolved` is written
+    when a collection has names that were not resolved."""
     tables = {'collections.tsv': _rows('collections.tsv', records), 'sets.tsv': _rows('sets.tsv', sets)}
     if interactions is not None:
         tables['interactions.tsv'] = _rows('interactions.tsv', interactions)
-    errors = check(tables['collections.tsv'], tables['sets.tsv'], tables.get('interactions.tsv'))
+    unresolved = list(unresolved or ())  # an empty iterator writes no table, as an empty list does
+    if unresolved:
+        tables['unresolved.tsv'] = _rows('unresolved.tsv', unresolved)
+    errors = check(tables['collections.tsv'], tables['sets.tsv'], tables.get('interactions.tsv'), tables.get('unresolved.tsv'))
     if errors:
         raise ContractError('not written, {}:\n  {}'.format(directory, '\n  '.join(errors)))
     directory = os.path.abspath(directory)

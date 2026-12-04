@@ -15,3 +15,5 @@ include:
     join(GCFDB_DIR, 'unitas.db')
 include:
     join(GCFDB_DIR, 'mirbase.db')
+include:
+    join(GCFDB_DIR, 'mirbase_names.db')

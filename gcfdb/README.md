@@ -115,6 +115,13 @@ miRNA sets and regulator–miRNA relations from public resources are prepared in
 format is defined in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md). No resource is
 prepared yet.
 
+Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`](mirbase_names.db),
+[`mirbase_names.py`](scripts/mirbase_names.py)): every mature and hairpin name and accession of the organism in each
+served miRBase release, and the matures of each hairpin (GFF3 `Derives_from`, and by sequence for matures without a GFF3
+row). Its sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256
+in [`checksums/mirbase_names.sha256`](checksums/mirbase_names.sha256), checked when downloaded and before every build; the table and its links are named by a digest of
+that file and the build scripts. The rules of `mirbase.db` for the configured release are unchanged.
+
 ### Langmead prebuilt Kraken databases
 
 The shared default is full **`k2_pluspf`, release `'20260626'`**. The
