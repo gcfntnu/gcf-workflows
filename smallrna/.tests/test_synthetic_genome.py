@@ -1503,7 +1503,8 @@ def test_lookalike_de_targets_are_the_windows_that_reach_the_mixed_samples():
              {'sample': 'M1', 'source': 'lookalike', 'sequence': 'TTTT', 'count': '3'},
              {'sample': 'M1', 'source': 'lookalike', 'sequence': 'CCCA', 'count': '1'},   # an error read of CCCC
              {'sample': 'P_decoy_tRNA-lookalike_1', 'source': 'lookalike', 'sequence': 'GGGG', 'count': '9'},
-             {'sample': 'M1', 'source': 'mirbase', 'sequence': 'CCCC', 'count': '5'}]
+             {'sample': 'M1', 'source': 'mirbase', 'sequence': 'CCCC', 'count': '5'},
+             {'sample': 'M1', 'source': 'lookalike', 'sequence': 'GGGG', 'count': '2', 'errors': '1'}]   # an error read equal to an undrawn window
     assert benchmark.lookalike_targets(looks, truth, samples) == {'MIMAT1', 'MIMAT2'}
     assert benchmark.lookalike_targets(looks, [], samples) == set()
     # a truth table prepared before #550 has no source column: no catalogue, no scan; with one, its rows are not look-alikes

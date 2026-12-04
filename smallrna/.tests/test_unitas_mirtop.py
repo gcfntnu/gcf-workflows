@@ -164,19 +164,21 @@ def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
     assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 20) == ('mir-a', 'miR-x', 'MIMAT1')   # unknown before a mismatch
 
 
-def test_the_body_spool_is_a_file_of_its_own_and_goes_away(tmp_path, monkeypatch):
-    """#581 review: the body is spooled to a temporary file of its own beside the output, removed after a conversion and
-    after a failure, and never a file that is already there."""
+def test_the_output_is_written_whole_or_not_at_all(tmp_path, monkeypatch):
+    """#581 review: the export goes to a temporary file beside the output, renamed over it when complete: a failure
+    leaves the earlier output as it was and no temporary file."""
     base = route(tmp_path)
-    keep = base / 'mirtop.gff.body'
-    keep.write_text('not mine\n')
-    converted(base, monkeypatch)
-    assert keep.read_text() == 'not mine\n' and not list(base.glob('.mirtop-body-*'))
-    gff = base / 'unitas.mirgff3.gff'
-    gff.write_text(gff.read_text().replace('## source-ontology: miRBase', '## source-ontology: MirGeneDB'))
+    header, rows = converted(base, monkeypatch)
+    output = base / 'mirtop.gff'
+    before = output.read_text()
+    assert not list(base.glob('.mirtop-*')) and any(h.startswith('## MIRTOP: ') for h in header)
+
+    def broken(read):
+        raise SystemExit('stop')
+    monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: broken)   # fails in the writing pass
     with pytest.raises(SystemExit):
-        converted(base, monkeypatch)
-    assert not list(base.glob('.mirtop-body-*'))
+        unitas_mirtop.main(args(base, output))
+    assert output.read_text() == before and not list(base.glob('.mirtop-*'))
 
 
 def test_the_rows_of_a_read_must_follow_each_other():

@@ -14,7 +14,7 @@ and `mirtop counts --add-extra`) find none of its rows. This writes a copy for m
 - Expression is the read's whole count in each sample, on every miRNA it is on (mirtop's convention; `Hits` says on
   how many, and `weight` keeps the read's share on this one), so mirtop's per-miRNA sums count a multi-hit read
   fully on each: its shares summed over its rows, which follow each other in the input (one read is held at a time,
-  and the body is spooled beside the output, #579);
+  #579; two passes, the first for the header's counts, #581 review);
 - UID is mirtop's sequence code (mirtop.mirna.realign.make_id, after MINTplates), checked to decode to the read.
 The route's own feature and hairpin stay as `mirna_id` and `hairpin_id`. Rows mirtop cannot take are left out, and
 counted in the header (`## MIRTOP:`): reads with a base other than A, C, G or T (no UID; mirtop stops on them), features
@@ -33,7 +33,6 @@ import csv
 import math
 import os
 import re
-import shutil
 import sys
 import tempfile
 from urllib.parse import unquote
@@ -249,23 +248,15 @@ def main(argv=None):
         parent, name, accession = chosen
         return parent, name, matures[parent].get((name, accession), set())
 
-    # the body goes to a temporary file beside the output as it is made, and follows the header, whose counts come last
-    # (#579); a file of its own, removed whatever happens (#581 review)
-    handle, spool = tempfile.mkstemp(prefix='.mirtop-body-', dir=os.path.dirname(os.path.abspath(args.output)))
-    try:
-        main_body(args, features, parent_of, spool, handle)
-    finally:
-        if os.path.exists(spool):
-            os.remove(spool)
-
-
-def main_body(args, features, parent_of, spool, handle):
+    # two passes over the route's mirGFF3 (#579, #581 review): the first counts the rows and those left out, for the
+    # header; the second writes the header and the body into a temporary file beside the output, renamed over it when
+    # complete, so one copy is on disk at a time and a failure leaves no partial output
     written = [0]
-    with open(args.gff) as fh, os.fdopen(handle, 'w') as body_out:
-        def emit(line):
-            body_out.write(line + '\n')
-            written[0] += 1
-        header, _, left_out = convert(fh, features, parent_of, mirtop_uid(), emit)
+
+    def count(line):
+        written[0] += 1
+    with open(args.gff) as fh:
+        header, _, left_out = convert(fh, features, parent_of, lambda read: '', count)
     if not any(h.startswith('## source-ontology: miRBase') for h in header):
         fail('{}: not from a miRBase dump; the mirtop copy needs miRBase names'.format(args.gff))
     note = '## MIRTOP: for mirtop (miRBase Name and Parent, whole read counts, UID); {} rows; left out: {}'.format(
@@ -274,10 +265,16 @@ def main_body(args, features, parent_of, spool, handle):
         args.mirbase_hairpins.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_hairpins),
         args.mirbase_gff.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_gff))
     coldata = [h for h in header if h.startswith('## COLDATA')]
-    with open(args.output, 'w') as out, open(spool) as body_in:
-        for line in [h for h in header if not h.startswith('## COLDATA')] + [note, extra] + coldata:
-            out.write(line + '\n')
-        shutil.copyfileobj(body_in, out)
+    handle, partial = tempfile.mkstemp(prefix='.mirtop-', dir=os.path.dirname(os.path.abspath(args.output)))
+    try:
+        with os.fdopen(handle, 'w') as out, open(args.gff) as fh:
+            for line in [h for h in header if not h.startswith('## COLDATA')] + [note, extra] + coldata:
+                out.write(line + '\n')
+            convert(fh, features, parent_of, mirtop_uid(), lambda line: out.write(line + '\n'))
+        os.replace(partial, args.output)
+    finally:
+        if os.path.exists(partial):
+            os.remove(partial)
 
 
 if __name__ == '__main__':

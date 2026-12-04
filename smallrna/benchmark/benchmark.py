@@ -648,7 +648,8 @@ def lookalike_targets(looks, truth, samples):
     if not looks:   # no catalogue: nothing to scan (and a truth table prepared before #550 has no source column)
         return set()
     mixed = {s['sample'] for s in samples if s['kind'] == 'mixed'}
-    emitted = {r['sequence'] for r in truth if r['sample'] in mixed and r.get('source') == 'lookalike' and float(r['count']) > 0}
+    emitted = {r['sequence'] for r in truth if r['sample'] in mixed and r.get('source') == 'lookalike' and float(r['count']) > 0
+               and int(r.get('errors') or 0) == 0}   # an error read that equals another window is not that window (#581 review)
     return {i for row in looks if row['read'] in emitted for i in row['resembles'].split(',') if i}
 
 
