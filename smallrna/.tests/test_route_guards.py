@@ -252,6 +252,14 @@ def test_rat_on_another_ensembl_release_fails_at_load(tmp_path, release, shown):
     assert "Set db.ensembl.release: '113' in the project's config.yaml." in output
 
 
+def test_unitas_quantifies_only_after_the_dump_checks_even_for_a_count_table_alone(tmp_path):
+    """A dump from another Ensembl release must stop the run before UNITAS replaces any per-sample result."""
+    returncode, output = dry_run(tmp_path, lambda settings: None, target='unitas_mirtable')
+    assert returncode == 0, output
+    assert 'rule unitas_reference:' in output
+    assert 'reference.tsv' in rule_block(output, 'unitas').split('output:')[0]
+
+
 def test_rat_on_ensembl_113_plans_mratbn7_references_and_checks_the_unitas_dump(tmp_path):
     returncode, output = dry_run(tmp_path, rat, printshell=True)
     assert returncode == 0, output
