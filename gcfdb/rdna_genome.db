@@ -13,13 +13,14 @@ The unit (RDNA_UNITS) is the transcribed 45S region, 5'ETS to 3'ETS, without the
 
 Each unit is checked against its pinned SHA-256, so a changed record or another genome stops the build.
 
-The genome's copies are found by aligning the unit to the genome (minimap2 -x asm20, every copy kept). Each alignment
-spanning at least RDNA_MASK['min_length'] bases of the genome at an identity of at least RDNA_MASK['min_identity']
-becomes part of the mask (scripts/rdna_mask.py). The Ensembl genes the mask covers are listed for review before the
+The genome's copies are found by aligning the unit to the genome with minimap2 (RDNA_MASK['minimap2']: -x asm20, up to
+1000 copies, down to 1% of the best copy's score, which keeps a 1-kb copy at 90% identity beside a complete one). Each
+alignment spanning at least RDNA_MASK['min_length'] bases of the genome at an identity of at least
+RDNA_MASK['min_identity'] becomes part of the mask (scripts/rdna_mask.py). The Ensembl genes the mask covers are listed for review before the
 mask is used, as masking moves their reads to the unit.
 
 Outputs, under the genome's reference directory in `anno/rdna-<id>/` (RDNA_DIR), <id> a digest of the unit, the mask
-settings, the aligner image and the two scripts, so a change to any builds its own:
+settings (aligner options included), the aligner image and the two scripts, so a change to any builds its own:
 
 - `unit.fa` and `unit.gtf` (the parts as genes `45S-5ETS`, `45S-18S`, `45S-ITS1`, `45S-5.8S`, `45S-ITS2`,
   `45S-28S`, `45S-3ETS`, biotype rRNA, on the sequence `rDNA_45S`);
@@ -43,7 +44,7 @@ RDNA_UNITS = {
                           'ends': (4267, 6138, 7209, 7366, 8140, 12957, 13458),
                           'sha256': '10847f17a44ca1d737227604755223d05642f098234b604c409b54307d31d4f4'},
 }
-RDNA_MASK = {'min_length': 1000, 'min_identity': 0.9}
+RDNA_MASK = {'minimap2': '-c -x asm20 -N 1000 -p 0.01 --secondary=yes', 'min_length': 1000, 'min_identity': 0.9}
 RDNA_EFETCH = 'https://eutils.ncbi.nlm.nih.gov/entrez/eutils/efetch.fcgi?db=nuccore&id={}&rettype=fasta&retmode=text'
 
 if ORG in RDNA_UNITS:
@@ -130,6 +131,8 @@ if ORG in RDNA_UNITS:
             unit = rules.rdna_unit.output.fasta
         output:
             join(RDNA_DIR, 'hits.paf')
+        params:
+            options = RDNA_MASK['minimap2']
         threads:
             8
         resources:
@@ -139,7 +142,7 @@ if ORG in RDNA_UNITS:
         container:
             'docker://' + config['docker']['minimap2']
         shell:
-            'minimap2 -t {threads} -c -x asm20 -N 1000 -p 0.1 --secondary=yes {input.genome} {input.unit} > {output} 2> {log}'
+            'minimap2 -t {threads} {params.options} {input.genome} {input.unit} > {output} 2> {log}'
 
     rule rdna_mask:
         input:

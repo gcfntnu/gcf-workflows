@@ -4,6 +4,7 @@ from pathlib import Path
 import gzip
 import hashlib
 import random
+import re
 import shutil
 import subprocess
 import sys
@@ -144,20 +145,23 @@ class RdnaMaskTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('minimap2'), 'needs minimap2')
 class MinimapTest(unittest.TestCase):
-    """The rule's minimap2 command finds every planted copy of a unit, also a partial and a reverse one."""
+    """The module's minimap2 options (RDNA_MASK) report a complete copy of a unit, a reverse partial one and a 1-kb one at
+    95% identity (random substitutions), which scores under 10% of the complete copy: minimap2's -p 0.1 drops it."""
 
     def test_every_copy_is_reported(self):
-        unit = seq(3000)
-        mutated = ''.join(b if i % 50 else {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}[b] for i, b in enumerate(unit))
-        genome = {'1': seq(5000) + unit + seq(5000) + mutated + seq(5000), '2': seq(4000) + revcomp(unit[:1500]) + seq(4000)}
+        options = re.search(r"'minimap2': '([^']+)'", (SCRIPTS.parent / 'rdna_genome.db').read_text()).group(1).split()
+        unit = seq(8000)
+        part = ''.join(b if RNG.random() > 0.05 else {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}[b] for b in unit[3000:4000])
+        genome = {'1': seq(5000) + unit + seq(5000), '2': seq(4000) + revcomp(unit[:1500]) + seq(4000),
+                  '3': seq(3000) + part + seq(3000)}
         with tempfile.TemporaryDirectory() as tmp:
             Path(tmp, 'genome.fa').write_text(''.join('>{}\n{}\n'.format(k, v) for k, v in genome.items()))
             Path(tmp, 'unit.fa').write_text('>rDNA_45S\n{}\n'.format(unit))
-            out = subprocess.run(['minimap2', '-t', '1', '-c', '-x', 'asm20', '-N', '1000', '-p', '0.1', '--secondary=yes',
-                                  str(Path(tmp, 'genome.fa')), str(Path(tmp, 'unit.fa'))], capture_output=True, text=True,
-                                 check=True).stdout
-        hits = sorted((f[5], int(f[7]), f[4]) for f in (line.split('\t') for line in out.splitlines()))
-        self.assertEqual(hits, [('1', 5000, '+'), ('1', 13000, '+'), ('2', 4000, '-')])
+            out = subprocess.run(['minimap2', '-t', '1'] + options + [str(Path(tmp, 'genome.fa')), str(Path(tmp, 'unit.fa'))],
+                                 capture_output=True, text=True, check=True).stdout
+        hits = sorted((f[5], f[4], int(f[7]), int(f[8])) for f in (line.split('\t') for line in out.splitlines()))
+        self.assertEqual([h[:2] for h in hits], [('1', '+'), ('2', '-'), ('3', '+')])
+        self.assertGreater(hits[2][3] - hits[2][2], 950)
 
 
 if __name__ == '__main__':

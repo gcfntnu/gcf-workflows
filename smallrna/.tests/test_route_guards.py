@@ -322,7 +322,7 @@ def test_rdna_mask_is_planned_on_the_genome_only_when_asked(tmp_path, update, re
     assert ('rule rdna_record:' in output) == (update is not rat)
     unit = rule_block(output, 'rdna_unit')
     assert source in unit and '{}/anno/rdna-'.format(ref) in unit
-    assert 'minimap2 -t ' in rule_block(output, 'rdna_hits') and ' -c -x asm20 -N 1000 -p 0.1 --secondary=yes ' in output
+    assert 'minimap2 -t ' in rule_block(output, 'rdna_hits') and ' -c -x asm20 -N 1000 -p 0.01 --secondary=yes ' in output
     mask = rule_block(output, 'rdna_mask')
     assert '--min-length 1000 --min-identity 0.9 ' in mask and '{}/anno/genes.gtf'.format(ref) in mask
     returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
