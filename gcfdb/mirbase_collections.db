@@ -2,9 +2,11 @@
 """miRNA collections computed from the configured miRBase release itself (#582, scripts/mirbase_collections.py): the
 organism's seed families and genomic clusters, as one knowledge resource (smallrna/docs/knowledge-resources.md).
 
-The seed families read the release's mature.fa as downloaded and pinned for the name table (mirbase_names.db), checked
-against its pin again before the build. The clusters read the corrected GFF3 of mirbase.db (MIRBASE_GFF, #429) and
-take the matures of their hairpins from the name table's links of the release. The tables are named by a digest of the
+The seed families read the release's mature.fa as downloaded and pinned for the name table (mirbase_names.db). The
+clusters read the corrected GFF3 of mirbase.db (MIRBASE_GFF, #429) and take the matures of their hairpins from the name
+table's links of the release. Before the build, mature.fa and the GFF3 mirbase.db downloaded (from which the corrected
+GFF3 is made with the table and script MIRBASE_GFF_ID names) are checked against the name table's pins, so the digest
+below identifies every byte the tables are made from. The tables are named by a digest of the
 prepare script, the table writer and the identities of the GFF3 and the name table (MIRBASE_COLLECTIONS_ID): a change
 to any of them gives new tables beside the old ones. Nothing here changes the rules of mirbase.db or mirbase_names.db.
 """
@@ -32,6 +34,7 @@ MIRBASE_COLLECTIONS = join(MIRBASE_EXT, 'collections', 'mirbase.{}'.format(MIRBA
 rule mirbase_collections:
     input:
         matures = join(MIRBASE_DOWNLOADS, 'release-{}'.format(MIRBASE_RELEASE), 'mature.fa'),
+        downloaded_gff3 = join(MIRBASE_EXT, 'sources', '{}.gff3'.format(MIR_ORG[ORG])),  # mirbase_gff_download's
         gff3 = MIRBASE_GFF,
         names = MIRBASE_NAMES,
         links = MIRBASE_HAIRPIN_MATURES
@@ -44,12 +47,13 @@ rule mirbase_collections:
         release = MIRBASE_RELEASE,
         organism = ORG,
         species = MIR_ORG[ORG],
-        sha256 = MIRBASE_NAMES_SHA256['release-{}/mature.fa'.format(MIRBASE_RELEASE)]
+        pins = lambda wildcards, input: [MIRBASE_NAMES_SHA256['release-{}/mature.fa'.format(MIRBASE_RELEASE)], input.matures,
+                                         MIRBASE_NAMES_SHA256['release-{}/{}.gff3'.format(MIRBASE_RELEASE, MIR_ORG[ORG])], input.downloaded_gff3]
     log:
         join(MIRBASE_EXT, 'logs', 'collections.{}.tsv'.format(MIRBASE_COLLECTIONS_ID))
     shell:
-        'printf "%s  %s\\n" {params.sha256} {input.matures:q} | sha256sum -c --quiet - || {{ echo "mirbase_collections: '
-        'mature.fa is not the download pinned in gcfdb/checksums/mirbase_names.sha256; delete it to download it again" >&2; exit 1; }}; '
+        'printf "%s  %s\\n" {params.pins:q} | sha256sum -c --quiet - || {{ echo "mirbase_collections: mature.fa or the GFF3 '
+        'is not the download pinned in gcfdb/checksums/mirbase_names.sha256; delete it to download it again" >&2; exit 1; }}; '
         'python {params.script:q} --release {params.release} --organism {params.organism} --species {params.species} '
         '--matures {input.matures:q} --gff3 {input.gff3:q} --names {input.names:q} --links {input.links:q} '
         '--output {params.directory:q} --record {log:q}'

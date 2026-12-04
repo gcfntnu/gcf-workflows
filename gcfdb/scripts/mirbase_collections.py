@@ -14,7 +14,7 @@ families and genomic clusters of one organism, written as a knowledge resource w
   CLUSTER_GAP; a cluster holds two or more different hairpins (two loci of one hairpin are not a cluster). Its members
   are the matures of its hairpins by the miRBase name table's links of the release, as for every hairpin-level source.
   A set is named by its first and last hairpin in the order of transcription (`hsa-mir-17~hsa-mir-92a-1`); a name
-  given to two clusters stops the build.
+  given to two clusters stops the build. Without any cluster the collection is left out (the record counts 0 sets).
 
 The record (`--record`) counts the sets and their members. A mature that is not ACGT or shorter than 8 nt, a hairpin
 locus without a strand, a GFF3 of another release or a hairpin without matures in the name table stops the build.
@@ -140,7 +140,7 @@ def build(release, organism, species, matures_path, gff3_path, names_path, links
     families = seed_families(matures)
     loci = read_hairpin_loci(gff3_path, release)
     clusters = genomic_clusters(loci, NameTable(names_path, links_path), release)
-    records = [
+    records = [r for r in [
         record('seed_family', release, organism, 'mature', 'the matures sharing a seed, positions 2 to 8 of the mature sequence',
                'every mature of the organism in the release\'s mature.fa, by the seed at positions 2 to 8 of its sequence (DNA); '
                'a seed held by one mature is a set of one', [matures_path]),
@@ -149,6 +149,7 @@ def build(release, organism, species, matures_path, gff3_path, names_path, links
                'hairpin loci of the corrected GFF3 on one chromosome and strand, chained while the gap from the end of the cluster so '
                'far to the start of the next locus is at most {} bp; two or more different hairpins; members are the matures of its '
                'hairpins by the miRBase name table\'s links of the release'.format(CLUSTER_GAP), [gff3_path, links_path])]
+               if r['collection'] != 'genomic_cluster' or clusters]  # a collection has sets
     sets = [dict(collection='seed_family', source=seed, target=m, weight=1) for seed, members in families.items() for m in members] + \
            [dict(collection='genomic_cluster', source=name, target=m, weight=1) for name, members in clusters.items() for m in members]
     write(output, records, sets)

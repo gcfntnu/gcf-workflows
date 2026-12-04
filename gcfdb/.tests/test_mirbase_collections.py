@@ -127,6 +127,13 @@ class BuildTests(unittest.TestCase):
         self.assertEqual((counts[('genomic_cluster', 'hairpin loci')], counts[('genomic_cluster', 'sets')]), ('14', '4'))
         self.assertEqual((counts[('genomic_cluster', 'hairpins in a set')], counts[('genomic_cluster', 'matures in a set')]), ('11', '11'))
 
+    def test_without_clusters_only_the_seed_families_are_written(self):
+        write_release(self.base, loci=[hairpin('chr4', 1000, 1100, 13, locus='_1'), hairpin('chr4', 3000, 3100, 13, locus='_2')])
+        records, sets, _, _ = self.built()
+        self.assertEqual([r['collection'] for r in records], ['seed_family'])
+        self.assertEqual({r['collection'] for r in sets}, {'seed_family'})
+        self.assertIn('genomic_cluster\tsets\t0\n', (self.base / 'record.tsv').read_text())
+
     def test_what_stops_the_build(self):
         cases = [
             (dict(matures=MATURES.replace('UGGAAUGUAAAGAAGUAUGUAU', 'UGGAAUG')), 'a seed needs a mature of 8 nt or more'),
@@ -152,7 +159,7 @@ def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowe
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
                                     f'include: {str(ROOT / "utils.py")!r}\n'
                                     f'include: {str(ROOT / "gcfdb/mirbase_collections.db")!r}\n'
-                                    "print('INPUTS', MIRBASE_GFF, MIRBASE_NAMES, MIRBASE_HAIRPIN_MATURES, sep='\\t')\n"
+                                    "print('INPUTS', MIRBASE_GFF, MIRBASE_NAMES, MIRBASE_HAIRPIN_MATURES, *rules.mirbase_gff_download.output, sep='\\t')\n"
                                     'rule collections_all:\n    input: rules.mirbase_collections.output\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
     allowed = ['--allowed-rules', *allowed_rules] if allowed_rules else []
@@ -171,6 +178,7 @@ class GetterTests(unittest.TestCase):
                 self.assertRegex(output, r'\b{}\s+{}\b'.format(job, count))
             self.assertRegex(output, re.escape(str(work / 'ext/mirbase/homo_sapiens/release-23.1/collections')) + r'/mirbase\.[0-9a-f]{12}/sets\.tsv')
             self.assertIn(str(work / 'ext/mirbase/downloads/release-23.1/mature.fa'), output)
+            self.assertIn(str(work / 'ext/mirbase/homo_sapiens/release-23.1/sources/hsa.gff3'), output)  # checked against its pin
             self.assertIn('--release 23.1 --organism homo_sapiens --species hsa', output)
 
     def test_a_mature_fa_that_is_not_the_pinned_download_stops_the_build(self):
@@ -179,19 +187,22 @@ class GetterTests(unittest.TestCase):
             work = Path(directory)
             returncode, output = snakemake_run(work, ext='ext root')
             self.assertEqual(returncode, 0, output)
-            gff3, names, links = next(line for line in output.splitlines() if line.startswith('INPUTS\t')).split('\t')[1:]
+            gff3, names, links, downloaded = next(line for line in output.splitlines() if line.startswith('INPUTS\t')).split('\t')[1:]
             matures = work / 'ext root/mirbase/downloads/release-23.1/mature.fa'
-            for path in (Path(gff3), Path(names), Path(links), matures):
+            for path in (Path(gff3), Path(names), Path(links), Path(downloaded), matures):
                 path.parent.mkdir(parents=True, exist_ok=True)
             write_release(work)
             matures.write_text(MATURES)  # also an input of the name table: older than it, so the table is not rebuilt
+            Path(downloaded).write_text(HEADER)  # the GFF3 as mirbase.db downloaded it: not the pinned bytes either
             for path, source in ((gff3, 'genes.test.gff3'), (names, 'names.tsv'), (links, 'links.tsv')):
                 Path(path).write_text((work / source).read_text())
                 os.utime(path, (matures.stat().st_mtime + 10,) * 2)
             # only the build may run: a test that went wrong must not download
             returncode, output = snakemake_run(work, dry_run=False, ext='ext root', allowed_rules=('mirbase_collections', 'collections_all'))
             self.assertNotEqual(returncode, 0, output)
-            self.assertIn('mature.fa is not the download pinned in gcfdb/checksums/mirbase_names.sha256', output)
+            self.assertIn('mature.fa or the GFF3 is not the download pinned in gcfdb/checksums/mirbase_names.sha256', output)
+            self.assertRegex(output, r"release-23\.1/mature\.fa'?: FAILED")
+            self.assertRegex(output, r"release-23\.1/sources/hsa\.gff3'?: FAILED")
             self.assertRegex(output, r'\bmirbase_collections\s+1\b')
             self.assertNotRegex(output, r'mirbase_names_download|mirbase_gff\b')
             self.assertEqual(list((work / 'ext root/mirbase/homo_sapiens/release-23.1/collections').rglob('*.tsv')), [])
