@@ -12,17 +12,20 @@ them, an action of ACTIONS and a PubMed ID, or the build stops.
   TransmiR writes it; gene identifiers are not mapped.
 - Names are hairpin names of miRBase 22, as TransmiR states (NAMES_RELEASE), resolved exactly in that release with the
   miRBase name table. A name that is not a hairpin name there but the stem of numbered loci (`hsa-mir-1` for
-  `hsa-mir-1-1` and `hsa-mir-1-2`) stands for all of them: miRBase numbers loci with identical matures so. Other names,
-  those of another species too, are listed in unresolved.tsv; a share of names not resolved above LIMIT stops the build.
+  `hsa-mir-1-1` and `hsa-mir-1-2`) stands for the matures all its loci share: miRBase numbers loci with identical
+  matures so, and a mature of one locus only is not what the stem names. Loci that share no mature stop the build.
+  Other names, those of another species too, are listed in unresolved.tsv; a share of names not resolved above LIMIT
+  stops the build.
 - Direction: 1 for an activation, -1 for a repression, 0 for a statement without a direction (ACTIONS); the
   qualifier in brackets (`(feedback)`) is not kept.
-- interactions.tsv: one row per statement and hairpin; `evidence`, `reference` and `context` are TransmiR's kind of
-  evidence, PubMed ID and tissue.
-- Sets, by TF: a hairpin stands for its matures, both arms, by the name table's links of release 22; one member per TF
-  and mature. Every pair is in `transmir_literature` (weight 1). A pair is in `transmir_literature_signed` with that
-  direction when its statements give one direction and none the other, also through two hairpins of one mature.
+- interactions.tsv: one row per statement and target: the hairpin it names (level hairpin), or for a stem each shared
+  mature (level mature); `evidence`, `reference` and `context` are TransmiR's kind of evidence, PubMed ID and tissue.
+- Sets, by TF: a hairpin stands for its matures, both arms, by the name table's links of release 22, a stem for its
+  shared matures; one member per TF and mature. Every pair is in `transmir_literature` (weight 1). A pair is in
+  `transmir_literature_signed` with that direction when its statements give one direction and none the other, also
+  through two hairpins of one mature.
 
-The record (`--record`) counts statements, names, rows, pairs and sets, and lists the loci each stem stands for. UTF-8
+The record (`--record`) counts statements, names, rows, pairs and sets, and lists the loci of each stem. UTF-8
 throughout; standard library only.
 """
 import argparse
@@ -118,12 +121,27 @@ def resolve(table, names, release):
     return accessions, loci, resolution
 
 
-def pairs_of(statements, accessions, matures):
+def targets_of(accessions, loci, matures, release):
+    """{name: [(accession, level)]}: the hairpin a name resolves to, or for a stem of numbered loci the matures all its
+    loci share."""
+    targets = {}
+    for name, found in accessions.items():
+        if name not in loci:
+            targets[name] = [(found[0], 'hairpin')]
+            continue
+        shared = sorted(set.intersection(*(set(matures[a]) for a in found)))
+        if not shared:
+            raise TransmirError('{}: its loci {} share no mature in miRBase {}'.format(name, ', '.join(loci[name]), release))
+        targets[name] = [(m, 'mature') for m in shared]
+    return targets
+
+
+def pairs_of(statements, targets, matures):
     """{(tf, mature): {directions}} of the resolved statements."""
     pairs = collections.defaultdict(set)
     for s in statements:
-        for hairpin in accessions.get(s.name, ()):
-            for mature in matures[hairpin]:
+        for target, level in targets.get(s.name, ()):
+            for mature in (matures[target] if level == 'hairpin' else [target]):
                 pairs[(s.tf, mature)].add(s.direction)
     return pairs
 
@@ -135,9 +153,9 @@ def signed_direction(directions):
 
 
 RULE = ('the lines of the organism in TransmiR\'s literature set, the TF and the miRNA name without surrounding blanks; '
-        'names resolved as miRBase {names_release} hairpin names, a name not in that release standing for its numbered loci '
-        '(<name>-<n>) when it has them; a hairpin stands for its matures, both arms, by the name table\'s links of that '
-        'release; one member per TF and mature')
+        'names resolved as miRBase {names_release} hairpin names, a name not in that release standing for the matures all '
+        'its numbered loci (<name>-<n>) share when it has them; a hairpin stands for its matures, both arms, by the name '
+        'table\'s links of that release; one member per TF and mature')
 SIGNED_RULE = ('; the direction TransmiR\'s action states (an activation 1, a repression -1, any other wording none); a pair '
                'is in the collection when its statements give one direction and none the other')
 
@@ -153,12 +171,13 @@ def build(release, organism, source, names_path, links_path, output, record_path
     accessions, loci, resolution = resolve(table, {s.name for s in statements}, names_release)
     resolution.check(LIMIT)
     matures = table.matures({a for found in accessions.values() for a in found}, names_release)
-    pairs = pairs_of(statements, accessions, matures)
+    targets = targets_of(accessions, loci, matures, names_release)
+    pairs = pairs_of(statements, targets, matures)
     signed = {pair: signed_direction(d) for pair, d in pairs.items()}
     signed = {pair: d for pair, d in signed.items() if d is not None}
-    interactions = [dict(regulator=s.tf, regulator_type='tf', target=hairpin, target_level='hairpin', direction=s.direction,
+    interactions = [dict(regulator=s.tf, regulator_type='tf', target=target, target_level=level, direction=s.direction,
                          evidence=s.evidence, reference=s.reference, context=s.context)
-                    for s in statements for hairpin in accessions.get(s.name, ())]
+                    for s in statements for target, level in targets.get(s.name, ())]
     sets = [dict(collection=UNSIGNED, source=tf, target=mature, weight=1) for tf, mature in pairs] + \
            [dict(collection=SIGNED, source=tf, target=mature, weight=d) for (tf, mature), d in signed.items()]
     rule = RULE.format(names_release=names_release)

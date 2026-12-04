@@ -66,7 +66,8 @@ getter's log (#330).
 ### `interactions.tsv`
 
 One row per statement of the source and miRNA: a statement whose name the collection's `rule` resolves to several
-accessions (TransmiR's names without a locus number) gives a row for each.
+accessions gives a row for each (TransmiR's names without a locus number: one row per mature their loci share, at
+level `mature`).
 
 | Column | Value |
 |---|---|
@@ -119,8 +120,8 @@ its matures and hairpins in each release the miRBase getter serves (20, 21, 22, 
 - **One release only.** A resource's names are resolved in the release it uses (`names_release`), never in the union of
   releases: the same name can stand for different accessions in different releases.
 - **Exact names.** A name is matched as the source writes it; any clean-up is the prepare script's, stated in its
-  collection's `rule` (TransmiR's: surrounding blanks removed, a hairpin name without its locus number read as its
-  numbered loci).
+  collection's `rule` (TransmiR's: surrounding blanks removed, a hairpin name without its locus number read as the
+  matures its numbered loci share).
 - **Ambiguous names** have more than one accession in the release (a rat mature name in 23.1). They are not resolved.
 - **A limit per resource.** The build stops when the share of names not resolved (unresolved and ambiguous) is above the
   resource's limit, which is how a wrongly declared release shows. The record counts every name; `unresolved.tsv` lists
@@ -170,17 +171,20 @@ hairpin names (`names_release` `22`) and its terms as "TransmiR v3.0 is freely a
 
 | Collection | Level | A set | Members |
 |---|---|---|---|
-| `transmir_literature` | `hairpin` | a TF, as TransmiR writes it | the matures of every hairpin a statement names for the TF, both arms, by the name table's links of release 22; weight `1` |
+| `transmir_literature` | `hairpin` | a TF, as TransmiR writes it | the matures of every hairpin a statement names for the TF, both arms, by the name table's links of release 22 (for a name without its locus number, the matures its loci share); weight `1` |
 | `transmir_literature_signed` | `hairpin` | a TF | those of its matures whose statements give one direction and none the other, also through two hairpins of one mature; weight `1` (activation) or `-1` (repression) |
 
 - **Statements** are the lines of the organism (TransmiR's species column), the TF and the name without surrounding
   blanks. A line without nine fields, a PubMed ID or a known action stops the build. `interactions.tsv` keeps one row
-  per statement and hairpin, with TransmiR's kind of evidence (`literature`), PubMed ID and tissue.
+  per statement and hairpin (or shared mature, below), with TransmiR's kind of evidence (`literature`), PubMed ID and
+  tissue.
 - **Direction:** an activation is `1`, a repression `-1`; "Regulation" and the other wordings of a regulation without a
   direction are `0`. The qualifier in brackets (`(feedback)`) is not kept.
 - **Names** are resolved exactly in release 22. A name that is not a hairpin name there but the stem of numbered loci
-  stands for all of them (`hsa-mir-1` for `hsa-mir-1-1` and `hsa-mir-1-2`), as miRBase numbers loci with identical
-  matures; the build's record lists each. Other names stay unresolved, those of another species (a mouse name in a
+  (`hsa-mir-1` for `hsa-mir-1-1` and `hsa-mir-1-2`) stands for the matures all its loci share, as miRBase numbers loci
+  with identical matures: a mature of one locus only (`hsa-let-7a-2-3p`) is not what the stem names. Its statements
+  are kept at level `mature`, one row per shared mature; loci that share none stop the build. The build's record lists
+  each stem with its loci. Other names stay unresolved, those of another species (a mouse name in a
   human line) and names miRBase had renamed by release 20 (`hsa-mir-203`, `hsa-mir-203a` in 20 to 23.1) too. The limit is 15 %
   of an organism's names: in 3.0 human leaves 11.9 % unresolved, mouse 10.7 % and rat 8.0 %. Names resolve alike in
   releases 20 to 23.1, so the limit guards the build rather than telling releases apart.

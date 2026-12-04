@@ -15,7 +15,8 @@ import mirna_knowledge  # noqa: E402
 import transmir  # noqa: E402
 
 # The miRBase 22 name table of a synthetic human release: hairpin number → (name, mature numbers). 9002 has two numbered
-# loci; mature 5 comes from hairpins 4 and 5; hsa-mir-9006 is a name of 23.1 only.
+# loci that share mature 3, and mature 4 is of locus 2 only; mature 5 comes from hairpins 4 and 5; hsa-mir-9006 is a name
+# of 23.1 only.
 HAIRPINS = {1: ('hsa-mir-9001', (1, 2)), 2: ('hsa-mir-9002-1', (3,)), 3: ('hsa-mir-9002-2', (3, 4)), 4: ('hsa-mir-9003', (5,)),
             5: ('hsa-mir-9004', (5, 6)), 6: ('hsa-mir-9005', (7,)),
             **{n: ('hsa-mir-90{}'.format(n), (n,)) for n in range(10, 22)}}  # 12 more, each named once below
@@ -37,6 +38,7 @@ LINES = [
     line('TFA', 'hsa-mir-9001', 'Activation', 1, tissue='liver'), line('TFA', 'hsa-mir-9001', 'Activation(feedback)', 2),
     line('TFB', 'hsa-mir-9001', 'Activation', 3), line('TFB', 'hsa-mir-9001', 'Repression', 4),  # both directions
     line('TFC', 'hsa-mir-9002', 'Regulation', 5),  # the stem of hsa-mir-9002-1 and -2, without a direction
+    line('TFI', 'hsa-mir-9002', 'Activation', 13), line('TFI', 'hsa-mir-9002-2', 'Repression', 14),  # the stem and its locus 2
     line('TFD', 'hsa-mir-9003', 'Repression', 6), line('TFD', 'hsa-mir-9004', 'regulatory network', 7),  # mature 5 twice
     line('TFE ', ' hsa-mir-9005 ', 'Activation', 8),  # blanks as in the source
     line('TFE', 'mmu-mir-9005', 'Activation', 9),  # a mouse name in a human line
@@ -86,29 +88,34 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         return mirna_knowledge.read(self.base / 'out')
 
-    def test_one_interaction_per_statement_and_hairpin(self):
+    def test_one_interaction_per_statement_and_target(self):
         _, _, interactions, _ = self.built()
         rows = [(i['regulator'], i['target'], i['direction'], i['reference']) for i in interactions if i['regulator'] != 'TFG']
         self.assertEqual(rows, [
             ('TFA', hairpin(1), '1', '1'), ('TFA', hairpin(1), '1', '2'), ('TFB', hairpin(1), '-1', '4'), ('TFB', hairpin(1), '1', '3'),
-            ('TFC', hairpin(2), '0', '5'), ('TFC', hairpin(3), '0', '5'),  # one statement, two loci
-            ('TFD', hairpin(4), '-1', '6'), ('TFD', hairpin(5), '0', '7'), ('TFE', hairpin(6), '1', '8')])
+            ('TFC', mature(3), '0', '5'),  # the stem: the mature both loci share, not mature 4 of locus 2 only
+            ('TFD', hairpin(4), '-1', '6'), ('TFD', hairpin(5), '0', '7'), ('TFE', hairpin(6), '1', '8'),
+            ('TFI', hairpin(3), '-1', '14'), ('TFI', mature(3), '1', '13')])
         first = interactions[0]
         self.assertEqual((first['regulator_type'], first['target_level'], first['evidence'], first['context']), ('tf', 'hairpin', 'literature', 'liver'))
-        self.assertEqual(len(interactions), 9 + 12)
+        self.assertEqual({i['target_level'] for i in interactions if i['regulator'] == 'TFC'}, {'mature'})
+        self.assertEqual(len(interactions), 10 + 12)
 
     def test_the_sets_by_tf(self):
         _, sets, _, _ = self.built()
         unsigned, signed = sets_of(sets, 'transmir_literature'), sets_of(sets, 'transmir_literature_signed')
         self.assertEqual(unsigned['TFA'], {mature(1): '1', mature(2): '1'})  # both arms
-        self.assertEqual(unsigned['TFC'], {mature(3): '1', mature(4): '1'})  # mature 3 once, from both loci
+        self.assertEqual(unsigned['TFC'], {mature(3): '1'})  # the shared mature only
+        self.assertEqual(unsigned['TFI'], {mature(3): '1', mature(4): '1'})
         self.assertEqual(unsigned['TFD'], {mature(5): '1', mature(6): '1'})
-        self.assertEqual(sorted(unsigned), ['TFA', 'TFB', 'TFC', 'TFD', 'TFE', 'TFG'])  # no mouse or other species
+        self.assertEqual(sorted(unsigned), ['TFA', 'TFB', 'TFC', 'TFD', 'TFE', 'TFG', 'TFI'])  # no mouse or other species
         self.assertEqual(signed['TFA'], {mature(1): '1', mature(2): '1'})
         self.assertNotIn('TFB', signed)  # activation and repression
         self.assertNotIn('TFC', signed)  # no direction
         self.assertEqual(signed['TFD'], {mature(5): '-1'})  # repression through 9003, none through 9004; mature 6 has none
         self.assertEqual(signed['TFE'], {mature(7): '1'})
+        # the stem's activation reaches the shared mature 3 only: locus 2's repression keeps mature 4 signed
+        self.assertEqual(signed['TFI'], {mature(4): '-1'})
 
     def test_the_collection_records_and_unresolved_names(self):
         records, _, _, unresolved = self.built()
@@ -116,8 +123,8 @@ class BuildTests(unittest.TestCase):
         for record in records:
             self.assertEqual((record['resource'], record['release'], record['organism'], record['level'], record['names_release']),
                              ('TransmiR', '3.0', 'homo_sapiens', 'hairpin', '22'))
-            # 19 names: 16 exact, hsa-mir-9002 by its loci, mmu-mir-9005 and hsa-mir-9006 not resolved
-            self.assertEqual([record[k] for k in ('names', 'resolved', 'unresolved', 'ambiguous')], ['19', '17', '2', '0'])
+            # 20 names: 17 exact, hsa-mir-9002 by its loci, mmu-mir-9005 and hsa-mir-9006 not resolved
+            self.assertEqual([record[k] for k in ('names', 'resolved', 'unresolved', 'ambiguous')], ['20', '18', '2', '0'])
             self.assertRegex(record['sources'], r'^db_literaturev3\.txt=[0-9a-f]{64},links\.tsv=[0-9a-f]{64},names\.tsv=[0-9a-f]{64}$')
             self.assertEqual((record['terms'], record['terms_url']), (transmir.TERMS, 'http://www.cuilab.cn/transmir'))
         self.assertEqual([r['signed'] for r in records], ['no', 'yes'])
@@ -129,17 +136,19 @@ class BuildTests(unittest.TestCase):
     def test_the_record_counts_and_lists_the_loci(self):
         self.built()
         record = dict(line.split('\t') for line in (self.base / 'record.tsv').read_text().splitlines()[1:])
-        self.assertEqual((record['statements'], record['statements resolved'], record['statements not resolved']), ('22', '20', '2'))
-        self.assertEqual((record['names resolved by their numbered loci'], record['pairs with both directions']), ('1', '2'))  # TFB on both arms
+        self.assertEqual((record['statements'], record['statements resolved'], record['statements not resolved']), ('24', '22', '2'))
+        # TFB on both arms, TFI on mature 3
+        self.assertEqual((record['names resolved by their numbered loci'], record['pairs with both directions']), ('1', '3'))
         self.assertEqual(record['numbered loci of hsa-mir-9002'], 'hsa-mir-9002-1,hsa-mir-9002-2')
 
     def test_what_stops_the_build(self):
-        unknown = [line('TFH', 'hsa-mir-77{}'.format(n), 'Activation', 200 + n) for n in range(2)]  # 4 of 21 names: above 15 %
+        unknown = [line('TFH', 'hsa-mir-77{}'.format(n), 'Activation', 200 + n) for n in range(2)]  # 4 of 22 names: above 15 %
         cases = [
             (dict(lines=LINES + [line('TFH', 'hsa-mir-9001', 'Induction', 13)]), {}, "an action not in ACTIONS: 'Induction'"),
-            (dict(lines=LINES + ['TFH\thsa-mir-9001\tActivation\n']), {}, 'line 25: 3 fields, not 9'),
+            (dict(lines=LINES + ['TFH\thsa-mir-9001\tActivation\n']), {}, 'line 27: 3 fields, not 9'),
             (dict(lines=LINES + [line('TFH', 'hsa-mir-9001', 'Activation', 'PMC1')]), {}, "a PubMed ID of digits, not 'PMC1'"),
-            (dict(lines=LINES + unknown), {}, '4 of 21 hairpin names are not miRBase 22 names (limit 15%)'),
+            (dict(lines=LINES + unknown), {}, '4 of 22 hairpin names are not miRBase 22 names (limit 15%)'),
+            (dict(hairpins={**HAIRPINS, 3: ('hsa-mir-9002-2', (4,))}), {}, 'hsa-mir-9002: its loci hsa-mir-9002-1, hsa-mir-9002-2 share no mature'),
             (dict(extra_names=[('hsa-mir-9002-2', 'MI9000098')]), {}, 'hsa-mir-9002: its loci hsa-mir-9002-2 have more than one accession'),
             ({}, dict(release='2.0'), 'TransmiR release 2.0 is not known here'),
             ({}, dict(organism='danio_rerio'), 'TransmiR has no statements for danio_rerio here'),

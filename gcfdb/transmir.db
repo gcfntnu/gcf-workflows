@@ -20,7 +20,7 @@ TRANSMIR_CHECKSUMS = src_gcf('checksums/transmir.sha256')
 
 
 def transmir_checksums():
-    """{'<release>/<file>': SHA-256} of checksums/transmir.sha256; the configured release must be served and pinned."""
+    """The SHA-256 of the configured release's file in checksums/transmir.sha256; the release must be served and pinned."""
     if TRANSMIR_RELEASE not in TRANSMIR_URLS:
         raise ValueError('db.transmir.release: one of {}, got {!r}'.format(', '.join(TRANSMIR_URLS), TRANSMIR_RELEASE))
     sums = {}
