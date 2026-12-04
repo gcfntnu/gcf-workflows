@@ -249,3 +249,4 @@ modalities sharing `obs`.
   whose `counted_in` is not `none`), `mir_features.tsv` (`mod['mirna'].var`), `isomir_counts.tsv` and
   `isomir_counts_anno.tsv` (`mod['isomir']`), from a valid object (#560). The report's PCA and highly-expressed
   figures read `mod['mirna']`.
+- What UNITAS's counting leaves in the object, and what the placement limits: [UNITAS counting limitations](../README.md#unitas-counting-limitations) (#561).
