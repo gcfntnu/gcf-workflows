@@ -505,7 +505,10 @@ def summarize(quant, methods, samples, fastq=None):
 # TEsmall use, not piRNAs; they stay decoys that no route should count as miRNA.
 DECOY_CLASSES = {'tRNA-gtrnadb': ('tRNA',), 'tRNA-trailer': ('tRNA',), 'tRNA-ensembl': ('tRNA',), 'rRNA-refseq': ('rRNA',), 'rRNA-ensembl': ('rRNA',),
                  'Y_RNA-ensembl': ('misc ncRNA',), 'snoRNA-ensembl': ('snoRNA',), 'other_ncRNA-ensembl': ('snRNA', 'misc ncRNA'),
-                 'mRNA-ensembl': ('mRNA',), 'precursor-mirbase': ('hairpin',)}
+                 'mRNA-ensembl': ('mRNA',), 'precursor-mirbase': ('hairpin',),
+                 # near look-alikes of miRBase matures (#550)
+                 'tRNA-lookalike': ('tRNA',), 'rRNA-lookalike': ('rRNA',), 'Y_RNA-lookalike': ('misc ncRNA',), 'snoRNA-lookalike': ('snoRNA',),
+                 'other_ncRNA-lookalike': ('snRNA', 'misc ncRNA')}
 # Sources scored also by molecule or fragment type, as such reads in real libraries are counted: a part's pattern is
 # searched in the truth's `origin` (rRNA: `<region or gene>:...`; tRNA: `<tRNA>:<fragment type>`). The decoys' mix of
 # parts follows decoys.PARTS, a middle mix of cell, plasma and tissue libraries (#509).

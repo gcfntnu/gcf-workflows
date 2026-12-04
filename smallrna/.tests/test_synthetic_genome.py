@@ -545,10 +545,19 @@ DECOYS = {'sources': {key: {'genome': 'genome.fa', 'sha256': 'unused'} if key in
           'load': {unit: 0.1 for unit in decoys.UNITS}, 'fragments': 40, 'nuisance': 0.5, 'probe': {'reads': 200}}
 
 
-def fake_decoy_sources(folder, matures, seed=5):
+def substituted(seq, *positions):
+    """seq with a fixed other base at each position."""
+    out = list(seq)
+    for i in positions:
+        out[i] = 'A' if seq[i] != 'A' else 'C'
+    return ''.join(out)
+
+
+def fake_decoy_sources(folder, matures, seed=5, lookalikes=False):
     """{source: path} of small decoy sources: RefSeq rRNAs whose 28S holds miR-T20 and miR-T22, GtRNAdb tRNAs (one
     holding miR-T21), Ensembl ncRNA (Y RNA, snoRNA, snRNA, mitochondrial tRNA and rRNA, a 5S gene, a lncRNA that no
-    unit takes) and cDNA (protein-coding and a nonsense-mediated decay transcript), and two piRNA clusters."""
+    unit takes) and cDNA (protein-coding and a nonsense-mediated decay transcript), and two piRNA clusters. With
+    `lookalikes` (#550), a snoRNA holding miR-T23 with one substitution and miR-T24 with two."""
     rng = random.Random(seed)
     rand = lambda k, alphabet='ACGT': ''.join(rng.choice(alphabet) for _ in range(k))
     folder.mkdir(parents=True, exist_ok=True)
@@ -566,6 +575,9 @@ def fake_decoy_sources(folder, matures, seed=5):
              'ENST6.1 ncrna gene_biotype:rRNA transcript_biotype:rRNA gene_symbol:RNA5S1': rand(120),
              'ENST7.1 ncrna gene_biotype:lncRNA transcript_biotype:lncRNA gene_symbol:LINC1': rand(400),
              'ENST11.1 ncrna gene_biotype:snRNA transcript_biotype:snRNA gene_symbol:RNU6-346P': 'GATTACAGGC' * 12}   # a pseudogene (#509)
+    if lookalikes:
+        ncrna['ENST12.1 ncrna gene_biotype:snoRNA transcript_biotype:snoRNA gene_symbol:SNORD99'] = \
+            'GATTACAGGC' * 3 + substituted(matures[23], 10) + 'GATTACAGGC' * 3 + substituted(matures[24], 5, 15) + 'GATTACAGGC' * 3
     cdna = {'ENST8.1 cdna transcript_biotype:protein_coding gene_symbol:GENEA': rand(500),
             'ENST9.1 cdna transcript_biotype:protein_coding gene_symbol:GENEB': rand(500),
             'ENST10.1 cdna transcript_biotype:nonsense_mediated_decay gene_symbol:GENEC': rand(500)}
@@ -1020,3 +1032,126 @@ def test_prepare_takes_the_minimum_from_the_kit_or_the_declaration(tmp_path, mon
                              '--project', str(tmp_path / 'project'), '--ext-dir', str(ext)], capture_output=True, text=True, timeout=120)
     assert result.returncode != 0 and 'synthetic.min_length is recorded by prepare' in result.stderr
     assert not (tmp_path / 'project').exists()
+
+
+# Near look-alikes (#550)
+LOOKALIKES = {'load': {'tRNA-lookalike': 0.05, 'rRNA-lookalike': 0.05, 'snoRNA-lookalike': 0.05}, 'probe': {'reads': 100}}
+
+
+def test_the_scan_finds_a_one_substitution_lookalike_and_ignores_two():
+    """#550: a window one substitution from a mature is a look-alike, two are not (unless declared); so is the mature
+    with its hairpin's next base and up to three other bases, but not the mature alone or its templated extension alone."""
+    mature = 'TGAGGTAGTAGGTTGTATAGTT'
+    one, two = substituted(mature, 5), substituted(mature, 5, 15)
+    mols = [('one', 'AAAA' + one + 'AAAA', None), ('two', 'CCCC' + two + 'CCCC', None), ('host', 'GGG' + mature + 'CGGTTTT', None)]
+    found = decoys.scan(mols, {'m': mature}, {'m': ['CTTAGG']})
+    assert found == {one: [('m', 'sub1', 'one')], mature + 'CG': [('m', 'tail1', 'host')], mature + 'CGG': [('m', 'tail2', 'host')],
+                     mature + 'CGGT': [('m', 'tail3', 'host')]}
+    assert decoys.scan(mols, {'m': mature}, {'m': ['CTTAGG']}, substitutions=2)[two] == [('m', 'sub2', 'two')]
+    # a hairpin with no known next base: every base after the mature is a tail
+    assert decoys.scan(mols[2:], {'m': mature}, {'m': [None]}, tail=1) == {mature + 'C': [('m', 'tail1', 'host')]}
+    with pytest.raises(ValueError, match='substitutions must be 1 or 2'):
+        decoys.scan(mols, {'m': mature}, {}, substitutions=3)
+
+
+def lookalike_spec(**changes):
+    spec = decoy_spec()
+    spec['lookalikes'] = dict(copy.deepcopy(LOOKALIKES), **changes)
+    return spec
+
+
+def test_lookalikes_leave_every_other_read_as_it_was(tmp_path, mirbase):
+    """Look-alikes draw from a stream of their own after every other draw: the truth, samples, miRNAs and FASTQ records
+    without them are those with them, less the look-alike reads (after the others in each mixed sample) and their probe
+    samples (at the end); every look-alike read resembles a mature, and the planted one-substitution window is found."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    out0, out1 = tmp_path / 'without', tmp_path / 'with'
+    truth0, samples0, mirnas0 = sg.generate(decoy_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: out0 / '{}_R1.fastq.gz'.format(s), sources)
+    extra = {}
+    truth1, samples1, mirnas1 = sg.generate(lookalike_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: out1 / '{}_R1.fastq.gz'.format(s), sources, extra)
+    look_samples = {s[0] for s in samples1[len(samples0):]}
+    added = collections.Counter()
+    for t in truth1:
+        if t[7] == 'lookalike' and t[0].startswith('M'):
+            added[t[0]] += t[5]
+    assert [s[:5] + (s[5] - added[s[0]],) + s[6:] for s in samples1[:len(samples0)]] == samples0 and mirnas1 == mirnas0
+    assert sorted(look_samples) == ['P_decoy_{}_1'.format(u) for u in sorted(LOOKALIKES['load'])]
+    assert all(s[1] == 'decoy' and s[3] in LOOKALIKES['load'] for s in samples1[len(samples0):])
+    is_look = lambda t: t[7] == 'lookalike'
+    assert [t for t in truth1 if t[0] not in look_samples and not is_look(t)] == truth0
+    for sample, *_ in samples0:
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert after[:len(before)] == before
+        assert len(after) - len(before) == sum(t[5] for t in truth1 if t[0] == sample and is_look(t))
+    assert any(is_look(t) for t in truth1 if t[0].startswith('M'))
+    for sample in look_samples:   # every read of a probe sample has its truth
+        inserts = collections.Counter(r[1][:-len(ADAPTER)] for r in fastq_records(out1, sample))
+        assert inserts == collections.Counter({t[4]: t[5] for t in truth1 if t[0] == sample})
+    columns, rows = extra['lookalikes.tsv']
+    assert columns == decoys.LOOKALIKE_COLUMNS
+    table = [dict(zip(columns, r)) for r in rows]
+    planted = [r for r in table if r['read'] == substituted(matures[23], 10)]
+    assert [{k: v for k, v in r.items() if k != 'weight'} for r in planted] == [
+        {'unit': 'snoRNA-lookalike', 'read': substituted(matures[23], 10), 'molecules': 'SNORD99', 'kind': 'sub1',
+         'resembles': 'MIMAT9000023', 'resembles_name': 'hsa-miR-T23-5p'}]
+    assert not any('MIMAT9000024' in r['resembles'] for r in table)   # two substitutions
+    assert {r['resembles'] for r in table if r['unit'] == 'rRNA-lookalike'} == {'MIMAT9000020', 'MIMAT9000022'}
+    # tails: a one-base A or U tail is a read the miRNA could give, and its hairpin's next base a templated read
+    assert {'tail2', 'tail3'} <= {r['kind'] for r in table if r['unit'] == 'rRNA-lookalike'} <= {'tail1', 'tail2', 'tail3'}
+    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike'} == {'MIMAT9000021'}
+    for unit in LOOKALIKES['load']:
+        assert sum(float(r['weight']) for r in table if r['unit'] == unit) == pytest.approx(1, abs=1e-4)
+    looks = {r['read']: r['resembles'] for r in table}
+    carriers = {m[0] for m in mirnas1 if 'carrier' in m[MIRNA_INDEX['probe_classes']].split(',')}
+    for t in truth1:
+        if is_look(t):
+            assert t[1] + '-lookalike' in LOOKALIKES['load'] and (t[4] in looks or t[6] > 0)   # a window, or one with errors
+            if t[0] in look_samples:
+                assert t[4] in looks and not set(looks[t[4]].split(',')) & carriers and t[6] == 0
+    again = sg.generate(lookalike_spec(), *files, 'hsa-', ADAPTER, 0, lambda s: tmp_path / 'again' / '{}_R1.fastq.gz'.format(s), sources)
+    assert again[0] == truth1   # deterministic
+
+
+def test_lookalike_load_follows_the_library_the_nuisance_and_the_group(tmp_path, mirbase):
+    """The DE scenario's look-alike change (#550): the load times 2^(group x the group score), so the second group's
+    over the first's is 2^group, beside the nuisance."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    universe = sg.Universe(*files, 'hsa-')
+    reads = sg.Reads(universe, [], SPEC, np.random.default_rng(1))
+    look = decoys.LookAlikes(dict(LOOKALIKES, group=2, nuisance=0.5), sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
+    total = sum(LOOKALIKES['load'].values())
+    for library, group, nuisance in ((200000, -0.5, 0.0), (200000, 0.5, 0.0), (100000, 0.5, 1.0)):
+        drawn = sum(row[4] for row in look.mixed(library, group, nuisance))
+        assert drawn / (library * total) == pytest.approx(2 ** (2 * group + 0.5 * nuisance), rel=0.05)
+    with pytest.raises(ValueError, match='no window of Y_RNA-lookalike'):
+        decoys.LookAlikes({'load': {'Y_RNA-lookalike': 0.1}}, sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
+
+
+def test_lookalike_declaration_is_checked(tmp_path):
+    def load(lookalikes, decoy_sources=None):
+        synthetic = decoy_spec()
+        synthetic['lookalikes'] = lookalikes
+        if decoy_sources is not None:   # decoys of the units these sources give
+            synthetic['decoys']['sources'] = decoy_sources
+            synthetic['decoys']['load'] = {u: 0.1 for u, s in decoys.UNITS.items() if s in decoy_sources}
+        spec = {'name': 'g', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'k', 'adapter': ADAPTER, 'methods': ['tinyrna'],
+                'data': 'd', 'synthetic': synthetic,
+                'mirbase': {'release': '23.1', 'url': 'u', 'sha256': 'a', 'hairpin': {'url': 'u', 'sha256': 'b'}, 'gff': {'url': 'u', 'sha256': 'c'}}}
+        path = tmp_path / 'd.yaml'
+        path.write_text(yaml.safe_dump(spec))
+        return benchmark.load_dataset(path)
+    assert load(copy.deepcopy(LOOKALIKES))['synthetic']['lookalikes']['load'] == LOOKALIKES['load']
+    for lookalikes, message in (({'load': {'tRNA-gtrnadb': 0.1}}, 'lookalikes.load must give'), ({'load': {'tRNA-lookalike': -1}}, 'lookalikes.load must give'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'colour': 1}, 'synthetic.lookalikes takes'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'probe': {'reads': 1.5}}, 'lookalikes.probe takes reads'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'substitutions': 3}, 'substitutions must be 1 or 2'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'tail': -1}, 'substitutions must be 1 or 2'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'group': 'up'}, 'nuisance and group numbers'),
+                                ({'load': {'tRNA-lookalike': 0.1}, 'modification': 2}, 'modification must be a share')):
+        with pytest.raises(SystemExit, match=re.escape(message)):
+            load(lookalikes)
+    sources = {k: v for k, v in DECOYS['sources'].items() if k != 'refseq_rrna'}
+    with pytest.raises(SystemExit, match='reads the sources ensembl_ncrna, refseq_rrna of synthetic.decoys'):
+        load({'load': {'rRNA-lookalike': 0.1, 'snoRNA-lookalike': 0.1}}, sources)

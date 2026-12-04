@@ -32,6 +32,11 @@ What it draws (all from the declaration's fixed seed):
   relatives) plus one read class of other miRNAs: each isomiR class, or canonical reads with at least one error. Each
   class has `replicates` samples, and a control has the carrier only. Probe miRNAs are truth miRNAs, so they are also
   present, canonical, in the mixed samples.
+- **Near look-alikes** (`lookalikes`, #550; decoys.LookAlikes): windows of the decoy classes' molecules one substitution
+  from a miRBase mature, or the mature with a templated extension and a short tail, in the mixed samples (with a load
+  that may differ between the groups) and a probe sample per class (`P_decoy_<class>-lookalike_<replicate>`, kind
+  `decoy`), on a stream of their own after every other draw; the windows and the matures they resemble go to
+  `lookalikes.tsv`.
 - **Decoys** (`decoys`, #412 PR 2; decoys.py): reads of other RNA classes in the mixed samples, a probe sample per class
   and source (`P_decoy_<unit>_<replicate>`, kind `decoy`), probe samples of the miRBase matures that lie inside
   other-class molecules (`P_embedded_<class>_<replicate>`) and of fragments of their host molecules overlapping them
@@ -476,9 +481,10 @@ def min_length(spec):
     return value
 
 
-def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path, decoy_sources=None):
+def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path, decoy_sources=None, tables=None):
     """Write every sample's FASTQ (fastq_path(sample) -> Path) and return (truth rows, sample rows, miRNA rows).
-    `decoy_sources` {source: path} are the filled files of `decoys` (decoys.SOURCES)."""
+    `decoy_sources` {source: path} are the filled files of `decoys` (decoys.SOURCES); `tables`, a dict, gets the other
+    tables to write {file name: (columns, rows)} (the look-alike windows, #550)."""
     rng = np.random.default_rng(int(spec.get('seed', 1)))
     universe = Universe(mature_fa, hairpin_fa, gff, prefix, int((spec.get('coregulate') or {}).get('distance', 10000)))
     chosen, base, roles, absent = choose(universe, spec, rng)
@@ -492,6 +498,14 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
     if spec.get('decoys'):  # after every miRNA draw, on a stream of its own
         decoy = decoys.Decoys(spec['decoys'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
                        int(spec.get('seed', 1)))
+    look = None
+    if spec.get('lookalikes'):  # #550: on a stream of its own, after every other draw
+        if not decoy:
+            raise ValueError('synthetic.lookalikes reads the sources of synthetic.decoys, which is not declared')
+        look = decoys.LookAlikes(spec['lookalikes'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
+                                 int(spec.get('seed', 1)))
+        if tables is not None:
+            tables['lookalikes.tsv'] = (decoys.LOOKALIKE_COLUMNS, look.table)
     names = {r: universe.mirnas[r]['name'] for r in universe.mirnas}
     truth, samples = [], []
     width = len(str(len(scores)))
@@ -526,6 +540,10 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
             decoy_rows = decoy.mixed(library[j], f2)   # per read of the library, not of the miRNA reads (#509)
             truth += [(sample, cls, '', '', read, k, len(hits), source, origin) for cls, source, origin, read, k, hits in decoy_rows]
             more = [([(read, k, hits) for _, _, _, read, k, hits in decoy_rows], decoy.reads)]
+        if look:
+            look_rows = look.mixed(library[j], f1, f2)
+            truth += [(sample, cls, '', '', read, k, len(hits), source, origin) for cls, source, origin, read, k, hits in look_rows]
+            more.append(([(read, k, hits) for _, _, _, read, k, hits in look_rows], look.reads))
         n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, reads, more)
         samples.append((sample, 'mixed', label, '', '', n, round(f1, 4), round(f2, 4)))
 
@@ -613,6 +631,15 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                     n = write_fastq(fastq_path(sample), sample, carrier_rows + [(fragment, k, ()) for (fragment, _, _), k in drawn],
                                     adapter, umi, decoy.reads)
                     samples.append((sample, 'overlap', '', cls, rep, n, '', ''))
+            look_reads = int((spec['lookalikes'].get('probe') or {}).get('reads', decoy_reads)) if look else 0
+            for unit in look.units if look else ():   # #550: a look-alike unit's reads and the carrier
+                for rep in range(1, replicates + 1):
+                    sample = 'P_decoy_{}_{}'.format(unit, rep)
+                    rows = look.probe(unit, look_reads, set(carrier))
+                    truth += carrier_truth(sample) + [(sample, cls, '', '', read, k, 0, source, origin) for cls, source, origin, read, k, _ in rows]
+                    n = write_fastq(fastq_path(sample), sample, carrier_rows + [(read, k, ()) for _, _, _, read, k, _ in rows],
+                                    adapter, umi, look.reads)
+                    samples.append((sample, 'decoy', '', unit, rep, n, '', ''))
 
     mirnas = []
     for r in sorted(set(chosen) | set(probe_of), key=lambda x: names[x]):

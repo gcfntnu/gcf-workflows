@@ -137,6 +137,8 @@ def load_dataset(path, mirbase_release=None):
         fail('{}: a genome-wide synthetic dataset needs mirbase.hairpin and mirbase.gff, each with url and sha256'.format(path))
     if genome and spec['synthetic'].get('decoys') is not None:
         check_decoys(spec['synthetic'], path)
+    if genome and spec['synthetic'].get('lookalikes') is not None:
+        check_lookalikes(spec['synthetic'], path)
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -592,6 +594,36 @@ def check_decoys(syn, path):
         fail('{}: fragments must be a whole number above 0, weight_sd a number of at least 0 and nuisance a number'.format(where))
 
 
+def check_lookalikes(syn, path):
+    """`synthetic.lookalikes` of a genome-wide synthetic declaration (#550; decoys.LookAlikes): `load` {unit: reads per
+    read of the library} of units in decoys.LOOKALIKE_UNITS, whose sources `synthetic.decoys` declares, `probe.reads`
+    (default the decoys'), the scan's tolerances and the optional draw settings; `group`, the log2 change of the load
+    between the groups (the second group's over the first's)."""
+    d = syn['lookalikes']
+    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool)
+    where = '{}: synthetic.lookalikes'.format(path)
+    known = {'load', 'probe'} | set(decoys.LOOKALIKE_DEFAULTS)
+    if not isinstance(d, dict) or set(d) - known:
+        fail('{} takes {}, got {!r}'.format(where, ', '.join(sorted(known)), sorted(d) if isinstance(d, dict) else d))
+    load = d.get('load')
+    if not isinstance(load, dict) or not load or set(load) - set(decoys.LOOKALIKE_UNITS) or not all(number(v) and v >= 0 for v in load.values()):
+        fail('{}.load must give reads per read of the library (a number of at least 0) for units of {}, got {!r}'.format(
+            where, ', '.join(decoys.LOOKALIKE_UNITS), load))
+    sources = (syn.get('decoys') or {}).get('sources') or {}
+    needed = sorted({decoys.UNITS[u] for unit in load for u in decoys.LOOKALIKE_UNITS[unit]})
+    if set(needed) - set(sources):
+        fail('{} reads the sources {} of synthetic.decoys, which declares {}'.format(where, ', '.join(needed), ', '.join(sorted(sources)) or 'none'))
+    reads = (d.get('probe') or {}).get('reads', 0)
+    if set(d.get('probe') or {}) - {'reads'} or type(reads) is not int or reads < 0 or (reads and not syn.get('probes')):
+        fail('{}.probe takes reads, a whole number of at least 0 that needs synthetic.probes, got {!r}'.format(where, d.get('probe')))
+    if d.get('substitutions', 1) not in (1, 2) or isinstance(d.get('substitutions', 1), bool) or \
+            not all(type(d.get(k, 0)) is int and d.get(k, 0) >= 0 for k in ('templated', 'tail')):
+        fail('{}: substitutions must be 1 or 2, templated and tail whole numbers of at least 0'.format(where))
+    if not (number(d.get('modification', 0)) and 0 <= d.get('modification', 0) <= 1) or not number(d.get('weight_sd', 0)) or \
+            d.get('weight_sd', 0) < 0 or not number(d.get('nuisance', 0)) or not number(d.get('group', 0)):
+        fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
+
+
 OTHER_RNA_SOURCES = ('refseq_rrna', 'gtrnadb', 'ensembl_ncrna')  # the sources of the embedding classes' molecules (#415)
 
 
@@ -720,13 +752,16 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     if args.reads:  # --reads sets the mean reads of a mixed sample, for a quick run
         syn['reads'] = dict(syn['reads'], mean=args.reads)
     umi = int(spec.get('umi', 0))
+    tables = {}
     truth, samples, mirnas = synthetic_genome.generate(syn, *files, PREFIX[spec['organism']], spec['adapter'], umi,
-                                                       lambda sample: project_fastq(project, spec, sample), sources)
+                                                       lambda sample: project_fastq(project, spec, sample), sources, tables)
     read_length = max(len(row[4]) for row in truth) + 2 * umi + len(spec['adapter'])
     bench = write_project(project, spec, ext_dir, [s[0] for s in samples], read_length, methods)
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)
     synthetic_genome.write_table(bench / 'samples.tsv', synthetic_genome.SAMPLE_COLUMNS, samples)
     synthetic_genome.write_table(bench / 'mirnas.tsv', synthetic_genome.MIRNA_COLUMNS, mirnas)
+    for name, (columns, rows) in tables.items():   # lookalikes.tsv (#550)
+        synthetic_genome.write_table(bench / name, columns, rows)
     mixed = [s for s in samples if s[1] == 'mixed']
     return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; run `snakemake quant_all` '
             'there, then `benchmark.py evaluate --project {}`'.format(args.project, len(mixed), round(sum(s[5] for s in mixed) / len(mixed)),
