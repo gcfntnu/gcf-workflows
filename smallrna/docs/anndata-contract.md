@@ -2,6 +2,9 @@
 
 ## Scope
 
+Version 0 is the draft, before the contract's first release: its fields can still change without a new version, and an
+object written under an earlier draft is rebuilt from the route's outputs, not migrated.
+
 This contract defines the canonical object of a small-RNA quantification route in `gcf-workflows`: a MuData file
 (`.h5mu`) with one AnnData modality per feature level over one sample table.
 It is specific to the smallrna workflow until a repository-level contract exists (#548).
@@ -18,6 +21,10 @@ Each modality is an ordinary AnnData, so a reader of one level reads that modali
 (`mudata.read_h5ad(path, 'mirna')`); Bioconductor's MuData package reads the file into a MultiAssayExperiment.
 Only the container library `mudata` is needed, not `muon`.
 
+The object holds what downstream analysis needs: counts, the sample design, library sizes, and the annotation of the
+features and isomiRs. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
+are recorded outside it; the route's mirGFF3 header keeps its tools and reference checksums.
+
 ## The object
 
 `quant/<route>/<route>.h5mu`, with the modalities `mirna`, then `isomir`, in that order.
@@ -25,41 +32,26 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 
 | Part | Content |
 | --- | --- |
-| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet, the runs, library sizes |
+| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns, library sizes |
 | `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields |
-| `uns` | contract version, route, provenance, reference, the layer rules, library-size meanings, the route's counting notes |
+| `uns` | contract version, route, the miRNA database and release, the layer rules |
 
 ## 1. Observations
 
 - One row per sample, after merging that sample's runs and lanes. `obs_names` are the workflow's sample IDs.
   Every sample the route counted must have a sample sheet row; samples in the sheet that the route did not count are
   left out.
-- The sample sheet columns are carried with their types, in the shared `obs` and in each modality's `obs` alike
-  (mudata 0.4.1's reader may give the shared `obs` other numeric types than the file holds; a modality's `obs` reads
-  as written).
+- The sample sheet columns are carried with their types, in the shared `obs` and in each modality's `obs` alike, except
+  the file columns (`R1`, `R2`, `paired_end`), which describe the sequencing files, not the design. mudata 0.4.1's
+  reader may give the shared `obs` other numeric types than the file holds; a modality's `obs` reads as written.
   HDF5 and Bioconductor's reader have no NA, so a gap is an empty string in a text column and NaN in a numeric column.
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
-- The runs or lanes of a sample are recorded, so one sample is not assumed to be one library: `R1` (the sample sheet's
-  comma-separated FASTQ files), `n_fastq` (their number), and `uns['sample_files']`, a table (`sample`, `file`) of the
-  files merged into each sample, by name without directories, in order. The reads of each file are not recorded: the
-  files are concatenated before any counting.
-- Reads through the workflow's filter, from its merged report per sample (`uns['read_accounting']` names the filter):
-
-  | Column | Meaning |
-  | --- | --- |
-  | `reads_sequenced` | reads entering the filter: all files of the sample merged (after any subsampling) |
-  | `reads_filtered` | reads leaving the filter; the route's input after any spike-in removal is `libsize_input` |
-
-  `obsm['filter_discarded']` holds the reads the filter discarded per sample, by its reason (columns as cutadapt or
-  fastp name them). With `filter.trim.quantifier: skip` no filter runs: the columns and `obsm['filter_discarded']` are
-  absent and `uns['read_accounting']['filter']` is `none`. The validator checks that they and `reads_filtered` add up to `reads_sequenced`, and that reads
-  never grow from `reads_sequenced` to `reads_filtered` to `libsize_input`.
-- Reserved sample sheet columns, carried like any other and listed in `uns['reserved_obs']`: `sample_key` (the
-  identifier the sample has in other assays of the same material, e.g. its RNA-seq library) and `donor` (the
-  individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
+- Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
+  the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
   they must have a value for every sample.
-- Library sizes, each with its meaning in `uns['library_sizes']`. DE and normalization name the column they use.
+- Library sizes, never growing from `libsize_mirna` to `libsize_assigned` to `libsize_input`. DE and normalization name
+  the column they use.
 
   | Column | Meaning (UNITAS) |
   | --- | --- |
@@ -99,7 +91,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | index | str | the route's feature ID (UNITAS: the name without the species code; `<name>_<accession>` for matures that share a name) |
   | `name` | str | the name |
   | `kind` | str | `mature` or `arm` |
-  | `accession` | str | miRBase accession or MirGeneDB ID; empty for an arm |
+  | `accession` | str | the reference's own ID of the mature: its miRBase accession (MIMAT), or its MirGeneDB ID (a star feature included); empty for an arm. The join key to the reference the object was built from |
   | `mirbase_name` | str | the mature's miRBase ID (`hsa-let-7a-5p`); empty for an arm and from MirGeneDB |
   | `mirbase_accession` | str | the mature's miRBase accession (MIMAT); empty for an arm, and from MirGeneDB where its GFF has no alias |
   | `sequence` | str | the mature sequence (DNA); empty for an arm |
@@ -108,8 +100,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `hairpin_accessions` | str | their MI accessions, in the order of `mirbase_hairpins` |
   | `arm` | str | `5p`, `3p` (or both, comma-separated, when the hairpins differ) |
   | `same_sequence` | str | other matures with the identical sequence, comma-separated |
-  | `route_reads` | bool | false when the route counts this sequence's reads under another name of `same_sequence` |
-  | `counted_in` | str | where the feature can have counts: `all` layers; `all_forms` only (an `arm` feature: its reads have no placement); `none` (`route_reads` false). A zero in a layer the feature cannot be counted in is not a measurement |
+  | `counted_in` | str | where the feature can have counts: `all` layers; `all_forms` only (an `arm` feature: its reads have no placement); `none` (the route counts this sequence's reads under another name of `same_sequence`). A zero in a layer the feature cannot be counted in is not a measurement |
 
   The miRBase columns are the join keys to other resources, from the release the reference records
   (`uns['reference']`). The route's names (index, `name`, `hairpins`) are UNITAS's: no species code, and a reference
@@ -117,9 +108,9 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   hairpins are joined by sequence, never by name rule, and one route hairpin can stand for several miRBase hairpins.
   A MirGeneDB reference records no miRBase names; its matures' MIMAT accessions come from the aliases in its GFF.
 
-  How the route treats miRNAs with identical mature sequences is recorded (`same_sequence`, `route_reads`,
-  `uns['route_counting']`). UNITAS: they count as one, all their reads on the member with `route_reads` true (the
-  name UNITAS keeps for the sequence); the others have no reads (`counted_in` `none`).
+  How the route treats miRNAs with identical mature sequences is recorded in `same_sequence` and `counted_in`. UNITAS:
+  they count as one, all their reads on one member (the name UNITAS keeps for the sequence); the others have no reads
+  (`counted_in` `none`).
 
 ## 3. The `isomir` modality
 
@@ -132,7 +123,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   Bases that match the hairpin are templated.
   A read outside the window is still counted on its miRNA, without variant fields.
   Signs follow mirGFF3: `+` is a shift towards the 3' end.
-- **`var`**: the variant fields (`iso_5p` to `cigar` below) are missing (NA) on every row without placement, and
+- **`var`**: the variant fields (`iso_5p` to `variant` below) are missing (NA) on every row without placement, and
   only there, so a filter on them alone cannot take an unplaced read for the mature sequence (`iso_5p == 0` is NA,
   not true, for such a row). The integer variant fields are nullable integers (`Int64`). On a placed row, absent
   details are 0 or an empty string. No other column has missing values.
@@ -149,11 +140,9 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | `iso_snv` | int | substitutions (0 or 1) |
   | `iso_snv_pos`, `iso_snv_region` | int, str | the 1-based position on the read; its mirGFF3 region by that position: `seed` 2-7, `central_offset` 8, `central` 9-12, `central_supp` 13-17, `other` |
   | `iso_snv_ref`, `iso_snv_alt` | str | the hairpin base and the read base |
-  | `variant`, `cigar` | str | mirGFF3 `Variant` (`NA`: the mature sequence) and `Cigar` |
+  | `variant` | str | mirGFF3 `Variant` (`NA`: the mature sequence) |
   | `hits` | int | the number of miRNAs the read is counted on in this object |
   | `weight` | float | the share of the read's counts in this row, the same in every sample; a read's rows add up to it once |
-  | `route_name` | str | the route's names for the read that lead to this miRNA (comma-separated). UNITAS: its hits in the annotation matrix |
-  | `route_hits` | int | the read's number of hits in the route (UNITAS: its hits in the annotation matrix; at least `hits`) |
 
 - **How a read is assigned** (UNITAS, #554): from its hits in UNITAS's annotation matrix, which lists each read with
   all its best hits the same in every sample; each hit goes to the feature its name resolves to. A read whose hits go
@@ -164,10 +153,10 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
   table are checked equal, read by read.
 
-- **The route's own rows** (UNITAS): `obsm['route_rows']`, samples by the route's rows (sparse, float64), with
-  `uns['route_rows']['route_name']` and `['route_sequence']` naming its columns, as the route listed them. They are not
-  the assignment in `X` (above), so the route's own tables are exported from these rows; the validator checks that
-  they add up to `X` per sample.
+- **The route's own rows** (UNITAS's miR table) are not in the object: they are not the assignment in `X` (above),
+  and UNITAS's own tables stay the route's raw output in `quant/unitas/`. (They were `obsm['route_rows']` until #549's
+  readers work: Bioconductor's MuData cannot read a sparse `obsm`, which the validator therefore refuses in every
+  modality.)
 
 ### mirGFF3
 
@@ -178,17 +167,32 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | mirGFF3 | MuData |
 | --- | --- |
 | `Expression` per sample | `mod['isomir'].X` |
-| a line: `Read`, `Name`, `Parent`, start/end, `Cigar`, `Hits`, `Filter` | a row of `mod['isomir'].var` (`read`, `mirna`, `hairpin`, `start`, `end`, `cigar`, `hits`) |
-| `Variant` (with `Cigar` and `Read` for the details) | the typed variant columns |
+| a line: `Read`, `Name`, `Parent`, start/end, `Hits`, `Filter` | a row of `mod['isomir'].var` (`read`, `mirna`, `hairpin`, `start`, `end`, `hits`) |
+| `Variant` (with `Cigar` and `Read` for the details) | the typed variant columns (`Cigar` stays in the file) |
 | `COLDATA` | the shared `obs` |
-| header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | `uns['provenance']['mirgff3']`, `uns['reference']` |
-| `placement`, `weight`, `route_name`, `route_hits` (this workflow's attributes) | the same columns |
+| header (version, `source-ontology`, `TOOLS`, reference checksums, placement window) | the miRNA database and release in `uns['reference']`; the rest stays in the file |
+| `placement`, `weight` (this workflow's attributes) | the same columns; `route_name` and `route_hits` (the route's own names and hits for the read) stay in the file |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
 file, and missing variant fields in the object.
-No `UID` is written: the MINTplates encoding mirtop uses for it has its own terms of use. mirGFF3 1.2 lists `UID` as
-required, and mirtop 0.4.30's validator and `mirtop stats` stop without it, so the file is not yet mirtop-compatible;
-`Read` carries the sequence a UID would encode.
+This file names reads by the route's features and hairpins, gives each line the read's share (`weight`) and writes no
+`UID`, so mirtop's database-dependent commands find none of its lines. For mirtop and isomiRs, a copy is made from it
+(`quant/unitas/unitas.mirtop.gff`, delivered as `exprs/isomirs.mirtop.gff`; a miRBase dump only;
+`scripts/unitas_mirtop.py`):
+
+| Route's mirGFF3 | mirtop copy |
+| --- | --- |
+| `Name`: the feature (`mod['mirna']` var name) | the mature's miRBase ID (`mirbase_name`), or the identical mature miRBase annotates on the read's hairpin (UNITAS counts `hsa-miR-199a-3p`'s and `hsa-miR-199b-3p`'s one sequence under one name wherever the read lies); the feature is `mirna_id` |
+| seqid, `Parent`: the route's hairpin | the release's hairpin of that sequence whose GFF3 lists the mature, else one listing a mature of the same sequence (first by ID); the route's is `hairpin_id` |
+| `Expression`: the read's share on this feature | the read's whole count, on each feature it is on (mirtop's convention); `Hits`, `weight` unchanged |
+| no `UID` | mirtop's sequence code (`mirtop.mirna.realign.make_id`), checked to decode to the read |
+
+Left out, and counted in its `## MIRTOP:` header line: reads with a base other than A, C, G or T (mirtop has no UID for
+them and stops on them), features without a miRBase name (hairpin arms without a mature), and matures the release's
+GFF3 annotates on the read's hairpin neither under their name nor under another of their sequence (a mature that lies
+inside, or overlaps, another one annotated there, or that the GFF3 annotates on no hairpin). A read count that is not whole stops it. mirtop 0.4.30's validator takes
+every line, and `mirtop export --format isomir` (with the release's `hairpin.fa` and GFF3, which the
+`## MIRTOP_REFERENCE:` line names by checksum) keeps every line, which `isomiRs::IsomirDataSeqFromMirtop` reads.
 
 ## 4. Consistency between levels
 
@@ -196,35 +200,32 @@ The validator checks, for every miRNA and sample, that each `mirna` layer equals
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
 (`canonical` ≤ `templated` ≤ `templated_tails` ≤ `all_forms`).
 
-UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, so it equals the route's own rows
-(`mod['isomir'].obsm['route_rows']`) summed per name (as UNITAS shortens it), not a layer per miRNA. The mirGFF3 step
-checks this for every name and sample and stops on a difference; the tests reproduce the delivered `mir_counts.tsv` and
-`isomir_counts.tsv` from the object, also for a read UNITAS lists under two names. The validator also checks that a
-read's share on each miRNA is the same in every sample (`weight`).
+UNITAS: its own miRNA table (`mir_counts.tsv`) sums every read per UNITAS name, not a layer per miRNA. The mirGFF3
+step checks that UNITAS's miR-table rows add up to that table for every name and sample, and that each sample's miRNA
+reads in the annotation matrix equal its miR table's, read by read, and stops on a difference. The validator also
+checks that a read's share on each miRNA is the same in every sample (`weight`).
 
 ## 5. Integrity
 
 These stop the rule; nothing becomes zero or empty silently:
 
-- a counted sample without a sample sheet row or library sizes; a sample sheet without `R1`;
+- a counted sample without a sample sheet row or library sizes; a reference record without the miRNA database or release;
 - a route name that is neither a mature nor a hairpin arm of the reference; a mature sequence in no hairpin;
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types, missing values (variant fields missing exactly on the
-  rows without placement), `counted_in` against `kind` and `route_reads`, the sums of section 4, `hits` and `weight`,
-  library sizes, provenance.
+  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 4, `hits`
+  and `weight`, library sizes, the `uns` keys, no sparse `obsm`.
 
-## 6. Provenance (`uns`)
+## 6. `uns`
 
 | Key | Content |
 | --- | --- |
 | `contract` | name, version (`0`), this document |
 | `route` | e.g. `unitas` |
-| `provenance` | `tool`, `image`, `workflow_commit` (the configuration's `workflow_commit`, else `UNRECORDED`), `mirgff3` (the file's header: version, `source-ontology`, `TOOLS`, reference checksums, placement window) |
-| `reference` | the route's reference record (UNITAS: `reference.tsv`): miRNA database and release, dump, verification. Paths keep only their file or folder name; the validator rejects storage paths |
+| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
-| `library_sizes` | the meaning of each library-size column |
-| `route_counting` | how the route counts multi-hit reads, identical mature sequences and tails |
+| `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
 
 "Canonical" depends on the reference: a miRNA's dominant 5' form can be an `iso_5p` against miRBase and the mature in
 MirGeneDB, so the reference is part of every object.

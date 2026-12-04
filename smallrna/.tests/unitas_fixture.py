@@ -151,6 +151,27 @@ def write_release_hairpins(path, records=RELEASE_HAIRPINS):
     path.write_text('\n'.join(lines) + '\n')
 
 
+# The release's miRBase GFF3 for those hairpins: each mature on the hairpins that hold it, except that miR-9002-3p is
+# annotated on mmu-mir-9002-2 only (so the mirtop copy names that hairpin for its reads).
+# As miRBase does, the GFF3 annotates a mature on its own hairpins only, not on every hairpin with its sequence: the
+# identical miR-9003a-3p and miR-9003b-3p each on its own hairpin, and miR-9002-3p on the second of its two hairpins.
+OWN_HAIRPINS = {'miR-9003a-3p': 'mmu-mir-9003a', 'miR-9003b-3p': 'mmu-mir-9003b', 'miR-9002-3p': 'mmu-mir-9002-2'}
+
+
+def write_mirbase_gff3(path):
+    lines, start = ['##gff-version 3', '# microRNAs:               miRBase v22'], 1000
+    for name, accession, hairpin in RELEASE_HAIRPINS:
+        lines.append('chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias={};Name={}'.format(
+            start, start + len(hairpin) - 1, accession, accession, name))
+        for mature, mimat, seq in MATURES:
+            if seq in hairpin and OWN_HAIRPINS.get(mature, name) == name:
+                at = start + hairpin.find(seq)
+                lines.append('chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID={};Alias={};Name=mmu-{};Derives_from={}'.format(
+                    at, at + len(seq) - 1, mimat, mimat, mature, accession))
+        start += 1000
+    path.write_text('\n'.join(lines) + '\n')
+
+
 def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, labels=None):
     """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables and annotation matrix, mir_counts.tsv and
     isomir_counts.tsv (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR
@@ -159,6 +180,7 @@ def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, lab
     in the matrices. Returns the miR tables; each sample's matrix is beside its table."""
     write_dump(base / 'dump')
     write_release_hairpins(base / 'hairpin.fa')
+    write_mirbase_gff3(base / 'mirbase.gff3')
     tables, simplified = [], []
     for sample, scale in zip(SAMPLES, scales):
         out = base / 'unitas' / sample
@@ -182,7 +204,7 @@ def run(base, tables):
     return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_mirgff3.py'), '--dump', str(base / 'dump'), '--organism', 'mus_musculus',
                            '--reference', str(base / 'reference.tsv'), '--mir-counts', str(base / 'mir_counts.tsv'),
                            '--tool', 'gcfntnu/unitas:test', '--gff', str(base / 'unitas.mirgff3.gff'),
-                           '--features', str(base / 'unitas_mirna_features.tsv'), '--route-rows', str(base / 'unitas_route_rows.tsv'),
+                           '--features', str(base / 'unitas_mirna_features.tsv'),
                            '--tables', *map(str, tables),
                            '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables],
                            '--mirbase-hairpins', *([str(base / 'hairpin.fa')] if (base / 'hairpin.fa').exists() else [])],

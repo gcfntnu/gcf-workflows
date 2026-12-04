@@ -135,9 +135,6 @@ def test_a_read_unitas_names_differently_per_sample_is_split_the_same_in_every_s
         row = by[(SWITCH_READ, mirna)]
         assert row['counts'] == {0: 4.0, 1: 4.0} and (row['hits'], row['route_hits'], row['weight']) == (2, 2, 0.5)
     assert by[(SWITCH_READ, 'miR-9002-5p')]['placement'] == 'placed' and by[(SWITCH_READ, 'miR-9001-5p')]['placement'] == 'beyond_limits'
-    # UNITAS's own rows are kept as listed, per sample
-    route = (tmp_path / 'unitas_route_rows.tsv').read_text()
-    assert 'miR-9001-5p(3A->C) \t{}\t4.0\t0.0'.format(SWITCH_READ) in route
 
 
 def test_a_shared_read_follows_the_miRNAs_own_reads_over_all_samples(tmp_path):
@@ -233,6 +230,31 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', select, printshell=True, target=H5MU)
     assert returncode == 0, output
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
+    # an earlier miRBase run's mirtop copy would be delivered with the MirGeneDB results: stop
+    stale = tmp_path / 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff'
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.symlink_to(tmp_path / 'gone.gff')
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode != 0 and 'the mirtop copy of an earlier miRBase run remains' in output, output[-2000:]
+    stale.unlink()
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode == 0, output
+
+
+def test_the_mirtop_copy_is_planned_and_delivered_for_a_mirbase_dump(tmp_path):
+    """#549 readers: the mirGFF3's mirtop copy, in the mirtop image, from the release's hairpins and GFF3."""
+    returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
+    assert returncode == 0, output
+    block = rule_block(output, 'unitas_mirtop')
+    assert 'unitas_mirtop.py --gff data/tmp/smallrna/quant/unitas/unitas.mirgff3.gff' in block
+    assert '--features data/tmp/smallrna/quant/unitas/unitas_mirna_features.tsv' in block and '--dump data/ext/unitas/' in block
+    assert '/fasta/hairpin.fa' in block and '--mirbase-gff data/ext/mirbase/mus_musculus/release-' in block and '/anno/genes.' in block
+    assert '--output data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in block
+    delivered = rule_block(output, 'bfq_level2_mirtop')
+    assert 'data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in delivered and 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff' in delivered
 
 
 def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):
@@ -247,7 +269,8 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
-    assert '--sample-info data/tmp/sample_info.tsv' in build and '--workflow-commit UNRECORDED' in build
+    assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
+    assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
     assert returncode == 0, output
     exported = rule_block(output, 'unitas_export')

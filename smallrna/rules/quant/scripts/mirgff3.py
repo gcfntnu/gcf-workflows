@@ -26,7 +26,7 @@ mirGFF3 (Desvignes et al. 2019): one line per (read, miRNA), seqid the hairpin, 
 (end = start + read length - 1, the added bases included), attributes Read, Name (the miRNA feature), Parent (hairpin),
 Variant, Cigar, Hits, Expression (one count per sample, in COLDATA order) and Filter. Cigar is `M` runs over the
 templated part, the hairpin base at a substitution, then `<n>I` for the added bases. Filter PASS; PASS:ignore for a
-read without variant fields. No UID: the MINTplates code mirtop uses for it has its own terms.
+read without variant fields. No UID: mirtop's copy of the file (unitas_mirtop.py) adds them.
 Attributes of this workflow, lower case: `placement`, `weight`, the route's own names for the read on this miRNA
 (`route_name`) and its number of hits in the route (`route_hits`).
 """

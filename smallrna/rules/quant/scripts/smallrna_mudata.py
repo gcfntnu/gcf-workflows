@@ -1,10 +1,11 @@
 #!/usr/bin/env python
 """The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
-modalities `mirna` and `isomir` over one sample table, built from the route's mirGFF3 and miRNA features.
+modalities `mirna` and `isomir` over one sample table, built from the route's mirGFF3 and miRNA features. It holds
+what downstream analysis needs: counts, the sample design, library sizes, and the features' and isomiRs' annotation.
+Provenance and QC (images, commits, files, filter reports) are recorded elsewhere, not in the object.
 
     smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
-        --sample-info sample_info.tsv --class-summary annotations.tsv --reference reference.tsv \\
-        --image IMAGE --workflow-commit COMMIT --output unitas.h5mu
+        --sample-info sample_info.tsv --class-summary annotations.tsv --reference reference.tsv --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv
@@ -15,8 +16,6 @@ mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
 import collections
-import json
-import os
 import re
 import sys
 
@@ -30,21 +29,21 @@ CONTRACT_VERSION = '0'
 MODALITIES = ('mirna', 'isomir')
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
-                 'route_reads': bool, 'counted_in': str}
+                 'counted_in': str}
 MIMAT = re.compile(r'MIMAT\d{7}')
 MI = re.compile(r'MI\d{7}')
 # Where a miRNA feature can have counts: `all` layers; only `all_forms` (an arm feature: its reads have no placement);
-# `none` (a mature whose identical sequence the route counts under another name of `same_sequence`). A zero in a layer
-# the feature cannot be counted in is not a measurement.
+# `none` (a mature whose identical sequence the route counts under another name of `same_sequence`; no counts in any
+# layer). A zero in a layer the feature cannot be counted in is not a measurement.
 COUNTED_IN = ('all', 'all_forms', 'none')
 # The variant fields describe a read's placement on its miRNA: missing (NA) on a row without placement, never 0 or empty
 # there, so that a filter on them alone cannot take an unplaced read for the mature sequence.
 VARIANT_FIELDS = ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_add3p_nt', 'iso_snv', 'iso_snv_pos', 'iso_snv_region', 'iso_snv_ref',
-                  'iso_snv_alt', 'variant', 'cigar')
+                  'iso_snv_alt', 'variant')
 ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'placement': str, 'iso_5p': int,
                   'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
-                  'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'cigar': str, 'hits': int,
-                  'weight': float, 'route_name': str, 'route_hits': int}
+                  'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'hits': int,
+                  'weight': float}
 LIBRARY_SIZES = collections.OrderedDict([
     ('libsize_input', "reads the route classified: the sum of UNITAS's top-level classes (annotations.tsv), i.e. its "
                       "input after the workflow's filters"),
@@ -52,35 +51,10 @@ LIBRARY_SIZES = collections.OrderedDict([
     ('libsize_mirna', "reads on the organism's miRNAs, every form: the sum of mod['isomir'].X, also "
                       "mod['mirna'].layers['all_forms'] and UNITAS's mir_counts.tsv per sample")])
 UNASSIGNED = ('no annotation', 'low_complexity')
-# Reads through the workflow's filter, per sample, from its merged report (cutadapt or fastp): obs columns, and the
-# reads it discarded by reason in obsm['filter_discarded'] (columns as the filter names them).
-READ_ACCOUNTING = collections.OrderedDict([
-    ('reads_sequenced', 'reads entering the filter: all FASTQ files of the sample merged (after any subsampling)'),
-    ('reads_filtered', "reads leaving the filter; the route's input after any spike-in removal is libsize_input")])
-FILTERS = ('cutadapt', 'fastp', 'none')  # none: filter.trim.quantifier skip, no filter and no report
 # Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
-RESERVED_OBS = collections.OrderedDict([
-    ('sample_key', 'the identifier this sample has in other assays of the same material (e.g. its RNA-seq library)'),
-    ('donor', 'the individual or source the sample comes from, for paired or repeated designs')])
-ROUTE_COUNTING = {
-    'unitas': {
-        'multi_hits': "The read's miRNA is derived from UNITAS's annotation matrix, which lists all best hits of each "
-                      "read the same in every sample, not from its miR table, which pools reads that trim to one sequence "
-                      "under the miRNA whose hairpin comes first in the reference file (#554). A read whose hits go to "
-                      "several miRNAs is shared in proportion to their reads from reads on one miRNA alone, summed over "
-                      "all samples (an equal share per hit when none has any). `route_hits` is the read's number of "
-                      "hits, `hits` the number of miRNA features they go to and `weight` this feature's share, the same "
-                      "in every sample.",
-        'identical_mature_sequences': "miRNAs with identical mature sequences count as one: all their reads go to the last "
-                                      "of them in the dump's mature file (mod['mirna'].var['route_reads'] true), the name "
-                                      "UNITAS keeps for the sequence; the others (`same_sequence`) get no reads.",
-        'tails': "Reads keep their non-templated 3' tails; UNITAS's own rows, split by tail, are kept in "
-                 "mod['isomir'].obsm['route_rows'].",
-        'names': "A hit names a mature, or the hairpin arm UNITAS placed the read on (route_name); an arm name goes to the "
-                 "mature on the arm, or to the arm's own feature (kind `arm`) when the arm has no mature, or several and "
-                 "the read places on none of them."}}
-
-
+RESERVED_OBS = ('sample_key', 'donor')
+# Sample sheet columns that describe files, not the design: not carried.
+FILE_COLUMNS = ('R1', 'R2', 'paired_end')
 class ContractError(ValueError):
     pass
 
@@ -100,8 +74,8 @@ def encode_column_names(frame):
 
 
 def sample_obs(path, samples):
-    """The sample sheet rows of `samples`, in that order. Text columns get '' for a gap, numeric columns NaN; n_fastq is
-    the number of R1 FASTQ files (runs and lanes) merged into the sample."""
+    """The sample sheet rows of `samples`, in that order, without its file columns (FILE_COLUMNS). Text columns get ''
+    for a gap, numeric columns NaN."""
     with open(path) as fh:
         first = fh.readline().rstrip('\n').split('\t')[0]
     sheet = pd.read_csv(path, sep='\t', index_col=0, dtype={first: str})  # sample IDs as written (007 stays 007)
@@ -111,9 +85,7 @@ def sample_obs(path, samples):
     missing = [s for s in samples if s not in sheet.index]
     if missing:
         fail('{}: no row for samples {}'.format(path, missing))
-    if 'R1' not in sheet.columns:
-        fail('{}: no R1 column, so the FASTQ files of each sample cannot be recorded'.format(path))
-    obs = sheet.loc[list(samples)].copy()
+    obs = sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
     for column in obs.columns:
         if pd.api.types.is_bool_dtype(obs[column]):
             continue
@@ -121,49 +93,7 @@ def sample_obs(path, samples):
             obs[column] = obs[column].astype('float64') if obs[column].isna().any() else obs[column]
         else:
             obs[column] = [('' if pd.isna(v) else str(v)) for v in obs[column]]
-    obs['n_fastq'] = [len([f for f in r.split(',') if f.strip()]) for r in obs['R1']]
     return obs
-
-
-def filter_reads(filter_name, paths):
-    """{sample: (reads in, reads out, {reason: reads discarded})} of the merged filter reports, one per sample (the
-    sample is the file name without .json). Stops unless the discarded reads and the reads out add up to the reads in."""
-    if filter_name not in FILTERS:
-        fail('--filter must be one of {}, got {!r}'.format(', '.join(FILTERS), filter_name))
-    if filter_name == 'none':
-        if paths:
-            fail('--filter none takes no filter reports, got {}'.format(len(paths)))
-        return {}
-    out = {}
-    for path in paths:
-        sample = os.path.basename(path)[:-len('.json')] if path.endswith('.json') else fail('{}: not a .json report'.format(path))
-        with open(path) as fh:
-            report = json.load(fh)
-        try:
-            if filter_name == 'cutadapt':
-                counts = report['read_counts']
-                reads_in, reads_out = counts['input'], counts['output']
-                discarded = {k: v for k, v in counts['filtered'].items() if v is not None}
-            else:
-                reads_in = report['summary']['before_filtering']['total_reads']
-                reads_out = report['summary']['after_filtering']['total_reads']
-                discarded = {k: v for k, v in report['filtering_result'].items() if k != 'passed_filter_reads'}
-        except (KeyError, TypeError) as error:
-            fail('{}: not a merged {} report ({!r} missing)'.format(path, filter_name, error))
-        if reads_out + sum(discarded.values()) != reads_in:
-            fail('{}: {} reads in, but {} out and {} discarded'.format(path, reads_in, reads_out, sum(discarded.values())))
-        out[sample] = (reads_in, reads_out, discarded)
-    return out
-
-
-def sample_files(obs):
-    """{'sample': [...], 'file': [...]}: the FASTQ files (names without directories) merged into each sample, in order."""
-    table = {'sample': [], 'file': []}
-    for sample, r1 in zip(obs.index, obs['R1']):
-        for path in (f.strip() for f in str(r1).split(',') if f.strip()):
-            table['sample'].append(str(sample))
-            table['file'].append(os.path.basename(path))
-    return {k: np.array(v, dtype=object) for k, v in table.items()}
 
 
 def class_sizes(path, samples):
@@ -183,15 +113,14 @@ def class_sizes(path, samples):
 def read_features(path):
     var = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False).set_index('mirna_id')
     var.index.name = None
-    absent = [c for c in MIRNA_COLUMNS if c not in var.columns and c != 'counted_in']
+    absent = [c for c in list(MIRNA_COLUMNS) + ['route_reads'] if c not in var.columns and c != 'counted_in']
     if absent:
         fail('{}: no columns {}'.format(path, absent))
     if var.index.duplicated().any():
         fail('{}: duplicate miRNA features {}'.format(path, sorted(set(var.index[var.index.duplicated()]))[:5]))
     if set(var['route_reads']) - {'True', 'False'}:
         fail('{}: route_reads must be True or False'.format(path))
-    var['route_reads'] = var['route_reads'] == 'True'
-    var['counted_in'] = [counted_in(k, r) for k, r in zip(var['kind'], var['route_reads'])]
+    var['counted_in'] = [counted_in(k, r == 'True') for k, r in zip(var['kind'], var['route_reads'])]
     return var[list(MIRNA_COLUMNS)]
 
 
@@ -212,7 +141,8 @@ def identifier_errors(var, database):
         errors.append('mirna: an arm feature has a miRBase mature name or accession')
     if database == 'mirbase' and ((matures['mirbase_name'] == '').any() or (matures['mirbase_accession'] != matures['accession']).any()
                                   or (var['mirbase_hairpins'] == '').any()):
-        errors.append('mirna: from a miRBase reference, every mature has its miRBase name and accession, and every feature its miRBase hairpins')
+        errors.append('mirna: from a miRBase reference, every mature has its miRBase name, its miRBase accession equal to its accession, '
+                      'and every feature its miRBase hairpins')
     if database == 'mirgenedb' and ((var['mirbase_name'] != '') | (var['mirbase_hairpins'] != '') | (var['hairpin_accessions'] != '')).any():
         errors.append('mirna: a MirGeneDB reference records no miRBase names or hairpins')
     return errors
@@ -257,21 +187,11 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def read_route_rows(path, samples):
-    """(names, sequences, samples-by-rows sparse float64) of the route's own rows (unitas_mirgff3.py --route-rows)."""
-    table = pd.read_csv(path, sep='\t', dtype={'route_name': str, 'route_sequence': str}, keep_default_na=False)
-    if list(table.columns[:2]) != ['route_name', 'route_sequence'] or list(table.columns[2:]) != list(samples):
-        fail('{}: expected route_name, route_sequence and the samples {}, got {}'.format(path, list(samples), list(table.columns)))
-    counts = sp.csr_matrix(table[list(samples)].to_numpy(dtype='float64').T)
-    return table['route_name'].tolist(), table['route_sequence'].tolist(), counts
-
-
-def build(gff, features, sample_info, class_summary, reference, route, image, workflow_commit, route_rows, filter_name,
-          filter_reports):
+def build(gff, features, sample_info, class_summary, reference, route):
     import anndata as ad
     import mudata
 
-    header, samples, rows = mirgff3.read(gff)
+    _, samples, rows = mirgff3.read(gff)
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
@@ -284,48 +204,23 @@ def build(gff, features, sample_info, class_summary, reference, route, image, wo
     obs['libsize_input'] = [sizes[s][0] for s in samples]
     obs['libsize_assigned'] = [sizes[s][1] for s in samples]
     obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
-    reads = filter_reads(filter_name, filter_reports)
-    discarded = None
-    if filter_name != 'none':
-        absent = [s for s in samples if s not in reads]
-        if absent:
-            fail('no {} report for samples {}'.format(filter_name, absent))
-        obs['reads_sequenced'] = [float(reads[s][0]) for s in samples]
-        obs['reads_filtered'] = [float(reads[s][1]) for s in samples]
-        discarded = pd.DataFrame([reads[s][2] for s in samples], index=obs.index).fillna(0).astype('float64')
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
-    # The route's own rows, kept as the route counted them (one read can be in several rows, which the isomiR rows add
-    # up): its own tables are exported from these, not from the isomiR rows.
-    rr_names, rr_sequences, rr_counts = read_route_rows(route_rows, samples)
-    isomir.obsm['route_rows'] = rr_counts
-    isomir.uns['route_rows'] = {'route_name': np.array(rr_names, dtype=object), 'route_sequence': np.array(rr_sequences, dtype=object)}
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
     with open(reference, newline='') as fh:
         ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
-    # A deliverable names its references, not the facility's storage: a path keeps only its file or folder name
-    # (the dump's name with its release, the content-named annotation GFF3).
-    ref = {k: os.path.basename(v.rstrip('/')) if v.startswith('/') else v for k, v in ref.items()}
     mdata = mudata.MuData({'mirna': mirna, 'isomir': isomir})
     mdata.obs = obs.copy()
     mdata.uns['contract'] = {'name': 'smallrna MuData', 'version': CONTRACT_VERSION, 'document': 'smallrna/docs/anndata-contract.md'}
     mdata.uns['route'] = route
-    mdata.uns['provenance'] = {'tool': route, 'image': image, 'workflow_commit': workflow_commit,
-                               'mirgff3': {k: v for k, v in header.items() if k != 'COLDATA'}}
-    mdata.uns['reference'] = ref
+    # The miRNA reference the names come from; the rest of the route's reference record is provenance, kept elsewhere.
+    missing = [k for k in ('mirna_database', 'mirna_release') if not ref.get(k)]
+    if missing:
+        fail('{}: no {}'.format(reference, ', '.join(missing)))
+    mdata.uns['reference'] = {'mirna_database': ref['mirna_database'], 'mirna_release': ref['mirna_release']}
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
-    mdata.uns['library_sizes'] = dict(LIBRARY_SIZES)
-    if discarded is None:
-        mdata.uns['read_accounting'] = {'filter': 'none', 'note': 'no filter ran (filter.trim.quantifier: skip), so no read accounting'}
-    else:
-        mdata.obsm['filter_discarded'] = discarded
-        mdata.uns['read_accounting'] = dict(READ_ACCOUNTING, filter=filter_name,
-                                            filter_discarded="obsm['filter_discarded']: reads the filter discarded, by its reason")
-    mdata.uns['sample_files'] = sample_files(obs)
-    mdata.uns['reserved_obs'] = dict(RESERVED_OBS)
-    mdata.uns['route_counting'] = ROUTE_COUNTING.get(route, {})
     if names:
         mdata.uns['obs_column_names'] = names
     return mdata
@@ -386,8 +281,7 @@ def check(mdata):
     for column in mdata.obs.columns:
         if not pd.api.types.is_numeric_dtype(mdata.obs[column]) and mdata.obs[column].isna().any():
             errors.append('obs[{!r}] has missing values; text gaps are empty strings'.format(column))
-    filtered = mdata.uns.get('read_accounting', {}).get('filter') != 'none'
-    for column in list(LIBRARY_SIZES) + (list(READ_ACCOUNTING) if filtered else []):
+    for column in LIBRARY_SIZES:
         if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
             errors.append('obs[{!r}] must be present and finite'.format(column))
     for column in RESERVED_OBS:
@@ -401,12 +295,31 @@ def check(mdata):
         errors.append('isomir: X must be sparse')
     if set(mirna.var['kind']) - {'mature', 'arm'}:
         errors.append("mirna: var['kind'] must be mature or arm")
-    expected_in = [counted_in(k, bool(r)) for k, r in zip(mirna.var['kind'], mirna.var['route_reads'])]
-    if list(mirna.var['counted_in']) != expected_in:
-        errors.append("mirna: var['counted_in'] must follow kind and route_reads ({})".format(', '.join(COUNTED_IN)))
-    matures = mirna.var[mirna.var['kind'] == 'mature']
-    if (matures['sequence'] == '').any() or (matures['accession'] == '').any():
+    kinds, where = mirna.var['kind'].astype(str), mirna.var['counted_in'].astype(str)
+    if (~where.isin(COUNTED_IN)).any() or ((kinds == 'mature') & (where == 'all_forms')).any() or ((kinds == 'arm') & (where == 'all')).any():
+        errors.append("mirna: var['counted_in'] must be all or none for a mature, all_forms or none for an arm")
+    # a feature in no layer names a counted feature of its own sequence, which counts its reads (#575 review)
+    sequence = dict(zip(mirna.var_names, mirna.var['sequence'].astype(str)))
+    counted = set(mirna.var_names[(where != 'none').to_numpy()])
+    unresolved = [n for n, s in zip(mirna.var_names[(where == 'none').to_numpy()], mirna.var['same_sequence'].astype(str)[(where == 'none').to_numpy()])
+                  if not sequence[n] or not any(sequence.get(m) == sequence[n] for m in counted & set(s.split(',')))]
+    if unresolved:
+        errors.append("mirna: a feature counted in no layer must name, in same_sequence, the feature that counts its "
+                      "sequence: {}".format(unresolved[:5]))
+    if mdata.uns.get('route') == 'unitas':   # UNITAS counts matures of one sequence as one: one counted member per group (#575 review)
+        groups = collections.defaultdict(list)
+        for n, k, s, w in zip(mirna.var_names, kinds, mirna.var['sequence'].astype(str), where):
+            if k == 'mature' and s:
+                groups[s].append(w != 'none')
+        several = [s for s, members in groups.items() if len(members) > 1 and sum(members) != 1]
+        if several:
+            errors.append('mirna: matures that share a sequence must have exactly one counted member (UNITAS counts them as '
+                          'one); {} sequence(s) have none or several'.format(len(several)))
+    matures = mirna.var[kinds == 'mature']
+    if (matures['sequence'].astype(str) == '').any() or (matures['accession'].astype(str) == '').any():
         errors.append('mirna: a mature feature without sequence or accession')
+    if (mirna.var.loc[kinds == 'arm', 'accession'].astype(str) != '').any():
+        errors.append('mirna: an arm feature has an accession')
     errors += identifier_errors(mirna.var, mdata.uns.get('reference', {}).get('mirna_database'))
     var = isomir.var
     unknown = sorted(set(var['mirna']) - set(mirna.var_names))
@@ -433,8 +346,6 @@ def check(mdata):
         errors.append("isomir: var['hits'] must be the number of rows of the read")
     if not np.allclose(per_read['weight'].sum().to_numpy(), 1.0, rtol=0, atol=1e-9):
         errors.append("isomir: a read's weights must add up to 1")
-    if (var['route_hits'] < var['hits']).any():
-        errors.append("isomir: var['route_hits'] must be at least var['hits']")
     shared = np.flatnonzero(var['hits'].to_numpy() > 1)
     if len(shared):
         # A read's share on each feature is the same in every sample: X of the row = weight x the read's total there.
@@ -463,44 +374,24 @@ def check(mdata):
         errors.append('mirna: X must equal its default layer {}'.format(default))
     if not np.allclose(mdata.obs['libsize_mirna'].to_numpy(dtype=float), _dense(mirna.layers['all_forms']).sum(axis=1), rtol=1e-12, atol=1e-6):
         errors.append("obs['libsize_mirna'] must be the sum of the isomiR counts")
+    sizes = [mdata.obs[c].to_numpy(dtype=float) for c in ('libsize_mirna', 'libsize_assigned', 'libsize_input')]
+    if not all((small <= large * (1 + 1e-9) + 1e-6).all() for small, large in zip(sizes, sizes[1:])):
+        errors.append('obs: library sizes must not grow from libsize_mirna to libsize_assigned to libsize_input')
+    none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
+    if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():
+        errors.append("mirna: a feature counted in no layer (counted_in none) has counts")
     if dict(mdata.uns.get('mirna_layers', {})) != dict(mirgff3.LAYER_RULES):
         errors.append("uns['mirna_layers'] must record the layer rules")
-    for key in ('contract', 'route', 'provenance', 'reference', 'library_sizes'):
+    for key in ('contract', 'route', 'reference'):
         if key not in mdata.uns:
             errors.append('uns lacks {!r}'.format(key))
     reference = mdata.uns.get('reference', {})
     if not reference.get('mirna_database') or not reference.get('mirna_release'):
         errors.append("uns['reference'] must record mirna_database and mirna_release")
-    if any(str(v).startswith('/') for v in mdata.uns.get('reference', {}).values()):
-        errors.append("uns['reference'] holds a storage path; a deliverable names its references by file name")
-    if 'route_rows' in isomir.obsm:
-        rows = isomir.uns.get('route_rows', {})
-        n = isomir.obsm['route_rows'].shape[1]
-        if not sp.issparse(isomir.obsm['route_rows']):
-            errors.append("isomir: obsm['route_rows'] must be sparse")
-        if any(len(rows.get(k, [])) != n for k in ('route_name', 'route_sequence')):
-            errors.append("isomir: uns['route_rows'] must name every column of obsm['route_rows']")
-        elif not np.allclose(np.asarray(isomir.obsm['route_rows'].sum(axis=1)).ravel(), np.asarray(isomir.X.sum(axis=1)).ravel(),
-                             rtol=1e-9, atol=1e-6):
-            errors.append("isomir: the route's own rows (obsm['route_rows']) do not add up to the isomiR counts per sample")
-    obs = mdata.obs
-    if mdata.uns.get('read_accounting', {}).get('filter') not in FILTERS:
-        errors.append("uns['read_accounting'] must name the filter ({})".format(', '.join(FILTERS)))
-    elif mdata.uns['read_accounting']['filter'] != 'none':
-        if not (obs['reads_sequenced'] >= obs['reads_filtered']).all() or not (obs['reads_filtered'] >= obs['libsize_input'] * (1 - 1e-9) - 1e-3).all():  # libsize_input is a float sum
-            errors.append('obs: reads must not grow from reads_sequenced to reads_filtered to libsize_input')
-        discarded = mdata.obsm.get('filter_discarded')
-        if discarded is None or not np.allclose(np.asarray(discarded, dtype=float).sum(axis=1) + obs['reads_filtered'].to_numpy(dtype=float),
-                                                obs['reads_sequenced'].to_numpy(dtype=float)):
-            errors.append("obsm['filter_discarded'] and reads_filtered must add up to reads_sequenced")
-    files = mdata.uns.get('sample_files', {})
-    per_sample = pd.Series(list(files.get('sample', []))).value_counts()
-    if len(files.get('sample', [])) != len(files.get('file', [])) or \
-            [int(per_sample.get(str(s), 0)) for s in obs.index] != [int(n) for n in obs['n_fastq']]:
-        errors.append("uns['sample_files'] must list n_fastq files for every sample")
-    for key in ('image', 'workflow_commit'):
-        if key not in mdata.uns.get('provenance', {}):
-            errors.append("uns['provenance'] lacks {!r}".format(key))
+    for name, mod in mdata.mod.items():  # Bioconductor's MuData cannot read a sparse obsm (#549 readers)
+        for key, value in mod.obsm.items():
+            if sp.issparse(value):
+                errors.append("{}: obsm[{!r}] is a sparse obsm, which R's MuData cannot read".format(name, key))
     return errors
 
 
@@ -508,35 +399,6 @@ def validate(mdata):
     errors = check(mdata)
     if errors:
         raise ContractError('; '.join(errors))
-
-
-# Exports of the route's own tables (UNITAS)
-
-def route_rows(mdata):
-    """(route names, route sequences, samples-by-rows counts) of the route's own rows (mod['isomir'].obsm['route_rows'])."""
-    isomir = mdata.mod['isomir']
-    if 'route_rows' not in isomir.obsm:
-        raise ContractError("mod['isomir'] has no obsm['route_rows']: the route's own tables cannot be exported")
-    rows = isomir.uns['route_rows']
-    return [str(n) for n in rows['route_name']], [str(s) for s in rows['route_sequence']], _dense(isomir.obsm['route_rows'])
-
-
-def unitas_mir_counts(mdata):
-    """mir_counts.tsv (unitas_mirtable.py) from the object: the isomiR counts per UNITAS name, as its simplified table."""
-    from unitas_mirgff3 import simplified
-    names, _, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=[simplified(n) for n in names], columns=mdata.obs_names)
-    table = frame.groupby(level=0, sort=True).sum()
-    table.index.name = 'mirna_id'
-    return table
-
-
-def unitas_isomir_counts(mdata):
-    """isomir_counts.tsv (unitas_isomirtable.py) from the object: counts per UNITAS row, `sequence|miR-name`, with the
-    samples sorted by name as that script's pivot writes them."""
-    names, sequences, X = route_rows(mdata)
-    frame = pd.DataFrame(X.T, index=['{}|{}'.format(s, n) for s, n in zip(sequences, names)], columns=mdata.obs_names)
-    return frame.groupby(level=0, sort=True).sum().sort_index(axis=1)
 
 
 # The delivered tables (#560): features as rows, samples as columns in the object's sample order.
@@ -591,10 +453,8 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     b = sub.add_parser('build')
-    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'image', 'workflow-commit', 'route-rows', 'output'):
+    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'output'):
         b.add_argument('--' + name, required=True)
-    b.add_argument('--filter', required=True, choices=FILTERS, help="the workflow's filter (filter.trim.quantifier)")
-    b.add_argument('--filter-reports', nargs='*', default=[], help='the merged filter report of each sample, <sample>.json (none with --filter none)')
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -604,8 +464,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
-        mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route, args.image,
-                      args.workflow_commit, args.route_rows, args.filter, args.filter_reports)
+        mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route)
         try:
             validate(mdata)
         except ContractError as error:
