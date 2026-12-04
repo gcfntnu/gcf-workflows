@@ -105,3 +105,15 @@ synthetic:
     modification: 0.13      # share of the reads of tRNA fragments covering m1A58 or m1G9 with a mismatch there (m1A58 where both;
                             # the mean over five libraries' tRNA reads with one mismatch, #509)
     probe: {reads: 5000}    # decoy reads of one class and source per probe sample (P_decoy_<class>-<source>_<replicate>)
+  lookalikes:               # near look-alikes (#550; decoys.LookAlikes): windows of the decoy sources' molecules one substitution from a
+                            # miRBase mature, or the mature with up to 2 templated bases and 1-3 other bases; from a stream of their own
+    load:                   # reads per read of the miRNA library size: the mean over four libraries (cells, plasma, lung tissue,
+                            # fibroblasts) of the windows' exact reads over the exact miRBase mature reads, times the canonical share;
+                            # 300-fold apart between libraries for tRNA. Y RNA has no window.
+      tRNA-lookalike: 0.001
+      other_ncRNA-lookalike: 0.0001
+      rRNA-lookalike: 0.00002
+      snoRNA-lookalike: 0.00001
+    nuisance: 0.5
+    modification: 0.13
+    probe: {reads: 5000}    # P_decoy_<class>-lookalike_<replicate>
