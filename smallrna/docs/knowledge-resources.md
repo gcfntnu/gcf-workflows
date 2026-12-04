@@ -14,10 +14,12 @@ prepared again, not migrated. The tables hold nothing specific to small RNA; the
 | Rules and the one writer of the tables | [`gcfdb/scripts/mirna_knowledge.py`](../../gcfdb/scripts/mirna_knowledge.py) (`validate`, `write`; standard library only) | `gcfdb/.tests/test_mirna_knowledge.py` |
 | miRBase name table and name resolution | [`gcfdb/mirbase_names.db`](../../gcfdb/mirbase_names.db), [`gcfdb/scripts/mirbase_names.py`](../../gcfdb/scripts/mirbase_names.py) (`build`, `NameTable`; standard library only) | `gcfdb/.tests/test_mirbase_names.py` |
 | Reference collections: seed families and genomic clusters | [`gcfdb/mirbase_collections.db`](../../gcfdb/mirbase_collections.db), [`gcfdb/scripts/mirbase_collections.py`](../../gcfdb/scripts/mirbase_collections.py) (standard library only) | `gcfdb/.tests/test_mirbase_collections.py` |
+| TransmiR's literature set: TF → miRNA | [`gcfdb/transmir.db`](../../gcfdb/transmir.db), [`gcfdb/scripts/transmir.py`](../../gcfdb/scripts/transmir.py) (standard library only) | `gcfdb/.tests/test_transmir.py` |
 | Join to a route's object, with coverage | [`smallrna_knowledge.py`](../rules/quant/scripts/smallrna_knowledge.py) (`join`) | `smallrna/.tests/test_smallrna_knowledge.py` |
 
 Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. The
-first is the [reference collections](#reference-collections) computed from miRBase itself; #582 lists the next ones.
+first are the [reference collections](#reference-collections) computed from miRBase itself and
+[TransmiR](#transmir)'s TF → miRNA statements; #582 lists the next ones.
 
 ## The tables
 
@@ -53,7 +55,7 @@ One row per collection: what a reader needs to know about it, and what a provena
 | `rule` | how the sets were derived from the source, including any threshold |
 | `signed` | `yes` or `no` |
 | `names_release` | the miRBase release of the names the resource uses; empty for a collection that uses no names (one computed from the reference itself) |
-| `names`, `resolved`, `unresolved`, `ambiguous` | distinct names in the source; those with one accession in `names_release`; those not in it; those with more than one. `names` is the sum of the other three; all four are `0` without `names_release` |
+| `names`, `resolved`, `unresolved`, `ambiguous` | distinct names in the source; those resolved in `names_release` (one accession there, or several by the collection's `rule`, as TransmiR's names without a locus number); those not resolved; those with more than one accession there. `names` is the sum of the other three; all four are `0` without `names_release` |
 | `sources` | the source files and their SHA-256, `<file>=<sha256>`, comma-separated, each file once, in file-name order |
 | `terms` | the terms of use as the resource states them, or `none stated` |
 | `terms_url` | where they are stated; may be empty |
@@ -63,7 +65,9 @@ getter's log (#330).
 
 ### `interactions.tsv`
 
-One row per statement of the source.
+One row per statement of the source and miRNA: a statement whose name the collection's `rule` resolves to several
+accessions gives a row for each (TransmiR's names without a locus number: one row per mature their loci share, at
+level `mature`).
 
 | Column | Value |
 |---|---|
@@ -116,7 +120,8 @@ its matures and hairpins in each release the miRBase getter serves (20, 21, 22, 
 - **One release only.** A resource's names are resolved in the release it uses (`names_release`), never in the union of
   releases: the same name can stand for different accessions in different releases.
 - **Exact names.** A name is matched as the source writes it; any clean-up is the prepare script's, stated in its
-  collection's `rule`.
+  collection's `rule` (TransmiR's: surrounding blanks removed, a hairpin name without its locus number read as the
+  matures its numbered loci share).
 - **Ambiguous names** have more than one accession in the release (a rat mature name in 23.1). They are not resolved.
 - **A limit per resource.** The build stops when the share of names not resolved (unresolved and ambiguous) is above the
   resource's limit, which is how a wrongly declared release shows. The record counts every name; `unresolved.tsv` lists
@@ -157,6 +162,37 @@ names (`names_release` empty).
 - The tables are written to `EXT_DIR/mirbase/<organism>/release-<release>/collections/mirbase.<digest>/`, named by a
   digest of the prepare script, the table writer and the identities of the corrected GFF3 and the name table; the build's
   counts are in the release directory's `logs/collections.<digest>.tsv`.
+
+## TransmiR
+
+`gcfdb/transmir.db` prepares the literature set of TransmiR (`db.transmir.release`, `3.0`): transcription factor →
+miRNA statements with an action and a PubMed ID, for human, mouse and rat. TransmiR states its names as miRBase 22
+hairpin names (`names_release` `22`) and its terms as "TransmiR v3.0 is freely available for academic usage."
+
+| Collection | Level | A set | Members |
+|---|---|---|---|
+| `transmir_literature` | `hairpin` | a TF, as TransmiR writes it | the matures of every hairpin a statement names for the TF, both arms, by the name table's links of release 22 (for a name without its locus number, the matures its loci share); weight `1` |
+| `transmir_literature_signed` | `hairpin` | a TF | those of its matures whose statements give one direction and none the other, also through two hairpins of one mature; weight `1` (activation) or `-1` (repression) |
+
+- **Statements** are the lines of the organism (TransmiR's species column), the TF and the name without surrounding
+  blanks. A line without nine fields, a PubMed ID or a known action stops the build. `interactions.tsv` keeps one row
+  per statement and hairpin (or shared mature, below), with TransmiR's kind of evidence (`literature`), PubMed ID and
+  tissue.
+- **Direction:** an activation is `1`, a repression `-1`; "Regulation" and the other wordings of a regulation without a
+  direction are `0`. The qualifier in brackets (`(feedback)`) is not kept.
+- **Names** are resolved exactly in release 22. A name that is not a hairpin name there but the stem of numbered loci
+  (`hsa-mir-1` for `hsa-mir-1-1` and `hsa-mir-1-2`) stands for the matures all its loci share, as miRBase numbers loci
+  with identical matures: a mature of one locus only (`hsa-let-7a-2-3p`) is not what the stem names. Its statements
+  are kept at level `mature`, one row per shared mature; loci that share none stop the build. The build's record lists
+  each stem with its loci. Other names stay unresolved, those of another species (a mouse name in a
+  human line) and names miRBase had renamed by release 20 (`hsa-mir-203`, `hsa-mir-203a` in 20 to 23.1) too. The limit is 15 %
+  of an organism's names: in 3.0 human leaves 11.9 % unresolved, mouse 10.7 % and rat 8.0 %. Names resolve alike in
+  releases 20 to 23.1, so the limit guards the build rather than telling releases apart.
+- The source is kept as downloaded under `EXT_DIR/transmir/<release>/`, pinned in `gcfdb/checksums/transmir.sha256`
+  and checked before every build: TransmiR serves it over HTTP only. The tables are written to
+  `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`, named by a digest of the checksum file, the prepare
+  script, the table writer and the name table's identity; the build's counts are in `logs/transmir.<digest>.tsv` beside
+  them.
 
 ## Weights
 
