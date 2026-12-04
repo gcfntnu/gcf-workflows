@@ -251,12 +251,15 @@ TransmiR and miRPathDB are downloaded from the release store, so `winecellar.url
 
 ## Joining a collection to an object
 
-In the `scanpy` image (pandas and mudata), from the project directory:
+In the `scanpy` image (pandas and mudata), from the project directory, with `tables` a directory the summary lists
+and the route's object under the interim directory (`data/tmp` by default, `interim_dir` or `GCF_INTERIM`):
 
 ```bash
-python src/gcf-workflows/smallrna/rules/quant/scripts/smallrna_knowledge.py join --sets <tables>/sets.tsv \
-    --collection transmir_literature --object quant/unitas/unitas.h5mu --output net.tsv --coverage coverage.tsv
+python src/gcf-workflows/smallrna/rules/quant/scripts/smallrna_knowledge.py join --sets "$tables/sets.tsv" \
+    --collection transmir_literature --object data/tmp/smallrna/quant/unitas/unitas.h5mu --output net.tsv --coverage coverage.tsv
 ```
+
+A signed collection (`transmir_literature_signed`) is joined the same way, here to `signed.tsv`.
 
 `smallrna_knowledge.py join` reads one collection of a `sets.tsv` and the route's object, and writes the sets as the
 object's miRNA features with a coverage table. The prepared tables do not depend on the route, the project or the
@@ -286,10 +289,11 @@ of feature and weight (limma 3.68.5 in the `sartools` image). Signed sets in `ca
 analysis's choice, not the join's.
 
 ```r
-net <- read.delim("net.tsv")
+net <- read.delim("net.tsv")                                   # an unsigned collection
 sets <- split(net$target, net$source)                          # camera, cameraPR, fry, mroast, romer
-signed <- lapply(split(net[, c("target", "weight")], net$source), function(s) { rownames(s) <- NULL; s })   # fry, mroast
 camera(y, sets, design, contrast = 2)
+snet <- read.delim("signed.tsv")                               # a signed collection
+signed <- lapply(split(snet[, c("target", "weight")], snet$source), function(s) { rownames(s) <- NULL; s })   # fry, mroast
 fry(y, signed, design, contrast = 2)
 ```
 
@@ -315,10 +319,13 @@ Coverage, one row per set of the collection, also a set the object holds no memb
 - Pathway sets rest on target-interaction evidence and inherit its bias towards studied miRNAs and genes.
 - Many sets are small against the few hundred miRNAs a sample expresses: at miRPathDB's highest tier most rat sets have
   one member. The coverage table shows each set's size in the object.
-- The resources name miRNAs in miRBase 22 or older (TransmiR 22, miRPathDB 21), so miRNAs added later are in none of
-  their sets. A name miRBase has dropped since is resolved, but the workflow's release has no feature for it.
+- TransmiR and miRPathDB name miRNAs in miRBase 22 and 21, so miRNAs added later are in none of their sets. A mature
+  renamed since keeps its accession and joins; one whose accession miRBase has removed since has no feature in the
+  object and is counted in coverage as a member not in the object. The reference collections use the configured
+  release.
 - A collection exists for an organism only where the resource has it; there is no transfer between species. In an
-  object built from MirGeneDB, a feature whose MirGeneDB entry has no miRBase alias is in no set.
+  object built from MirGeneDB, a feature whose MirGeneDB entry has no miRBase alias is matched only through an
+  identical mature that has one (see the join's identical sequences).
 
 ## Offline
 

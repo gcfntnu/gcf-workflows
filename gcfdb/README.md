@@ -110,7 +110,8 @@ their identity, sources and checks.
 ### miRNA knowledge resources
 
 Getters of miRNA sets and regulator–miRNA relations (#582), keyed by miRBase accession, with names resolved by the
-miRBase name table ([`mirbase_names.db`](mirbase_names.db)). Sources are pinned in `checksums/<getter>.sha256`. The
+miRBase name table ([`mirbase_names.db`](mirbase_names.db)). Sources are pinned in [`checksums/`](checksums/): miRBase's in
+`mirbase_names.sha256`, the others in `transmir.sha256` and `mirpathdb.sha256`. The
 tables, their identity and their use are in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
 
 | Getter | Release (default) | Names in | Terms recorded |
