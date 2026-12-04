@@ -321,13 +321,23 @@ def scores(results, features, rows, suffix='', reference='oracle', way=None):
     return out
 
 
-def entry_calls(results, features, rows, entries, name, suffix=''):
-    """{row: {<test>_<name>_calls<suffix>: share}} (#550): of the `entries` among the features unchanged by design, the
-    share each test calls; an untested entry is not called. `lookalike`: the miRBase matures near look-alike reads of
-    other RNA classes resemble, whose changes come from the look-alike reads a route counts on them; `edited`: the
-    A-to-I site miRNAs, whose edited share, not their total, changes: every such call is false."""
-    scored = [feature for feature, d in features if feature in entries and d == 0]
-    return {row: {'{}_{}_calls{}'.format(test, name, suffix): share([significant(results[(row, test, f)]) for f in scored]) for test in TESTS}
+def entry_targets(features, entries, designed=()):
+    """The `entries` unchanged by design, whatever the routes report (#579): neither among the DE `features` with a
+    designed change nor `designed` to change (also those the DE features leave out, with too few truth reads); an entry
+    no route reports, not a truth miRNA, is unchanged."""
+    design = dict(features)
+    return sorted(e for e in entries if not design.get(e, 0) and e not in designed)
+
+
+def entry_calls(results, features, rows, entries, name, suffix='', designed=()):
+    """{row: {<test>_<name>_calls<suffix>: share}} (#550): of the `entries` unchanged by design (entry_targets), the
+    share each test calls; an entry a route reports no fit for is not called, so the denominator is the same for every
+    route (#579). `lookalike`: the miRBase matures near look-alike reads of other RNA classes resemble, whose changes
+    come from the look-alike reads a route counts on them; `edited`: the A-to-I site miRNAs, whose edited share, not
+    their total, changes: every such call is false."""
+    scored = entry_targets(features, entries, designed)
+    return {row: {'{}_{}_calls{}'.format(test, name, suffix): share([(row, test, f) in results and significant(results[(row, test, f)])
+                                                                     for f in scored]) for test in TESTS}
             for row in rows}
 
 
