@@ -170,13 +170,13 @@ def isomir_var(rows):
 
 def window_errors(window, placed):
     """The contract's rules for uns['placement_window'] (mirgff3.WINDOW_KEYS, each a non-negative integer, not a
-    Boolean) and the placed isomiR rows, whose integer variant fields must lie inside it."""
+    Boolean) and the placed isomiR rows, whose signed-integer variant fields must lie inside it."""
     fields = ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']
     if not isinstance(window, collections.abc.Mapping) or set(window) != set(mirgff3.WINDOW_KEYS) or \
             not all(isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)) and v >= 0 for v in window.values()):
         return ["uns['placement_window'] must record {} as non-negative integers".format(', '.join(mirgff3.WINDOW_KEYS))]
-    if not all(pd.api.types.is_integer_dtype(placed[c]) for c in fields):
-        return ['isomir: the variant fields {} must be integers'.format(', '.join(fields))]
+    if not all(pd.api.types.is_signed_integer_dtype(placed[c]) for c in fields):  # unsigned would wrap in int64
+        return ['isomir: the variant fields {} must be signed integers'.format(', '.join(fields))]
     if placed[fields].isna().any().any():
         return []  # reported as missing variant fields
     offset, added, snv = (int(window[k]) for k in mirgff3.WINDOW_KEYS)
@@ -211,7 +211,10 @@ def build(gff, features, sample_info, class_summary, reference, route):
     import anndata as ad
     import mudata
 
-    header, samples, rows = mirgff3.read(gff)
+    try:
+        header, samples, rows = mirgff3.read(gff)
+    except ValueError as error:  # names the file and line
+        fail(str(error))
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)

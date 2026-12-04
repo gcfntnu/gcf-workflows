@@ -242,3 +242,10 @@ def test_the_placement_window_is_written_to_the_header_and_read_back(tmp_path):
     for bad in ({}, {'PLACEMENT': 'gcf-workflows mirgff3.py'}, {'PLACEMENT': 'MAX_OFFSET 3, MAX_ADDED x, MAX_SUBSTITUTIONS 1'}):
         with pytest.raises(ValueError, match='no placement window'):
             mirgff3.window(bad)
+
+
+def test_a_repeated_header_line_stops_the_read(tmp_path):
+    path = tmp_path / 'route.gff'
+    mirgff3.write(path, [], ['S1'], 'mirbase', '22', ['unitas image:1'], [mirgff3.window_header(), mirgff3.window_header()])
+    with pytest.raises(ValueError, match="header line 'PLACEMENT' is repeated"):
+        mirgff3.read(path)

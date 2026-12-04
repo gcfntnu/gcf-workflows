@@ -299,6 +299,10 @@ def test_the_placement_window_is_the_one_the_reads_were_placed_in(built, tmp_pat
     other = build_object(dict(files, gff=tmp_path / 'wider.gff'))
     assert smallrna_mudata.check(other) == []
     assert dict(other.uns['placement_window']) == {'max_offset': 5, 'max_added': 4, 'max_substitutions': 1}
+    # two window lines that disagree: the build stops, whichever comes last (#580 review)
+    (tmp_path / 'twice.gff').write_text(gff.replace('## COLDATA', '## PLACEMENT: x, MAX_OFFSET 5, MAX_ADDED 3, MAX_SUBSTITUTIONS 1\n## COLDATA', 1))
+    result = build_cli(dict(files, gff=tmp_path / 'twice.gff'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and "header line 'PLACEMENT' is repeated" in result.stderr and not (tmp_path / 'x.h5mu').exists()
     # without the header line the build stops and writes nothing
     (tmp_path / 'none.gff').write_text(''.join(line for line in gff.splitlines(True) if not line.startswith('## PLACEMENT')))
     result = build_cli(dict(files, gff=tmp_path / 'none.gff'), tmp_path / 'x.h5mu')
@@ -419,7 +423,11 @@ def set_layer(mdata, layer, value):
     (lambda m: m.uns['placement_window'].__setitem__('max_offset', -1), "uns['placement_window'] must record"),
     # a fractional offset is not truncated into the window (#580 review)
     (lambda m: set_var(m, 'isomir', 'iso_3p', m.mod['isomir'].var['iso_3p'].astype('Float64').mask(m.mod['isomir'].var['iso_3p'] != 0, 3.5)),
-     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be integers'),
+     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be signed integers'),
+    # an unsigned offset of 2^64 - 1 does not wrap to -1 and pass (#580 review)
+    (lambda m: set_var(m, 'isomir', 'iso_5p', m.mod['isomir'].var['iso_5p'].astype('Float64').mask(m.mod['isomir'].var['iso_5p'] < 0, 0)
+                       .astype('UInt64').mask(m.mod['isomir'].var['iso_3p'] != 0, 2**64 - 1)),
+     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be signed integers'),
     # the fixture has a read trimmed at the 5' end and tailed reads: a narrower window than they were placed in
     (lambda m: m.uns['placement_window'].__setitem__('max_offset', 0), "a placed row lies outside uns['placement_window']"),
     (lambda m: m.uns['placement_window'].__setitem__('max_added', 0), "a placed row lies outside uns['placement_window']"),

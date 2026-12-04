@@ -303,6 +303,8 @@ def read(path):
                 key, _, value = line[2:].strip().partition(':')
                 if line.startswith('## mirGFF3'):
                     key, value = 'mirGFF3', line.split('VERSION', 1)[-1].strip()
+                if key.strip() in header:  # e.g. two PLACEMENT lines: which one the reads were placed with is unknown
+                    raise ValueError('{}:{}: header line {!r} is repeated'.format(path, number_, key.strip()))
                 header[key.strip()] = value.strip()
                 if key.strip() == 'COLDATA':
                     samples = value.strip().split(',') if value.strip() else []
