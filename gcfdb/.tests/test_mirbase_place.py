@@ -228,11 +228,28 @@ class MirbasePlaceTest(unittest.TestCase):
             self.assertEqual(genes.returncode, 0, genes.stderr)
             self.assertIn('miR-30b-5p\tJACYVU010000238.1\t', genes.stdout)  # the reader drops the species prefix
 
-    def test_a_chain_locus_that_is_not_placed_stops(self):
+    def test_a_chain_locus_lifted_elsewhere_is_recorded(self):
+        """miRBase's locus lifts to a place without the hairpin (an identical paralog whose own copy diverged, as
+        rno-mir-344a-2 on mRatBN7.2): the hairpin stays where its sequence is, and the record says where it lifted."""
         self.write(gff=source_gff(dict(SOURCE, **{'rno-mir-1': ('chr1', 701, 780, '+')})))
         result = self.run_script()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        record = self.record()['rno-mir-1']
+        self.assertEqual((record['class'], record['placed'], record['chain_check']), ('exact', '1:501-580+', 'lifted elsewhere'))
+        self.assertRegex(record['lifted_locus'], r'^1:601-680\+ \([0-9]+ differences\)$')
+        self.assertRegex(self.record()['rno-mir-5']['lifted_locus'], r'^1:2401-2460\+ \([0-9]+ differences\)$')
+        self.assertEqual(self.record()['rno-mir-2']['lifted_locus'], 'NA')
+        self.assertIn('1 lifted elsewhere', result.stdout)
+
+    def test_a_lifted_locus_holding_the_hairpin_that_bowtie_missed_stops(self):
+        # rno-mir-1 is also exact at 1:2601-2680, where miRBase's chr1:2721-2800 lifts, but the hits lack it.
+        self.write(genome=genome_text(dict(PLACED, **{'rno-mir-1': [('1', 501, 580, '+'), ('1', 2601, 2680, '+')]})),
+                   gff=source_gff(dict(SOURCE, **{'rno-mir-1': ('chr1', 2721, 2800, '+')})))
+        result = self.run_script()
         self.assertNotEqual(result.returncode, 0)
-        self.assertIn('hairpin rno-mir-1: the chain lifts its chr1:701-780 (+) locus to 1:601-680 (+)', result.stderr)
+        self.assertIn('hairpin rno-mir-1: the chain lifts its chr1:2721-2800 (+) locus to 1:2601-2680+ (0 differences), which '
+                      'holds the hairpin with no more mismatches than its placed loci (1:501-580 (+)), but Bowtie did not report it',
+                      result.stderr)
 
     def test_a_left_out_mature_whose_gff_row_does_not_fit_stops(self):
         rows = source_gff().splitlines()

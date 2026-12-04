@@ -109,4 +109,4 @@ if ORG == 'rattus_norvegicus':
         shell:
             'python {params.script} --species {params.species} --hairpins {input.hairpins} --matures {input.matures} '
             '--gff {input.gff} --hits {input.hits} --genome {input.genome} --chain {input.chain} --alias {input.alias} '
-            '--assembly {params.assembly} --release {params.release} --output {output.gff} --record {output.record} > {log}'
+            '--assembly {params.assembly} --release {params.release} --output {output.gff} --record {output.record} > {log} 2>&1'

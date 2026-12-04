@@ -24,14 +24,18 @@ Checks that stop the build:
   (the coordinates). A mature row of a mismatch locus can therefore differ from miRBase's sequence at those
   mismatches; the record lists such matures (mature_mismatches);
 - chain check: a hairpin with exactly one locus in the corrected GFF3 has that locus lifted by the UCSC chain from
-  miRBase's assembly to the genome's; a cleanly lifted locus (both ends in one chain, length kept) must be one of the
-  hairpin's placed loci. A locus the chain does not lift cleanly is recorded, not checked;
+  miRBase's assembly to the genome's (both ends in one chain, length kept). A lifted locus that is not one of the
+  hairpin's placed loci is recorded with its differences from the hairpin ('lifted elsewhere', e.g. an identical
+  paralog whose own copy diverged in the new assembly; 'lifted, hairpin not placed'), and stops the build when it
+  holds the hairpin with no more mismatches than the placed loci, as Bowtie then missed it. A locus the chain does not
+  lift cleanly is recorded, not checked;
 - a UCSC sequence name of a lifted locus must map to exactly one sequence of the genome through the UCSC alias table.
 
 Writes the GFF3 (miRBase's layout: miRNA_primary_transcript and miRNA rows; `# microRNAs: miRBase v<release>` with a
 `# genome-build-id` of the genome and a `# placement` line) and a TSV record, one row per hairpin: its class
 (exact, several, mismatch, not found), loci, mismatches, mature miRNAs and where their positions came from, the
-matures at a GFF offset that differs from them and those covering a locus's mismatch, and the chain check. A summary is printed.
+matures at a GFF offset that differs from them and those covering a locus's mismatch, the chain check, and a lifted
+locus that is not placed with its number of differences. A summary is printed.
 
 Usage: mirbase_place.py --species CODE --hairpins FASTA --matures FASTA --gff GFF3 --hits BOWTIE --genome FASTA
                         --chain CHAIN.gz --alias TSV --assembly NAME --release LABEL --output GFF3 --record TSV
@@ -85,11 +89,12 @@ def best_loci(loci):
     return sorted({(s, b, e, st): m for s, b, e, st, m in loci if len(m) == fewest}.items())
 
 
-def read_genome(path, wanted):
-    """({seqid: [(start, end, strand)] -> sequence on that strand}, [seqids in file order]) for the wanted intervals,
-    reading the FASTA once, one sequence at a time; the name is the header's first word, as Bowtie reports it."""
+def read_genome(path, wanted, optional=()):
+    """({(seqid, start, end, strand): sequence on that strand}, [seqids in file order]) for the wanted intervals and
+    those optional ones whose sequence the genome has, reading the FASTA once, one sequence at a time; the name is the
+    header's first word, as Bowtie reports it."""
     by_seqid = collections.defaultdict(set)
-    for seqid, start, end, strand in wanted:
+    for seqid, start, end, strand in list(wanted) + list(optional):
         by_seqid[seqid].add((start, end, strand))
     found, order = {}, []
     opener = gzip.open if path.endswith('.gz') else open
@@ -114,7 +119,7 @@ def read_genome(path, wanted):
             elif seqid in by_seqid:
                 chunks.append(line.strip())
     flush(seqid, chunks)
-    missing = sorted(set(by_seqid) - set(order))
+    missing = sorted({seqid for seqid, *_ in wanted} - set(order))
     if missing:
         fail('the genome has no sequence {}'.format(', '.join(missing)))
     return found, order
@@ -280,8 +285,12 @@ def main(argv=None):
     wanted = [locus for loci in placed.values() for locus, _ in loci]
     wanted += [mature_locus(locus, position) for hairpin, loci in placed.items() for locus, _ in loci
                for position in in_hairpin.get(hairpin, {}).values()]
-    genome, order = read_genome(args.genome, wanted)
-    genome_names, alias_rows = set(order), read_alias(args.alias)
+    alias_rows = read_alias(args.alias)
+    # A lifted locus under each name its UCSC sequence has; the genome has one of them (genome_name checks).
+    candidates = [(name,) + target[1:] for target in lifted.values() if target
+                  for row in alias_rows if target[0] in row for name in row]
+    genome, order = read_genome(args.genome, wanted, candidates)
+    genome_names = set(order)
     rank = {seqid: i for i, seqid in enumerate(order)}
 
     record, rows, chain_counts = [], [], collections.Counter()
@@ -298,21 +307,24 @@ def main(argv=None):
                 if genome[mature_locus(locus, position)] != observed[position[0] - 1:position[1]]:
                     fail('mature miRNA {} at {} of hairpin {}: the genome there is not the hairpin sequence'.format(
                         mature, position, hairpin))
-        check = 'no single locus in the GFF3'
+        check, elsewhere = 'no single locus in the GFF3', 'NA'
         if hairpin in lifted:
             target = lifted[hairpin]
             if target is None:
                 check = 'not lifted'
             else:
                 target = (genome_name(alias_rows, genome_names, target[0]),) + target[1:]
-                if not loci:
-                    check = 'lifted, hairpin not placed'
-                elif target not in [locus for locus, _ in loci]:
-                    fail('hairpin {}: the chain lifts its {} locus to {}:{}-{} ({}), which is not a placed locus: {}'.format(
-                        hairpin, '{}:{}-{} ({})'.format(*single[hairpin]), *target,
-                        '; '.join('{}:{}-{} ({})'.format(*locus) for locus, _ in loci)))
-                else:
+                if target in [locus for locus, _ in loci]:
                     check = 'agrees'
+                else:
+                    check = 'lifted elsewhere' if loci else 'lifted, hairpin not placed'
+                    differ = sum(a != b for a, b in zip(genome[target], sequence))
+                    elsewhere = '{}:{}-{}{} ({} differences)'.format(*target, differ)
+                    if loci and differ <= len(loci[0][1]):
+                        fail('hairpin {}: the chain lifts its {} locus to {}, which holds the hairpin with no more mismatches '
+                             'than its placed loci ({}), but Bowtie did not report it'.format(
+                                 hairpin, '{}:{}-{} ({})'.format(*single[hairpin]), elsewhere,
+                                 '; '.join('{}:{}-{} ({})'.format(*locus) for locus, _ in loci)))
         chain_counts[check] += 1
         n_mismatches = len(loci[0][1]) if loci else 'NA'
         kind = 'not found' if not loci else 'mismatch' if n_mismatches else 'several' if len(loci) > 1 else 'exact'
@@ -321,7 +333,7 @@ def main(argv=None):
         record.append((hairpin, accession_of[hairpin], kind, len(loci), n_mismatches,
                        '; '.join('{}:{}-{}{}'.format(*locus) for locus, _ in loci) or 'NA',
                        len(in_hairpin.get(hairpin, {})), source[hairpin], '; '.join(differs.get(hairpin, [])) or 'NA',
-                       '; '.join(covering) or 'NA', check))
+                       '; '.join(covering) or 'NA', check, elsewhere))
         for n, (locus, mismatches) in enumerate(loci, 1):
             identifier = accession_of[hairpin] + ('_{}'.format(n) if n > 1 else '')
             extra = ';placement={}'.format('mismatch;mismatches={}'.format(len(mismatches)) if mismatches else 'exact')
@@ -346,7 +358,7 @@ def main(argv=None):
             out.write('\t'.join((seqid, '.', kind, str(start), str(end), '.', strand, '.', 'ID={};{}'.format(identifier, attrs))) + '\n')
     with open(args.record + '.tmp', 'w') as out:
         out.write('hairpin\taccession\tclass\tloci\tmismatches\tplaced\tmature_mirnas\tmature_positions\tmature_differs\t'
-                  'mature_mismatches\tchain_check\n')
+                  'mature_mismatches\tchain_check\tlifted_locus\n')
         for row in record:
             out.write('\t'.join(map(str, row)) + '\n')
     os.replace(args.output + '.tmp', args.output)
