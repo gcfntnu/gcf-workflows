@@ -161,6 +161,7 @@ A dry run shows only that the job graph can be built. See [what the checks prove
 - [`methods.txt`](methods.txt): methods text for reports. It is not read by the workflow.
 - [Quantification benchmark](benchmark/README.md)
 - [miRNA knowledge resources](docs/knowledge-resources.md): miRNA set tables (miRBase, TransmiR, miRPathDB), how to build, join and read them, and their limits
+- [miRBase on the rat genome](docs/mirbase-rat-placement.md): miRBase 23.1 hairpins placed on mRatBN7.2 by sequence, its checks and the rat outcome (no route reads it yet)
 - [Architecture](../docs/architecture.md), [configuration](../docs/configuration.md), [reference data](../gcfdb/README.md)
 
 ## Credits
