@@ -260,6 +260,7 @@ def write(directory, records, sets, interactions=None, unresolved=None):
     os.makedirs(parent, exist_ok=True)
     staged = tempfile.mkdtemp(prefix='.{}.new.'.format(base), dir=parent)
     try:
+        os.chmod(staged, 0o777 & ~_umask())  # as os.makedirs would make it: mkdtemp's 0700 would hide the tables
         for name, rows in tables.items():
             with open(os.path.join(staged, name), 'w', encoding='utf-8', newline='') as fh:
                 writer = csv.writer(fh, delimiter='\t', quoting=csv.QUOTE_NONE, lineterminator='\n', quotechar=None)
@@ -269,6 +270,12 @@ def write(directory, records, sets, interactions=None, unresolved=None):
         _replace(staged, directory)
     finally:
         shutil.rmtree(staged, ignore_errors=True)
+
+
+def _umask():
+    mask = os.umask(0)
+    os.umask(mask)
+    return mask
 
 
 def _replace(staged, directory):

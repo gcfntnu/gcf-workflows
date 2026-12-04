@@ -112,8 +112,13 @@ their identity, sources and checks.
 miRNA sets and regulator–miRNA relations from public resources are prepared into `collections.tsv`, `sets.tsv` and
 `interactions.tsv`, keyed by miRBase accession, with each source file's SHA-256 and the terms the resource states
 (#582). [`mirna_knowledge.py`](scripts/mirna_knowledge.py) holds the rules and the one writer of these tables; the
-format is defined in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md). No resource is
-prepared yet.
+format is defined in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
+
+The first resource is the **reference collections** of the configured miRBase release
+([`mirbase_collections.db`](mirbase_collections.db), [`mirbase_collections.py`](scripts/mirbase_collections.py)): seed
+families (positions 2 to 8) and genomic clusters (hairpin loci of the corrected GFF3 within 10 kb on one strand, with
+their matures from the name table), written to `EXT_DIR/mirbase/<organism>/release-<release>/collections/mirbase.<digest>/`.
+The digest covers the prepare script, the table writer and the identities of the corrected GFF3 and the name table.
 
 Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`](mirbase_names.db),
 [`mirbase_names.py`](scripts/mirbase_names.py)): every mature and hairpin name and accession of the organism in each

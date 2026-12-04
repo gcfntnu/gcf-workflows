@@ -1,6 +1,8 @@
 """The prepared tables of a miRNA knowledge resource (#582, smallrna/docs/knowledge-resources.md): one way to write
 them, and every rule of the validator failing on its own."""
+import os
 from pathlib import Path
+import stat
 import subprocess
 import sys
 import tempfile
@@ -109,6 +111,15 @@ class WriteTests(unittest.TestCase):
         with self.assertRaisesRegex(mirna_knowledge.ContractError, 'holds other files than the tables: notes.txt'):
             mirna_knowledge.write(self.base / 'out', *resource())
         self.assertEqual([p.name for p in (self.base / 'out').iterdir()], ['notes.txt'])
+
+    def test_the_tables_get_the_mode_of_a_new_directory(self):
+        mask = os.umask(0o022)
+        try:
+            mirna_knowledge.write(self.base / 'out', *resource())
+        finally:
+            os.umask(mask)
+        self.assertEqual(stat.S_IMODE((self.base / 'out').stat().st_mode), 0o755)
+        self.assertEqual(stat.S_IMODE((self.base / 'out' / 'sets.tsv').stat().st_mode), 0o644)
 
     def test_an_empty_iterator_of_unresolved_names_writes_no_table(self):
         mirna_knowledge.write(self.base / 'out', [record('seed_family')], [member('seed_family', 'GAGGTAG', 'MIMAT0000001')], None, iter([]))
