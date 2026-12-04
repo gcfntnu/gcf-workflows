@@ -118,8 +118,12 @@ A workflow's engine documents which keys it supports, and stops on any other.
   and `0 +` or `- 1`.
   There is no random-effect syntax such as `(1 | subject)`: that is what `block` is for.
 - **Contrasts** are read as limma's `makeContrasts` reads them.
+  A formula with an interaction involving the condition (such as `~ treatment * tissue`) makes a contrast between the
+  condition's levels ambiguous: its effect can differ between tissues.
+  Until a later version defines that, the engine stops on such a formula.
 - **Library size** belongs to what a workflow counts, not to a key.
-  In smallrna it is the sum of a sample's miRNA counts (#564).
+  In smallrna it is a sample's miRNA total; #564 defines which one, because the counted miRNA matrix and the recorded
+  miRNA library size can differ.
 
 ## From a model to its engine
 
@@ -154,6 +158,9 @@ It must:
 - take every value as an argument, with no defaults of its own, so the logged command is complete;
 - reject any flag that is not exactly one of its own: R's optparse otherwise accepts a prefix (`--level` for
   `--ref_level`);
-- compare levels as text;
+- compare levels as text, and match sample IDs exactly as written, spaces included;
 - check values, sample-sheet columns, levels, `subset`, the formula and the contrasts, and stop with a message;
+- reject numbers that are not finite, such as `.inf`;
+- check that the reference level and every level a contrast names still have samples after `subset`, `exclude` and
+  the count input have removed some;
 - write a record of what ran, with its package versions, beside its results.
