@@ -2019,6 +2019,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     de_texts = de_results = None
     de_keys, de_lines, de_features = [], [], []
     entries, look_keys = {i for row in looks for i in row['resembles'].split(',') if i}, []
+    sites_path = bench / 'edited_sites.tsv'
+    edited_entries = {row['mature_id'] for row in read_tsv(sites_path) if row['mature_id']} if sites_path.is_file() else set()
     de_way = 0
     if 'de' in spec:  # the tests of the ratiometric pools (de.R) on the mixed samples (#447)
         units = de_units(spec, samples)
@@ -2045,14 +2047,18 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         if not any(m.get('de') == '1' for m in ev.mirnas.values()):  # a null scenario (#453): the design, not only the scored
             intro += (' No miRNA is designed to change here, so every call is false: the false-call rate under the generator\'s '
                       'variance alone, not the workflow\'s on real samples (for that, the null comparisons of biological datasets, #449).')
-        if entries:   # #550: calls on the matures near look-alikes resemble, unchanged by design: false by construction
+        # #550: calls on the matures near look-alikes resemble, and on the A-to-I site miRNAs, unchanged by design: false
+        # by construction (also among the unchanged miRNAs of `false_calls`); without intervals, not resampled
+        for kind, members, what in (('lookalike', entries, 'miRBase matures that near look-alike reads of other RNA classes resemble'),
+                                    ('edited', edited_entries, 'A-to-I site miRNAs, whose edited share may differ between the groups')):
+            if not members:
+                continue
             for suffix, results in de_results.items():
-                for name, values in de.lookalike_calls(results, de_features, rows, entries, suffix).items():
+                for name, values in de.entry_calls(results, de_features, rows, members, kind, suffix).items():
                     point[name].update(values)
-            look_keys = [test + '_lookalike_calls' for test in de.TESTS]   # without intervals: not resampled
-            intro += (' `<test>_lookalike_calls` (#550): the share of the {} miRBase matures that near look-alike reads of other '
-                      'RNA classes resemble, unchanged by design, that a test calls (they are also among the unchanged miRNAs '
-                      'of `false_calls`).'.format(len([f for f, d in de_features if f in entries and d == 0])))
+            look_keys += [test + '_{}_calls'.format(kind) for test in de.TESTS]
+            intro += (' `<test>_{}_calls` (#550): the share of the {} {}, unchanged by design, that a test calls (also among the '
+                      'unchanged miRNAs of `false_calls`).'.format(kind, len([f for f, d in de_features if f in members and d == 0]), what))
         de_lines = de.report_lines(de_results[''], de_features, rows, *de_reports[''][:2], intro)
         de_lines += ['', rounding_line(count, methods, ev.units, ev.mixed, 'miRNAs')]
         de_lines += de.set_lines(

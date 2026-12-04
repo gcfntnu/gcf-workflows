@@ -1172,10 +1172,10 @@ def test_lookalike_calls_score_the_unchanged_entries_alone():
     features = [('a', 0.0), ('b', 0.0), ('c', 2.0), ('d', 0.0), ('e', 0.0)]
     fit = {'a': (1.5, 0.001, 0.01), 'b': (0.1, 0.5, 0.9), 'c': (2.0, 0.001, 0.01), 'd': (1.0, 0.001, 0.01), 'e': (None, None, None)}
     results = {(row, test, f): fit[f] if row == 'm' else (0.0, 1.0, 1.0) for row in ('truth', 'm') for test in de.TESTS for f in fit}
-    out = de.lookalike_calls(results, features, ['truth', 'm'], {'a', 'b', 'c', 'e'}, '.adjusted')
+    out = de.entry_calls(results, features, ['truth', 'm'], {'a', 'b', 'c', 'e'}, 'lookalike', '.adjusted')
     assert out == {'truth': {t + '_lookalike_calls.adjusted': 0.0 for t in de.TESTS},
                    'm': {t + '_lookalike_calls.adjusted': round(1 / 3, 4) for t in de.TESTS}}
-    assert math.isnan(de.lookalike_calls(results, features, ['m'], set())['m']['voom_lookalike_calls'])   # none scored
+    assert math.isnan(de.entry_calls(results, features, ['m'], set(), 'edited')['m']['voom_edited_calls'])   # none scored
 
 
 def test_prepare_and_evaluate_with_lookalikes(tmp_path):
@@ -1293,18 +1293,18 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
     seq = universe.mirnas[rep]['sequence']
     position = seq.index('A') + 1
     reads = sg.Reads(universe, [rep], SPEC, np.random.default_rng(1))
-    edit = sg.Edited({'share': 0.2, 'group': 2}, [(rep, 'hsa-miR-T30-5p', position)], universe, [rep], reads, 3)
+    edit = sg.Edited({'share': 0.2, 'group': 2}, [(rep, 'hsa-miR-T30-5p', position)], universe, reads, 3)
     for score, expected in ((-0.5, 0.1), (0.5, 0.4)):
         parts = edit.split(rep, seq, 100000, score)
         assert sum(k for _, k, c, _ in parts if c == 'edited') / 100000 == pytest.approx(expected, rel=0.05)
         assert sum(k for _, k, _, _ in parts) == 100000
     not_a = next(i for i, b in enumerate(seq) if b != 'A') + 1
     with pytest.raises(ValueError, match='not an A of a mature'):
-        sg.Edited({}, [(rep, 'x', not_a)], universe, [rep], reads, 3)
+        sg.Edited({}, [(rep, 'x', not_a)], universe, reads, 3)
     # T3 and T4 differ at one position: T4's base there edited to T3's is T3's mature
     m3, m4 = universe.mirnas['MIMAT9000003']['sequence'], universe.mirnas['MIMAT9000004']['sequence']
     if m4[10] == 'A' and m3[10] == 'G':
-        assert sg.Edited({}, [('MIMAT9000004', 'T4', 11)], universe, ['MIMAT9000004'], reads, 3).left_out == [('T4', 11)]
+        assert sg.Edited({}, [('MIMAT9000004', 'T4', 11)], universe, reads, 3).left_out == [('T4', 11, 'another miRNA\'s read')]
     (tmp_path / 'b.tsv').write_text('a\tb\n')
     with pytest.raises(ValueError, match='columns mature_id, mirna, position and source'):
         sg.read_sites(tmp_path / 'b.tsv')
@@ -1326,3 +1326,35 @@ def test_prepare_and_evaluate_with_edited_reads(tmp_path):
     assert result.returncode == 0, result.stderr
     table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
     assert table['probe_edited'] == ['1.0', '1.0'] and '| edited |' in (bench / 'report.md').read_text()
+
+
+def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirbase):
+    """#550: a site miRNA that is not drawn joins the truth without a designed change, with an abundance of at least
+    the probe floor; its reads follow every other read of a mixed sample (the FASTQ records before them are the same),
+    and it is an edited probe miRNA. A carrier (as one with a near-identical relative) is left out."""
+    files, matures = mirbase
+    truth0, samples0, mirnas0, out0 = generate(tmp_path / 'without', files)
+    chosen = {m[0] for m in mirnas0 if float(m[MIRNA_INDEX['base_per_million']]) > 0}
+    carriers = {m[0] for m in mirnas0 if 'carrier' in m[MIRNA_INDEX['probe_classes']]}
+    universe = sg.Universe(*files, 'hsa-')
+    free = [r for r in universe.annotated() if r not in chosen | carriers and not universe.near[r] and 'A' in universe.mirnas[r]['sequence'][1:8]][:2]
+    near = next(r for r in sorted(carriers) if 'A' in universe.mirnas[r]['sequence'][1:8])   # a carrier: not addable either
+    sites = [(r, universe.mirnas[r]['name'], universe.mirnas[r]['sequence'].index('A', 1) + 1) for r in free + [near]]
+    spec = copy.deepcopy(SPEC)
+    spec['edited'] = {'sites': 'sites.tsv', 'share': 0.3}
+    out1, extra = tmp_path / 'with', {}
+    truth1, samples1, mirnas1 = sg.generate(spec, *files, 'hsa-', ADAPTER, 0, lambda s: out1 / '{}_R1.fastq.gz'.format(s), None, extra, sites)
+    mixed = [s[0] for s in samples0 if s[1] == 'mixed']
+    assert [t for t in truth1 if t[3] not in free and t[0] != 'P_edited_1'] == truth0
+    for sample in mixed:
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert after[:len(before)] == before and len(after) - len(before) == sum(t[5] for t in truth1 if t[0] == sample and t[3] in free)
+    assert {t[3] for t in truth1 if t[0] in mixed and t[1] == 'edited'} == set(free)
+    rows = {m[0]: m for m in mirnas1}
+    for r in free:
+        assert rows[r][MIRNA_INDEX['probe_classes']].split(',')[:2] == ['extra', 'edited']
+        assert float(rows[r][MIRNA_INDEX['base_per_million']]) >= sg.FLOOR and rows[r][MIRNA_INDEX['log2fc']] == 0.0
+    assert 'edited' not in rows[near][MIRNA_INDEX['probe_classes']] and [m for m in mirnas1 if m[0] not in free] == mirnas0
+    assert samples1[:len(samples0)] == [s[:5] + (s[5] + sum(t[5] for t in truth1 if t[0] == s[0] and t[3] in free),) + s[6:] for s in samples0]
+    states = {(r[0], r[4]) for r in extra['edited_sites.tsv'][1]}
+    assert {(r, 'extra, probe') for r in free} <= states and ('', 'left out: not drawn and not addable') in states

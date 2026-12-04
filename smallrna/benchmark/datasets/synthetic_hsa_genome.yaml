@@ -117,3 +117,8 @@ synthetic:
     nuisance: 0.5
     modification: 0.13
     probe: {reads: 5000}    # P_decoy_<class>-lookalike_<replicate>
+  edited:                   # A-to-I edited reads (#550; synthetic_genome.Edited), from a stream of their own, in place of canonical reads
+    sites: edited_sites_hsa.tsv   # 15 seed sites, each in sequenced matures of two independent datasets; site miRNAs the draw leaves
+                                  # out join as extra truth miRNAs without a designed change; probe sample P_edited_<replicate>
+    share: 0.1              # of a site miRNA's canonical reads: a middle value, as reported levels range from a few per cent to over
+                            # half by miRNA and tissue

@@ -321,12 +321,13 @@ def scores(results, features, rows, suffix='', reference='oracle', way=None):
     return out
 
 
-def lookalike_calls(results, features, rows, entries, suffix=''):
-    """{row: {<test>_lookalike_calls<suffix>: share}} (#550): of the `entries` (miRBase matures that near look-alike reads
-    of other RNA classes resemble) among the features unchanged by design, the share each test calls. Their changes
-    come from the look-alike reads a route counts on them, so every call is false; an untested entry is not called."""
+def entry_calls(results, features, rows, entries, name, suffix=''):
+    """{row: {<test>_<name>_calls<suffix>: share}} (#550): of the `entries` among the features unchanged by design, the
+    share each test calls; an untested entry is not called. `lookalike`: the miRBase matures near look-alike reads of
+    other RNA classes resemble, whose changes come from the look-alike reads a route counts on them; `edited`: the
+    A-to-I site miRNAs, whose edited share, not their total, changes: every such call is false."""
     scored = [feature for feature, d in features if feature in entries and d == 0]
-    return {row: {'{}_lookalike_calls{}'.format(test, suffix): share([significant(results[(row, test, f)]) for f in scored]) for test in TESTS}
+    return {row: {'{}_{}_calls{}'.format(test, name, suffix): share([significant(results[(row, test, f)]) for f in scored]) for test in TESTS}
             for row in rows}
 
 

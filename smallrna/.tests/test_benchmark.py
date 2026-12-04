@@ -5006,7 +5006,9 @@ def test_a_scenario_extends_its_base_declaration(tmp_path):
     unbalanced = benchmark.load_dataset(BENCH / 'datasets/synthetic_hsa_genome_unbalanced.yaml')
     for scenario in (null, unbalanced):
         assert {k for k in scenario if scenario[k] != base[k]} == {'name', 'synthetic'} and 'extends' not in scenario
-        assert {k for k in scenario['synthetic'] if scenario['synthetic'][k] != base['synthetic'][k]} == {'structure'}
+        # the unbalanced set also changes the look-alike load and the edited share between the groups (#550)
+        assert {k for k in scenario['synthetic'] if scenario['synthetic'][k] != base['synthetic'][k]} == \
+            ({'structure', 'lookalikes', 'edited'} if scenario is unbalanced else {'structure'})
         assert scenario['synthetic']['structure']['nuisance'] == base['synthetic']['structure']['nuisance']  # merged key by key
     assert null['synthetic']['structure']['group']['fraction'] == 0
     assert all(f > 0 for f in unbalanced['synthetic']['structure']['group']['log2']) and unbalanced['synthetic']['structure']['group']['abundant'] == 5
