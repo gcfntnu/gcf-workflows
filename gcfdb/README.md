@@ -71,7 +71,7 @@ miRBase 23.1 annotates rat on Rnor_6.0, while smallrna runs rat on Ensembl 113, 
 ([#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). [`mirbase_genome.db`](mirbase_genome.db) places the rat
 hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)), as
 `EXT_DIR/ensembl/release-113/rattus_norvegicus/mRatBN7.2/anno/mirbase-<release>/genes.placed.<id>.gff3` with a record
-`genes.placed.<id>.tsv` (target `mirbase_genome_gff`). Nothing in the workflow reads it yet; human and mouse, whose
+`genes.placed.<id>.tsv` (target `mirbase_genome_gff`, for miRBase 23.1 only). Nothing in the workflow reads it yet; human and mouse, whose
 miRBase GFF3 is on the genome's assembly, get their interface with
 [#526](https://github.com/gcfntnu/gcf-workflows/issues/526).
 
@@ -80,21 +80,25 @@ miRBase GFF3 is on the genome's assembly, get their interface with
   with 2 mismatches. Each hairpin row says `placement=exact` or `placement=mismatch;mismatches=<n>`. A hairpin without
   a locus is left out and recorded.
 - **Mature miRNAs:** at their position in the hairpin, as `miraligner_db.py` finds it from the corrected GFF3 (above),
-  at every locus of the hairpin. A hairpin without rows in that GFF3 (ten rat hairpins in 23.1) takes the mature miRNAs
-  named after it (`rno-mir-30b`: `rno-miR-30b-5p` and `-3p`), each of which must occur once in the hairpin.
+  at every locus of the hairpin. The corrections' placement-only rows (a paralog's mature, 1 nt off; three in rat
+  23.1), which that leaves out, keep their GFF offset. A hairpin without rows in that GFF3 (ten rat hairpins in 23.1)
+  takes the mature miRNAs named after it (`rno-mir-30b`: `rno-miR-30b-5p` and `-3p`), each of which must occur once in
+  the hairpin.
 - **IDs** follow miRBase 22.1: a hairpin's further loci are `<accession>_2`, `_3`, ...; a mature accession's rows are
   numbered over the file in genome order, `<accession>`, `<accession>_1`, ..., also when several hairpins share it.
   `Alias` and `Derives_from` give the bare accessions.
 - **Checks**, each stopping the build when it fails:
   - the genome differs from the hairpin exactly where Bowtie reports mismatches;
-  - each mature row has the hairpin's sequence at its position;
+  - each mature row is the genome at the mature's position in the placed hairpin (so on a mismatch locus it can
+    differ from miRBase's sequence at the mismatch);
   - a hairpin's single Rnor_6.0 locus in the corrected GFF3, lifted with UCSC's rn6-to-rn7 chain (both ends in one
     chain's aligned blocks, length kept), is one of its placed loci. A locus the chain does not lift this way, and a
     hairpin that is not placed, are recorded only;
   - a lifted locus's UCSC sequence name gives exactly one genome sequence through UCSC's `rn7.chromAlias.txt`.
 - **Record:** per hairpin its class (`exact`, `several`, `mismatch`, `not found`), loci, mismatches, mature miRNAs, where
-  their positions came from (`gff`, `name`) and the chain check (`agrees`, `not lifted`, `lifted, hairpin not placed`,
-  `no single locus in the GFF3`). `sources/sources.tsv` keeps the UCSC files' URLs, SHA-256 and download time, as UCSC
+  their positions came from (`gff`, `name`), the matures at a GFF offset that differs from them (`mature_differs`) and
+  those covering a locus's mismatch (`mature_mismatches`), and the chain check (`agrees`, `not lifted`, `lifted, hairpin
+  not placed`, `no single locus in the GFF3`). `sources/sources.tsv` keeps the UCSC files' URLs, SHA-256 and download time, as UCSC
   does not version them.
 - **Name:** `<id>` is a digest of `MIRBASE_GFF_ID`, `mirbase_place.py` and `miraligner_db.py`.
 

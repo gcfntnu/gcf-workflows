@@ -287,3 +287,13 @@ def test_mouse_has_no_placed_mirbase_annotation(tmp_path):
     returncode, output = dry_run(tmp_path, lambda settings: None, target='mirbase_genome_gff')
     assert returncode != 0
     assert 'mirbase_genome_gff' in output
+
+
+def test_rat_placement_stops_for_another_mirbase_release(tmp_path):
+    """The placement (#587) is checked for miRBase 23.1 only; a request with another release stops before scheduling."""
+    def rat_mirbase_22(settings):
+        rat(settings)
+        settings['db'].setdefault('mirbase', {})['release'] = '22'
+    returncode, output = dry_run(tmp_path, rat_mirbase_22, target='mirbase_genome_gff')
+    assert returncode != 0
+    assert "checked for miRBase 23.1 only, got db.mirbase.release '22'" in output

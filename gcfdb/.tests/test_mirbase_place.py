@@ -44,6 +44,8 @@ MATURES = {  # name: (hairpin, start, end)
     'rno-miR-7-3p': ('rno-mir-7', 35, 56),
 }
 SHARED = [('rno-miR-1-5p', 'rno-mir-7', 8, 29)]  # a mature of two hairpins: (name, hairpin, start, end)
+# A placement-only row of the corrections (#429): the mature differs from its hairpin at this offset (a paralog's).
+DIFFERS = {'rno-miR-4-3p': 10}
 MATURE_ACCESSION = {name: 'MIMAT00000{:02d}'.format(i) for i, name in enumerate(MATURES, 1)}
 MISMATCH = 7  # rno-mir-4 is in the genome only with a mismatch at this hairpin offset (0-based)
 
@@ -112,18 +114,44 @@ def gff_rows(path):
     return rows
 
 
+def write_fixture(tmp):
+    """The scenario's files in tmp, the Bowtie hits included."""
+    (tmp / 'hairpin.fa').write_text(''.join('>{} {} Rattus norvegicus {} stem-loop\n{}\n'.format(
+        name, ACCESSION[name], name, s) for name, s in HAIRPINS.items()))
+    matures = {name: HAIRPINS[h][s - 1:e] for name, (h, s, e) in MATURES.items()}
+    matures.update({name: mutate(matures[name], offset) for name, offset in DIFFERS.items()})
+    (tmp / 'mature.fa').write_text(''.join('>{} {} Rattus norvegicus {}\n{}\n'.format(
+        name, MATURE_ACCESSION[name], name, s.replace('T', 'U')) for name, s in matures.items()))
+    with gzip.open(tmp / 'chain.gz', 'wt') as fh:
+        fh.write(CHAIN)
+    (tmp / 'alias.txt').write_text(ALIAS)
+    for name, text in (('genome.fa', genome_text()), ('hits.tsv', hits_text()), ('genes.gff3', source_gff())):
+        (tmp / name).write_text(text)
+
+
+def run_place(t):
+    return subprocess.run([sys.executable, str(SCRIPT), '--species', 'rno', '--hairpins', str(t / 'hairpin.fa'),
+                           '--matures', str(t / 'mature.fa'), '--gff', str(t / 'genes.gff3'), '--hits', str(t / 'hits.tsv'),
+                           '--genome', str(t / 'genome.fa'), '--chain', str(t / 'chain.gz'), '--alias', str(t / 'alias.txt'),
+                           '--assembly', 'mRatBN7.2', '--release', '23.1', '--output', str(t / 'placed.gff3'),
+                           '--record', str(t / 'placed.tsv')], capture_output=True, text=True, timeout=60)
+
+
+def read_record(t):
+    lines = (t / 'placed.tsv').read_text().splitlines()
+    header = lines[0].split('\t')
+    return {row.split('\t')[0]: dict(zip(header, row.split('\t'))) for row in lines[1:]}
+
+
+CLASSES = {'rno-mir-1': 'exact', 'rno-mir-2': 'exact', 'rno-mir-3': 'several', 'rno-mir-4': 'mismatch',
+           'rno-mir-5': 'not found', 'rno-mir-30b': 'exact', 'rno-mir-7': 'exact'}
+
+
 class MirbasePlaceTest(unittest.TestCase):
     def setUp(self):
         self.tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, self.tmp)
-        (self.tmp / 'hairpin.fa').write_text(''.join('>{} {} Rattus norvegicus {} stem-loop\n{}\n'.format(
-            name, ACCESSION[name], name, s) for name, s in HAIRPINS.items()))
-        (self.tmp / 'mature.fa').write_text(''.join('>{} {} Rattus norvegicus {}\n{}\n'.format(
-            name, MATURE_ACCESSION[name], name, HAIRPINS[h][s - 1:e].replace('T', 'U')) for name, (h, s, e) in MATURES.items()))
-        with gzip.open(self.tmp / 'chain.gz', 'wt') as fh:
-            fh.write(CHAIN)
-        (self.tmp / 'alias.txt').write_text(ALIAS)
-        self.write(genome=genome_text(), hits=hits_text(), gff=source_gff())
+        write_fixture(self.tmp)
 
     def write(self, genome=None, hits=None, gff=None):
         for name, text in (('genome.fa', genome), ('hits.tsv', hits), ('genes.gff3', gff)):
@@ -131,26 +159,23 @@ class MirbasePlaceTest(unittest.TestCase):
                 (self.tmp / name).write_text(text)
 
     def run_script(self):
-        t = self.tmp
-        return subprocess.run([sys.executable, str(SCRIPT), '--species', 'rno', '--hairpins', str(t / 'hairpin.fa'),
-                               '--matures', str(t / 'mature.fa'), '--gff', str(t / 'genes.gff3'), '--hits', str(t / 'hits.tsv'),
-                               '--genome', str(t / 'genome.fa'), '--chain', str(t / 'chain.gz'), '--alias', str(t / 'alias.txt'),
-                               '--assembly', 'mRatBN7.2', '--release', '23.1', '--output', str(t / 'placed.gff3'),
-                               '--record', str(t / 'placed.tsv')], capture_output=True, text=True, timeout=60)
+        return run_place(self.tmp)
 
     def record(self):
-        lines = (self.tmp / 'placed.tsv').read_text().splitlines()
-        header = lines[0].split('\t')
-        return {row.split('\t')[0]: dict(zip(header, row.split('\t'))) for row in lines[1:]}
+        return read_record(self.tmp)
 
     def test_every_class_is_placed_and_recorded(self):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         record = self.record()
-        self.assertEqual({h: r['class'] for h, r in record.items()}, {
-            'rno-mir-1': 'exact', 'rno-mir-2': 'exact', 'rno-mir-3': 'several', 'rno-mir-4': 'mismatch',
-            'rno-mir-5': 'not found', 'rno-mir-30b': 'exact', 'rno-mir-7': 'exact'})
+        self.assertEqual({h: r['class'] for h, r in record.items()}, CLASSES)
         self.assertEqual(record['rno-mir-4']['mismatches'], '1')
+        # miR-4-3p keeps its GFF offset though its sequence differs there; miR-4-5p covers the locus's mismatch.
+        self.assertEqual({h: (r['mature_differs'], r['mature_mismatches']) for h, r in record.items() if h == 'rno-mir-4'
+                          or r['mature_differs'] != 'NA' or r['mature_mismatches'] != 'NA'},
+                         {'rno-mir-4': ('rno-miR-4-3p', 'rno-miR-4-5p')})
+        self.assertEqual(record['rno-mir-4']['mature_mirnas'], '2')
+        self.assertIn('at a GFF offset that differs from the mature: 1', result.stdout)
         self.assertEqual({h: r['chain_check'] for h, r in record.items()}, {
             'rno-mir-1': 'agrees', 'rno-mir-2': 'agrees', 'rno-mir-3': 'agrees', 'rno-mir-4': 'agrees',
             'rno-mir-5': 'lifted, hairpin not placed', 'rno-mir-30b': 'no single locus in the GFF3', 'rno-mir-7': 'not lifted'})
@@ -209,6 +234,15 @@ class MirbasePlaceTest(unittest.TestCase):
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('hairpin rno-mir-1: the chain lifts its chr1:701-780 (+) locus to 1:601-680 (+)', result.stderr)
 
+    def test_a_left_out_mature_whose_gff_row_does_not_fit_stops(self):
+        rows = source_gff().splitlines()
+        i = [n for n, row in enumerate(rows) if 'Name=rno-miR-4-3p;' in row][0]
+        f = rows[i].split('\t'); f[3] = str(int(f[3]) - 1); rows[i] = '\t'.join(f)
+        self.write(gff='\n'.join(rows) + '\n')
+        result = self.run_script()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('mature miRNA rno-miR-4-3p at its GFF offset 51-73 does not fit hairpin rno-mir-4', result.stderr)
+
     def test_a_hit_the_genome_does_not_hold_stops(self):
         placed = dict(PLACED, **{'rno-mir-1': [('1', 511, 590, '+')]})
         self.write(hits=hits_text(placed))
@@ -240,20 +274,24 @@ class MirbasePlaceTest(unittest.TestCase):
 
 @unittest.skipUnless(shutil.which('bowtie') and shutil.which('bowtie-build'), 'Bowtie 1 is not installed')
 class BowtieTest(unittest.TestCase):
-    """The rule's Bowtie 1 call on the scenario's genome finds exactly the scenario's loci, in their best class."""
-    def test_bowtie_finds_every_locus_in_the_best_class(self):
+    """The rule's Bowtie 1 call on the scenario's genome finds exactly the scenario's loci, in their best class, with the
+    mismatch offset from the hairpin's 5' end on the minus strand; the script places from that output alone."""
+    def test_bowtie_output_gives_the_scenario(self):
         tmp = Path(tempfile.mkdtemp())
         self.addCleanup(shutil.rmtree, tmp)
-        (tmp / 'genome.fa').write_text(genome_text())
-        (tmp / 'hairpin.fa').write_text(''.join('>{} {}\n{}\n'.format(n, ACCESSION[n], s) for n, s in HAIRPINS.items()))
+        write_fixture(tmp)
         subprocess.run(['bowtie-build', '-q', str(tmp / 'genome.fa'), str(tmp / 'genome')], check=True)
         out = subprocess.run(['bowtie', '-f', '-v', '2', '-a', '--best', '--strata', str(tmp / 'genome'), str(tmp / 'hairpin.fa')],
                              check=True, capture_output=True, text=True).stdout
-        from mirbase_place import best_loci, read_hits
         (tmp / 'hits.tsv').write_text(out)
-        found = {h: [locus for locus, _ in best_loci(loci)] for h, loci in read_hits(str(tmp / 'hits.tsv')).items()}
-        self.assertEqual(found, {h: sorted(loci) for h, loci in PLACED.items()})
-        self.assertEqual([len(m) for _, m in best_loci(read_hits(str(tmp / 'hits.tsv'))['rno-mir-4'])], [1])
+        from mirbase_place import best_loci, read_hits
+        hits = read_hits(str(tmp / 'hits.tsv'))
+        self.assertEqual({h: [locus for locus, _ in best_loci(loci)] for h, loci in hits.items()},
+                         {h: sorted(loci) for h, loci in PLACED.items()})
+        self.assertEqual([sorted(m) for _, m in best_loci(hits['rno-mir-4'])], [[MISMATCH]])
+        result = run_place(tmp)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual({h: r['class'] for h, r in read_record(tmp).items()}, CLASSES)
 
 
 if __name__ == '__main__':

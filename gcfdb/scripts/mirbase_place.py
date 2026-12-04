@@ -12,13 +12,17 @@ recorded (`mismatches=`); a hairpin without a locus is left out and recorded.
 
 Mature miRNAs. A mature's position in its hairpin comes from gcfdb's corrected GFF3 of miRBase (gcfdb/mirbase.db,
 #429), as for the miraligner database (miraligner_db.positions: the GFF offset, else the nearest occurrence of its
-sequence). A hairpin without rows there (miRBase 23.1: 10 rat hairpins without a locus on Rnor_6.0) gets the mature
+sequence). A mature that function leaves out, as its sequence is in the hairpin neither at the GFF offset nor
+elsewhere (the corrections' placement-only rows: a paralog's mature, 1 nt off), keeps the GFF offset when that lies
+in the hairpin with the mature's length, else stops; the record lists it (mature_differs). A hairpin without rows there (miRBase 23.1: 10 rat hairpins without a locus on Rnor_6.0) gets the mature
 miRNAs named after it (rno-mir-30b: rno-miR-30b-5p and -3p; also the name without a trailing -<n>) that occur once in
 its sequence; one that occurs twice, or not at all, stops. Each mature row is written at every locus of its hairpin.
 
 Checks that stop the build:
 - the genome at every placed hairpin, on its strand, equals the hairpin sequence except at exactly the mismatches
-  Bowtie reports, and the genome at every mature row equals the hairpin sequence at the mature's position there;
+  Bowtie reports, and the genome at every mature row equals the genome at the mature's position in the placed hairpin
+  (the coordinates). A mature row of a mismatch locus can therefore differ from miRBase's sequence at those
+  mismatches; the record lists such matures (mature_mismatches);
 - chain check: a hairpin with exactly one locus in the corrected GFF3 has that locus lifted by the UCSC chain from
   miRBase's assembly to the genome's; a cleanly lifted locus (both ends in one chain, length kept) must be one of the
   hairpin's placed loci. A locus the chain does not lift cleanly is recorded, not checked;
@@ -26,8 +30,8 @@ Checks that stop the build:
 
 Writes the GFF3 (miRBase's layout: miRNA_primary_transcript and miRNA rows; `# microRNAs: miRBase v<release>` with a
 `# genome-build-id` of the genome and a `# placement` line) and a TSV record, one row per hairpin: its class
-(exact, several, mismatch, not found), loci, mismatches, mature miRNAs and where their positions came from, and the
-chain check. A summary is printed.
+(exact, several, mismatch, not found), loci, mismatches, mature miRNAs and where their positions came from, the
+matures at a GFF offset that differs from them and those covering a locus's mismatch, and the chain check. A summary is printed.
 
 Usage: mirbase_place.py --species CODE --hairpins FASTA --matures FASTA --gff GFF3 --hits BOWTIE --genome FASTA
                         --chain CHAIN.gz --alias TSV --assembly NAME --release LABEL --output GFF3 --record TSV
@@ -211,6 +215,27 @@ def matures_by_name(species, hairpin, sequence, mature_seqs):
     return found
 
 
+def gff_offsets(species, hairpin_seqs, mature_seqs, gff_hairpins, gff_matures, in_hairpin):
+    """{hairpin: [mature]} for the GFF mature rows that miraligner_db.positions left out, added to in_hairpin at their
+    offset in the hairpin's containing locus (stop when none contains the row, or the offset leaves the hairpin or has
+    another length than the mature)."""
+    differs = collections.defaultdict(list)
+    for name, mature_id, chrom, start, end, strand, parent in gff_matures:
+        hairpin, loci = gff_hairpins[parent]
+        if not hairpin.startswith(species + '-') or name in in_hairpin.get(hairpin, {}) or name in differs.get(hairpin, ()):
+            continue
+        containing = [(s, e) for c, s, e, st in loci if c == chrom and st == strand and st in '+-' and s <= start and end <= e]
+        if not containing:
+            fail('mature miRNA {} of hairpin {} at {}:{}-{} is in none of its GFF loci'.format(name, hairpin, chrom, start, end))
+        h_start, h_end = containing[0]
+        offset = (start - h_start + 1, end - h_start + 1) if strand == '+' else (h_end - end + 1, h_end - start + 1)
+        if offset[1] > len(hairpin_seqs[hairpin][1]) or offset[1] - offset[0] + 1 != len(mature_seqs[mature_id][1]):
+            fail('mature miRNA {} at its GFF offset {}-{} does not fit hairpin {}'.format(name, *offset, hairpin))
+        in_hairpin.setdefault(hairpin, {})[name] = offset
+        differs[hairpin].append(name)
+    return differs
+
+
 def mature_locus(hairpin_locus, position):
     seqid, start, end, strand = hairpin_locus
     if strand == '+':
@@ -229,6 +254,7 @@ def main(argv=None):
     mature_seqs = read_fasta(args.matures, args.species, by_accession=True)
     gff_hairpins, gff_matures = read_gff(args.gff)
     in_hairpin, notes = positions(args.species, hairpin_seqs, mature_seqs, gff_hairpins, gff_matures)
+    differs = gff_offsets(args.species, hairpin_seqs, mature_seqs, gff_hairpins, gff_matures, in_hairpin)
     accession_of = {name: header[1:].split()[1] for name, (header, _) in hairpin_seqs.items()}
     mature_accession = {header[1:].split()[0]: acc for acc, (header, _) in mature_seqs.items()}
     gff_names = {name for name, _ in gff_hairpins.values()}
@@ -290,9 +316,12 @@ def main(argv=None):
         chain_counts[check] += 1
         n_mismatches = len(loci[0][1]) if loci else 'NA'
         kind = 'not found' if not loci else 'mismatch' if n_mismatches else 'several' if len(loci) > 1 else 'exact'
+        covering = sorted({mature for _, mismatches in loci for mature, (b, e) in in_hairpin.get(hairpin, {}).items()
+                           if any(b - 1 <= offset <= e - 1 for offset in mismatches)})
         record.append((hairpin, accession_of[hairpin], kind, len(loci), n_mismatches,
                        '; '.join('{}:{}-{}{}'.format(*locus) for locus, _ in loci) or 'NA',
-                       len(in_hairpin.get(hairpin, {})), source[hairpin], check))
+                       len(in_hairpin.get(hairpin, {})), source[hairpin], '; '.join(differs.get(hairpin, [])) or 'NA',
+                       '; '.join(covering) or 'NA', check))
         for n, (locus, mismatches) in enumerate(loci, 1):
             identifier = accession_of[hairpin] + ('_{}'.format(n) if n > 1 else '')
             extra = ';placement={}'.format('mismatch;mismatches={}'.format(len(mismatches)) if mismatches else 'exact')
@@ -316,16 +345,19 @@ def main(argv=None):
                 identifier += '_{}'.format(n) if n else ''
             out.write('\t'.join((seqid, '.', kind, str(start), str(end), '.', strand, '.', 'ID={};{}'.format(identifier, attrs))) + '\n')
     with open(args.record + '.tmp', 'w') as out:
-        out.write('hairpin\taccession\tclass\tloci\tmismatches\tplaced\tmature_mirnas\tmature_positions\tchain_check\n')
+        out.write('hairpin\taccession\tclass\tloci\tmismatches\tplaced\tmature_mirnas\tmature_positions\tmature_differs\t'
+                  'mature_mismatches\tchain_check\n')
         for row in record:
             out.write('\t'.join(map(str, row)) + '\n')
     os.replace(args.output + '.tmp', args.output)
     os.replace(args.record + '.tmp', args.record)
     classes = collections.Counter(row[2] for row in record)
-    print('mirbase_place.py: {} hairpins: {}; chain check: {}; mature positions not from the GFF offset: {}'.format(
-        len(record), ', '.join('{} {}'.format(n, k) for k, n in sorted(classes.items())),
-        ', '.join('{} {}'.format(n, k) for k, n in sorted(chain_counts.items())),
-        ', '.join('{} {}'.format(len(v), k) for k, v in notes.items())))
+    print('mirbase_place.py: {} hairpins: {}; chain check: {}; mature positions not from the GFF offset: {}; '
+          'at a GFF offset that differs from the mature: {}'.format(
+              len(record), ', '.join('{} {}'.format(n, k) for k, n in sorted(classes.items())),
+              ', '.join('{} {}'.format(n, k) for k, n in sorted(chain_counts.items())),
+              ', '.join('{} {}'.format(len(v), k) for k, v in notes.items() if k != 'left out'),
+              sum(len(v) for v in differs.values())))
 
 
 if __name__ == '__main__':

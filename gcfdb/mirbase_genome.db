@@ -26,6 +26,13 @@ if ORG == 'rattus_norvegicus':
                 digest.update(hashlib.sha256(source.read()).digest())
         return digest.hexdigest()[:12]
 
+    def mirbase_genome_release(wildcards):
+        """No input; stops a request for the placement with another miRBase release than the one it is checked for."""
+        if MIRBASE_RELEASE != '23.1':
+            raise ValueError('the placed miRBase annotation (#587) is checked for miRBase 23.1 only, got db.mirbase.release '
+                             '{!r}'.format(MIRBASE_RELEASE))
+        return []
+
     MIRBASE_GENOME_DIR = join(REF_DIR, 'anno', 'mirbase-{}'.format(MIRBASE_RELEASE))
     MIRBASE_GENOME_ID = mirbase_genome_id()
     MIRBASE_GENOME_INDEX = join(REF_DIR, 'index', 'genome', 'bowtie', 'genome')
@@ -46,8 +53,9 @@ if ORG == 'rattus_norvegicus':
             """
             wget {params.proxy} -q -O {output.chain} {params.chain}
             wget {params.proxy} -q -O {output.alias} {params.alias}
-            gzip -t {output.chain} && zcat {output.chain} | head -n 1 | grep -q '^chain ' || {{ echo "{params.chain} is not a chain file" >&2; exit 1; }}
-            head -n 1 {output.alias} | grep -q '^# ucsc' || {{ echo "{params.alias} is not a UCSC alias table" >&2; exit 1; }}
+            # The readers take the whole stream: one that stops at the first line breaks gzip's pipe under pipefail.
+            gzip -cd {output.chain} | awk 'NR == 1 {{ok = /^chain /}} END {{exit !ok}}' || {{ echo "{params.chain} is not a chain file" >&2; exit 1; }}
+            awk 'NR == 1 {{ok = /^# ucsc\\t/}} END {{exit !ok}}' {output.alias} || {{ echo "{params.alias} is not a UCSC alias table" >&2; exit 1; }}
             printf 'file\\turl\\tsha256\\tretrieved\\n' > {output.record}
             for f in chain alias; do
                 if [ $f = chain ]; then p={output.chain} u={params.chain}; else p={output.alias} u={params.alias}; fi
@@ -57,6 +65,7 @@ if ORG == 'rattus_norvegicus':
 
     rule mirbase_genome_hits:
         input:
+            release = mirbase_genome_release,
             hairpins = rules.mirbase_hairpin_fasta.output.fasta,
             index = multiext(MIRBASE_GENOME_INDEX, '.1.ebwt', '.2.ebwt', '.3.ebwt', '.4.ebwt', '.rev.1.ebwt', '.rev.2.ebwt')
         output:
