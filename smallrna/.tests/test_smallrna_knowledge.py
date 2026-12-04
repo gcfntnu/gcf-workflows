@@ -106,6 +106,17 @@ def test_a_mirgenedb_object_joins_on_the_accessions_it_has():
     assert coverage[['source', 'members', 'in_object', 'features']].values.tolist() == [['TF1', 2, 1, 1], ['TF2', 1, 1, 1]]
 
 
+def test_a_member_is_carried_by_its_counted_twin_also_without_an_accession():
+    """MirGeneDB (#583 review): a mature with a miRBase alias, counted under an identical mature that has none. The
+    reads of the sequence are counted there, so that feature carries the member; it is never matched by itself."""
+    sequence = 'TGAGGTAGTAGGTTGTATAGTT'
+    features = var([('Hsa-Let-7-P1a_5p', 'mature', '', sequence, 'Hsa-Let-7-P1b_5p', 'all'),
+                    ('Hsa-Let-7-P1b_5p', 'mature', 'MIMAT0000062', sequence, 'Hsa-Let-7-P1a_5p', 'none')])
+    sets = pd.DataFrame([('c', 'S', 'MIMAT0000062', 1.0)], columns=smallrna_knowledge.SETS_COLUMNS)
+    net, coverage = smallrna_knowledge.join(sets, features)
+    assert net['target'].tolist() == ['Hsa-Let-7-P1a_5p'] and coverage[['in_object', 'features']].values.tolist() == [[1, 1]]
+
+
 def test_arm_features_are_never_members():
     features = var([('miR-1-5p', 'mature', 'MIMAT0000001', 'ACGTACGTACGTACGTACGTAC', '', 'all'),
                     ('mir-1-3p', 'arm', 'MIMAT0000002', '', '', 'all_forms')])  # an arm with an accession is not a member either

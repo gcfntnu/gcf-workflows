@@ -6,15 +6,19 @@
 
 A prepared directory holds `collections.tsv` (one row per collection), `sets.tsv` (one row per set member, keyed by the
 mature's miRBase accession) and, for a resource that states regulator-target relations, `interactions.tsv` (one row per
-statement of the source). `validate` lists every failed rule and exits non-zero. `write` sorts the rows, checks them and
-writes nothing when a rule fails. Standard library only: the getters run it where Snakemake runs.
+statement of the source). The tables are UTF-8 text. `validate` lists every failed rule of the tables, once each table
+can be read; a table it cannot read (missing, header, line ends, field count, encoding) stops it with that error. `write`
+sorts the rows, writes them into a staged directory, validates them as read back, and only then replaces the previous
+tables as a whole, so a failed write changes nothing. Standard library only: the getters run it where Snakemake runs.
 """
 import argparse
 import collections
 import csv
 import os
 import re
+import shutil
 import sys
+import tempfile
 
 SETS = ('collection', 'source', 'target', 'weight')
 COLLECTIONS = ('collection', 'resource', 'release', 'organism', 'level', 'set', 'rule', 'signed', 'names_release', 'names',
@@ -25,11 +29,11 @@ OPTIONAL = ('interactions.tsv',)
 # Fields that may be empty; every other field of every table has a value.
 MAY_BE_EMPTY = {'collections.tsv': ('names_release', 'terms_url'), 'sets.tsv': (),
                 'interactions.tsv': ('evidence', 'reference', 'context')}
-ACCESSION = {'mature': re.compile(r'MIMAT\d{7}'), 'hairpin': re.compile(r'MI\d{7}')}
+ACCESSION = {'mature': re.compile(r'MIMAT[0-9]{7}'), 'hairpin': re.compile(r'MI[0-9]{7}')}  # ASCII digits, as in the object
 COLLECTION_ID = re.compile(r'[a-z0-9_]+')
 ORGANISM = re.compile(r'[a-z]+(_[a-z]+)+')
 SOURCE_FILE = re.compile(r'[^,=\s]+=[0-9a-f]{64}')
-COUNT = re.compile(r'0|[1-9]\d*')
+COUNT = re.compile(r'0|[1-9][0-9]*')
 # A weight is membership (1) or the direction the resource states (1, -1): one text form each, so files compare equal.
 WEIGHTS = {'no': ('1',), 'yes': ('1', '-1')}
 DIRECTIONS = ('1', '-1', '0')  # activation, repression, stated without a direction
@@ -42,9 +46,15 @@ class ContractError(ValueError):
 
 
 def read_table(path, columns):
-    """The rows of a prepared table as dicts of strings; the header must be exactly `columns`."""
-    with open(path, newline='') as fh:
-        rows = list(csv.reader(fh, delimiter='\t', quoting=csv.QUOTE_NONE))
+    """The rows of a prepared table as dicts of strings: UTF-8, a line feed after every line, the header exactly `columns`."""
+    try:
+        with open(path, encoding='utf-8', newline='') as fh:
+            text = fh.read()
+    except UnicodeDecodeError as error:
+        raise ContractError('{}: not UTF-8 ({})'.format(path, error))
+    if text and ('\r' in text or not text.endswith('\n')):
+        raise ContractError('{}: every line, the last too, ends with a line feed only'.format(path))
+    rows = list(csv.reader(text.split('\n')[:-1], delimiter='\t', quoting=csv.QUOTE_NONE))
     if not rows or tuple(rows[0]) != tuple(columns):
         raise ContractError('{}: the header must be {}'.format(path, '\t'.join(columns)))
     short = [n for n, row in enumerate(rows[1:], 2) if len(row) != len(columns)]
@@ -80,6 +90,10 @@ def field_errors(name, rows):
     return errors
 
 
+def _file_name(source):
+    return source.split('=', 1)[0]
+
+
 def collection_errors(records):
     errors = []
     repeated = _repeated(c['collection'] for c in records)
@@ -103,8 +117,9 @@ def collection_errors(records):
         elif int(counts[0]) != sum(int(n) for n in counts[1:]):
             problems.append('names is resolved + unresolved + ambiguous')
         files = c['sources'].split(',')
-        if not all(SOURCE_FILE.fullmatch(f) for f in files) or len({f.split('=')[0] for f in files}) != len(files):
-            problems.append('sources is one or more <file>=<SHA-256>, comma-separated, each file once')
+        if not all(SOURCE_FILE.fullmatch(f) for f in files) or len({f.split('=')[0] for f in files}) != len(files) or \
+                files != sorted(files, key=_file_name):
+            problems.append('sources is one or more <file>=<SHA-256>, comma-separated, each file once, in file-name order')
         errors += ['{}: {}'.format(where, p) for p in problems]
     return errors
 
@@ -179,25 +194,57 @@ def _rows(name, rows):
     for row in rows:
         if set(row) != set(columns):
             raise ContractError('{}: a row has the fields {}, not {}'.format(name, sorted(row), list(columns)))
-        out.append({c: str(row[c]) for c in columns})
+        row = {c: str(row[c]) for c in columns}
+        if name == 'collections.tsv':  # one order of the source files, whatever order the caller gives
+            row['sources'] = ','.join(sorted(row['sources'].split(','), key=_file_name))
+        out.append(row)
     return sorted(out, key=_key(columns))
 
 
 def write(directory, records, sets, interactions=None):
-    """Write a resource's tables into `directory`: rows sorted, every value as text, checked first. Nothing is written
-    when a rule fails."""
+    """Write a resource's tables as `directory`: rows sorted, every value as text, checked first, then staged beside it,
+    validated as read back and put in place of the previous tables as a whole (an optional table not given is gone).
+    Nothing changes when a rule fails, or when the directory holds other files than the tables."""
     tables = {'collections.tsv': _rows('collections.tsv', records), 'sets.tsv': _rows('sets.tsv', sets)}
     if interactions is not None:
         tables['interactions.tsv'] = _rows('interactions.tsv', interactions)
     errors = check(tables['collections.tsv'], tables['sets.tsv'], tables.get('interactions.tsv'))
     if errors:
         raise ContractError('not written, {}:\n  {}'.format(directory, '\n  '.join(errors)))
-    os.makedirs(directory, exist_ok=True)
-    for name, rows in tables.items():
-        with open(os.path.join(directory, name), 'w', newline='') as fh:
-            writer = csv.writer(fh, delimiter='\t', quoting=csv.QUOTE_NONE, lineterminator='\n', quotechar=None)
-            writer.writerow(TABLES[name])
-            writer.writerows([row[c] for c in TABLES[name]] for row in rows)
+    directory = os.path.abspath(directory)
+    if os.path.exists(directory):
+        other = set(os.listdir(directory)) - set(TABLES)
+        if other:
+            raise ContractError('not written, {} holds other files than the tables: {}'.format(directory, _shown(other)))
+    parent, base = os.path.split(directory)
+    os.makedirs(parent, exist_ok=True)
+    staged = tempfile.mkdtemp(prefix='.{}.new.'.format(base), dir=parent)
+    try:
+        for name, rows in tables.items():
+            with open(os.path.join(staged, name), 'w', encoding='utf-8', newline='') as fh:
+                writer = csv.writer(fh, delimiter='\t', quoting=csv.QUOTE_NONE, lineterminator='\n', quotechar=None)
+                writer.writerow(TABLES[name])
+                writer.writerows([row[c] for c in TABLES[name]] for row in rows)
+        validate(staged)  # as a reader reads it
+        _replace(staged, directory)
+    finally:
+        shutil.rmtree(staged, ignore_errors=True)
+
+
+def _replace(staged, directory):
+    """Put the staged directory in place of `directory` as a whole: a reader finds the old tables or the new ones."""
+    if not os.path.exists(directory):
+        os.rename(staged, directory)
+        return
+    old = tempfile.mkdtemp(prefix='.{}.old.'.format(os.path.basename(directory)), dir=os.path.dirname(directory))
+    os.rmdir(old)
+    os.rename(directory, old)
+    try:
+        os.rename(staged, directory)
+    except OSError:
+        os.rename(old, directory)
+        raise
+    shutil.rmtree(old)
 
 
 def main(argv=None):

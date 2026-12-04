@@ -48,6 +48,12 @@ def resource():
     return records, sets, interactions
 
 
+def text_rows(name, table):
+    """Rows as the validator reads them from a file: every value as text, in text order, nothing else changed."""
+    columns = mirna_knowledge.TABLES[name]
+    return sorted(({c: str(row[c]) for c in columns} for row in table), key=lambda row: tuple(row[c] for c in columns))
+
+
 class WriteTests(unittest.TestCase):
     def setUp(self):
         self.tmp = tempfile.TemporaryDirectory()
@@ -80,6 +86,31 @@ class WriteTests(unittest.TestCase):
         mirna_knowledge.write(self.base, records, [member('go_bp', 'GO:0000001', 'MIMAT0000001')])
         mirna_knowledge.validate(self.base)
 
+    def test_a_rewrite_replaces_the_tables_as_a_whole(self):
+        records, sets, interactions = resource()
+        mirna_knowledge.write(self.base / 'out', records, sets, interactions)
+        mirna_knowledge.write(self.base / 'out', [record('seed_family')], [member('seed_family', 'GAGGTAG', 'MIMAT0000001')])
+        self.assertEqual(sorted(p.name for p in (self.base / 'out').iterdir()), ['collections.tsv', 'sets.tsv'])  # no old interactions
+        self.assertEqual([p.name for p in self.base.iterdir()], ['out'])  # nothing staged is left
+        before = {p.name: p.read_bytes() for p in (self.base / 'out').iterdir()}
+        with self.assertRaisesRegex(mirna_knowledge.ContractError, 'not written'):
+            mirna_knowledge.write(self.base / 'out', records, sets + [member('tf', 'TF3', 'miR-21')], interactions)
+        self.assertEqual({p.name: p.read_bytes() for p in (self.base / 'out').iterdir()}, before)
+
+    def test_a_directory_with_other_files_is_not_replaced(self):
+        (self.base / 'out').mkdir()
+        (self.base / 'out' / 'notes.txt').write_text('kept\n')
+        with self.assertRaisesRegex(mirna_knowledge.ContractError, 'holds other files than the tables: notes.txt'):
+            mirna_knowledge.write(self.base / 'out', *resource())
+        self.assertEqual([p.name for p in (self.base / 'out').iterdir()], ['notes.txt'])
+
+    def test_the_source_files_are_written_in_one_order(self):
+        sources = ['pathway_labels.tsv=' + SHA, 'enrichment_retained.tar.gz=' + 'b' * 64]
+        for name, order in (('a', sources), ('b', sources[::-1])):
+            mirna_knowledge.write(self.base / name, [record('go_bp', sources=','.join(order))], [member('go_bp', 'GO:0000001', 'MIMAT0000001')])
+        self.assertEqual((self.base / 'a/collections.tsv').read_bytes(), (self.base / 'b/collections.tsv').read_bytes())
+        self.assertIn('enrichment_retained.tar.gz={},pathway_labels.tsv={}'.format('b' * 64, SHA), (self.base / 'a/collections.tsv').read_text())
+
     def test_nothing_is_written_when_a_rule_fails(self):
         records, sets, interactions = resource()
         with self.assertRaisesRegex(mirna_knowledge.ContractError, 'not written'):
@@ -97,7 +128,7 @@ class RuleTests(unittest.TestCase):
         records, sets, interactions = resource()
         changed = change(records, sets, interactions)
         records, sets, interactions = changed if changed is not None else (records, sets, interactions)
-        rows = [mirna_knowledge._rows(name, table) for name, table in
+        rows = [text_rows(name, table) for name, table in
                 (('collections.tsv', records), ('sets.tsv', sets), ('interactions.tsv', interactions))]
         return mirna_knowledge.check(*rows)
 
@@ -137,6 +168,8 @@ class RuleTests(unittest.TestCase):
             (setting('records', 0, sources='db.txt'), 'sources is one or more <file>=<SHA-256>'),
             (setting('records', 0, sources='db.txt={0},db.txt={0}'.format(SHA)), 'sources is one or more <file>=<SHA-256>'),
             (setting('records', 0, sources='db.txt=' + SHA.upper()), 'sources is one or more <file>=<SHA-256>'),
+            (setting('records', 0, sources='z.txt={0},a.txt={0}'.format(SHA)), 'each file once, in file-name order'),
+            (setting('sets', 0, target='MIMAT\uff10\uff10\uff10\uff10\uff10\uff10\uff12'), 'target is the accession of a mature'),
             (setting('records', 0, terms=''), 'collections.tsv: empty terms'),
             (setting('records', 0, release=''), 'collections.tsv: empty release'),
             (setting('interactions', 0, target='MIMAT0000002'), 'interactions.tsv: target is the accession of its level'),
@@ -199,6 +232,19 @@ class FileTests(unittest.TestCase):
         mirna_knowledge.write(self.base, *resource())
         self.rewrite('sets.tsv', lambda text: text + 'tf_signed\tTF3\n')
         self.assertIn('4 fields expected on every line, not on lines 7', self.run_cli().stderr)
+
+    def test_line_ends_other_than_a_line_feed_fail(self):
+        for change in (lambda text: text.replace('\n', '\r\n'), lambda text: text.rstrip('\n')):
+            mirna_knowledge.write(self.base, *resource())
+            self.rewrite('sets.tsv', change)
+            with self.subTest(change=change):
+                self.assertIn('every line, the last too, ends with a line feed only', self.run_cli().stderr)
+
+    def test_a_table_that_is_not_utf8_fails(self):
+        (self.base / 'sets.tsv').write_bytes((self.base / 'sets.tsv').read_bytes().replace(b'TF1', b'TF\xe91', 1))
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('sets.tsv: not UTF-8', result.stderr)
 
     def test_a_missing_table_fails(self):
         (self.base / 'sets.tsv').unlink()

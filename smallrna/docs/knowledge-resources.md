@@ -52,7 +52,7 @@ One row per collection: what a reader needs to know about it, and what a provena
 | `signed` | `yes` or `no` |
 | `names_release` | the miRBase release of the names the resource uses; empty for a collection that uses no names (one computed from the reference itself) |
 | `names`, `resolved`, `unresolved`, `ambiguous` | distinct names in the source; those with one accession in `names_release`; those not in it; those with more than one. `names` is the sum of the other three; all four are `0` without `names_release` |
-| `sources` | the source files and their SHA-256, `<file>=<sha256>`, comma-separated, each file once |
+| `sources` | the source files and their SHA-256, `<file>=<sha256>`, comma-separated, each file once, in file-name order |
 | `terms` | the terms of use as the resource states them, or `none stated` |
 | `terms_url` | where they are stated; may be empty |
 
@@ -75,15 +75,17 @@ Sets are derived from the statements by the collection's `rule`.
 
 ### Rules for every table
 
-- Tab-separated text with a line feed after every line, no quoting; the header exactly as above; every line with all
-  fields.
+- UTF-8, tab-separated text with a line feed after every line, the last too, no quoting; the header exactly as above;
+  every line with all fields.
 - Every field has a value unless the table says it may be empty. No field starts or ends with a blank or holds a tab or
   line break.
-- Rows are sorted by their fields in column order, as text. With the single text form of each weight, a resource
-  prepared twice from the same sources gives identical files.
+- Rows are sorted by their fields in column order, as text, and `sources` lists its files in file-name order. With
+  the single text form of each weight, a resource prepared twice from the same sources gives identical files.
 
-`mirna_knowledge.py validate <directory>` lists every failed rule. `mirna_knowledge.write()` sorts the rows, checks
-them and writes nothing when a rule fails.
+`mirna_knowledge.py validate <directory>` lists every failed rule of the tables; a table it cannot read (missing,
+header, line ends, field count, encoding) stops it with that error. `mirna_knowledge.write()` sorts the rows, writes
+them into a staged directory beside the target, validates them as read back, and then replaces the previous tables as a
+whole: a reader finds the old tables or the new ones, never a mixture, and a failed write changes nothing.
 
 ## Identifiers
 
@@ -108,7 +110,8 @@ workflow's miRBase release; the join is made at use.
 - **Identical sequences:** the member is the feature that carries the sequence's counts. A mature counted in the layers
   (`counted_in` `all`) stands for itself; one counted under another name (`counted_in` `none`) is represented by the
   counted mature of its `same_sequence` with its sequence. The join stops if there is none.
-- **Arm features** (`kind` `arm`) and features without a miRBase accession are in no set.
+- **Arm features** (`kind` `arm`) are in no set. A feature without a miRBase accession (a MirGeneDB mature without
+  alias) is never matched by itself, but carries a member whose identical sequence the route counts under it.
 - **One row per pair:** members that fall on one feature become one row. A feature given different weights by its
   members leaves the set and is counted in `conflicts`.
 
