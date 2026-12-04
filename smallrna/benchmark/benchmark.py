@@ -230,6 +230,7 @@ def check_knockout(spec, path):
     if expected is not None:
         if not isinstance(expected, str) or not expected or Path(expected).name != expected:
             fail('{}: knockout.expected names a file next to the declaration, got {!r}'.format(path, expected))
+        check_list_name(expected, '{}: knockout.expected'.format(path))
         if not (Path(path).parent / expected).is_file():
             fail('{}: knockout.expected: {} not found; prepare copies the list next to a project\'s dataset.yaml (for a project '
                  'prepared before #478, copy it from smallrna/benchmark/datasets/)'.format(path, Path(path).parent / expected))
@@ -535,6 +536,8 @@ def prepare(args):
         expected = (spec.get('knockout') or {}).get('expected')
         sites = ((spec.get('synthetic') or {}).get('edited') or {}).get('sites')   # #550
         for listed in filter(None, (expected, sites)):  # the project keeps the lists it is made and evaluated with, by its dataset.yaml
+            if (staged / 'benchmark' / listed).exists():  # a file prepare wrote: never overwrite it with the input (#577 review)
+                fail('{} names {}, a file prepare wrote in the project; give the list another name'.format(args.dataset, listed))
             shutil.copyfile(Path(args.dataset).parent / listed, staged / 'benchmark' / listed)
         if project.exists() or project.is_symlink():
             fail('{} exists; choose a new project directory'.format(project))
@@ -627,6 +630,18 @@ def check_lookalikes(syn, path):
         fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
 
 
+# Files the benchmark itself writes beside a project's dataset.yaml: a declared input list (knockout.expected,
+# synthetic.edited.sites) must not take one of these names, or prepare or evaluate would overwrite it (#577 review).
+WRITTEN = {'dataset.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv', 'edited_sites.tsv',
+           'metrics.tsv', 'report.md', 'evaluation.json', *evaluation.EXTRA_FILES}
+
+
+def check_list_name(name, where):
+    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself."""
+    if name in WRITTEN:
+        fail('{} is {!r}, a file the benchmark writes in a project\'s benchmark folder; give the list another name'.format(where, name))
+
+
 def check_edited(syn, path):
     """`synthetic.edited` of a genome-wide synthetic declaration (#550; synthetic_genome.Edited): `sites`, the A-to-I site
     table beside the declaration (synthetic_genome.read_sites), `share` of a site miRNA's canonical reads edited, and
@@ -638,6 +653,7 @@ def check_edited(syn, path):
     sites = Path(path).parent / str(d['sites'])
     if Path(str(d['sites'])).name != str(d['sites']) or not sites.is_file():
         fail('{}.sites must name a site table beside the declaration, got {!r}'.format(where, d['sites']))
+    check_list_name(str(d['sites']), where + '.sites')
     try:
         synthetic_genome.read_sites(sites)
     except (OSError, ValueError) as error:
@@ -1995,7 +2011,9 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         for c in overlap_classes:
             point[name]['overlap_on_mirna_' + c], point[name]['overlap_as_mirna_' + c] = overlap_scores[name][c][:2]
     keys += [k + c for c in overlap_classes for k in ('overlap_on_mirna_', 'overlap_as_mirna_')]
-    looks = read_tsv(bench / 'lookalikes.tsv') if look_units and (bench / 'lookalikes.tsv').is_file() else []
+    # the catalogue also for the DE calls of a project without probe samples (--no-probes), whose mixed samples carry
+    # look-alike reads too (#577 review)
+    looks = read_tsv(bench / 'lookalikes.tsv') if (bench / 'lookalikes.tsv').is_file() else []
     if look_units:
         for name in rows:
             scored = decoy_scores[name]
@@ -2003,7 +2021,7 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
             landed = collections.Counter()
             for u in look_units:
                 point[name]['decoy_as_mirna_' + u] = scored[u][0]
-                landed.update(scored[u][2])
+                landed.update(scored[u][3])   # signed, as each class's share sums them (#577 review)
             point[name]['lookalike_as_mirna'] = sum(landed.values()) / reads if reads else float('nan')
             for s in (mirgenedb.STRATA if stratum else ()):   # by the stratum of the miRNA the reads land on
                 point[name]['lookalike_as_mirna_' + s] = sum(v for i, v in landed.items() if stratum(i) == s) / reads if reads else float('nan')

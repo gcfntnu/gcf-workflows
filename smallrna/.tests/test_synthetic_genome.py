@@ -843,9 +843,14 @@ def test_decoy_scores_on_hand_made_counts(tmp_path, mirbase):
     lossy = [('lossy',) + row[1:] for row in perfect if not (row[1] in embedded and row[3] in ('MIMAT9000020', 'MIMAT9000021', 'MIMAT9000022'))]
     ev = gm.Evaluation(perfect + leaky + lossy, truth, samples, mirnas, ['perfect', 'leaky', 'lossy'])
     decoy_reads = sum(float(t['count']) for t in truth if t['sample'] == 'P_decoy_tRNA-gtrnadb_1' and not t['mature_id'])
-    assert ev.decoys('perfect')['tRNA-gtrnadb'][0] == 0 and ev.decoys('truth')['rRNA-refseq'] == (0.0, ev.decoys('truth')['rRNA-refseq'][1], {})
-    share, reads, landed = ev.decoys('leaky')['tRNA-gtrnadb']
+    assert ev.decoys('perfect')['tRNA-gtrnadb'][0] == 0 and ev.decoys('truth')['rRNA-refseq'] == (0.0, ev.decoys('truth')['rRNA-refseq'][1], {}, {})
+    share, reads, landed, signed = ev.decoys('leaky')['tRNA-gtrnadb']
     assert reads == decoy_reads and share == pytest.approx(30 / decoy_reads) and landed == {x: 30.0}  # y is the control's too
+    # #577 review: a miRNA the control has more of gives a negative residual; the share and a pooled score sum it signed
+    below = gm.Evaluation(perfect + [('below',) + row[1:] for row in perfect] + [('below', 'P_decoy_tRNA-gtrnadb_1', '', x, 40)] +
+                          [('below', 'P_decoy_tRNA-gtrnadb_1', '', y, 5), ('below', 'P_control', '', y, 30)], truth, samples, mirnas, ['perfect', 'below'])
+    share, reads, landed, signed = below.decoys('below')['tRNA-gtrnadb']
+    assert landed == {x: 40.0} and signed[y] < 0 and share < 40 / reads and share == pytest.approx(sum(signed.values()) / reads)
     assert ev.decoys('leaky')['rRNA-refseq'][0] == 0
     overlap = {s['probe_class']: s['sample'] for s in samples if s['kind'] == 'overlap' and s['replicate'] == '1'}
     cls = sorted(overlap)[0]
@@ -1318,6 +1323,14 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
         sg.read_sites(tmp_path / 'c.tsv')
 
 
+def test_an_input_list_named_like_a_written_file_stops(tmp_path):
+    """#577 review: a site table (or knockout list) named like a file the benchmark writes (truth.tsv) would be overwritten
+    by prepare or evaluate, so the declaration is refused."""
+    (tmp_path / 'truth.tsv').write_text('mature_id\tmirna\tmature\tposition\tsource\n')
+    with pytest.raises(SystemExit, match="'truth.tsv', a file the benchmark writes"):
+        benchmark.check_edited({'edited': {'sites': 'truth.tsv'}}, tmp_path / 'ds.yaml')
+
+
 def test_prepare_and_evaluate_with_edited_reads(tmp_path):
     """#550: prepare keeps the site table by dataset.yaml and draws the edited reads; evaluate scores the probe class
     `edited` (a route that counts every read on its miRNA recovers it all)."""
@@ -1383,12 +1396,15 @@ def fake_de_outputs(bench, folder, formula, rows, fit):
     (base / 'record.tsv').write_text('field\tvalue\n' + ''.join('{}\t{}\n'.format(k, v) for k, v in record.items()))
 
 
-def test_de_scores_calls_on_lookalike_entries_and_edited_site_mirnas(tmp_path):
+@pytest.mark.parametrize('extra', [(), ('--no-probes',)])
+def test_de_scores_calls_on_lookalike_entries_and_edited_site_mirnas(tmp_path, extra):
     """#550: with DE fits, `<test>_lookalike_calls` and `<test>_edited_calls` reach metrics.tsv, the report's table and
     de.md: a route whose tests call every resembled mature and site miRNA has 1 (of those unchanged by design), the
-    truth 0."""
+    truth 0. Also for a project of the mixed samples alone (--no-probes, #577 review), whose mixed samples carry
+    look-alike reads."""
     import de
-    project, cmd = genome_project(tmp_path, {}, with_decoys=True, lookalikes=LOOKALIKES, edited={'sites': 'sites_hsa.tsv', 'share': 0.2})
+    project, cmd = genome_project(tmp_path, {}, with_decoys=True, lookalikes=LOOKALIKES, edited={'sites': 'sites_hsa.tsv', 'share': 0.2},
+                                  extra=extra)
     bench = project / 'benchmark'
     looks = benchmark.read_tsv(bench / 'lookalikes.tsv')
     resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
