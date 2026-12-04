@@ -15,11 +15,12 @@ prepared again, not migrated. The tables hold nothing specific to small RNA; the
 | miRBase name table and name resolution | [`gcfdb/mirbase_names.db`](../../gcfdb/mirbase_names.db), [`gcfdb/scripts/mirbase_names.py`](../../gcfdb/scripts/mirbase_names.py) (`build`, `NameTable`; standard library only) | `gcfdb/.tests/test_mirbase_names.py` |
 | Reference collections: seed families and genomic clusters | [`gcfdb/mirbase_collections.db`](../../gcfdb/mirbase_collections.db), [`gcfdb/scripts/mirbase_collections.py`](../../gcfdb/scripts/mirbase_collections.py) (standard library only) | `gcfdb/.tests/test_mirbase_collections.py` |
 | TransmiR's literature set: TF → miRNA | [`gcfdb/transmir.db`](../../gcfdb/transmir.db), [`gcfdb/scripts/transmir.py`](../../gcfdb/scripts/transmir.py) (standard library only) | `gcfdb/.tests/test_transmir.py` |
+| miRPathDB's pathway sets: GO, Reactome, WikiPathways | [`gcfdb/mirpathdb.db`](../../gcfdb/mirpathdb.db), [`gcfdb/scripts/mirpathdb.py`](../../gcfdb/scripts/mirpathdb.py) (standard library only) | `gcfdb/.tests/test_mirpathdb.py` |
 | Join to a route's object, with coverage | [`smallrna_knowledge.py`](../rules/quant/scripts/smallrna_knowledge.py) (`join`) | `smallrna/.tests/test_smallrna_knowledge.py` |
 
 Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. The
-first are the [reference collections](#reference-collections) computed from miRBase itself and
-[TransmiR](#transmir)'s TF → miRNA statements; #582 lists the next ones.
+first are the [reference collections](#reference-collections) computed from miRBase itself,
+[TransmiR](#transmir)'s TF → miRNA statements and [miRPathDB](#mirpathdb)'s pathway sets.
 
 ## The tables
 
@@ -192,6 +193,41 @@ hairpin names (`names_release` `22`) and its terms as "TransmiR v3.0 is freely a
   and checked before every build: TransmiR serves it over HTTP only. The tables are written to
   `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`, named by a digest of the checksum file, the prepare
   script, the table writer and the name table's identity; the build's counts are in `logs/transmir.<digest>.tsv` beside
+  them.
+
+## miRPathDB
+
+`gcfdb/mirpathdb.db` prepares the pathway sets of miRPathDB (`db.mirpathdb.release`, `2027.1`): the GO, Reactome and
+WikiPathways terms in which a miRNA's target genes are over-represented, for human, mouse and rat. The release states
+no terms of use for the data (`none stated`); its authors ask to be cited.
+
+| Collection | Level | A set | Members |
+|---|---|---|---|
+| `mirpathdb_go_bp`, `mirpathdb_go_cc`, `mirpathdb_go_mf` | `mature` | a GO term of the family (biological process, cellular component, molecular function), by its ID | the matures associated with the term at the High tier with `p_adjust` at or below 0.05; weight `1` |
+| `mirpathdb_reactome`, `mirpathdb_wikipathways` | `mature` | a Reactome or WikiPathways pathway, by its ID | as above |
+
+- **Tier and threshold** (#582): the High tier, whose targets are miRTarBase's strong and functional and DIANA-TarBase's
+  verified-strong interactions, and the release's adjusted P value (`p_adjust`, Benjamini–Hochberg over every eligible
+  term of the family) at or below 0.05, the release's own threshold of significance. The release keeps rows up to
+  0.25; the Medium and Low tiers add weaker and predicted targets and are not prepared. A family without a passing row
+  for the organism is left out.
+- **Few miRNAs per set outside human.** At the High tier most rat sets have one member (57 % of GO biological process,
+  81 % to 100 % of the other families) and so do 65 % of the mouse Reactome sets; human has 12 % to 45 % per family.
+  Sets of one are kept, as everywhere; the reader decides on a minimum size.
+- **Names** are mature names. miRPathDB states no miRBase release; its High tier resolves best as release 21
+  (`names_release` `21`): 0.8 % of human names unresolved, none of mouse or rat. Release 22 renamed seven of them
+  (`hsa-miR-137` to `hsa-miR-137-3p`), and the lower tiers fit 22 better, so the release is tied to the tier in the
+  prepare script. The limit is 5 % of an organism's names: it stops a build that reads them as 23.1 for human (15.1 %)
+  and rat (6.7 %), but not as 20 or 22.
+- **Term labels:** the sets are named by term ID (`GO:0042127`, `R-HSA-…`, `WP…`). The release's `pathway_labels.tsv`
+  is kept beside the archive, so readers can name them offline; every term in a set must have a label of its family
+  there, or the build stops.
+- The archive (`enrichment_retained.tar.gz`, about 200 MB) and the labels are kept as downloaded under
+  `EXT_DIR/mirpathdb/<release>/`, pinned in `gcfdb/checksums/mirpathdb.sha256` with the SHA-256 the release lists, and
+  checked before every build. The site's download links carry no release, so a later revision of the files stops the
+  download. The archive is read as a stream, without extracting it. The tables are written to
+  `EXT_DIR/mirpathdb/<release>/<organism>/mirpathdb.<digest>/`, named by a digest of the checksum file, the prepare
+  script, the table writer and the name table's identity; the build's counts are in `logs/mirpathdb.<digest>.tsv` beside
   them.
 
 ## Weights

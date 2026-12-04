@@ -21,3 +21,5 @@ include:
     join(GCFDB_DIR, 'mirbase_collections.db')
 include:
     join(GCFDB_DIR, 'transmir.db')
+include:
+    join(GCFDB_DIR, 'mirpathdb.db')
