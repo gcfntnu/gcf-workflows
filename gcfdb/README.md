@@ -109,52 +109,15 @@ their identity, sources and checks.
 
 ### miRNA knowledge resources
 
-miRNA sets and regulator–miRNA relations from public resources are prepared into `collections.tsv`, `sets.tsv` and
-`interactions.tsv`, keyed by miRBase accession, with each source file's SHA-256 and the terms the resource states
-(#582). [`mirna_knowledge.py`](scripts/mirna_knowledge.py) holds the rules and the one writer of these tables; the
-format is defined in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md), and their use in
-smallrna in [smallrna/README.md](../smallrna/README.md#mirna-knowledge-resources).
+Getters of miRNA sets and regulator–miRNA relations (#582), keyed by miRBase accession, with names resolved by the
+miRBase name table ([`mirbase_names.db`](mirbase_names.db)). Sources are pinned in `checksums/<getter>.sha256`. The
+tables, their identity and their use are in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
 
-| Resource | Getter, release key (default) | Collections | Organisms | Names, and the unresolved share that stops the build | Source | Terms recorded |
-|---|---|---|---|---|---|---|
-| miRBase reference collections | [`mirbase_collections.db`](mirbase_collections.db), `db.mirbase.release` (`23.1`) | `seed_family`, `genomic_cluster` | the configured organism | none: accessions of the release itself | miRBase, as `mirbase.db` and the name table download it | public domain ([miRBase licence](https://mirbase.org/download/LICENSE)) |
-| TransmiR | [`transmir.db`](transmir.db), `db.transmir.release` (`3.0`) | `transmir_literature`, `transmir_literature_signed` | human, mouse, rat | hairpin names of miRBase 22, as TransmiR states; 15 % | release store, `transmir/<release>/` | free for academic use ([TransmiR](http://www.cuilab.cn/transmir)) |
-| miRPathDB | [`mirpathdb.db`](mirpathdb.db), `db.mirpathdb.release` (`2027.1`) | `mirpathdb_go_bp`, `mirpathdb_go_cc`, `mirpathdb_go_mf`, `mirpathdb_reactome`, `mirpathdb_wikipathways` | human, mouse, rat | mature names of miRBase 21, measured (miRPathDB states none); 5 % | release store, `mirpathdb/<release>/` | none stated |
-
-**Identity.** A resource's tables are written to a directory named by a digest of what makes them: the checksum file of
-its pinned sources (or, for the reference collections, the identity of the corrected GFF3), the prepare script, the table
-writer and the name table's identity. A change to any of them writes new tables beside the old ones, which stay until
-removed. `collections.tsv` records per collection the release, the miRBase release of its names with the mapping counts,
-each source file's SHA-256 and the terms as the resource states them, or `none stated`. It holds no dates, so a rebuild
-gives the same file. A source from the release store must have the SHA-256 pinned in `checksums/<resource>.sha256`,
-checked when downloaded and before every build: a different file stops the build instead of changing the tables.
-
-The first resource is the **reference collections** of the configured miRBase release
-([`mirbase_collections.db`](mirbase_collections.db), [`mirbase_collections.py`](scripts/mirbase_collections.py)): seed
-families (positions 2 to 8) and genomic clusters (hairpin loci of the corrected GFF3 within 10 kb on one strand, with
-their matures from the name table), written to `EXT_DIR/mirbase/<organism>/release-<release>/collections/mirbase.<digest>/`.
-The digest covers the prepare script, the table writer and the identities of the corrected GFF3 and the name table.
-
-**TransmiR**'s literature set ([`transmir.db`](transmir.db), [`transmir.py`](scripts/transmir.py), `db.transmir.release`)
-gives transcription factor → miRNA statements for human, mouse and rat, with sets by TF, unsigned and signed. Its file is
-downloaded from the winecellar release store (`transmir/<release>/`, archived from TransmiR's HTTP-only site) and kept as
-downloaded under `EXT_DIR/transmir/<release>/` with the SHA-256 in [`checksums/transmir.sha256`](checksums/transmir.sha256),
-checked when downloaded and before every build; the tables are written to `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`.
-
-**miRPathDB**'s pathway sets ([`mirpathdb.db`](mirpathdb.db), [`mirpathdb.py`](scripts/mirpathdb.py),
-`db.mirpathdb.release`) give, for human, mouse and rat, one collection per family (GO BP, CC, MF, Reactome,
-WikiPathways): the miRNAs associated with each term at the release's High tier with adjusted P at or below 0.05. The
-enrichment archive and the term labels are downloaded from the winecellar release store (`mirpathdb/<release>/`,
-archived from miRPathDB's unversioned download links) and kept as downloaded under `EXT_DIR/mirpathdb/<release>/` with
-the SHA-256 the release lists, in [`checksums/mirpathdb.sha256`](checksums/mirpathdb.sha256), checked when downloaded and before
-every build; the tables are written to `EXT_DIR/mirpathdb/<release>/<organism>/mirpathdb.<digest>/`.
-
-Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`](mirbase_names.db),
-[`mirbase_names.py`](scripts/mirbase_names.py)): every mature and hairpin name and accession of the organism in each
-served miRBase release, and the matures of each hairpin (GFF3 `Derives_from`, and by sequence for matures without a GFF3
-row). Its sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256
-in [`checksums/mirbase_names.sha256`](checksums/mirbase_names.sha256), checked when downloaded and before every build; the table and its links are named by a digest of
-that file and the build scripts. The rules of `mirbase.db` for the configured release are unchanged.
+| Getter | Release (default) | Names in | Terms recorded |
+|---|---|---|---|
+| [`mirbase_collections.db`](mirbase_collections.db) | `db.mirbase.release` (`23.1`) | accessions of the release | public domain |
+| [`transmir.db`](transmir.db) | `db.transmir.release` (`3.0`), from the release store | miRBase 22 | free for academic use |
+| [`mirpathdb.db`](mirpathdb.db) | `db.mirpathdb.release` (`2027.1`), from the release store | miRBase 21 | none stated |
 
 ### Langmead prebuilt Kraken databases
 

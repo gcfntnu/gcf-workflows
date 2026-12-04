@@ -236,7 +236,27 @@ no terms of use for the data (`none stated`); its authors ask to be cited.
 A weight carries membership and direction only. Evidence counts, scores and P values stay in `interactions.tsv` or the
 source; a collection's `rule` may use them to choose rows, never as weights.
 
+## Building and finding the tables
+
+No target of the smallrna workflow builds the tables. In a project directory:
+
+```bash
+snakemake --cores 1 mirbase_collections transmir mirpathdb
+snakemake --cores 1 --summary mirbase_collections transmir mirpathdb | grep sets.tsv
+```
+
+The second command lists the current table directories; earlier builds, under other digests, stay beside them.
+TransmiR and miRPathDB are downloaded from the release store, so `winecellar.url` must be set
+([configuration](../../docs/configuration.md#paths)).
+
 ## Joining a collection to an object
+
+In the `scanpy` image (pandas and mudata), from the project directory:
+
+```bash
+python src/gcf-workflows/smallrna/rules/quant/scripts/smallrna_knowledge.py join --sets <tables>/sets.tsv \
+    --collection transmir_literature --object quant/unitas/unitas.h5mu --output net.tsv --coverage coverage.tsv
+```
 
 `smallrna_knowledge.py join` reads one collection of a `sets.tsv` and the route's object, and writes the sets as the
 object's miRNA features with a coverage table. The prepared tables do not depend on the route, the project or the
@@ -265,6 +285,19 @@ unsigned sets for `camera`, `cameraPR`, `fry`, `mroast` and `romer`, signed sets
 of feature and weight (limma 3.68.5 in the `sartools` image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
 analysis's choice, not the join's.
 
+```r
+net <- read.delim("net.tsv")
+sets <- split(net$target, net$source)                          # camera, cameraPR, fry, mroast, romer
+signed <- lapply(split(net[, c("target", "weight")], net$source), function(s) { rownames(s) <- NULL; s })   # fry, mroast
+camera(y, sets, design, contrast = 2)
+fry(y, signed, design, contrast = 2)
+```
+
+Here `y` is an `EList` or matrix whose row names are the object's miRNA features. `camera` and `fry` drop members
+without a row in `y` and keep a set none is left of, with `NGenes` 0 and no P value. decoupler is not in the `scanpy`
+image; its methods use the weights and skip a set with fewer than `tmin` features in the data (5 by default in decoupler
+2.2), which leaves out most small sets.
+
 Coverage, one row per set of the collection, also a set the object holds no member of:
 
 | Column | Value |
@@ -274,6 +307,18 @@ Coverage, one row per set of the collection, also a set the object holds no memb
 | `in_object` | those with a feature in the object |
 | `features` | the features in the joined set: its size |
 | `conflicts` | features left out because their members gave them different weights |
+
+## Limits
+
+- Curated sets follow the literature, so well-studied miRNAs are in many sets and a set's members are those someone
+  studied.
+- Pathway sets rest on target-interaction evidence and inherit its bias towards studied miRNAs and genes.
+- Many sets are small against the few hundred miRNAs a sample expresses: at miRPathDB's highest tier most rat sets have
+  one member. The coverage table shows each set's size in the object.
+- The resources name miRNAs in miRBase 22 or older (TransmiR 22, miRPathDB 21), so miRNAs added later are in none of
+  their sets. A name miRBase has dropped since is resolved, but the workflow's release has no feature for it.
+- A collection exists for an organism only where the resource has it; there is no transfer between species. In an
+  object built from MirGeneDB, a feature whose MirGeneDB entry has no miRBase alias is in no set.
 
 ## Offline
 
