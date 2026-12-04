@@ -1073,6 +1073,44 @@ def lookalike_spec(**changes):
     return spec
 
 
+def test_lookalike_and_edited_probes_are_the_same_whatever_the_mixed_samples(tmp_path, mirbase):
+    """#577 review: the look-alike and edited probe samples draw and write from streams of their own, so a scenario that
+    changes the mixed samples' look-alike load and edited share keeps them, FASTQ record for record (qualities, UMIs)."""
+    files, matures = mirbase
+    _, _, mirnas0, _ = generate(tmp_path / 'plain', files)
+    sites = a_sites(mirnas0, matures, 2)
+    sources = fake_decoy_sources(tmp_path / 'src', matures, lookalikes=True)
+    runs = {}
+    for name, load, share in (('base', 0.05, 0.1), ('other', 0.4, 0.4)):
+        spec = lookalike_spec(load={u: load for u in LOOKALIKES['load']})
+        spec['edited'] = {'sites': 'sites.tsv', 'share': share}
+        out = tmp_path / name
+        _, samples, _ = sg.generate(spec, *files, 'hsa-', ADAPTER, 4, lambda s: out / '{}_R1.fastq.gz'.format(s), sources, {}, sites)
+        probes = sorted(s[0] for s in samples if s[0].startswith(('P_edited_', 'P_decoy_')) and ('lookalike' in s[0] or 'edited' in s[0]))
+        runs[name] = (probes, {p: fastq_records(out, p) for p in probes}, fastq_records(out, 'M1'))
+    assert runs['base'][0] == runs['other'][0] and any('lookalike' in p for p in runs['base'][0]) and 'P_edited_1' in runs['base'][0]
+    assert runs['base'][1] == runs['other'][1]
+    assert runs['base'][2] != runs['other'][2]   # the mixed samples did change
+
+
+def test_a_modified_lookalike_resembles_what_its_own_sequence_resembles(tmp_path, mirbase):
+    """#577 review: a tRNA look-alike with a modified base resembles the matures its own sequence is within the scan's
+    tolerances of, not those of the window it came from (which its origin keeps)."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'src', matures, lookalikes=True)
+    tables = {}
+    sg.generate(lookalike_spec(modification=0.5), *files, 'hsa-', ADAPTER, 0, lambda s: tmp_path / 'fq' / '{}_R1.fastq.gz'.format(s), sources, tables)
+    rows = [dict(zip(decoys.LOOKALIKE_COLUMNS, r)) for r in tables['lookalikes.tsv'][1]]
+    universe = sg.Universe(*files, 'hsa-')
+    mature_seqs = {rep: m['sequence'] for rep, m in universe.mirnas.items() if m['loci']}
+    downstream = {rep: [f[1] if f else None for f in m['flanks']] for rep, m in universe.mirnas.items()}
+    modified = [r for r in rows if r['kind'].startswith('modified')]
+    assert modified, 'the fixture has no modified tRNA look-alike'
+    for r in modified:
+        own = decoys.scan([('m', r['read'], None)], mature_seqs, downstream, 1, 2, 3).get(r['read'], [])
+        assert r['resembles'] == ','.join(sorted({k for k, _, _ in own}))
+
+
 def test_lookalikes_leave_every_other_read_as_it_was(tmp_path, mirbase):
     """Look-alikes draw from a stream of their own after every other draw: the truth, samples, miRNAs and FASTQ records
     without them are those with them, less the look-alike reads (after the others in each mixed sample) and their probe
@@ -1112,7 +1150,9 @@ def test_lookalikes_leave_every_other_read_as_it_was(tmp_path, mirbase):
     assert {r['resembles'] for r in table if r['unit'] == 'rRNA-lookalike'} == {'MIMAT9000020', 'MIMAT9000022'}
     # tails: a one-base A or U tail is a read the miRNA could give, and its hairpin's next base a templated read
     assert {'tail2', 'tail3'} <= {r['kind'] for r in table if r['unit'] == 'rRNA-lookalike'} <= {'tail1', 'tail2', 'tail3'}
-    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike'} == {'MIMAT9000021'}
+    # a modified tRNA window resembles what its own sequence resembles (#577 review): here two substitutions from it, none
+    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike' and not r['kind'].startswith('modified')} == {'MIMAT9000021'}
+    assert {r['resembles'] for r in table if r['unit'] == 'tRNA-lookalike' and r['kind'].startswith('modified')} <= {'', 'MIMAT9000021'}
     for unit in LOOKALIKES['load']:
         assert sum(float(r['weight']) for r in table if r['unit'] == unit) == pytest.approx(1, abs=1e-4)
     looks = {r['read']: r['resembles'] for r in table}
@@ -1200,10 +1240,15 @@ def test_prepare_and_evaluate_with_lookalikes(tmp_path):
     lines = table_path.read_text().splitlines()
     samples = lines[0].split('\t')[3:]
     counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
+    expected = collections.defaultdict(lambda: [0.0, 0.0])   # per unit: (reads that resemble a mature, all reads)
     for r in truth:
         if r['sample'] in probes and r['source'] == 'lookalike':
-            row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
-            row[samples.index(r['sample'])] += float(r['count'])
+            unit = r['sample'].split('_')[2]
+            expected[unit][1] += float(r['count'])
+            if resembles[r['sequence']]:   # a modified window two substitutions from every mature resembles none (#577 review)
+                expected[unit][0] += float(r['count'])
+                row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
+                row[samples.index(r['sample'])] += float(r['count'])
     table_path.write_text('\n'.join([lines[0]] + ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(v) for v in row)
                                                   for i, row in sorted(counts.items())]) + '\n')
     (table_path.parent / 'reference.tsv').write_text('field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n'
@@ -1215,8 +1260,10 @@ def test_prepare_and_evaluate_with_lookalikes(tmp_path):
     assert result.returncode == 0, result.stderr
     table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
     for u in LOOKALIKES['load']:
-        assert table['decoy_as_mirna_' + u] == ['0.0', '1.0']
-    assert table['lookalike_as_mirna'] == ['0.0', '1.0'] and table['lookalike_as_mirna_mirbase_only'] == ['0.0', '1.0']
+        assert float(table['decoy_as_mirna_' + u][0]) == 0 and float(table['decoy_as_mirna_' + u][1]) == pytest.approx(
+            expected[u][0] / expected[u][1], abs=1e-4)
+    pooled = sum(v[0] for v in expected.values()) / sum(v[1] for v in expected.values())
+    assert float(table['lookalike_as_mirna'][1]) == pytest.approx(pooled, abs=1e-4) == float(table['lookalike_as_mirna_mirbase_only'][1])
     assert table['lookalike_as_mirna_mirgenedb'] == ['0.0', '0.0'] and table['decoy_as_mirna'] == ['0.0', '0.0']
     report = (bench / 'report.md').read_text()
     assert '## Near look-alikes counted as miRNAs' in report and '| snoRNA-lookalike |' in report and 'hsa-miR-T23-5p' in report

@@ -639,6 +639,10 @@ class LookAlikes:
         self.spec = dict(LOOKALIKE_DEFAULTS, **spec)
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(5,)))
         self.reads = reads.fork(self.rng)
+        # the probe samples draw and write from a stream of their own, so a scenario's mixed samples (their load, their
+        # number) leave them as they are, read for read and in their qualities (#577 review)
+        self.probe_rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(8,)))
+        self.probe_reads = reads.fork(self.probe_rng)
         self.forbidden, self.min_length = reads.forbidden, reads.min_length
         self.units = list(self.spec['load'])
         self.names = {rep: m['name'] for rep, m in universe.mirnas.items()}
@@ -648,34 +652,40 @@ class LookAlikes:
         for unit in self.units:
             mols = [m for u in LOOKALIKE_UNITS[unit] for m in molecules(u, sources.get(UNITS[u]), hairpins, functional_only=True)]
             found = scan(mols, matures, downstream, int(self.spec['substitutions']), int(self.spec['templated']), int(self.spec['tail']))
-            entries = []   # (read, origin, resembled representatives, modified)
+            entries = []   # (read, origin, resembled representatives, modified, hits)
+            settings = (int(self.spec['substitutions']), int(self.spec['templated']), int(self.spec['tail']))
             for window in sorted(found):
                 if not self.acceptable(window):
                     continue
                 hits = found[window]
                 reps = sorted({k for k, _, _ in hits})
                 origin = '{}:{}:{}'.format(hits[0][2], hits[0][1], ','.join(reps))
-                entries.append((window, origin, reps, False))
+                entries.append((window, origin, reps, False, hits))
                 sites = self.sites(unit, mols, window)
                 if sites:
                     p = max(sites)   # m1A58 where both, as decoys draw them
                     modified = window[:p] + self.rng.choice([b for b in 'ACGT' if b != window[p]]) + window[p + 1:]
                     if self.acceptable(modified):
-                        entries.append((modified, origin + ':modified', reps, True))
+                        # the matures the modified read itself resembles, with the same tolerances: the substitution can
+                        # move it away from the window's mature or towards another (#577 review); the origin keeps the
+                        # window it came from
+                        mhits = [(k, kind, hits[0][2]) for k, kind, _ in
+                                 scan([('modified', modified, None)], matures, downstream, *settings).get(modified, [])]
+                        entries.append((modified, origin + ':modified', sorted({k for k, _, _ in mhits}), True, mhits))
             if not entries:
                 raise ValueError('lookalikes: no window of {} resembles a miRBase mature'.format(unit))
             weights = np.exp(self.rng.normal(0, float(self.spec['weight_sd']), len(entries)))
             share = float(self.spec['modification'])
-            for i, (_, origin, _, modified) in enumerate(entries):   # a modified window takes its share of the window's weight
+            for i, (_, origin, _, modified, _) in enumerate(entries):   # a modified window takes its share of the window's weight
                 if modified:
                     weights[i] = weights[i - 1] * share
                     weights[i - 1] *= 1 - share
             weights /= weights.sum()
-            self.catalogue[unit] = ([(read, origin, reps) for read, origin, reps, _ in entries], weights)
-            for (read, origin, reps, modified), w in zip(entries, weights):
-                hits = found.get(read, [])
+            self.catalogue[unit] = ([(read, origin, reps) for read, origin, reps, _, _ in entries], weights)
+            for (read, origin, reps, modified, hits), w in zip(entries, weights):
+                kinds = sorted({kind for _, kind, _ in hits})
                 self.table.append((unit, read, ','.join(sorted({n for _, _, n in hits})) or origin.split(':', 1)[0],
-                                   'modified' if modified else ','.join(sorted({kind for _, kind, _ in hits})), ','.join(reps),
+                                   ','.join((['modified'] if modified else []) + kinds), ','.join(reps),
                                    ','.join(self.names[r] for r in reps), round(float(w), 6)))
 
     def acceptable(self, read):
@@ -694,13 +704,14 @@ class LookAlikes:
                 return [p - at for p in TRNA_MODIFIED if at <= p < at + len(window)]
         return []
 
-    def draw(self, unit, n, excluded=()):
-        """{catalogue index: reads} of n reads of a unit; windows resembling an `excluded` miRNA (the carrier) left out."""
+    def draw(self, unit, n, excluded=(), rng=None):
+        """{catalogue index: reads} of n reads of a unit; windows resembling an `excluded` miRNA (the carrier) left out;
+        drawn from `rng` (default the mixed samples' stream)."""
         reads, weights = self.catalogue[unit]
         weights = np.array([0.0 if set(reps) & set(excluded) else w for (_, _, reps), w in zip(reads, weights)])
         if not weights.sum():
             return {}
-        drawn = self.rng.multinomial(n, weights / weights.sum())
+        drawn = (rng or self.rng).multinomial(n, weights / weights.sum())
         return {i: int(k) for i, k in enumerate(drawn) if k}
 
     def mixed(self, library, group, nuisance):
@@ -717,7 +728,8 @@ class LookAlikes:
         return rows
 
     def probe(self, unit, n, excluded=()):
-        """[(class, source, origin, read, count, ())] of a probe sample's n reads of one unit, without errors."""
+        """[(class, source, origin, read, count, ())] of a probe sample's n reads of one unit, without errors, from the
+        probe stream."""
         cls, source = unit.rsplit('-', 1)
         return [(cls, source, self.catalogue[unit][0][i][1], self.catalogue[unit][0][i][0], k, ())
-                for i, k in self.draw(unit, n, excluded).items()]
+                for i, k in self.draw(unit, n, excluded, self.probe_rng).items()]

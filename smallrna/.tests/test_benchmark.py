@@ -3711,6 +3711,23 @@ def test_isomir_synthetic_scores_against_the_truth():
                                                    'isomir_recovered_substituted']
 
 
+def test_a_read_from_two_truth_classes_keeps_both_counts():
+    """#577 review: a sequencing error can make the read a designed A-to-I edit gives; the classes keep their own true
+    reads, and what a method reports for the read is shared between them in proportion."""
+    a = LET7
+    edited = a[:4] + 'G' + a[5:] if a[4] == 'A' else 'G' + a[1:]
+    truth = [{'sample': 'M1', 'class': 'edited', 'mature_id': 'A', 'sequence': edited, 'count': '30', 'errors': '0'},
+             {'sample': 'M1', 'class': 'canonical', 'mature_id': 'A', 'sequence': edited, 'count': '10', 'errors': '1'},
+             {'sample': 'M1', 'class': 'canonical', 'mature_id': 'A', 'sequence': a, 'count': '60', 'errors': '0'}]
+    samples = [{'sample': 'M1', 'kind': 'mixed'}]
+    rows = [('m', 'M1', 'a', 'A', a, '', 60), ('m', 'M1', 'a', 'A', edited, '', 20)]
+    values, classes = isomirs.synthetic_scores(truth, rows, samples, ['m'], {})
+    assert classes == {'edited': 30, 'substituted': 10, 'canonical': 60}   # each class its own true reads, in either row order
+    assert isomirs.synthetic_scores(truth[::-1], rows, samples, ['m'], {})[1] == classes
+    assert values['m']['isomir_recovered_edited'] == pytest.approx(0.5, abs=1e-4)   # 20 of 40 reported: 15 of 30 edited
+    assert values['m']['isomir_recovered_substituted'] == pytest.approx(0.5, abs=1e-4)   # and 5 of 10 substituted
+
+
 def test_isomir_pool_scores_against_the_oracle_and_the_artefact_floor():
     exact = [{'pool_id': 'E1', 'sequence': LET7, 'mature_ids': ['A']}]
     shifted = [{'pool_id': 'H1', 'sequence': 'TAGCTTATCAGACTGATGTTG', 'mature_ids': ['B']}]

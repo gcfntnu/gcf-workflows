@@ -125,7 +125,11 @@ def synthetic_scores(truth, isomirs, samples, methods, alias):
 def synthetic_tallies(truth, isomirs, samples, methods, alias):
     """({method: (Tally per miRNA, labelled)}, {class: true reads}): synthetic_scores' sums per miRNA (representative
     accession), the truth's reads under their miRNA and a method's under the miRNA it reports them on, so a resample of
-    the miRNAs scores by adding them up (synthetic_values). Reads on names without an accession count in every resample."""
+    the miRNAs scores by adding them up (synthetic_values). Reads on names without an accession count in every resample.
+
+    One read of one miRNA can come from more than one truth class (#577 review: a sequencing error that makes a designed
+    A-to-I edit's read, `edited` and SUBSTITUTED): each class keeps its own true reads, and what a method reports for the
+    read, which cannot tell the classes apart, is shared between them in proportion to their true reads."""
     mixed = {row['sample'] for row in samples if row['kind'] == 'mixed'}
     true, in_sample = {}, set()
     for row in truth:
@@ -134,11 +138,11 @@ def synthetic_tallies(truth, isomirs, samples, methods, alias):
         in_sample.add((row['sample'], row['sequence']))
         if row['mature_id'] and row['class'] not in ('random', 'carrier'):
             key = (row['sample'], alias.get(row['mature_id'], row['mature_id']), row['sequence'])
-            entry = true.setdefault(key, [0.0, group(row['class'], int(row['errors']))])  # a second class of the same read keeps the first
-            entry[0] += float(row['count'])
+            by_class = true.setdefault(key, collections.Counter())
+            by_class[group(row['class'], int(row['errors']))] += float(row['count'])
     classes = collections.Counter()
-    for count, read_class in true.values():
-        classes[read_class] += count
+    for by_class in true.values():
+        classes.update(by_class)
     names = ['true:' + c for c in classes] + ['found:' + c for c in classes] + \
         ['reads', 'elsewhere', 'absent', 'canonical', 'canonical_wrong', 'isomiR', 'isomiR_missed']
     tallies = {}
@@ -150,15 +154,19 @@ def synthetic_tallies(truth, isomirs, samples, methods, alias):
                 reported[key] += count
                 labels[key][label] += count
         rows = collections.defaultdict(collections.Counter)
-        for key, (count, read_class) in true.items():
+        for key, by_class in true.items():
             row = rows[key[1]]
-            row['true:' + read_class] += count
-            row['found:' + read_class] += min(reported.get(key, 0.0), count)
+            count = sum(by_class.values())
+            found = min(reported.get(key, 0.0), count)
             by_label = labels.get(key, {})
             row['canonical'] += by_label.get('canonical', 0.0)
             row['isomiR'] += by_label.get('isomiR', 0.0)
-            row['canonical_wrong' if read_class != 'canonical' else 'isomiR_missed'] += by_label.get(
-                'canonical' if read_class != 'canonical' else 'isomiR', 0.0)
+            for read_class, part in by_class.items():
+                weight = part / count if count else 0.0
+                row['true:' + read_class] += part
+                row['found:' + read_class] += found * weight
+                row['canonical_wrong' if read_class != 'canonical' else 'isomiR_missed'] += weight * by_label.get(
+                    'canonical' if read_class != 'canonical' else 'isomiR', 0.0)
         for key, count in reported.items():
             row = rows[key[1]]
             row['reads'] += count

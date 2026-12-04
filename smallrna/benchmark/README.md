@@ -509,10 +509,13 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   to two bases its hairpin has next (`templated`) and one to three other bases (`tail`); no read a miRNA could give. A
   unit per class (`<class>-lookalike`), reads in the mixed samples (`load`, per read of the miRNA library; `group`, its
   log2 change between the groups) and a probe sample per unit (`P_decoy_<class>-lookalike_<replicate>`), with tRNA
-  modification mismatches as the decoys; from a stream of their own after every other draw. The windows and the
-  matures they resemble are in `lookalikes.tsv`. Scored as `decoy_as_mirna_<class>-lookalike` and `lookalike_as_mirna`
-  (not in `decoy_as_mirna`), by the MirGeneDB stratum of the miRNA the reads land on (`--mirgenedb`), and with DE fits as
-  `<test>_lookalike_calls`, the share of the resembled matures, unchanged by design, that a test calls.
+  modification mismatches as the decoys (a modified window resembles what its own sequence resembles, possibly none);
+  from a stream of their own after every other draw, the probe samples from another, so a scenario's mixed samples
+  leave them as they are. The windows and the matures they resemble are in `lookalikes.tsv`. Scored as
+  `decoy_as_mirna_<class>-lookalike` and `lookalike_as_mirna` (not in `decoy_as_mirna`; both sum the signed,
+  control-subtracted reads), by the MirGeneDB stratum of the miRNA the reads land on (`--mirgenedb`), and with DE fits as
+  `<test>_lookalike_calls`, the share of the resembled matures, unchanged by design, that a test calls (also without
+  probe samples, `--no-probes`).
 - **Edited reads** (#550, `synthetic.edited`): A-to-I sites from a table beside the declaration (`sites`; mature,
   its sequence, the position on it, sources), each an A of the mature; on a release whose mature is missing or
   differs, the site is left out. A share (`share`, with `group` its log2 change
@@ -521,7 +524,9 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   without a designed change (abundance drawn from the truth miRNAs' of at least 20 per million; their reads after the
   others); `P_edited_<replicate>` holds the edited reads of up to `probes.probe.mirnas` site miRNAs. Scored as the probe
   class `edited` (recovery and `misplaced`), the isomiR class `edited` (`isomir_recovered_edited`, and in
-  `isomir_recovered`), and with DE fits as `<test>_edited_calls`. The sites and their state are in `edited_sites.tsv`.
+  `isomir_recovered`; a read that is also a sequencing error's keeps both classes' true reads, and what a route reports
+  for it is shared between them), and with DE fits as `<test>_edited_calls`. The sites and their state are in
+  `edited_sites.tsv`; the site table must not take the name of a file the benchmark writes (e.g. `truth.tsv`).
 
 **Scenarios** (#453): a declaration can extend another of the same folder (`extends: <file>`) and change some of its
 values (mappings are merged key by key, anything else replaced; one level only, with a name of its own). A scenario

@@ -491,6 +491,9 @@ class Edited:
         # share keeps them
         self.extra_rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(7,)))
         self.extra_reads = reads.fork(self.extra_rng)
+        # the probe sample P_edited writes from a stream of its own, so the mixed samples' edits leave its qualities and
+        # UMIs as they are (#577 review)
+        self.probe_reads = reads.fork(np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(9,))))
         self.share, self.group = float(spec.get('share', 0.1)), float(spec.get('group', 0.0))
         self.sites, self.left_out = collections.defaultdict(list), []   # rep -> [(position, edited read)]
         for accession, name, position, mature in sites:
@@ -765,7 +768,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                     rows = look.probe(unit, look_reads, set(carrier))
                     truth += carrier_truth(sample) + [(sample, cls, '', '', read, k, 0, source, origin) for cls, source, origin, read, k, _ in rows]
                     n = write_fastq(fastq_path(sample), sample, carrier_rows + [(read, k, ()) for _, _, _, read, k, _ in rows],
-                                    adapter, umi, look.reads)
+                                    adapter, umi, look.probe_reads)
                     samples.append((sample, 'decoy', '', unit, rep, n, '', ''))
 
     if edited_members:   # #550: the edited reads of the site miRNAs, each site's read probe.reads times, and the carrier
@@ -779,7 +782,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                 for p, read in edit.sites[r]:
                     rows.append((read, probe_reads, ()))
                     truth.append((sample, 'edited', names[r], r, read, probe_reads, 0, 'mirbase', 'A-to-I:{}'.format(p)))
-            n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, edit.reads)
+            n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, edit.probe_reads)
             samples.append((sample, 'probe', '', 'edited', rep, n, '', ''))
     if edit and tables is not None:
         tables['edited_sites.tsv'] = (('mature_id', 'mature_name', 'position', 'edited_read', 'state'),
