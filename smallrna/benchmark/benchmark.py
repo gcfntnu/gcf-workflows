@@ -139,6 +139,8 @@ def load_dataset(path, mirbase_release=None):
         check_decoys(spec['synthetic'], path)
     if genome and spec['synthetic'].get('lookalikes') is not None:
         check_lookalikes(spec['synthetic'], path)
+    if genome and spec['synthetic'].get('edited') is not None:
+        check_edited(spec['synthetic'], path)
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -531,8 +533,9 @@ def prepare(args):
         staged = Path(temporary) / 'project'
         message = prepare_dataset(spec, staged, ext_dir, methods, args)
         expected = (spec.get('knockout') or {}).get('expected')
-        if expected:  # the project keeps the list it is evaluated with, next to its dataset.yaml
-            shutil.copyfile(Path(args.dataset).parent / expected, staged / 'benchmark' / expected)
+        sites = ((spec.get('synthetic') or {}).get('edited') or {}).get('sites')   # #550
+        for listed in filter(None, (expected, sites)):  # the project keeps the lists it is made and evaluated with, by its dataset.yaml
+            shutil.copyfile(Path(args.dataset).parent / listed, staged / 'benchmark' / listed)
         if project.exists() or project.is_symlink():
             fail('{} exists; choose a new project directory'.format(project))
         # A completed project is nonempty. A concurrent prepare can win the
@@ -622,6 +625,26 @@ def check_lookalikes(syn, path):
     if not (number(d.get('modification', 0)) and 0 <= d.get('modification', 0) <= 1) or not number(d.get('weight_sd', 0)) or \
             d.get('weight_sd', 0) < 0 or not number(d.get('nuisance', 0)) or not number(d.get('group', 0)):
         fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
+
+
+def check_edited(syn, path):
+    """`synthetic.edited` of a genome-wide synthetic declaration (#550; synthetic_genome.Edited): `sites`, the A-to-I site
+    table beside the declaration (synthetic_genome.read_sites), `share` of a site miRNA's canonical reads edited, and
+    `group`, its log2 change between the groups."""
+    d = syn['edited']
+    where = '{}: synthetic.edited'.format(path)
+    if not isinstance(d, dict) or set(d) - {'sites', 'share', 'group'} or 'sites' not in d:
+        fail('{} takes sites, share and group, got {!r}'.format(where, d))
+    sites = Path(path).parent / str(d['sites'])
+    if Path(str(d['sites'])).name != str(d['sites']) or not sites.is_file():
+        fail('{}.sites must name a site table beside the declaration, got {!r}'.format(where, d['sites']))
+    try:
+        synthetic_genome.read_sites(sites)
+    except (OSError, ValueError) as error:
+        fail('{}.sites: {}'.format(where, error))
+    share, group = d.get('share', 0.1), d.get('group', 0)
+    if isinstance(share, bool) or not isinstance(share, (int, float)) or not 0 < share < 1 or isinstance(group, bool) or not isinstance(group, (int, float)):
+        fail('{}: share must be a share between 0 and 1 (not either), group a number, got {!r} and {!r}'.format(where, share, group))
 
 
 OTHER_RNA_SOURCES = ('refseq_rrna', 'gtrnadb', 'ensembl_ncrna')  # the sources of the embedding classes' molecules (#415)
@@ -753,8 +776,10 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
         syn['reads'] = dict(syn['reads'], mean=args.reads)
     umi = int(spec.get('umi', 0))
     tables = {}
+    edited = syn.get('edited')   # #550: its site table beside the declaration
+    sites = synthetic_genome.read_sites(Path(args.dataset).parent / edited['sites']) if edited else None
     truth, samples, mirnas = synthetic_genome.generate(syn, *files, PREFIX[spec['organism']], spec['adapter'], umi,
-                                                       lambda sample: project_fastq(project, spec, sample), sources, tables)
+                                                       lambda sample: project_fastq(project, spec, sample), sources, tables, sites)
     read_length = max(len(row[4]) for row in truth) + 2 * umi + len(spec['adapter'])
     bench = write_project(project, spec, ext_dir, [s[0] for s in samples], read_length, methods)
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)

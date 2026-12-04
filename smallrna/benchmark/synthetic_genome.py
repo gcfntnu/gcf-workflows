@@ -37,6 +37,10 @@ What it draws (all from the declaration's fixed seed):
   that may differ between the groups) and a probe sample per class (`P_decoy_<class>-lookalike_<replicate>`, kind
   `decoy`), on a stream of their own after every other draw; the windows and the matures they resemble go to
   `lookalikes.tsv`.
+- **Edited reads** (`edited`, #550; Edited): A-to-I sites from a table of the literature's, a share of each site
+  miRNA's canonical reads read with G at the site (class `edited`, its miRNA's), with a share that may differ between
+  the groups, and a probe sample of the site miRNAs' edited reads (`P_edited_<replicate>`); from a stream of their own,
+  in place of canonical reads, so the other reads are the same.
 - **Decoys** (`decoys`, #412 PR 2; decoys.py): reads of other RNA classes in the mixed samples, a probe sample per class
   and source (`P_decoy_<unit>_<replicate>`, kind `decoy`), probe samples of the miRBase matures that lie inside
   other-class molecules (`P_embedded_<class>_<replicate>`) and of fragments of their host molecules overlapping them
@@ -438,6 +442,55 @@ class Reads:
         return q
 
 
+def read_sites(path):
+    """[(mature accession, mature name, 1-based position in the mature)] of an A-to-I site table (#550; tab-separated,
+    `#` comments, columns mature_id, mirna, position and source)."""
+    lines = [line.rstrip('\n') for line in open(path) if line.strip() and not line.startswith('#')]
+    header = lines[0].split('\t') if lines else []
+    if not {'mature_id', 'mirna', 'position', 'source'} <= set(header):
+        raise ValueError('{}: columns mature_id, mirna, position and source expected, got {}'.format(path, ', '.join(header)))
+    rows = [dict(zip(header, line.split('\t'))) for line in lines[1:]]
+    if not all(r['position'].isdigit() and r['source'] for r in rows):
+        raise ValueError('{}: every site needs a whole-number position and a source'.format(path))
+    return [(r['mature_id'], r['mirna'], int(r['position'])) for r in rows]
+
+
+class Edited:
+    """A-to-I edited reads (#550), declared under `synthetic.edited`: the listed sites of the chosen miRNAs (`sites`,
+    read_sites; a site must be an A of the release's mature, and is left out where the edited read, read as G, equals
+    another mature or a read any miRNA could give). In the mixed samples a share `share` of a site miRNA's canonical
+    reads without errors is edited, its sites sharing it equally; with `group`, the share's log2 change between the
+    groups (the second over the first, as the group score is -1/2 or +1/2), at most MAX_EDITED. An edited read keeps its
+    miRNA (truth class `edited`). Edited reads replace canonical ones of the same length and place, from a stream of their
+    own, so every other read, quality and UMI is the same with or without them."""
+    MAX_EDITED = 0.9
+
+    def __init__(self, spec, sites, universe, chosen, reads, seed):
+        self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(6,)))
+        self.reads = reads.fork(self.rng)
+        self.share, self.group = float(spec.get('share', 0.1)), float(spec.get('group', 0.0))
+        self.sites, self.left_out = collections.defaultdict(list), []   # rep -> [(position, edited read)]
+        for accession, name, position in sites:
+            rep = universe.alias.get(accession)
+            seq = universe.mirnas[rep]['sequence'] if rep else ''
+            if not rep or not 1 <= position <= len(seq) or seq[position - 1] != 'A':
+                raise ValueError('edited site {} ({}) position {}: not an A of a mature of this miRBase release'.format(name, accession, position))
+            read = seq[:position - 1] + 'G' + seq[position:]
+            if read in reads.forbidden:
+                self.left_out.append((name, position))
+            elif rep in chosen and (position, read) not in self.sites[rep]:
+                self.sites[rep].append((position, read))
+        self.sites = dict(self.sites)
+
+    def split(self, rep, read, count, group_score):
+        """[(read, count, class, origin)]: a site miRNA's canonical read without errors and its count, part of it edited."""
+        share = min(self.share * 2 ** (self.group * group_score), self.MAX_EDITED)
+        edited = int(self.rng.binomial(count, share))
+        by_site = self.rng.multinomial(edited, [1 / len(self.sites[rep])] * len(self.sites[rep])) if edited else [0] * len(self.sites[rep])
+        out = [(read, count - edited, 'canonical', '')] if count - edited else []
+        return out + [(e, int(k), 'edited', 'A-to-I:{}'.format(p)) for (p, e), k in zip(self.sites[rep], by_site) if k]
+
+
 def write_fastq(path, sample, rows, adapter, umi, reads, more=()):
     """Gzipped FASTQ of one sample: rows [(insert, count, error positions)]; [umi]insert[umi]adapter. `more` [(rows,
     reads)] follow, their UMIs and qualities drawn from their own Reads (the decoys' stream)."""
@@ -481,10 +534,11 @@ def min_length(spec):
     return value
 
 
-def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path, decoy_sources=None, tables=None):
+def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path, decoy_sources=None, tables=None, edited_sites=None):
     """Write every sample's FASTQ (fastq_path(sample) -> Path) and return (truth rows, sample rows, miRNA rows).
     `decoy_sources` {source: path} are the filled files of `decoys` (decoys.SOURCES); `tables`, a dict, gets the other
-    tables to write {file name: (columns, rows)} (the look-alike windows, #550)."""
+    tables to write {file name: (columns, rows)} (the look-alike windows, #550); `edited_sites` the rows of `edited`'s
+    site table (read_sites)."""
     rng = np.random.default_rng(int(spec.get('seed', 1)))
     universe = Universe(mature_fa, hairpin_fa, gff, prefix, int((spec.get('coregulate') or {}).get('distance', 10000)))
     chosen, base, roles, absent = choose(universe, spec, rng)
@@ -494,6 +548,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
     # the isomiR design and the reads' errors draw from a stream of their own (#453): the counts' draws take a varying
     # number of random numbers, so a scenario would otherwise change every miRNA's isomiRs
     reads = Reads(universe, chosen, spec, np.random.default_rng(np.random.SeedSequence(int(spec.get('seed', 1)), spawn_key=(4,))), umi)
+    edit = Edited(spec['edited'], edited_sites or [], universe, chosen, reads, int(spec.get('seed', 1))) if spec.get('edited') else None
     decoy = None
     if spec.get('decoys'):  # after every miRNA draw, on a stream of its own
         decoy = decoys.Decoys(spec['decoys'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
@@ -530,8 +585,12 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
         for r in chosen:
             for c, n in reads.split(r, table[(j, r)]).items():
                 for read, k, hits in reads.with_errors(reads.reads[r][c], n):
-                    rows.append((read, k, hits))
-                    truth.append((sample, c, names[r], r, read, k, len(hits), 'mirbase', ''))
+                    # #550: part of a site miRNA's canonical reads edited, in place (same reads, qualities and UMIs)
+                    parts = edit.split(r, read, k, f1) if edit and c == 'canonical' and not hits and r in edit.sites else \
+                        [(read, k, c, '')]
+                    for part, kk, cc, origin in parts:
+                        rows.append((part, kk, hits))
+                        truth.append((sample, cc, names[r], r, part, kk, len(hits), 'mirbase', origin))
         for s, k in random_rows(library[j]).items():
             rows.append((s, k, ()))
             truth.append((sample, 'random', '', '', s, k, 0, '', ''))
@@ -549,6 +608,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
 
     probes = {} if spec.get('no_probes') else spec.get('probes') or {}  # no_probes: prepare --no-probes, the mixed samples alone
     probe_of = collections.defaultdict(list)
+    edited_members = []
     if probes:
         # the probe samples draw from a stream of their own (#453), so they are the same whatever the mixed samples' design
         prng = np.random.default_rng(np.random.SeedSequence(int(spec.get('seed', 1)), spawn_key=(3,)))
@@ -592,6 +652,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                                 rep if c != 'control' else '', n, '', ''))
         for r in carrier:
             probe_of[r].append('carrier')
+        edited_members = [r for r in eligible if r in edit.sites][:probe_n] if edit else []
         if decoy:
             replicates = int(probes.get('replicates', 1))
             carrier_rows = [(universe.mirnas[r]['sequence'], carrier_reads, ()) for r in carrier]
@@ -641,6 +702,23 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                                     adapter, umi, look.reads)
                     samples.append((sample, 'decoy', '', unit, rep, n, '', ''))
 
+    if edited_members:   # #550: the edited reads of the site miRNAs, each site's read probe.reads times, and the carrier
+        for r in edited_members:
+            probe_of[r].append('edited')
+        for rep in range(1, int(probes.get('replicates', 1)) + 1):
+            sample = 'P_edited_{}'.format(rep)
+            rows = [(universe.mirnas[r]['sequence'], carrier_reads, ()) for r in carrier]
+            truth += [(sample, 'carrier', names[r], r, universe.mirnas[r]['sequence'], carrier_reads, 0, 'mirbase', '') for r in carrier]
+            for r in edited_members:
+                for p, read in edit.sites[r]:
+                    rows.append((read, probe_reads, ()))
+                    truth.append((sample, 'edited', names[r], r, read, probe_reads, 0, 'mirbase', 'A-to-I:{}'.format(p)))
+            n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, edit.reads)
+            samples.append((sample, 'probe', '', 'edited', rep, n, '', ''))
+    if edit and tables is not None:
+        tables['edited_sites.tsv'] = (('mature_id', 'mature_name', 'position', 'edited_read', 'state'),
+                                      [(r, names[r], p, read, 'probe' if r in edited_members else 'mixed') for r in sorted(edit.sites) for p, read in edit.sites[r]] +
+                                      [('', name, p, '', 'left out: another miRNA\'s read') for name, p in edit.left_out])
     mirnas = []
     for r in sorted(set(chosen) | set(probe_of), key=lambda x: names[x]):
         m = universe.mirnas[r]
