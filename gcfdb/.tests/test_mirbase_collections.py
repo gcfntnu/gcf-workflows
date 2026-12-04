@@ -146,7 +146,7 @@ class BuildTests(unittest.TestCase):
                 self.assertFalse((self.base / 'out').exists())
 
 
-def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext'):
+def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext', allowed_rules=()):
     settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / ext), 'db': {'mirbase': {'release': '23.1'}},
                 'docker': {'default': 'example/default:1'}}
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
@@ -155,7 +155,8 @@ def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext'):
                                     "print('INPUTS', MIRBASE_GFF, MIRBASE_NAMES, MIRBASE_HAIRPIN_MATURES, sep='\\t')\n"
                                     'rule collections_all:\n    input: rules.mirbase_collections.output\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    result = subprocess.run([sys.executable, '-m', 'snakemake', *(['-n'] if dry_run else []), '-p', '--cores', '1', 'collections_all'],
+    allowed = ['--allowed-rules', *allowed_rules] if allowed_rules else []
+    result = subprocess.run([sys.executable, '-m', 'snakemake', *(['-n'] if dry_run else []), *allowed, '-p', '--cores', '1', 'collections_all'],
                             cwd=work, env=env, capture_output=True, text=True, timeout=120)
     return result.returncode, result.stdout + result.stderr
 
@@ -187,7 +188,8 @@ class GetterTests(unittest.TestCase):
             for path, source in ((gff3, 'genes.test.gff3'), (names, 'names.tsv'), (links, 'links.tsv')):
                 Path(path).write_text((work / source).read_text())
                 os.utime(path, (matures.stat().st_mtime + 10,) * 2)
-            returncode, output = snakemake_run(work, dry_run=False, ext='ext root')
+            # only the build may run: a test that went wrong must not download
+            returncode, output = snakemake_run(work, dry_run=False, ext='ext root', allowed_rules=('mirbase_collections', 'collections_all'))
             self.assertNotEqual(returncode, 0, output)
             self.assertIn('mature.fa is not the download pinned in gcfdb/checksums/mirbase_names.sha256', output)
             self.assertRegex(output, r'\bmirbase_collections\s+1\b')
