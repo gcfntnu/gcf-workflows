@@ -13,12 +13,13 @@ It is read as a stream; nothing is extracted.
 
 - One collection per family (FAMILIES), from the table of TIER: the targets of miRTarBase's strong and functional and
   DIANA-TarBase's verified-strong interactions. A set is a term, by its ID; its members are the miRNAs with `p_adjust`
-  at or below MAX_P_ADJUST, one member per term and mature. A family without such rows is left out.
+  at or below MAX_P_ADJUST, one member per term and mature. A family without such rows, or whose names all stay
+  unresolved, is left out.
 - Names are mature names, resolved exactly in the release NAMES_RELEASE gives the tier. miRPathDB states no miRBase
   release; 21 is the release that resolves the most names of the High tier (its lower tiers fit 22 better). Names
   not resolved are listed in unresolved.tsv per collection; a share of the organism's names above LIMIT stops the build.
-- Every term must have a label of its family in pathway_labels.tsv, which readers use to name the sets.
-- A table with other columns, a missing table, a pair of miRNA and term listed twice, a `p_adjust` that is not a number
+- Every term must have a label, not blank, of its family in pathway_labels.tsv, which readers use to name the sets.
+- A table with other columns, a missing table or one in the archive twice, a pair of miRNA and term listed twice, a `p_adjust` that is not a number
   from 0 to 1, or no row passing in any family stops the build.
 
 The record (`--record`) counts rows, names, sets and members per collection. UTF-8 throughout; standard library only.
@@ -98,6 +99,8 @@ def read_archive(path, code, tier=TIER):
         for member in archive:
             name = re.sub(r'^\./', '', member.name)
             if name in wanted and member.isfile():
+                if wanted[name] in tables:
+                    raise MirpathdbError('{}: {} is in the archive twice'.format(path, name))
                 tables[wanted[name]] = read_table(archive.extractfile(member), '{}: {}'.format(os.path.basename(path), name))
     missing = sorted(n for n, family in wanted.items() if family not in tables)
     if missing:
@@ -106,12 +109,17 @@ def read_archive(path, code, tier=TIER):
 
 
 def read_labels(path):
-    """{term: family} of pathway_labels.tsv."""
+    """{term: (family, label)} of pathway_labels.tsv."""
+    labels = {}
     with open(path, encoding='utf-8', newline='') as fh:
         reader = csv.reader(fh, delimiter='\t', quoting=csv.QUOTE_NONE)
         if tuple(next(reader, ())) != LABEL_COLUMNS:
             raise MirpathdbError('{}: the header must be {}'.format(path, '\t'.join(LABEL_COLUMNS)))
-        return {fields[0]: fields[3] for fields in reader}
+        for number, fields in enumerate(reader, 2):
+            if len(fields) != len(LABEL_COLUMNS):
+                raise MirpathdbError('{}: line {}: {} fields expected, not {}'.format(path, number, len(LABEL_COLUMNS), len(fields)))
+            labels[fields[0]] = (fields[3], fields[1].strip())
+    return labels
 
 
 RULE = ('the rows of miRPathDB\'s {tier} tier (targets of miRTarBase strong and functional and DIANA-TarBase '
@@ -132,9 +140,10 @@ def build(release, organism, archive, labels_path, names_path, links_path, outpu
     if not any(passing.values()):
         raise MirpathdbError('{}: no row of the {} tier at p_adjust <= {} for {}'.format(archive, TIER, MAX_P_ADJUST, organism))
     labels = read_labels(labels_path)
-    unlabelled = sorted({'{} ({})'.format(r.term, family) for family, rows in passing.items() for r in rows if labels.get(r.term) != family})
+    unlabelled = sorted({'{} ({})'.format(r.term, family) for family, rows in passing.items() for r in rows
+                         if labels.get(r.term, ('', ''))[0] != family or not labels[r.term][1]})
     if unlabelled:
-        raise MirpathdbError('{}: terms without a label of their family: {}{}'.format(
+        raise MirpathdbError('{}: terms without a label, or without one of their family: {}{}'.format(
             labels_path, ', '.join(unlabelled[:5]), ' ... ({} in all)'.format(len(unlabelled)) if len(unlabelled) > 5 else ''))
     table = NameTable(names_path, links_path)  # the links are not used: the members are matures
     every = table.resolve({r.mirna for rows in passing.values() for r in rows}, names_release, 'mature')
@@ -152,6 +161,11 @@ def build(release, organism, archive, labels_path, names_path, links_path, outpu
         for r in rows:
             if r.mirna in resolution.resolved:
                 members[r.term].add(resolution.resolved[r.mirna])
+        counts += [(collection, 'names', resolution.counts()['names']),
+                   (collection, 'names not resolved', resolution.counts()['unresolved'] + resolution.counts()['ambiguous'])]
+        if not members:  # every name of the family unresolved: left out, as a family without passing rows
+            counts.append((collection, 'sets', 0))
+            continue
         sets += [dict(collection=collection, source=term, target=m, weight=1) for term, found in members.items() for m in found]
         records.append(dict(collection=collection, resource='miRPathDB', release=release, organism=organism, level='mature',
                             set='a {} term, by its ID: the matures whose targets are over-represented in it'.format(what),
@@ -159,9 +173,7 @@ def build(release, organism, archive, labels_path, names_path, links_path, outpu
                             names_release=names_release, **resolution.counts(), sources=files, terms=TERMS, terms_url=TERMS_URL))
         unresolved += resolution.record_rows(collection)
         sizes = [len(found) for found in members.values()]
-        counts += [(collection, 'names', resolution.counts()['names']),
-                   (collection, 'names not resolved', resolution.counts()['unresolved'] + resolution.counts()['ambiguous']),
-                   (collection, 'sets', len(members)), (collection, 'sets of one mature', sum(1 for n in sizes if n == 1)),
+        counts += [(collection, 'sets', len(members)), (collection, 'sets of one mature', sum(1 for n in sizes if n == 1)),
                    (collection, 'sets of 5 or more', sum(1 for n in sizes if n >= 5)), (collection, 'largest set', max(sizes)),
                    (collection, 'matures in a set', len({m for found in members.values() for m in found}))]
     write(output, records, sets, unresolved=unresolved)

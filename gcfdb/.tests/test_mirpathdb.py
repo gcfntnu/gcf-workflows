@@ -46,16 +46,17 @@ LABELS = {'GO:0000001': 'GO_BP', 'GO:0000002': 'GO_BP', 'GO:0000003': 'GO_BP', '
           'GO:0000006': 'GO_MF', 'R-HSA-1': 'REACTOME', 'WP1': 'WIKIPATHWAYS'}
 
 
-def write_inputs(base, tables=TABLES, labels=LABELS, header=HEADER):
+def write_inputs(base, tables=TABLES, labels=LABELS, header=HEADER, blank_label=None, repeated=None):
     with tarfile.open(base / 'enrichment_retained.tar.gz', 'w:gz') as archive:
-        for name, rows in tables.items():
+        for name, rows in list(tables.items()) + ([(repeated, tables[repeated])] if repeated else []):
             data = ''.join(line + '\n' for line in [header, *rows]).encode()
             info = tarfile.TarInfo('enrichment_significant/' + name)
             info.size = len(data)
             archive.addfile(info, io.BytesIO(data))
     with open(base / 'pathway_labels.tsv', 'w') as fh:
         fh.write('\t'.join(mirpathdb.LABEL_COLUMNS) + '\n')
-        fh.writelines('{}\tterm {}\tsource\t{}\tversion\tfalse\n'.format(term, term, family) for term, family in labels.items())
+        fh.writelines('{}\t{}\tsource\t{}\tversion\tfalse\n'.format(term, '' if term == blank_label else 'term ' + term, family)
+                      for term, family in labels.items())
     with open(base / 'names.tsv', 'w') as fh:
         fh.write('release\tlevel\tname\taccession\n')
         fh.writelines('21\tmature\thsa-miR-90{:02d}\t{}\n'.format(n, mature(n)) for n in range(1, 21))
@@ -126,6 +127,14 @@ class BuildTests(unittest.TestCase):
                          ('2', '0', '17'))
         self.assertEqual((counts[('mirpathdb_wikipathways', 'rows at or below the threshold')], counts[('mirpathdb_wikipathways', 'sets')]), ('0', '0'))
 
+    def test_a_family_whose_names_all_stay_unresolved_is_left_out(self):
+        """Its only passing name is a name of 22; the organism stays under the limit through the other families."""
+        write_inputs(self.base, tables={**TABLES, 'hsa/GO_CC_HIGH.tsv': [row('hsa-miR-9099', 'GO:0000005', 0.01)]})
+        records, sets, _, unresolved = self.built()
+        self.assertEqual([r['collection'] for r in records], ['mirpathdb_go_bp', 'mirpathdb_go_mf', 'mirpathdb_reactome'])
+        self.assertNotIn('mirpathdb_go_cc', {r['collection'] for r in sets} | {u['collection'] for u in unresolved})
+        self.assertIn('mirpathdb_go_cc\tnames not resolved\t1\nmirpathdb_go_cc\tsets\t0\n', (self.base / 'record.tsv').read_text())
+
     def test_mouse_reads_its_own_tables(self):
         with open(self.base / 'names.tsv', 'a') as fh:
             fh.write('21\tmature\tmmu-miR-9001\t{}\n'.format(mature(50)))
@@ -145,8 +154,11 @@ class BuildTests(unittest.TestCase):
             (dict(tables={**TABLES, 'hsa/GO_BP_HIGH.tsv': bp + ['hsa-miR-9001\tGO:0000009\t1e-05']}), {}, '8 fields with a miRNA and a term expected'),
             (dict(tables={k: [r.replace('\t0.0', '\t0.9') for r in v] if k.startswith('hsa/') else v for k, v in TABLES.items()}), {},
              'no row of the HIGH tier at p_adjust <= 0.05 for homo_sapiens'),
-            (dict(labels={k: v for k, v in LABELS.items() if k != 'R-HSA-1'}), {}, 'terms without a label of their family: R-HSA-1 (REACTOME)'),
-            (dict(labels={**LABELS, 'GO:0000005': 'GO_BP'}), {}, 'terms without a label of their family: GO:0000005 (GO_CC)'),
+            (dict(labels={k: v for k, v in LABELS.items() if k != 'R-HSA-1'}), {}, 'terms without a label, or without one of their family: R-HSA-1 (REACTOME)'),
+            (dict(labels={**LABELS, 'GO:0000005': 'GO_BP'}), {}, 'terms without a label, or without one of their family: GO:0000005 (GO_CC)'),
+            (dict(blank_label='GO:0000006'), {}, 'terms without a label, or without one of their family: GO:0000006 (GO_MF)'),
+            (dict(tables={**TABLES, 'hsa/GO_CC_HIGH.tsv': TABLES['hsa/GO_CC_HIGH.tsv']}, repeated='hsa/GO_CC_HIGH.tsv'), {},
+             'enrichment_significant/hsa/GO_CC_HIGH.tsv is in the archive twice'),
             (dict(tables={**TABLES, 'hsa/GO_BP_HIGH.tsv': bp + [row('hsa-miR-9098', 'GO:0000001', 0.01)]}), {},
              '2 of 21 mature names are not miRBase 21 names (limit 5%)'),
             ({}, dict(release='2.0'), 'miRPathDB release 2.0 is not known here'),
