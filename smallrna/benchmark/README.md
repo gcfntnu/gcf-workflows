@@ -514,7 +514,8 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   (not in `decoy_as_mirna`), by the MirGeneDB stratum of the miRNA the reads land on (`--mirgenedb`), and with DE fits as
   `<test>_lookalike_calls`, the share of the resembled matures, unchanged by design, that a test calls.
 - **Edited reads** (#550, `synthetic.edited`): A-to-I sites from a table beside the declaration (`sites`; mature,
-  position on the release's mature, sources), each an A of the mature. A share (`share`, with `group` its log2 change
+  its sequence, the position on it, sources), each an A of the mature; on a release whose mature is missing or
+  differs, the site is left out. A share (`share`, with `group` its log2 change
   between the groups) of a site miRNA's canonical reads without errors is read with G at the site, in place, from a
   stream of their own (truth class `edited`, its miRNA's). Site miRNAs the draw leaves out join as extra truth miRNAs
   without a designed change (abundance drawn from the truth miRNAs' of at least 20 per million; their reads after the

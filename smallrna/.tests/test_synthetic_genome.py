@@ -340,7 +340,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     dataset = tmp_path / 'ds.yaml'
     if edited:
         spec['synthetic']['edited'] = dict(edited)
-        site_table(tmp_path / edited['sites'], [('MIMAT9{:06d}'.format(i), 'hsa-miR-T{}-5p'.format(i), seq.index('A', 1) + 1)
+        site_table(tmp_path / edited['sites'], [('MIMAT9{:06d}'.format(i), 'hsa-miR-T{}-5p'.format(i), seq.index('A', 1) + 1, seq.replace('U', 'T'))
                                                for i, seq in sorted(matures.items()) if 'A' in seq[1:8]])
     dataset.write_text(yaml.safe_dump(spec, sort_keys=False))  # the groups in their order: control, then case
     project = tmp_path / 'project'
@@ -1221,19 +1221,20 @@ def test_prepare_and_evaluate_with_lookalikes(tmp_path):
 
 # Edited isomiRs (#550)
 def site_table(path, sites):
-    path.write_text('# test sites\nmature_id\tmirna\tposition\tsource\n' + ''.join('{}\t{}\t{}\tdoi:test\n'.format(*s) for s in sites))
+    path.write_text('# test sites\nmature_id\tmirna\tmature\tposition\tsource\n' +
+                    ''.join('{}\t{}\t{}\t{}\tdoi:test\n'.format(a, n, m, p) for a, n, p, m in sites))
     return path
 
 
 def a_sites(mirnas, matures, n):
-    """n (accession, name, position) of an A in chosen miRNAs (abundant first, so they are probe-eligible)."""
+    """n (accession, name, position, mature) of an A in chosen miRNAs (abundant first, so they are probe-eligible)."""
     chosen = sorted((m for m in mirnas if float(m[MIRNA_INDEX['base_per_million']]) > 0 and not m[MIRNA_INDEX['near_identical']]),
                     key=lambda m: -float(m[MIRNA_INDEX['base_per_million']]))
     out = []
     for m in chosen:
         seq = m[MIRNA_INDEX['sequence']]
         if 'A' in seq[1:8]:
-            out.append((m[0], m[1], seq.index('A', 1) + 1))
+            out.append((m[0], m[1], seq.index('A', 1) + 1, seq))
         if len(out) == n:
             return out
     raise AssertionError('too few chosen miRNAs with an A in the seed')
@@ -1293,24 +1294,27 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
     seq = universe.mirnas[rep]['sequence']
     position = seq.index('A') + 1
     reads = sg.Reads(universe, [rep], SPEC, np.random.default_rng(1))
-    edit = sg.Edited({'share': 0.2, 'group': 2}, [(rep, 'hsa-miR-T30-5p', position)], universe, reads, 3)
+    edit = sg.Edited({'share': 0.2, 'group': 2}, [(rep, 'hsa-miR-T30-5p', position, seq)], universe, reads, 3)
     for score, expected in ((-0.5, 0.1), (0.5, 0.4)):
         parts = edit.split(rep, seq, 100000, score)
         assert sum(k for _, k, c, _ in parts if c == 'edited') / 100000 == pytest.approx(expected, rel=0.05)
         assert sum(k for _, k, _, _ in parts) == 100000
     not_a = next(i for i, b in enumerate(seq) if b != 'A') + 1
-    with pytest.raises(ValueError, match='not an A of a mature'):
-        sg.Edited({}, [(rep, 'x', not_a)], universe, reads, 3)
+    with pytest.raises(ValueError, match='not an A of the mature'):
+        sg.Edited({}, [(rep, 'x', not_a, seq)], universe, reads, 3)
+    # another release: the table's mature differs from the release's, or is missing, so its sites are left out
+    assert sg.Edited({}, [(rep, 'x', position, 'C' + seq), ('MIMAT1', 'y', 2, 'AAA')], universe, reads, 3).left_out == \
+        [('x', position, 'mature differs in this release'), ('y', 2, 'mature not in this release')]
     # T3 and T4 differ at one position: T4's base there edited to T3's is T3's mature
     m3, m4 = universe.mirnas['MIMAT9000003']['sequence'], universe.mirnas['MIMAT9000004']['sequence']
     if m4[10] == 'A' and m3[10] == 'G':
-        assert sg.Edited({}, [('MIMAT9000004', 'T4', 11)], universe, reads, 3).left_out == [('T4', 11, 'another miRNA\'s read')]
+        assert sg.Edited({}, [('MIMAT9000004', 'T4', 11, m4)], universe, reads, 3).left_out == [('T4', 11, 'another miRNA\'s read')]
     (tmp_path / 'b.tsv').write_text('a\tb\n')
-    with pytest.raises(ValueError, match='columns mature_id, mirna, position and source'):
+    with pytest.raises(ValueError, match='columns mature_id, mirna, mature, position, source'):
         sg.read_sites(tmp_path / 'b.tsv')
-    assert sg.read_sites(site_table(tmp_path / 'a.tsv', [(rep, 'T30', position)])) == [(rep, 'T30', position)]
-    (tmp_path / 'c.tsv').write_text('mature_id\tmirna\tposition\tsource\nMIMAT1\tx\t5\t\n')
-    with pytest.raises(ValueError, match='a whole-number position and a source'):
+    assert sg.read_sites(site_table(tmp_path / 'a.tsv', [(rep, 'T30', position, seq)])) == [(rep, 'T30', position, seq)]
+    (tmp_path / 'c.tsv').write_text('mature_id\tmirna\tmature\tposition\tsource\nMIMAT1\tx\tAAA\t5\t\n')
+    with pytest.raises(ValueError, match='a whole-number position, its mature sequence and a source'):
         sg.read_sites(tmp_path / 'c.tsv')
 
 
@@ -1339,7 +1343,7 @@ def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirb
     universe = sg.Universe(*files, 'hsa-')
     free = [r for r in universe.annotated() if r not in chosen | carriers and not universe.near[r] and 'A' in universe.mirnas[r]['sequence'][1:8]][:2]
     near = next(r for r in sorted(carriers) if 'A' in universe.mirnas[r]['sequence'][1:8])   # a carrier: not addable either
-    sites = [(r, universe.mirnas[r]['name'], universe.mirnas[r]['sequence'].index('A', 1) + 1) for r in free + [near]]
+    sites = [(r, universe.mirnas[r]['name'], universe.mirnas[r]['sequence'].index('A', 1) + 1, universe.mirnas[r]['sequence']) for r in free + [near]]
     spec = copy.deepcopy(SPEC)
     spec['edited'] = {'sites': 'sites.tsv', 'share': 0.3}
     out1, extra = tmp_path / 'with', {}
@@ -1358,3 +1362,68 @@ def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirb
     assert samples1[:len(samples0)] == [s[:5] + (s[5] + sum(t[5] for t in truth1 if t[0] == s[0] and t[3] in free),) + s[6:] for s in samples0]
     states = {(r[0], r[4]) for r in extra['edited_sites.tsv'][1]}
     assert {(r, 'extra, probe') for r in free} <= states and ('', 'left out: not drawn and not addable') in states
+
+
+def fake_de_outputs(bench, folder, formula, rows, fit):
+    """de.smk's outputs for a set, every feature of its counts fitted by fit(row, feature) -> (log2fc, p, padj)."""
+    import de
+    base = bench / 'de' / folder
+    texts = {name: (base / 'input' / name).read_text() for name in de.INPUTS + (de.FILTER_SIZES,) if (base / 'input' / name).is_file()}
+    features = sorted({line.split('\t')[1] for line in texts['counts.tsv'].splitlines()[1:]})
+    table = '\n'.join(['\t'.join(de.RESULT_HEADER)] + ['\t'.join([row, test, i] + [str(v) for v in fit(row, i)])
+                                                     for row in rows for test in de.TESTS for i in features]) + '\n'
+    (base / 'results.tsv').write_text(table)
+    record = {'md5_' + Path(name).stem: de.md5(text) for name, text in texts.items()}
+    record.update(md5_script=de.md5(de.SCRIPT.read_bytes()), md5_results=de.md5(table), R='R version 4.5.3', edgeR='4.10.7',
+                  limma='3.68.5', formula=formula, min_mean='10', edger='exact test', edger_glm='GLM test', voom='voom')
+    fields = dict(line.split('\t', 1) for line in texts['model.tsv'].splitlines()[1:])
+    record.update(normalisation='{} factors (calcNormFactors) on the library sizes'.format(de.NORMALISATIONS[fields['normalisation']])
+                  if 'normalisation' in fields else 'none: the library sizes as given',
+                  filter='filterByExpr(design = model, min.count = {}) on the library sizes'.format(fields['min_count']) if 'filter' in fields else 'none')
+    (base / 'record.tsv').write_text('field\tvalue\n' + ''.join('{}\t{}\n'.format(k, v) for k, v in record.items()))
+
+
+def test_de_scores_calls_on_lookalike_entries_and_edited_site_mirnas(tmp_path):
+    """#550: with DE fits, `<test>_lookalike_calls` and `<test>_edited_calls` reach metrics.tsv, the report's table and
+    de.md: a route whose tests call every resembled mature and site miRNA has 1 (of those unchanged by design), the
+    truth 0."""
+    import de
+    project, cmd = genome_project(tmp_path, {}, with_decoys=True, lookalikes=LOOKALIKES, edited={'sites': 'sites_hsa.tsv', 'share': 0.2})
+    bench = project / 'benchmark'
+    looks = benchmark.read_tsv(bench / 'lookalikes.tsv')
+    resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
+    truth = benchmark.read_tsv(bench / 'truth.tsv')
+    # tolerant: every look-alike read counted on the mature it resembles (errors aside), in every sample
+    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    lines = table_path.read_text().splitlines()
+    samples = lines[0].split('\t')[3:]
+    counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
+    for r in truth:
+        if r['source'] == 'lookalike' and r['sequence'] in resembles:
+            row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
+            row[samples.index(r['sample'])] += float(r['count'])
+    table_path.write_text('\n'.join([lines[0]] + ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(v) for v in row)
+                                                  for i, row in sorted(counts.items())]) + '\n')
+    (table_path.parent / 'reference.tsv').write_text('field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n'
+                                                     'table_sha256\t{}\tx\n'.format(adapters.table_sha256('tinyrna', table_path.parents[1])))
+    evaluate = lambda *args: subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '5', *args],
+                                            capture_output=True, text=True, timeout=180)
+    result = evaluate()
+    assert result.returncode == 0, result.stderr
+    mirnas = {row['mature_id']: row for row in benchmark.read_tsv(bench / 'mirnas.tsv')}
+    entries = set(resembles.values()) | {r['mature_id'] for r in benchmark.read_tsv(bench / 'edited_sites.tsv') if r['mature_id']}
+    fit = lambda row, i: (2.0, 0.001, 0.01) if row == 'tinyrna' and i in entries else \
+        (float(mirnas[i]['log2fc']), 0.001, 0.01) if mirnas.get(i, {}).get('de') == '1' else (0.05, 0.5, 0.9)
+    fake_de_outputs(bench, '', '~group', ['truth', 'tinyrna'], fit)
+    fake_de_outputs(bench, 'adjusted/nuisance', '~nuisance + group', ['truth', 'tinyrna'], fit)
+    for arm in de.PRESET_ARMS:
+        fake_de_outputs(bench, 'arm/' + arm, '~group', ['truth', 'tinyrna'], fit)
+    result = evaluate('--de')
+    assert result.returncode == 0, result.stderr
+    table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
+    for kind in ('lookalike', 'edited'):
+        for test in de.TESTS:
+            assert table['{}_{}_calls'.format(test, kind)] == ['0.0', '1.0'] and table['{}_{}_calls.adjusted'.format(test, kind)] == ['0.0', '1.0']
+    report = (bench / 'report.md').read_text()
+    assert '| voom_lookalike_calls | 0.0 | 1.0 |' in report and '| voom_edited_calls | 0.0 | 1.0 |' in report
+    assert '`<test>_lookalike_calls` (#550)' in (bench / 'de.md').read_text() and '`<test>_edited_calls` (#550)' in (bench / 'de.md').read_text()

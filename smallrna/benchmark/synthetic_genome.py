@@ -449,17 +449,20 @@ class Reads:
         return q
 
 
+SITE_COLUMNS = ('mature_id', 'mirna', 'mature', 'position', 'source')
+
+
 def read_sites(path):
-    """[(mature accession, mature name, 1-based position in the mature)] of an A-to-I site table (#550; tab-separated,
-    `#` comments, columns mature_id, mirna, position and source)."""
+    """[(mature accession, mature name, 1-based position, the mature sequence the position is on)] of an A-to-I site
+    table (#550; tab-separated, `#` comments, columns SITE_COLUMNS)."""
     lines = [line.rstrip('\n') for line in open(path) if line.strip() and not line.startswith('#')]
     header = lines[0].split('\t') if lines else []
-    if not {'mature_id', 'mirna', 'position', 'source'} <= set(header):
-        raise ValueError('{}: columns mature_id, mirna, position and source expected, got {}'.format(path, ', '.join(header)))
+    if not set(SITE_COLUMNS) <= set(header):
+        raise ValueError('{}: columns {} expected, got {}'.format(path, ', '.join(SITE_COLUMNS), ', '.join(header)))
     rows = [dict(zip(header, line.split('\t'))) for line in lines[1:]]
-    if not all(r['position'].isdigit() and r['source'] for r in rows):
-        raise ValueError('{}: every site needs a whole-number position and a source'.format(path))
-    return [(r['mature_id'], r['mirna'], int(r['position'])) for r in rows]
+    if not all(r['position'].isdigit() and r['source'] and r['mature'] for r in rows):
+        raise ValueError('{}: every site needs a whole-number position, its mature sequence and a source'.format(path))
+    return [(r['mature_id'], r['mirna'], int(r['position']), r['mature']) for r in rows]
 
 
 FLOOR = 20.0   # per million: a probe miRNA is present, canonical, in every mixed sample (miRge3's project rule)
@@ -473,8 +476,8 @@ def draw_carriers(universe, taken, n, prng):
 
 class Edited:
     """A-to-I edited reads (#550), declared under `synthetic.edited`: the listed sites (`sites`, read_sites; a site must
-    be an A of the release's mature, and is left out where the edited read, read as G, equals another mature or a read
-    any miRNA could give) of the chosen miRNAs and of the extra ones (add_extras). In the mixed samples a share `share` of a site miRNA's canonical
+    be an A of its mature, is left out where the release's mature is missing or differs from the table's, and where the
+    edited read, read as G, equals another mature or a read any miRNA could give) of the chosen miRNAs and of the extra ones (add_extras). In the mixed samples a share `share` of a site miRNA's canonical
     reads without errors is edited, its sites sharing it equally; with `group`, the share's log2 change between the
     groups (the second over the first, as the group score is -1/2 or +1/2), at most MAX_EDITED. An edited read keeps its
     miRNA (truth class `edited`). Edited reads replace canonical ones of the same length and place, from a stream of their
@@ -484,13 +487,20 @@ class Edited:
     def __init__(self, spec, sites, universe, reads, seed):
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(6,)))
         self.reads = reads.fork(self.rng)
+        # the extra miRNAs' abundances, reads and counts: a stream of their own, so a scenario that changes the edited
+        # share keeps them
+        self.extra_rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(7,)))
+        self.extra_reads = reads.fork(self.extra_rng)
         self.share, self.group = float(spec.get('share', 0.1)), float(spec.get('group', 0.0))
         self.sites, self.left_out = collections.defaultdict(list), []   # rep -> [(position, edited read)]
-        for accession, name, position in sites:
+        for accession, name, position, mature in sites:
             rep = universe.alias.get(accession)
             seq = universe.mirnas[rep]['sequence'] if rep else ''
-            if not rep or not 1 <= position <= len(seq) or seq[position - 1] != 'A':
-                raise ValueError('edited site {} ({}) position {}: not an A of a mature of this miRBase release'.format(name, accession, position))
+            if seq != mature:   # another release: its mature is missing or differs, so the position may not hold
+                self.left_out.append((name, position, 'mature differs in this release' if rep else 'mature not in this release'))
+                continue
+            if not 1 <= position <= len(seq) or seq[position - 1] != 'A':
+                raise ValueError('edited site {} ({}) position {}: not an A of the mature'.format(name, accession, position))
             read = seq[:position - 1] + 'G' + seq[position:]
             if read in reads.forbidden:
                 self.left_out.append((name, position, 'another miRNA\'s read'))
@@ -503,7 +513,7 @@ class Edited:
         """The site miRNAs the draw left out, as extra truth miRNAs without a designed change (#550): those annotated,
         without near-identical relatives, not absent and not a carrier, each with an abundance drawn from the truth
         miRNAs' of at least FLOOR per million (so each can be a probe miRNA) and the dispersion of counts(); the other
-        sites are left out. Their reads per class come from Reads.add on this stream."""
+        sites are left out. Their reads per class come from Reads.add, all on extra_rng."""
         u = self.universe
         pool = sorted(v for v in base.values() if v >= FLOOR)
         for rep in sorted(self.sites):
@@ -512,7 +522,7 @@ class Edited:
             m = u.mirnas[rep]
             if m['loci'] and not u.near[rep] and rep not in absent and rep not in carriers and pool:
                 self.extras.append(rep)
-                self.base[rep] = float(self.rng.choice(pool))
+                self.base[rep] = float(self.extra_rng.choice(pool))
                 expected = self.base[rep] / 1e6 * float(np.mean(library))
                 self.phi[rep] = float(dispersion['asymptotic']) + float(dispersion['extra']) / max(expected, 1e-9)
             else:
@@ -523,7 +533,7 @@ class Edited:
         """An extra miRNA's count in a mixed sample of library size `library`: negative binomial, as counts()."""
         mu = self.base[rep] / 1e6 * library
         shape = 1 / self.phi[rep]
-        return int(self.rng.poisson(self.rng.gamma(shape, mu / shape)))
+        return int(self.extra_rng.poisson(self.extra_rng.gamma(shape, mu / shape)))
 
     def split(self, rep, read, count, group_score):
         """[(read, count, class, origin)]: a site miRNA's canonical read without errors and its count, part of it edited."""
@@ -598,7 +608,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                                  np.random.default_rng(np.random.SeedSequence(int(spec.get('seed', 1)), spawn_key=(3,)))) if declared_probes else []
         edit.add_extras(set(chosen), absent, set(carriers), base, library, spec['dispersion'])
         for r in edit.extras:
-            reads.add(r, edit.rng)
+            reads.add(r, edit.extra_rng)
     decoy = None
     if spec.get('decoys'):  # after every miRNA draw, on a stream of its own
         decoy = decoys.Decoys(spec['decoys'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
@@ -653,16 +663,16 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
             look_rows = look.mixed(library[j], f1, f2)
             truth += [(sample, cls, '', '', read, k, len(hits), source, origin) for cls, source, origin, read, k, hits in look_rows]
             more.append(([(read, k, hits) for _, _, _, read, k, hits in look_rows], look.reads))
-        if edit and edit.extras:   # #550: the extra site miRNAs' reads, after the others, from the edited stream
+        if edit and edit.extras:   # #550: the extra site miRNAs' reads, after the others, from their own stream
             extra_rows = []
             for r in edit.extras:
-                for c, n in edit.reads.split(r, edit.count(r, library[j])).items():
-                    for read, k, hits in edit.reads.with_errors(reads.reads[r][c], n):
+                for c, n in edit.extra_reads.split(r, edit.count(r, library[j])).items():
+                    for read, k, hits in edit.extra_reads.with_errors(reads.reads[r][c], n):
                         parts = edit.split(r, read, k, f1) if c == 'canonical' and not hits else [(read, k, c, '')]
                         for part, kk, cc, origin in parts:
                             extra_rows.append((part, kk, hits))
                             truth.append((sample, cc, names[r], r, part, kk, len(hits), 'mirbase', origin))
-            more.append((extra_rows, edit.reads))
+            more.append((extra_rows, edit.extra_reads))
         n = write_fastq(fastq_path(sample), sample, rows, adapter, umi, reads, more)
         samples.append((sample, 'mixed', label, '', '', n, round(f1, 4), round(f2, 4)))
 

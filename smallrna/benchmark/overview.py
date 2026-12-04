@@ -190,7 +190,8 @@ def per_project(projects, one, after=lambda v: v):
 def right_class(projects):
     """{route: mean over the decoy sources of the % of a source's reads in its right class}, from class_truth.tsv,
     over the sources whose right class the route reports (class_states.tsv `reported` or `totals only`); a source
-    whose class the route does not report or lumps with others is left out, and a route without any is None."""
+    whose class the route does not report or lumps with others is left out, as are the near look-alikes (#550), and a
+    route without any is None."""
     def get(routes):
         out = {}
         for r in routes:
@@ -204,7 +205,8 @@ def right_class(projects):
                         percent[(row['source'], row['class'])] = float(row['percent'])
                         scored.add(row['source'])
                 for source, right in classes.DECOY_CLASSES.items():  # a source the route was scored on; its right class reported
-                    if source in scored and any(states.get((r, c), '').startswith(('reported', 'totals only')) for c in right):
+                    # near look-alikes (#550) look like miRNAs by design: scored as lookalike_as_mirna, not here
+                    if source in scored and not source.endswith('-lookalike') and any(states.get((r, c), '').startswith(('reported', 'totals only')) for c in right):
                         values.append(sum(percent.get((source, c), 0.0) for c in right))
             out[r] = mean(values)
         return out
