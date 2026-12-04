@@ -16,6 +16,7 @@ mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
 import collections
+import collections.abc
 import re
 import sys
 
@@ -167,6 +168,25 @@ def isomir_var(rows):
     return var
 
 
+def window_errors(window, placed):
+    """The contract's rules for uns['placement_window'] (mirgff3.WINDOW_KEYS, each a non-negative integer, not a
+    Boolean) and the placed isomiR rows, whose signed-integer variant fields must lie inside it."""
+    fields = ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']
+    if not isinstance(window, collections.abc.Mapping) or set(window) != set(mirgff3.WINDOW_KEYS) or \
+            not all(isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)) and v >= 0 for v in window.values()):
+        return ["uns['placement_window'] must record {} as non-negative integers".format(', '.join(mirgff3.WINDOW_KEYS))]
+    if not all(pd.api.types.is_signed_integer_dtype(placed[c]) for c in fields):  # unsigned would wrap in int64
+        return ['isomir: the variant fields {} must be signed integers'.format(', '.join(fields))]
+    if placed[fields].isna().any().any():
+        return []  # reported as missing variant fields
+    offset, added, snv = (int(window[k]) for k in mirgff3.WINDOW_KEYS)
+    values = {c: placed[c].to_numpy(dtype='int64') for c in fields}  # signed bounds, no abs(): no overflow at the minimum
+    if any(((values[c] < -offset) | (values[c] > offset)).any() for c in ('iso_5p', 'iso_3p')) or \
+            ((values['iso_add3p'] < 0) | (values['iso_add3p'] > added)).any() or ((values['iso_snv'] < 0) | (values['iso_snv'] > snv)).any():
+        return ["isomir: a placed row lies outside uns['placement_window']"]
+    return []
+
+
 def grouping(isomirs, mirna_names):
     """Sparse isomiR-by-miRNA indicator matrix."""
     index = pd.Index(mirna_names)
@@ -191,7 +211,10 @@ def build(gff, features, sample_info, class_summary, reference, route):
     import anndata as ad
     import mudata
 
-    _, samples, rows = mirgff3.read(gff)
+    try:
+        header, samples, rows = mirgff3.read(gff)
+    except ValueError as error:  # names the file and line
+        fail(str(error))
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
@@ -221,6 +244,12 @@ def build(gff, features, sample_info, class_summary, reference, route):
     mdata.uns['reference'] = {'mirna_database': ref['mirna_database'], 'mirna_release': ref['mirna_release']}
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
+    # The window the reads were placed in (the mirGFF3 header's record): it bounds the offsets and tails a placed row can
+    # have, and decides which reads are beyond_limits, so an analysis of the variant fields needs it.
+    try:
+        mdata.uns['placement_window'] = mirgff3.window(header)
+    except ValueError as error:
+        fail('{}: {}'.format(gff, error))
     if names:
         mdata.uns['obs_column_names'] = names
     return mdata
@@ -339,6 +368,7 @@ def check(mdata):
     if (placed['iso_add3p'].astype('int64') != placed['iso_add3p_nt'].astype(str).str.len()).any() or \
             (placed['iso_snv'].astype('int64') != (placed['iso_snv_pos'].astype('int64') > 0)).any():
         errors.append('isomir: iso_add3p or iso_snv disagree with their details')
+    errors += window_errors(mdata.uns.get('placement_window'), placed)
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
     per_read = var.groupby('read', sort=False)

@@ -231,3 +231,21 @@ def test_mirgff3_round_trip(tmp_path):
             'iso_5p', 'iso_3p', 'iso_add3p', 'iso_add3p_nt', 'iso_snv', 'iso_snv_pos', 'iso_snv_region', 'iso_snv_ref',
             'iso_snv_alt', 'variant', 'cigar']
     assert [{k: r[k] for k in keys} for r in back] == [{k: r[k] for k in keys} for r in rows]
+
+
+def test_the_placement_window_is_written_to_the_header_and_read_back(tmp_path):
+    path = tmp_path / 'route.gff'
+    mirgff3.write(path, [], ['S1'], 'mirbase', '22', ['unitas image:1'], [mirgff3.window_header()])
+    header, _, _ = mirgff3.read(path)
+    assert mirgff3.window(header) == {'max_offset': mirgff3.MAX_OFFSET, 'max_added': mirgff3.MAX_ADDED, 'max_substitutions': mirgff3.MAX_SUBSTITUTIONS}
+    assert tuple(mirgff3.window(header)) == mirgff3.WINDOW_KEYS
+    for bad in ({}, {'PLACEMENT': 'gcf-workflows mirgff3.py'}, {'PLACEMENT': 'MAX_OFFSET 3, MAX_ADDED x, MAX_SUBSTITUTIONS 1'}):
+        with pytest.raises(ValueError, match='no placement window'):
+            mirgff3.window(bad)
+
+
+def test_a_repeated_header_line_stops_the_read(tmp_path):
+    path = tmp_path / 'route.gff'
+    mirgff3.write(path, [], ['S1'], 'mirbase', '22', ['unitas image:1'], [mirgff3.window_header(), mirgff3.window_header()])
+    with pytest.raises(ValueError, match="header line 'PLACEMENT' is repeated"):
+        mirgff3.read(path)

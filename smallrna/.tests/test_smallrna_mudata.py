@@ -176,7 +176,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     """#549: the miRNA reference and the layer rules; provenance and QC (images, commits, files, filter reports, the
     route's own names and hits) are recorded elsewhere."""
     _, mdata = built
-    assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'obs_column_names'}
+    assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window', 'obs_column_names'}
     assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '0'
     assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22'}
     # the shared obsm holds only mudata's own masks of which samples each modality has
@@ -284,6 +284,31 @@ def test_sample_ids_are_read_as_written(tmp_path):
     assert list(smallrna_mudata.sample_obs(tmp_path / 'ids.tsv', ['007', '8']).index) == ['007', '8']
 
 
+def test_the_placement_window_is_the_one_the_reads_were_placed_in(built, tmp_path):
+    """The window bounds the offsets and tails a placed row can have, so the object records it, from the mirGFF3 header
+    (the file's own record of its placement), as whole numbers that read back from the file."""
+    base, mdata = built
+    window = {k: v.item() if hasattr(v, 'item') else v for k, v in dict(mdata.uns['placement_window']).items()}
+    assert window == {'max_offset': 3, 'max_added': 3, 'max_substitutions': 1} and all(isinstance(v, int) for v in window.values())
+    # as a written object reads back (other tests change the shared one), the window is valid
+    assert smallrna_mudata.check(mudata.read_h5mu(base / 'unitas.h5mu')) == []
+    files = inputs(tmp_path)
+    gff = files['gff'].read_text()
+    # a file placed in another window: the object records the file's, not this code's constants
+    (tmp_path / 'wider.gff').write_text(gff.replace('MAX_OFFSET 3, MAX_ADDED 3', 'MAX_OFFSET 5, MAX_ADDED 4'))
+    other = build_object(dict(files, gff=tmp_path / 'wider.gff'))
+    assert smallrna_mudata.check(other) == []
+    assert dict(other.uns['placement_window']) == {'max_offset': 5, 'max_added': 4, 'max_substitutions': 1}
+    # two window lines that disagree: the build stops, whichever comes last (#580 review)
+    (tmp_path / 'twice.gff').write_text(gff.replace('## COLDATA', '## PLACEMENT: x, MAX_OFFSET 5, MAX_ADDED 3, MAX_SUBSTITUTIONS 1\n## COLDATA', 1))
+    result = build_cli(dict(files, gff=tmp_path / 'twice.gff'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and "header line 'PLACEMENT' is repeated" in result.stderr and not (tmp_path / 'x.h5mu').exists()
+    # without the header line the build stops and writes nothing
+    (tmp_path / 'none.gff').write_text(''.join(line for line in gff.splitlines(True) if not line.startswith('## PLACEMENT')))
+    result = build_cli(dict(files, gff=tmp_path / 'none.gff'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'no placement window in the header' in result.stderr and not (tmp_path / 'x.h5mu').exists()
+
+
 def test_build_stops_on_unresolved_samples(tmp_path):
     files = inputs(tmp_path)
     write_sheet(tmp_path / 'other.tsv', samples=['S1', 'S9'])
@@ -389,6 +414,23 @@ def set_layer(mdata, layer, value):
     (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
     (lambda m: m.uns.pop('route'), "uns lacks 'route'"),
+    (lambda m: m.uns.pop('placement_window'), "uns['placement_window'] must record max_offset, max_added, max_substitutions"),
+    (lambda m: m.uns['placement_window'].pop('max_added'), "uns['placement_window'] must record"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_offset', 2.5), "uns['placement_window'] must record"),
+    # a Boolean converts to 1, infinity overflows int(): both are malformed limits, not a traceback (#580 review)
+    (lambda m: m.uns['placement_window'].__setitem__('max_substitutions', True), "uns['placement_window'] must record"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_substitutions', float('inf')), "uns['placement_window'] must record"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_offset', -1), "uns['placement_window'] must record"),
+    # a fractional offset is not truncated into the window (#580 review)
+    (lambda m: set_var(m, 'isomir', 'iso_3p', m.mod['isomir'].var['iso_3p'].astype('Float64').mask(m.mod['isomir'].var['iso_3p'] != 0, 3.5)),
+     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be signed integers'),
+    # an unsigned offset of 2^64 - 1 does not wrap to -1 and pass (#580 review)
+    (lambda m: set_var(m, 'isomir', 'iso_5p', m.mod['isomir'].var['iso_5p'].astype('Float64').mask(m.mod['isomir'].var['iso_5p'] < 0, 0)
+                       .astype('UInt64').mask(m.mod['isomir'].var['iso_3p'] != 0, 2**64 - 1)),
+     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be signed integers'),
+    # the fixture has a read trimmed at the 5' end and tailed reads: a narrower window than they were placed in
+    (lambda m: m.uns['placement_window'].__setitem__('max_offset', 0), "a placed row lies outside uns['placement_window']"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_added', 0), "a placed row lies outside uns['placement_window']"),
     (lambda m: set_all_obs(m, 'libsize_assigned', [1e9, 1e9]), 'library sizes must not grow'),
     (lambda m: set_all_obs(m, 'donor', ['d1', '']), "obs['donor'] is reserved"),
     (lambda m: set_x(m, 'mirna', np.nan), 'mirna: X must be finite and non-negative'),
