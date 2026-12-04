@@ -104,7 +104,7 @@ def test_reads_with_other_bases_are_left_out_and_counted(tmp_path, monkeypatch):
 def test_a_mature_is_matched_by_accession_as_well_as_name():
     """Two matures can share a miRBase name with different accessions and sequences: the parent is the hairpin of the
     feature's own accession, and a hairpin with only the other is used only through a mature of the same sequence."""
-    matures = {'mir-a': {('miR-x', 'MIMAT1')}, 'mir-b': {('miR-x', 'MIMAT2')}, 'mir-c': {('miR-y', 'MIMAT3')}}
+    matures = {'mir-a': {('miR-x', 'MIMAT1'): set()}, 'mir-b': {('miR-x', 'MIMAT2'): set()}, 'mir-c': {('miR-y', 'MIMAT3'): set()}}
     sequence_of = {'MIMAT1': 'AAAA', 'MIMAT2': 'CCCC', 'MIMAT3': 'CCCC'}
     feature = {'mirbase_name': 'miR-x', 'mirbase_accession': 'MIMAT2', 'sequence': 'CCCC'}
     assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, sequence_of) == ('mir-b', 'miR-x', 'MIMAT2')
@@ -121,9 +121,46 @@ def test_a_read_on_a_copy_of_the_mature_mirbase_does_not_annotate_is_left_out():
                           'placement=placed;weight=1.0'.format(variant)])
     features = {'f': {'mirbase_name': 'mmu-miR-f', 'mirbase_accession': 'MIMAT1', 'sequence': 'ACGT'}}
     lines = ['## mirGFF3. VERSION 1.2', line(30, 'NA'), line(9, 'iso_5p:-1'), line(10, 'NA')]
-    _, body, left_out = unitas_mirtop.convert(lines, features, lambda h, f: ('mmu-mir-f', 'mmu-miR-f', {30}), lambda r: 'u')
+    _, body, left_out = unitas_mirtop.convert(lines, features, lambda h, f, at: ('mmu-mir-f', 'mmu-miR-f', {30}), lambda r: 'u')
     assert len(body) == 1 and body[0].split('\t')[3] == '30'
     assert left_out == {'reads placed on a copy of the mature miRBase does not annotate on the hairpin': 2}
+
+
+def test_a_mature_takes_its_start_from_the_locus_that_holds_it(tmp_path):
+    """#579: a hairpin at two loci has primary IDs MI1 and MI1_2 (Alias MI1); a mature at the second locus names the
+    bare accession, and its start comes from that locus (strand-aware), not from the first."""
+    gff = tmp_path / 'mirbase.gff3'
+    gff.write_text('\n'.join([
+        'chr1\t.\tmiRNA_primary_transcript\t1001\t1080\t.\t+\t.\tID=MI1;Alias=MI1;Name=hsa-mir-1',
+        'chr1\t.\tmiRNA\t1011\t1032\t.\t+\t.\tID=MIMAT1;Alias=MIMAT1;Name=hsa-miR-1;Derives_from=MI1',
+        'chr3\t.\tmiRNA_primary_transcript\t3001\t3080\t.\t-\t.\tID=MI1_2;Alias=MI1;Name=hsa-mir-1',
+        'chr3\t.\tmiRNA\t3050\t3071\t.\t-\t.\tID=MIMAT1_1;Alias=MIMAT1;Name=hsa-miR-1;Derives_from=MI1',
+        'chr5\t.\tmiRNA\t9000\t9021\t.\t+\t.\tID=MIMAT2;Alias=MIMAT2;Name=hsa-miR-2;Derives_from=MI1']) + '\n')
+    matures = unitas_mirtop.matures_on_hairpins(gff)
+    # the first locus: 1011 - 1001 + 1 = 11; the second, on the minus strand: 3080 - 3071 + 1 = 10, not 3050 - 1001 + 1
+    assert matures['hsa-mir-1'][('hsa-miR-1', 'MIMAT1')] == {11, 10}
+    assert matures['hsa-mir-1'][('hsa-miR-2', 'MIMAT2')] == set()   # on no locus of its hairpin: no start, not checked
+
+
+def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
+    """#579: two release hairpins of one sequence annotate the mature at different starts; a read whose mature starts at
+    10 goes to the one that has it there, even when the other comes first; without a start, the first as before."""
+    matures = {'mir-a': {('miR-x', 'MIMAT1'): {30}}, 'mir-b': {('miR-x', 'MIMAT1'): {10}}}
+    feature = {'mirbase_name': 'miR-x', 'mirbase_accession': 'MIMAT1', 'sequence': 'ACGT'}
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 10) == ('mir-b', 'miR-x', 'MIMAT1')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 30) == ('mir-a', 'miR-x', 'MIMAT1')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}) == ('mir-a', 'miR-x', 'MIMAT1')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 20) == ('mir-a', 'miR-x', 'MIMAT1')   # left out later
+
+
+def test_the_rows_of_a_read_must_follow_each_other():
+    """#579: the converter holds one read at a time, so a read that comes back after another stops it."""
+    def line(read):
+        return '\t'.join(['hp', 'miRBase', 'ref_miRNA', '30', '51', '.', '+', '.',
+                          'Read={};Name=f;Parent=hp;Variant=NA;Cigar=22M;Hits=1;Expression=3;Filter=PASS;placement=placed;weight=1.0'.format(read)])
+    features = {'f': {'mirbase_name': 'mmu-miR-f', 'mirbase_accession': 'MIMAT1', 'sequence': 'ACGT'}}
+    with pytest.raises(SystemExit):
+        unitas_mirtop.convert([line('AAAA'), line('CCCC'), line('AAAA')], features, lambda h, f, at: ('p', 'n', set()), lambda r: 'u')
 
 
 def test_a_high_count_that_is_not_whole_stops():

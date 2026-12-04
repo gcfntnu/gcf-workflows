@@ -1257,6 +1257,11 @@ def test_lookalike_calls_score_the_unchanged_entries_alone():
     assert out == {'truth': {t + '_lookalike_calls.adjusted': 0.0 for t in de.TESTS},
                    'm': {t + '_lookalike_calls.adjusted': round(1 / 3, 4) for t in de.TESTS}}
     assert math.isnan(de.entry_calls(results, features, ['m'], set(), 'edited')['m']['voom_edited_calls'])   # none scored
+    # #579: an entry no route reports (not a truth miRNA, so unchanged) is in the denominator, uncalled, for every route
+    out = de.entry_calls(results, features, ['m'], {'a', 'b', 'c', 'e', 'x'}, 'lookalike')
+    assert out['m'] == {t + '_lookalike_calls': 0.25 for t in de.TESTS} and de.entry_targets(features, {'a', 'c', 'x'}) == ['a', 'x']
+    # a miRNA designed to change that the DE features leave out (too few truth reads) is no target either
+    assert de.entry_targets(features, {'a', 'x', 'y'}, designed={'y'}) == ['a', 'x']
 
 
 def test_prepare_and_evaluate_with_lookalikes(tmp_path):
@@ -1410,7 +1415,7 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
         sg.read_sites(tmp_path / 'c.tsv')
 
 
-@pytest.mark.parametrize('name', ['truth.tsv', 'common.tsv', 'isomirs.tsv'])
+@pytest.mark.parametrize('name', ['truth.tsv', 'common.tsv', 'isomirs.tsv', 'classes.png', '.classes.new.png'])
 def test_an_input_list_named_like_a_written_file_stops(tmp_path, name):
     """#577 review: a site table (or knockout list) named like a file the benchmark writes (truth.tsv by prepare;
     common.tsv and isomirs.tsv only when evaluating) would be overwritten, so the declaration is refused."""
@@ -1487,15 +1492,30 @@ def fake_de_outputs(bench, folder, formula, rows, fit):
 
 
 def test_lookalike_de_targets_are_the_windows_that_reach_the_mixed_samples():
-    """#577 review: a window of a unit without mixed-sample load, or of weight 0, supplies no read, so the matures it
-    resembles are no look-alike DE targets."""
-    looks = [{'unit': 'rRNA-lookalike', 'resembles': 'MIMAT1,MIMAT2', 'weight': '0.5'},
-             {'unit': 'rRNA-lookalike', 'resembles': 'MIMAT3', 'weight': '0.0'},
-             {'unit': 'tRNA-lookalike', 'resembles': 'MIMAT4', 'weight': '1.0'},
-             {'unit': 'snoRNA-lookalike', 'resembles': '', 'weight': '1.0'}]
-    spec = {'synthetic': {'lookalikes': {'load': {'rRNA-lookalike': 0.001, 'tRNA-lookalike': 0, 'snoRNA-lookalike': 0.001}}}}
-    assert benchmark.lookalike_targets(looks, spec) == {'MIMAT1', 'MIMAT2'}
-    assert benchmark.lookalike_targets(looks, {}) == set()
+    """#577, #579 reviews: only a window whose reads the mixed samples' truth holds is a reason for a call; a window
+    drawn only into a probe sample, or not at all (no load, weight 0, low depth), is not."""
+    looks = [{'unit': 'rRNA-lookalike', 'read': 'AAAA', 'resembles': 'MIMAT1,MIMAT2'},
+             {'unit': 'rRNA-lookalike', 'read': 'CCCC', 'resembles': 'MIMAT3'},
+             {'unit': 'tRNA-lookalike', 'read': 'GGGG', 'resembles': 'MIMAT4'},
+             {'unit': 'snoRNA-lookalike', 'read': 'TTTT', 'resembles': ''}]
+    samples = [{'sample': 'M1', 'kind': 'mixed'}, {'sample': 'P_decoy_tRNA-lookalike_1', 'kind': 'decoy'}]
+    truth = [{'sample': 'M1', 'source': 'lookalike', 'sequence': 'AAAA', 'count': '3'},
+             {'sample': 'M1', 'source': 'lookalike', 'sequence': 'TTTT', 'count': '3'},
+             {'sample': 'M1', 'source': 'lookalike', 'sequence': 'CCCA', 'count': '1'},   # an error read of CCCC
+             {'sample': 'P_decoy_tRNA-lookalike_1', 'source': 'lookalike', 'sequence': 'GGGG', 'count': '9'},
+             {'sample': 'M1', 'source': 'mirbase', 'sequence': 'CCCC', 'count': '5'}]
+    assert benchmark.lookalike_targets(looks, truth, samples) == {'MIMAT1', 'MIMAT2'}
+    assert benchmark.lookalike_targets(looks, [], samples) == set()
+
+
+def test_a_lookalike_unit_without_lookalike_reads_is_on_neither_side_of_the_pooled_score():
+    """#579: a unit whose probe samples hold no look-alike read (carrier exclusion removed every window) adds no
+    control-subtracted reads to the pooled score either."""
+    scored = {'rRNA-lookalike': (0.1, 100.0, {'m1': 10.0}, {'m1': 10.0}),
+              'tRNA-lookalike': (float('nan'), 0.0, {'m2': 7.0}, {'m2': 7.0, 'm3': -2.0})}
+    assert benchmark.lookalike_pooled(scored, ['rRNA-lookalike', 'tRNA-lookalike']) == {'lookalike_as_mirna': 0.1}
+    strata = benchmark.lookalike_pooled(scored, ['tRNA-lookalike'], lambda i: 'high')
+    assert all(math.isnan(v) for v in strata.values())
 
 
 @pytest.mark.parametrize('extra', [(), ('--no-probes',)])

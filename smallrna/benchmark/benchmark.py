@@ -640,13 +640,30 @@ WRITTEN = {'dataset.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv',
            'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
 
 
-def lookalike_targets(looks, spec):
+def lookalike_targets(looks, truth, samples):
     """The matures that look-alike reads in the mixed samples resemble (#550): of the windows in `looks`
-    (lookalikes.tsv) with a weight above 0, in a unit whose mixed-sample load is above 0 (#577 review: a window that
-    supplies no read is no reason for a call)."""
-    load = (((spec.get('synthetic') or {}).get('lookalikes') or {}).get('load') or {})
-    return {i for row in looks if float(load.get(row['unit'], 0)) > 0 and float(row['weight']) > 0
-            for i in row['resembles'].split(',') if i}
+    (lookalikes.tsv), those the mixed samples' truth holds without errors (#577, #579 reviews: a window that put no read
+    in them is no reason for a call, whatever its weight or its unit's load; an error read of a window need not resemble
+    what the window does)."""
+    mixed = {s['sample'] for s in samples if s['kind'] == 'mixed'}
+    emitted = {r['sequence'] for r in truth if r['sample'] in mixed and r['source'] == 'lookalike' and float(r['count']) > 0}
+    return {i for row in looks if row['read'] in emitted for i in row['resembles'].split(',') if i}
+
+
+def lookalike_pooled(scored, units, stratum=None):
+    """{lookalike_as_mirna[_<stratum>]: share} of one method (#550): the signed control-subtracted reads its decoys()
+    scores (`scored` {unit: (share, reads, landed, signed)}) put on miRNAs, summed over the look-alike units, over their
+    look-alike reads. A unit whose probe samples hold no look-alike read (its windows all resemble the carrier) is on
+    neither side (#579)."""
+    held = [u for u in units if scored[u][1] > 0]
+    reads = sum(scored[u][1] for u in held)
+    landed = collections.Counter()
+    for u in held:
+        landed.update(scored[u][3])   # signed, as each class's share sums them (#577 review)
+    out = {'lookalike_as_mirna': sum(landed.values()) / reads if reads else float('nan')}
+    for s in (mirgenedb.STRATA if stratum else ()):   # by the stratum of the miRNA the reads land on
+        out['lookalike_as_mirna_' + s] = sum(v for i, v in landed.items() if stratum(i) == s) / reads if reads else float('nan')
+    return out
 
 
 def check_list_name(name, where):
@@ -1046,6 +1063,7 @@ def settings_lines(settings, variant=None):
 
 
 CLASS_PLOTS = {'classes.png': '.classes.new.png', 'class_lengths.png': '.class_lengths.new.png'}  # final: staging name
+WRITTEN |= set(CLASS_PLOTS) | set(CLASS_PLOTS.values())   # replaced or removed by every evaluation (#579)
 
 
 def class_summary(project, bench, spec):
@@ -2030,14 +2048,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     if look_units:
         for name in rows:
             scored = decoy_scores[name]
-            reads = sum(scored[u][1] for u in look_units)
-            landed = collections.Counter()
-            for u in look_units:
-                point[name]['decoy_as_mirna_' + u] = scored[u][0]
-                landed.update(scored[u][3])   # signed, as each class's share sums them (#577 review)
-            point[name]['lookalike_as_mirna'] = sum(landed.values()) / reads if reads else float('nan')
-            for s in (mirgenedb.STRATA if stratum else ()):   # by the stratum of the miRNA the reads land on
-                point[name]['lookalike_as_mirna_' + s] = sum(v for i, v in landed.items() if stratum(i) == s) / reads if reads else float('nan')
+            point[name].update({'decoy_as_mirna_' + u: scored[u][0] for u in look_units})
+            point[name].update(lookalike_pooled(scored, look_units, stratum))
         keys += ['lookalike_as_mirna'] + (['lookalike_as_mirna_' + s for s in mirgenedb.STRATA] if stratum else []) + \
             ['decoy_as_mirna_' + u for u in look_units]
     iso_rows, no_isomirs = isomir_table(args, project, bench, spec, methods, mature, gff, raw, pending)
@@ -2049,9 +2061,11 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     keys += isomirs.synthetic_keys(iso_classes)
     de_texts = de_results = None
     de_keys, de_lines, de_features = [], [], []
-    entries, look_keys = lookalike_targets(looks, spec), []
+    entries, look_keys = lookalike_targets(looks, truth, samples), []
     sites_path = bench / 'edited_sites.tsv'
-    edited_entries = {row['mature_id'] for row in read_tsv(sites_path) if row['mature_id']} if sites_path.is_file() else set()
+    # the site miRNAs the mixed samples' truth holds reads of: as for the look-alikes, exposure decides, not the routes (#579)
+    edited_entries = {row['mature_id'] for row in read_tsv(sites_path) if row['mature_id'] and row['mature_id'] in ev.index
+                      and ev.t[ev.index[row['mature_id']]].sum() > 0} if sites_path.is_file() else set()
     de_way = 0
     if 'de' in spec:  # the tests of the ratiometric pools (de.R) on the mixed samples (#447)
         units = de_units(spec, samples)
@@ -2080,16 +2094,17 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                       'variance alone, not the workflow\'s on real samples (for that, the null comparisons of biological datasets, #449).')
         # #550: calls on the matures near look-alikes resemble, and on the A-to-I site miRNAs, unchanged by design: false
         # by construction (also among the unchanged miRNAs of `false_calls`); without intervals, not resampled
+        designed = {i for i, m in ev.mirnas.items() if m.get('de') == '1'}   # by the design table (#579)
         for kind, members, what in (('lookalike', entries, 'miRBase matures that near look-alike reads of other RNA classes resemble'),
                                     ('edited', edited_entries, 'A-to-I site miRNAs, whose edited share may differ between the groups')):
             if not members:
                 continue
             for suffix, results in de_results.items():
-                for name, values in de.entry_calls(results, de_features, rows, members, kind, suffix).items():
+                for name, values in de.entry_calls(results, de_features, rows, members, kind, suffix, designed).items():
                     point[name].update(values)
             look_keys += [test + '_{}_calls'.format(kind) for test in de.TESTS]
             intro += (' `<test>_{}_calls` (#550): the share of the {} {}, unchanged by design, that a test calls (also among the '
-                      'unchanged miRNAs of `false_calls`).'.format(kind, len([f for f, d in de_features if f in members and d == 0]), what))
+                      'unchanged miRNAs of `false_calls`).'.format(kind, len(de.entry_targets(de_features, members, designed)), what))
         de_lines = de.report_lines(de_results[''], de_features, rows, *de_reports[''][:2], intro)
         de_lines += ['', rounding_line(count, methods, ev.units, ev.mixed, 'miRNAs')]
         de_lines += de.set_lines(
