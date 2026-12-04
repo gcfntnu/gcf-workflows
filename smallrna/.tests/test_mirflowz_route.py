@@ -1,13 +1,9 @@
 """Dry-run contract for the mirflowz route: selection, reference planning, assembly checks and read settings."""
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, rule_block, snakemake
+from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, rat, rule_block, snakemake
 
 REF_116 = 'data/ext/mirflowz/mirbase-23.1_ensembl-116'
-
-
-def organism(name):
-    return lambda s: s.update(organism=name)
 
 
 def test_combined_route_plans_both_quantifiers_and_delivery_stays_on_unitas(tmp_path):
@@ -48,7 +44,7 @@ def test_mouse_reference_reuses_the_project_ensembl_files(tmp_path):
 
 
 def test_rat_reference_downloads_ensembl_104_and_removes_the_misplaced_contig(tmp_path):
-    returncode, output = dry_run(tmp_path, 'mirflowz', organism('rattus_norvegicus'), printshell=True)
+    returncode, output = dry_run(tmp_path, 'mirflowz', rat, printshell=True)
     assert returncode == 0, output
     assert ('https://ftp.ensembl.org/pub/release-104/fasta/rattus_norvegicus/dna/Rattus_norvegicus.Rnor_6.0.dna.toplevel.fa.gz'
             in rule_block(output, 'mirflowz_ensembl_genome'))
@@ -87,7 +83,7 @@ def test_read_settings_follow_the_kit(tmp_path):
 
 
 @pytest.mark.parametrize('update, message', [
-    (lambda s: s.update(organism='rattus_norvegicus') or
+    (lambda s: rat(s) or
      s.setdefault('db', {}).setdefault('mirflowz', {}).setdefault('ensembl_release', {}).update(rattus_norvegicus='116'),
      'db.mirflowz.ensembl_release 116 for rattus_norvegicus is on GRCr8, but miRBase 23.1 GFF coordinates are on Rnor_6.0'),
     (lambda s: s.setdefault('db', {}).setdefault('mirflowz', {}).update(custom={'name': 'x', 'genome': '/g.fa'}),

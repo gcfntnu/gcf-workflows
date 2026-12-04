@@ -9,13 +9,17 @@ from current defaults: an absent record is written as `NA`.
 The miRNA feature annotation (miRBase GFF for `db.mirbase.release`, or the MirGeneDB GFF in the dump) is joined
 to UNITAS' miRNA counts by name, so it must come from the same miRNA database and release as the dump. The script
 stops with an error naming both when they differ, when the dump is not from `db.unitas.mirna_db`, or when the
-dump's miRNA release cannot be read. Other sources (Ensembl, GtRNAdb, ...) are recorded, not checked: UNITAS'
-reference is independent of the genome alignment reference.
+dump's miRNA release cannot be read.
+
+The dump's Ensembl release is checked against the genome's, `db.ensembl.release` (#588), for new dumps only: those that
+record their assembly (`genome_assembly` in `gcf_manifest.tsv`, written by the builder from gcfntnu/gcf-docker#67 on).
+The script stops when the two releases differ. Older dumps, and dumps without an Ensembl record, are recorded as not
+checked (`ensembl_release_check`). Other sources (GtRNAdb, ...) are recorded, not checked.
 
 Writes a three-column TSV: field, value and the file the value comes from.
 
 Usage: unitas_reference.py --dump DIR --verification TSV --mirna-db mirbase|mirgenedb --annotation GFF
-                           --release LABEL [--mirbase-releases 20,21,22,23.1] --output TSV
+                           --release LABEL --ensembl-release RELEASE [--mirbase-releases 20,21,22,23.1] --output TSV
 """
 import argparse
 import csv
@@ -66,6 +70,7 @@ def main():
     parser.add_argument('--mirna-db', required=True, choices=sorted(NAMES))
     parser.add_argument('--annotation', required=True, type=Path)
     parser.add_argument('--release', required=True, help='selected dump release (db.unitas.release or mirgenedb_release)')
+    parser.add_argument('--ensembl-release', required=True, help="the genome's Ensembl release (db.ensembl.release)")
     parser.add_argument('--mirbase-releases', default='', help='comma-separated miRBase releases gcfdb can annotate from')
     parser.add_argument('--output', required=True, type=Path)
     args = parser.parse_args()
@@ -105,6 +110,23 @@ def main():
         if date:
             value = '{}-{}-{}'.format(date.group(3), date.group(2), date.group(1))
         rows.append((field, value, info.name if name in versions else 'NA'))
+    manifest_path = args.dump / 'gcf_manifest.tsv'
+    manifest = {row['key']: row['value'] for row in csv.DictReader(manifest_path.open(), delimiter='\t')} if manifest_path.exists() else {}
+    assembly = manifest.get('genome_assembly')
+    rows.append(('genome_assembly', assembly, manifest_path.name) if assembly else ('genome_assembly', 'NA', 'NA'))
+    dump_ensembl = re.sub(r'^Release\s+', '', versions.get('Ensembl', 'NA'))
+    if not assembly:
+        check = 'not checked: an older dump, without an assembly record'
+    elif dump_ensembl == 'NA':
+        check = 'not checked: the dump has no Ensembl record'
+    elif dump_ensembl != args.ensembl_release:
+        fail('the UNITAS dump {} (release {}) was built from Ensembl {} ({}), but the genome is Ensembl {} (db.ensembl.release); '
+             'select a dump built from Ensembl {} (db.unitas.release, or db.unitas.mirgenedb_release for MirGeneDB), or set '
+             'db.ensembl.release to {}'.format(args.dump, args.release, dump_ensembl, assembly, args.ensembl_release,
+                                                args.ensembl_release, dump_ensembl))
+    else:
+        check = 'equal to db.ensembl.release {}'.format(args.ensembl_release)
+    rows.append(('ensembl_release_check', check, 'configuration'))
     sources = args.dump / 'gcf_sources.tsv'
     if sources.exists():
         count = sum(1 for _ in csv.DictReader(sources.open(), delimiter='\t'))

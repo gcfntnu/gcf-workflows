@@ -9,7 +9,7 @@ import sys
 import pytest
 import yaml
 
-from test_quant_methods import rule_block
+from test_quant_methods import rat, rule_block
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -236,3 +236,23 @@ def test_unitas_does_not_require_the_conditional_pirna_file(tmp_path):
     assert returncode == 0, output
     unitas = output.split('rule unitas:')[1].split('\nrule ')[0]
     assert 'unitas.annotation_summary.txt' in unitas and 'piRcandidates' not in unitas
+
+
+@pytest.mark.parametrize('release', [None, '109'], ids=['default', '109'])
+def test_rat_on_another_ensembl_release_fails_at_load(tmp_path, release):
+    def update(settings):
+        settings.update(organism='rattus_norvegicus')
+        if release:
+            settings.setdefault('db', {}).setdefault('ensembl', {})['release'] = release
+    returncode, output = dry_run(tmp_path, update)
+    assert returncode != 0
+    assert ("smallrna supports rat (rattus_norvegicus) on Ensembl 113 (mRatBN7.2) only, got db.ensembl.release '{}'"
+            .format(release or '116')) in output
+    assert "Set db.ensembl.release: '113' in the project's config.yaml." in output
+
+
+def test_rat_on_ensembl_113_plans_mratbn7_references_and_checks_the_unitas_dump(tmp_path):
+    returncode, output = dry_run(tmp_path, rat, printshell=True)
+    assert returncode == 0, output
+    assert 'release-113/rattus_norvegicus/mRatBN7.2/' in output
+    assert '--ensembl-release 113 ' in rule_block(output, 'unitas_reference')

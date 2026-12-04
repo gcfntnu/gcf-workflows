@@ -258,11 +258,13 @@ rule unitas_reference:
         # A MirGeneDB dump is annotated from its own GFF (mirgenedb_genes), a miRBase dump from db.mirbase.release.
         annotation = rules.mirbase_gff.output[0] if UNITAS_MIRNA_DB == 'mirbase' else join(UNITAS_REF_DIR, 'gcf_mirgenedb.gff3'),
         release = UNITAS_RELEASE,
+        # New dumps are checked against the genome's Ensembl release (#588).
+        ensembl_release = str(config['db']['ensembl']['release']),
         mirbase_releases = ','.join(MIRBASE_RELEASES)
     shell:
         'python {params.script} --dump {input.db} --verification {input.verification} --mirna-db {params.mirna_db} '
-        '--annotation {params.annotation} --release {params.release} --mirbase-releases {params.mirbase_releases} '
-        '--output {output}'
+        '--annotation {params.annotation} --release {params.release} --ensembl-release {params.ensembl_release} '
+        '--mirbase-releases {params.mirbase_releases} --output {output}'
 
 # Legacy: the AnnData of UNITAS's own miRNA table with a DESeq2-transformed layer. The delivery and its figures use the
 # MuData object instead (#549); kept as a target for comparisons, built by nothing by default.
