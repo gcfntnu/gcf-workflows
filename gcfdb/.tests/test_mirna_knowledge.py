@@ -110,6 +110,10 @@ class WriteTests(unittest.TestCase):
             mirna_knowledge.write(self.base / 'out', *resource())
         self.assertEqual([p.name for p in (self.base / 'out').iterdir()], ['notes.txt'])
 
+    def test_an_empty_iterator_of_unresolved_names_writes_no_table(self):
+        mirna_knowledge.write(self.base / 'out', [record('seed_family')], [member('seed_family', 'GAGGTAG', 'MIMAT0000001')], None, iter([]))
+        self.assertEqual(sorted(p.name for p in (self.base / 'out').iterdir()), ['collections.tsv', 'sets.tsv'])
+
     def test_the_source_files_are_written_in_one_order(self):
         sources = ['pathway_labels.tsv=' + SHA, 'enrichment_retained.tar.gz=' + 'b' * 64]
         for name, order in (('a', sources), ('b', sources[::-1])):

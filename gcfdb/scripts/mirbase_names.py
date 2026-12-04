@@ -15,7 +15,8 @@ Writes, in text order:
 - `--links`: `release`, `hairpin`, `mature` (accessions), `basis`. `gff3`: the mature's GFF3 row derives from the
   hairpin, miRBase's own annotation (positions are not used, so the corrections of #429 do not apply). `sequence`: the
   mature has no GFF3 row in the release (its hairpin is not on the genome), and is linked to every hairpin of the species
-  whose sequence holds its sequence. A GFF3 link to an accession that is not in the release's FASTA files is left out.
+  whose sequence holds its sequence. A GFF3 link to an accession that is not in the release's FASTA files is left out;
+  its mature, if in the FASTA, is not linked by sequence instead.
 - `--record`: `release`, `what`, `count`, including the links left out and any hairpin left without a mature.
 
 A GFF3 file of another release, or a FASTA record whose accession does not fit its file, stops the build. Prepare
@@ -96,7 +97,7 @@ def build_release(release, species, matures_path, hairpins_path, gff3_path):
     hairpin_sequences = {a: s for _, a, s in hairpins}
     stated = read_gff3_links(gff3_path, release)
     gff3 = {(h, m) for h, m in stated if h in hairpin_sequences and m in mature_sequences}
-    with_row = {m for _, m in gff3}  # a mature whose only GFF3 link was left out gets the sequence rule too
+    with_row = {m for _, m in stated}  # a mature with a GFF3 row is never linked by sequence, even if its row is left out
     sequence = {(h, m) for m, s in mature_sequences.items() if m not in with_row
                 for h, hs in hairpin_sequences.items() if s and s in hs}
     links = {(release, h, m, 'gff3') for h, m in gff3} | {(release, h, m, 'sequence') for h, m in sequence}
@@ -200,10 +201,11 @@ class NameTable:
         links = self.links.get(release)
         if links is None:
             raise NamesError('no miRBase release {} in the hairpin links'.format(release))
+        hairpins = sorted(set(hairpins))
         unknown = [h for h in hairpins if h not in links]
         if unknown:
             raise NamesError('hairpins without matures in miRBase {}: {}'.format(release, _shown(unknown)))
-        return {h: sorted(links[h]) for h in sorted(set(hairpins))}
+        return {h: sorted(links[h]) for h in hairpins}
 
 
 def _read(path, columns):

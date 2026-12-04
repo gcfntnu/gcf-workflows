@@ -245,6 +245,7 @@ def write(directory, records, sets, interactions=None, unresolved=None):
     tables = {'collections.tsv': _rows('collections.tsv', records), 'sets.tsv': _rows('sets.tsv', sets)}
     if interactions is not None:
         tables['interactions.tsv'] = _rows('interactions.tsv', interactions)
+    unresolved = list(unresolved or ())  # an empty iterator writes no table, as an empty list does
     if unresolved:
         tables['unresolved.tsv'] = _rows('unresolved.tsv', unresolved)
     errors = check(tables['collections.tsv'], tables['sets.tsv'], tables.get('interactions.tsv'), tables.get('unresolved.tsv'))

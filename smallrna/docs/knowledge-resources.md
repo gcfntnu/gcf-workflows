@@ -126,13 +126,13 @@ table's links of the same release:
 
 - `gff3`: the mature's GFF3 row derives from the hairpin, miRBase's own annotation;
 - `sequence`: for a mature without a GFF3 row in that release (its hairpin is not on the genome), every hairpin of the
-  organism whose sequence holds the mature's sequence.
+  organism whose sequence holds the mature's sequence. A mature with a GFF3 row is never linked by sequence.
 
 The links are not found by sequence alone, because a short mature also lies by chance inside unrelated hairpins.
 GFF3 links to an accession missing from the release's FASTA are left out; the build's record counts them.
 
 The sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` with their SHA-256 pinned in
-`gcfdb/checksums/mirbase_names.sha256`. The table is named by a digest of that file and the build scripts
+`gcfdb/checksums/mirbase_names.sha256`, checked when downloaded and again before every build. The table is named by a digest of that file and the build scripts
 (`EXT_DIR/mirbase/<organism>/names/mirbase_names.<digest>.tsv`, with `mirbase_hairpin_matures.<digest>.tsv`), so a
 change to any of them gives new files beside the old ones.
 

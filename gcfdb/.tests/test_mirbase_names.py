@@ -107,6 +107,18 @@ class BuildTests(unittest.TestCase):
         self.assertEqual(record[('22', 'hairpins without a mature')], '1')  # mir-3: no mature is annotated on it
         self.assertEqual(record[('23.1', 'mature names with more than one accession')], '1')
 
+    def test_a_mature_with_a_gff3_row_is_not_linked_by_sequence_when_its_row_is_left_out(self):
+        # miR-4's only GFF3 row derives from a hairpin the FASTA does not have; mir-3 holds its sequence by chance
+        with open(self.base / '22' / 'mature.fa', 'a') as fh:
+            fh.write('>hsa-miR-4 MIMAT0000005 Homo sapiens miR-4\n{}\n'.format(H3[:20].replace('T', 'U')))
+        with open(self.base / '22' / 'hsa.gff3', 'a') as fh:
+            fh.write('chr9\t.\tmiRNA\t1\t20\t.\t+\t.\tID=MIMAT0000005;Alias=MIMAT0000005;Name=hsa-miR-4;Derives_from=MI0000098\n')
+        result = self.build(('22',))
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertNotIn('MIMAT0000005', (self.base / 'links.tsv').read_text())
+        record = {(r[0], r[1]): r[2] for r in rows(self.base / 'record.tsv')[1:]}
+        self.assertEqual((record[('22', 'GFF3 links left out: accession not in the FASTA')], record[('22', 'links by sequence')]), ('2', '1'))
+
     def test_the_tables_do_not_depend_on_the_order_of_the_releases(self):
         (self.base / 'a').mkdir()
         (self.base / 'b').mkdir()
@@ -171,6 +183,10 @@ class ResolveTests(unittest.TestCase):
         with self.assertRaisesRegex(mirbase_names.NamesError, 'hairpins without matures in miRBase 22: MI0000003'):
             self.table.matures(['MI0000003'], '22')
 
+    def test_matures_of_hairpins_given_as_any_iterable(self):
+        self.assertEqual(self.table.matures(iter(['MI0000002', 'MI0000001', 'MI0000002']), '22'),
+                         {'MI0000001': ['MIMAT0000001', 'MIMAT0000002'], 'MI0000002': ['MIMAT0000003']})
+
     def test_the_limit_on_names_not_resolved(self):
         r = self.table.resolve(['hsa-miR-1-5p', 'hsa-miR-1-3p', 'hsa-miR-2', 'hsa-miR-x'], '22', 'mature')
         r.check(0.25)  # one of four
@@ -188,15 +204,15 @@ class ResolveTests(unittest.TestCase):
             self.table.resolve([], '22', 'mature')
 
 
-def snakemake_dry_run(work, organism='homo_sapiens'):
-    settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / 'ext'), 'db': {'mirbase': {'release': '23.1'}},
+def snakemake_run(work, organism='homo_sapiens', dry_run=True, ext='ext'):
+    settings = {'read_geometry': [50], 'organism': organism, 'ext_dir': str(work / ext), 'db': {'mirbase': {'release': '23.1'}},
                 'docker': {'default': 'example/default:1'}}
     (work / 'Snakefile').write_text(f'config.update({settings!r})\n'
                                     f'include: {str(ROOT / "utils.py")!r}\n'
                                     f'include: {str(ROOT / "gcfdb/mirbase_names.db")!r}\n'
                                     'rule names_all:\n    input: MIRBASE_NAMES, MIRBASE_HAIRPIN_MATURES\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    result = subprocess.run([sys.executable, '-m', 'snakemake', '-n', '-p', '--cores', '1', 'names_all'],
+    result = subprocess.run([sys.executable, '-m', 'snakemake', *(['-n'] if dry_run else []), '-p', '--cores', '1', 'names_all'],
                             cwd=work, env=env, capture_output=True, text=True, timeout=120)
     return result.returncode, result.stdout + result.stderr
 
@@ -225,7 +241,7 @@ class GetterTests(unittest.TestCase):
     def test_the_table_is_built_from_the_pinned_downloads_of_every_release(self):
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            returncode, output = snakemake_dry_run(work)
+            returncode, output = snakemake_run(work)
             self.assertEqual(returncode, 0, output)
             downloads = work / 'ext/mirbase/downloads'
             for release in ('20', '21', '22', '23.1'):
@@ -238,9 +254,26 @@ class GetterTests(unittest.TestCase):
             self.assertIn('--species hsa --releases 20 21 22 23.1', output)
             self.assertNotIn('mmu.gff3', output)
 
+    def test_a_source_that_is_not_the_pinned_download_stops_the_build(self):
+        """A download kept from an earlier pin is not used: the build checks every source first (a real run, nothing
+        downloaded; the reference root has a blank in its name)."""
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for release in ('20', '21', '22', '23.1'):
+                for name in ('mature.fa', 'hairpin.fa', 'hsa.gff3'):
+                    path = work / 'ext root/mirbase/downloads' / 'release-{}'.format(release) / name
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.write_text('a download of an earlier pin\n')
+            returncode, output = snakemake_run(work, dry_run=False, ext='ext root')
+            self.assertNotEqual(returncode, 0, output)
+            self.assertIn('a source is not the download pinned in gcfdb/checksums/mirbase_names.sha256', output)
+            self.assertRegex(output, r"ext root/mirbase/downloads/release-20/mature\.fa'?: FAILED")  # sha256sum quotes a name with a blank
+            self.assertNotIn('mirbase_names_download', output)
+            self.assertEqual(list((work / 'ext root/mirbase/homo_sapiens/names').glob('mirbase_names.*.tsv')), [])
+
     def test_mouse_reads_its_own_gff3(self):
         with tempfile.TemporaryDirectory() as directory:
-            returncode, output = snakemake_dry_run(Path(directory), 'mus_musculus')
+            returncode, output = snakemake_run(Path(directory), 'mus_musculus')
             self.assertEqual(returncode, 0, output)
             self.assertIn('--species mmu', output)
             self.assertIn('release-22/mmu.gff3', output)

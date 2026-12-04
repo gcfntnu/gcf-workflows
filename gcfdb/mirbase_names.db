@@ -4,8 +4,8 @@ hairpins in each release miRBase serves (MIRBASE_RELEASES), and the matures of e
 resolved with it in the release their names come from, never across releases.
 
 The sources (mature.fa, hairpin.fa and the organism's GFF3 of each release) are kept as downloaded under
-`EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256 in checksums/mirbase_names.sha256; a changed
-download stops the build. The table and its links are named by a digest of that checksum file and the build scripts
+`EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256 in checksums/mirbase_names.sha256, checked when
+downloaded and again before every build, so a changed or stale download stops the build. The table and its links are named by a digest of that checksum file and the build scripts
 (MIRBASE_NAMES_ID), as the corrected GFF3 is (mirbase.db): a change to any of them gives new files beside the old ones.
 These rules leave mirbase.db's rules for the configured release unchanged.
 """
@@ -57,6 +57,12 @@ def mirbase_names_sources(name):
     return [join(MIRBASE_DOWNLOADS, 'release-{}'.format(r), name) for r in MIRBASE_RELEASES]
 
 
+def mirbase_names_pins():
+    """[SHA-256, download, ...] of every source of the table, for sha256sum -c before the build."""
+    return [x for r in MIRBASE_RELEASES for name in MIRBASE_NAMES_FILES
+            for x in (MIRBASE_NAMES_SHA256['release-{}/{}'.format(r, name)], join(MIRBASE_DOWNLOADS, 'release-{}'.format(r), name))]
+
+
 rule mirbase_names_download:
     output:
         join(MIRBASE_DOWNLOADS, 'release-{release}', '{name}')
@@ -72,10 +78,10 @@ rule mirbase_names_download:
         name = '|'.join(re.escape(n) for n in ['mature.fa', 'hairpin.fa'] + ['{}.gff3'.format(o) for o in sorted(set(MIR_ORG.values()))])
     shell:
         """
-        wget {params.proxy} -q -O {output}.download {params.url}
-        echo "{params.sha256}  {output}.download" | sha256sum -c --quiet - || {{ echo "{params.url}: not the SHA-256 of gcfdb/checksums/mirbase_names.sha256" >&2; rm -f {output}.download; exit 1; }}
-        mv {output}.download {output}
-        echo "Mirbase {wildcards.name},{wildcards.release},{params.url},$(date +%d-%m-%Y)" > {log}
+        wget {params.proxy} -q -O {output:q}.download {params.url}
+        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ echo "{params.url}: not the SHA-256 of gcfdb/checksums/mirbase_names.sha256" >&2; rm -f {output:q}.download; exit 1; }}
+        mv {output:q}.download {output:q}
+        echo "Mirbase {wildcards.name},{wildcards.release},{params.url},$(date +%d-%m-%Y)" > {log:q}
         """
 
 rule mirbase_names:
@@ -89,10 +95,13 @@ rule mirbase_names:
     params:
         script = src_gcf('scripts/mirbase_names.py'),
         species = MIR_ORG[ORG],
-        releases = ' '.join(MIRBASE_RELEASES)
+        releases = ' '.join(MIRBASE_RELEASES),
+        pins = mirbase_names_pins()
     log:
         join(MIRBASE_NAMES_DIR, 'logs', 'mirbase_names.{}.tsv'.format(MIRBASE_NAMES_ID))
     shell:
-        'python {params.script} build --species {params.species} --releases {params.releases} '
-        '--matures {input.matures} --hairpins {input.hairpins} --gff3 {input.gff3} '
-        '--names {output.names} --links {output.links} --record {log}'
+        'printf "%s  %s\\n" {params.pins:q} | sha256sum -c --quiet - || {{ echo "mirbase_names: a source is not the download '
+        'pinned in gcfdb/checksums/mirbase_names.sha256; delete it to download it again" >&2; exit 1; }}; '
+        'python {params.script:q} build --species {params.species} --releases {params.releases} '
+        '--matures {input.matures:q} --hairpins {input.hairpins:q} --gff3 {input.gff3:q} '
+        '--names {output.names:q} --links {output.links:q} --record {log:q}'
