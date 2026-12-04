@@ -69,10 +69,10 @@ rule mirpathdb_download:
         name = '|'.join(re.escape(n) for n in MIRPATHDB_SHA256)
     shell:
         """
-        wget {params.proxy} -q -O {output:q}.download {params.url}
-        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ echo "{params.url}: not the SHA-256 of gcfdb/checksums/mirpathdb.sha256" >&2; rm -f {output:q}.download; exit 1; }}
+        wget {params.proxy} -q -O {output:q}.download {params.url:q}
+        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ printf '%s: not the SHA-256 of gcfdb/checksums/mirpathdb.sha256\\n' {params.url:q} >&2; rm -f {output:q}.download; exit 1; }}
         mv {output:q}.download {output:q}
-        echo "miRPathDB {wildcards.name},{params.release},{params.url},$(date +%d-%m-%Y)" > {log:q}
+        printf 'miRPathDB %s,%s,%s,%s\\n' {wildcards.name:q} {params.release:q} {params.url:q} "$(date +%d-%m-%Y)" > {log:q}
         """
 
 rule mirpathdb:
