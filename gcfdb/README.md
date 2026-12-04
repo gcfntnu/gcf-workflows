@@ -107,6 +107,14 @@ their identity, sources and checks.
   `miraligner_db.tsv` lists the rows whose GFF3 position disagrees with the sequences; with the corrected GFF3 (below),
   those the correction checks for placement only or not at all.
 
+### miRNA knowledge resources
+
+miRNA sets and regulator–miRNA relations from public resources are prepared into `collections.tsv`, `sets.tsv` and
+`interactions.tsv`, keyed by miRBase accession, with each source file's SHA-256 and the terms the resource states
+(#582). [`mirna_knowledge.py`](scripts/mirna_knowledge.py) holds the rules and the one writer of these tables; the
+format is defined in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md). No resource is
+prepared yet.
+
 ### Langmead prebuilt Kraken databases
 
 The shared default is full **`k2_pluspf`, release `'20260626'`**. The

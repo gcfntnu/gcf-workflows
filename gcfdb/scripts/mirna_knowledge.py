@@ -1,0 +1,217 @@
+#!/usr/bin/env python
+"""The prepared tables of a miRNA knowledge resource (#582; smallrna/docs/knowledge-resources.md): what they must hold
+(validate), and the one way to write them (write), so every prepare script gives the same files for the same content.
+
+    mirna_knowledge.py validate <directory>
+
+A prepared directory holds `collections.tsv` (one row per collection), `sets.tsv` (one row per set member, keyed by the
+mature's miRBase accession) and, for a resource that states regulator-target relations, `interactions.tsv` (one row per
+statement of the source). `validate` lists every failed rule and exits non-zero. `write` sorts the rows, checks them and
+writes nothing when a rule fails. Standard library only: the getters run it where Snakemake runs.
+"""
+import argparse
+import collections
+import csv
+import os
+import re
+import sys
+
+SETS = ('collection', 'source', 'target', 'weight')
+COLLECTIONS = ('collection', 'resource', 'release', 'organism', 'level', 'set', 'rule', 'signed', 'names_release', 'names',
+               'resolved', 'unresolved', 'ambiguous', 'sources', 'terms', 'terms_url')
+INTERACTIONS = ('regulator', 'regulator_type', 'target', 'target_level', 'direction', 'evidence', 'reference', 'context')
+TABLES = {'collections.tsv': COLLECTIONS, 'sets.tsv': SETS, 'interactions.tsv': INTERACTIONS}
+OPTIONAL = ('interactions.tsv',)
+# Fields that may be empty; every other field of every table has a value.
+MAY_BE_EMPTY = {'collections.tsv': ('names_release', 'terms_url'), 'sets.tsv': (),
+                'interactions.tsv': ('evidence', 'reference', 'context')}
+ACCESSION = {'mature': re.compile(r'MIMAT\d{7}'), 'hairpin': re.compile(r'MI\d{7}')}
+COLLECTION_ID = re.compile(r'[a-z0-9_]+')
+ORGANISM = re.compile(r'[a-z]+(_[a-z]+)+')
+SOURCE_FILE = re.compile(r'[^,=\s]+=[0-9a-f]{64}')
+COUNT = re.compile(r'0|[1-9]\d*')
+# A weight is membership (1) or the direction the resource states (1, -1): one text form each, so files compare equal.
+WEIGHTS = {'no': ('1',), 'yes': ('1', '-1')}
+DIRECTIONS = ('1', '-1', '0')  # activation, repression, stated without a direction
+NO_TERMS = 'none stated'
+SHOWN = 5
+
+
+class ContractError(ValueError):
+    pass
+
+
+def read_table(path, columns):
+    """The rows of a prepared table as dicts of strings; the header must be exactly `columns`."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t', quoting=csv.QUOTE_NONE))
+    if not rows or tuple(rows[0]) != tuple(columns):
+        raise ContractError('{}: the header must be {}'.format(path, '\t'.join(columns)))
+    short = [n for n, row in enumerate(rows[1:], 2) if len(row) != len(columns)]
+    if short:
+        raise ContractError('{}: {} fields expected on every line, not on lines {}'.format(path, len(columns), _shown(short)))
+    return [dict(zip(columns, row)) for row in rows[1:]]
+
+
+def _key(columns):
+    return lambda row: tuple(row[c] for c in columns)
+
+
+def _shown(items):
+    items = sorted(set(items))
+    return ', '.join(str(i) for i in items[:SHOWN]) + (' ... ({} in all)'.format(len(items)) if len(items) > SHOWN else '')
+
+
+def _repeated(items):
+    return [item for item, n in collections.Counter(items).items() if n > 1]
+
+
+def field_errors(name, rows):
+    """Rules every table shares: a value where one is required, no surrounding blanks, no characters that break a line or
+    a field, and rows in text order."""
+    columns, errors = TABLES[name], []
+    required = [c for c in columns if c not in MAY_BE_EMPTY[name]]
+    if any(row[c] == '' for row in rows for c in required):
+        errors.append('{}: empty {}'.format(name, _shown(c for row in rows for c in required if row[c] == '')))
+    if any(v != v.strip() or re.search(r'[\t\r\n]', v) for row in rows for v in row.values()):
+        errors.append('{}: a field starts or ends with a blank, or holds a tab or line break'.format(name))
+    if [_key(columns)(r) for r in rows] != sorted(_key(columns)(r) for r in rows):
+        errors.append('{}: the rows are not in text order'.format(name))
+    return errors
+
+
+def collection_errors(records):
+    errors = []
+    repeated = _repeated(c['collection'] for c in records)
+    if repeated:
+        errors.append('collections.tsv: repeated collection {}'.format(_shown(repeated)))
+    for c in records:
+        where, problems = 'collections.tsv, {}'.format(c['collection'] or '(no name)'), []
+        if not COLLECTION_ID.fullmatch(c['collection']):
+            problems.append('collection is lower-case letters, digits and _')
+        if not ORGANISM.fullmatch(c['organism']):
+            problems.append('organism is a name as homo_sapiens')
+        if c['level'] not in ACCESSION:
+            problems.append('level is mature or hairpin')
+        if c['signed'] not in WEIGHTS:
+            problems.append('signed is yes or no')
+        counts = [c[k] for k in ('names', 'resolved', 'unresolved', 'ambiguous')]
+        if not all(COUNT.fullmatch(n) for n in counts):
+            problems.append('names, resolved, unresolved and ambiguous are counts')
+        elif c['names_release'] == '' and any(n != '0' for n in counts):
+            problems.append('a collection without names_release has no name counts')
+        elif int(counts[0]) != sum(int(n) for n in counts[1:]):
+            problems.append('names is resolved + unresolved + ambiguous')
+        files = c['sources'].split(',')
+        if not all(SOURCE_FILE.fullmatch(f) for f in files) or len({f.split('=')[0] for f in files}) != len(files):
+            problems.append('sources is one or more <file>=<SHA-256>, comma-separated, each file once')
+        errors += ['{}: {}'.format(where, p) for p in problems]
+    return errors
+
+
+def set_errors(records, sets):
+    errors = []
+    signed = {c['collection']: c['signed'] for c in records}
+    in_sets = {s['collection'] for s in sets}
+    if in_sets - set(signed):
+        errors.append('sets.tsv: no record in collections.tsv for {}'.format(_shown(in_sets - set(signed))))
+    if set(signed) - in_sets:
+        errors.append('collections.tsv: no sets for {}'.format(_shown(set(signed) - in_sets)))
+    bad = [s['target'] for s in sets if not ACCESSION['mature'].fullmatch(s['target'])]
+    if bad:
+        errors.append('sets.tsv: target is the accession of a mature (MIMAT and seven digits), not {}'.format(_shown(bad)))
+    repeated = _repeated(_key(SETS[:3])(s) for s in sets)
+    if repeated:
+        errors.append('sets.tsv: a member is listed more than once in its set: {}'.format(_shown(' '.join(k) for k in repeated)))
+    wrong = {s['collection'] for s in sets if s['weight'] not in WEIGHTS.get(signed.get(s['collection']), (s['weight'],))}
+    for name in sorted(wrong):
+        errors.append('sets.tsv, {}: weight is {} in a{} collection'.format(
+            name, ' or '.join(WEIGHTS[signed[name]]), ' signed' if signed[name] == 'yes' else 'n unsigned'))
+    return errors
+
+
+def interaction_errors(interactions):
+    errors = []
+    if any(i['target_level'] not in ACCESSION for i in interactions):
+        errors.append('interactions.tsv: target_level is mature or hairpin')
+    bad = [i['target'] for i in interactions if i['target_level'] in ACCESSION and not ACCESSION[i['target_level']].fullmatch(i['target'])]
+    if bad:
+        errors.append("interactions.tsv: target is the accession of its level (MIMAT or MI and seven digits), not {}".format(_shown(bad)))
+    if any(i['direction'] not in DIRECTIONS for i in interactions):
+        errors.append('interactions.tsv: direction is 1, -1 or 0')
+    return errors
+
+
+def check(records, sets, interactions=None):
+    """The failed rules of a resource's tables (lists of dicts of strings), as messages; none when they are valid."""
+    tables = [('collections.tsv', records), ('sets.tsv', sets)] + ([('interactions.tsv', interactions)] if interactions is not None else [])
+    errors = [e for name, rows in tables for e in field_errors(name, rows)]
+    if not records:
+        errors.append('collections.tsv: no collection')
+    errors += collection_errors(records) + set_errors(records, sets)
+    if interactions is not None:
+        errors += interaction_errors(interactions)
+    return errors
+
+
+def read(directory):
+    """(collection records, sets, interactions or None) of a prepared directory."""
+    tables = []
+    for name, columns in TABLES.items():
+        path = os.path.join(directory, name)
+        if name in OPTIONAL and not os.path.exists(path):
+            tables.append(None)
+        else:
+            tables.append(read_table(path, columns))
+    return tuple(tables)
+
+
+def validate(directory):
+    """Stop with every failed rule of the prepared directory."""
+    errors = check(*read(directory))
+    if errors:
+        raise ContractError('{}:\n  {}'.format(directory, '\n  '.join(errors)))
+
+
+def _rows(name, rows):
+    columns = TABLES[name]
+    out = []
+    for row in rows:
+        if set(row) != set(columns):
+            raise ContractError('{}: a row has the fields {}, not {}'.format(name, sorted(row), list(columns)))
+        out.append({c: str(row[c]) for c in columns})
+    return sorted(out, key=_key(columns))
+
+
+def write(directory, records, sets, interactions=None):
+    """Write a resource's tables into `directory`: rows sorted, every value as text, checked first. Nothing is written
+    when a rule fails."""
+    tables = {'collections.tsv': _rows('collections.tsv', records), 'sets.tsv': _rows('sets.tsv', sets)}
+    if interactions is not None:
+        tables['interactions.tsv'] = _rows('interactions.tsv', interactions)
+    errors = check(tables['collections.tsv'], tables['sets.tsv'], tables.get('interactions.tsv'))
+    if errors:
+        raise ContractError('not written, {}:\n  {}'.format(directory, '\n  '.join(errors)))
+    os.makedirs(directory, exist_ok=True)
+    for name, rows in tables.items():
+        with open(os.path.join(directory, name), 'w', newline='') as fh:
+            writer = csv.writer(fh, delimiter='\t', quoting=csv.QUOTE_NONE, lineterminator='\n', quotechar=None)
+            writer.writerow(TABLES[name])
+            writer.writerows([row[c] for c in TABLES[name]] for row in rows)
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    sub = parser.add_subparsers(dest='command', required=True)
+    v = sub.add_parser('validate', help='check a prepared directory against the contract')
+    v.add_argument('directory')
+    args = parser.parse_args(argv)
+    try:
+        validate(args.directory)
+    except (ContractError, OSError) as error:
+        sys.exit('mirna_knowledge.py: {}'.format(error))
+    print('{}: valid'.format(args.directory))
+
+
+if __name__ == '__main__':
+    main()

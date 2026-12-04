@@ -1,0 +1,211 @@
+"""The prepared tables of a miRNA knowledge resource (#582, smallrna/docs/knowledge-resources.md): one way to write
+them, and every rule of the validator failing on its own."""
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import unittest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPT = ROOT / 'gcfdb/scripts/mirna_knowledge.py'
+sys.path.insert(0, str(SCRIPT.parent))
+import mirna_knowledge  # noqa: E402
+
+SHA = 'a' * 64
+
+
+def record(collection, **change):
+    """A collection record: by default one computed from the reference (no names to resolve), unsigned."""
+    row = dict(collection=collection, resource='miRBase', release='23.1', organism='homo_sapiens', level='mature',
+               set='matures with one seed', rule='positions 2 to 8 of the mature sequence', signed='no', names_release='',
+               names=0, resolved=0, unresolved=0, ambiguous=0, sources='mature.fa=' + SHA, terms='public domain',
+               terms_url='https://example.org/LICENSE')
+    row.update(change)
+    return row
+
+
+def member(collection, source, target, weight=1):
+    return dict(collection=collection, source=source, target=target, weight=weight)
+
+
+def statement(regulator, target, level='hairpin', direction=1, **change):
+    row = dict(regulator=regulator, regulator_type='tf', target=target, target_level=level, direction=direction,
+               evidence='literature', reference='10000001', context='')
+    row.update(change)
+    return row
+
+
+def resource():
+    """Two collections of one resource: a transcription factor's miRNAs, unsigned and with the stated direction."""
+    signed = dict(resource='TransmiR', release='3.0', level='hairpin', set='transcription factor: the miRNAs it regulates',
+                  names_release='22', names=4, resolved=3, unresolved=1, ambiguous=0, sources='db_literaturev3.txt=' + SHA,
+                  terms='freely available for academic usage', terms_url='')
+    records = [record('tf', rule='every pair', **signed), record('tf_signed', rule='pairs with one direction', signed='yes', **signed)]
+    sets = [member('tf', 'TF2', 'MIMAT0000002'), member('tf', 'TF1', 'MIMAT0000002'), member('tf', 'TF1', 'MIMAT0000001'),
+            member('tf_signed', 'TF1', 'MIMAT0000001', -1), member('tf_signed', 'TF2', 'MIMAT0000002')]
+    interactions = [statement('TF2', 'MI0000002'), statement('TF1', 'MI0000001', direction=-1), statement('TF1', 'MI0000002', direction=0),
+                    statement('TF1', 'MI0000001', direction=-1, reference='10000002')]
+    return records, sets, interactions
+
+
+class WriteTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+
+    def test_written_tables_are_valid_and_the_same_whatever_the_order_of_the_rows(self):
+        records, sets, interactions = resource()
+        mirna_knowledge.write(self.base / 'a', records, sets, interactions)
+        mirna_knowledge.write(self.base / 'b', records[::-1], sets[::-1], interactions[::-1])
+        mirna_knowledge.validate(self.base / 'a')
+        for name in ('collections.tsv', 'sets.tsv', 'interactions.tsv'):
+            self.assertEqual((self.base / 'a' / name).read_bytes(), (self.base / 'b' / name).read_bytes(), name)
+        lines = (self.base / 'a/sets.tsv').read_text().splitlines()
+        self.assertEqual(lines[0], 'collection\tsource\ttarget\tweight')
+        self.assertEqual(lines[1:], ['tf\tTF1\tMIMAT0000001\t1', 'tf\tTF1\tMIMAT0000002\t1', 'tf\tTF2\tMIMAT0000002\t1',
+                                     'tf_signed\tTF1\tMIMAT0000001\t-1', 'tf_signed\tTF2\tMIMAT0000002\t1'])
+        self.assertEqual((self.base / 'a/interactions.tsv').read_text().splitlines()[1],
+                         'TF1\ttf\tMI0000001\thairpin\t-1\tliterature\t10000001\t')
+
+    def test_a_resource_without_relations_has_no_interactions_table(self):
+        mirna_knowledge.write(self.base, [record('seed_family')], [member('seed_family', 'GAGGTAG', 'MIMAT0000001')])
+        self.assertEqual(sorted(p.name for p in self.base.iterdir()), ['collections.tsv', 'sets.tsv'])
+        mirna_knowledge.validate(self.base)
+        self.assertIsNone(mirna_knowledge.read(self.base)[2])
+
+    def test_a_collection_of_several_source_files_is_valid(self):
+        records = [record('go_bp', resource='miRPathDB', release='2027.1', names_release='21', names=3, resolved=2, ambiguous=1,
+                          sources='enrichment_retained.tar.gz={0},pathway_labels.tsv={0}'.format(SHA), terms=mirna_knowledge.NO_TERMS, terms_url='')]
+        mirna_knowledge.write(self.base, records, [member('go_bp', 'GO:0000001', 'MIMAT0000001')])
+        mirna_knowledge.validate(self.base)
+
+    def test_nothing_is_written_when_a_rule_fails(self):
+        records, sets, interactions = resource()
+        with self.assertRaisesRegex(mirna_knowledge.ContractError, 'not written'):
+            mirna_knowledge.write(self.base / 'out', records, sets + [member('tf', 'TF3', 'hsa-miR-21-5p')], interactions)
+        self.assertFalse((self.base / 'out').exists())
+        with self.assertRaisesRegex(mirna_knowledge.ContractError, 'a row has the fields'):
+            mirna_knowledge.write(self.base / 'out', records, [dict(member('tf', 'TF1', 'MIMAT0000001'), label='x')])
+        self.assertFalse((self.base / 'out').exists())
+
+
+class RuleTests(unittest.TestCase):
+    """Each rule fails alone: the valid resource with one change gives that rule's message, and only it."""
+
+    def failed(self, change):
+        records, sets, interactions = resource()
+        changed = change(records, sets, interactions)
+        records, sets, interactions = changed if changed is not None else (records, sets, interactions)
+        rows = [mirna_knowledge._rows(name, table) for name, table in
+                (('collections.tsv', records), ('sets.tsv', sets), ('interactions.tsv', interactions))]
+        return mirna_knowledge.check(*rows)
+
+    def test_the_valid_resource_fails_no_rule(self):
+        self.assertEqual(self.failed(lambda r, s, i: None), [])
+
+    def test_each_rule(self):
+        def setting(table, index, **values):
+            def change(records, sets, interactions):
+                {'records': records, 'sets': sets, 'interactions': interactions}[table][index].update(values)
+            return change
+
+        def rename(old, new):  # in the record and in its sets, so only the name's own rule fails
+            def change(records, sets, interactions):
+                for row in records + sets:
+                    if row['collection'] == old:
+                        row['collection'] = new
+            return change
+        cases = [
+            (setting('sets', 0, target='hsa-miR-21-5p'), 'target is the accession of a mature'),
+            (setting('sets', 0, target='MI0000002'), 'target is the accession of a mature'),
+            (setting('sets', 0, weight=-1), 'sets.tsv, tf: weight is 1 in an unsigned collection'),
+            (setting('sets', 3, weight=0.5), 'sets.tsv, tf_signed: weight is 1 or -1 in a signed collection'),
+            (setting('sets', 0, weight='1.0'), 'sets.tsv, tf: weight is 1 in an unsigned collection'),
+            (setting('sets', 0, source=''), 'sets.tsv: empty source'),
+            (setting('sets', 0, source='TF2 '), 'sets.tsv: a field starts or ends with a blank'),
+            (lambda r, s, i: s.append(member('tf', 'TF1', 'MIMAT0000001')), 'a member is listed more than once in its set: tf TF1 MIMAT0000001'),
+            (lambda r, s, i: s.append(member('other', 'TF1', 'MIMAT0000001')), 'sets.tsv: no record in collections.tsv for other'),
+            (lambda r, s, i: r.append(record('empty')), 'collections.tsv: no sets for empty'),
+            (rename('tf', 'TF sets'), 'collection is lower-case letters, digits and _'),
+            (setting('records', 0, organism='human'), 'organism is a name as homo_sapiens'),
+            (setting('records', 0, level='precursor'), 'level is mature or hairpin'),
+            (setting('records', 0, signed='true'), 'signed is yes or no'),
+            (setting('records', 0, resolved=2), 'names is resolved + unresolved + ambiguous'),
+            (setting('records', 0, names='many'), 'names, resolved, unresolved and ambiguous are counts'),
+            (setting('records', 0, names_release=''), 'a collection without names_release has no name counts'),
+            (setting('records', 0, sources='db.txt'), 'sources is one or more <file>=<SHA-256>'),
+            (setting('records', 0, sources='db.txt={0},db.txt={0}'.format(SHA)), 'sources is one or more <file>=<SHA-256>'),
+            (setting('records', 0, sources='db.txt=' + SHA.upper()), 'sources is one or more <file>=<SHA-256>'),
+            (setting('records', 0, terms=''), 'collections.tsv: empty terms'),
+            (setting('records', 0, release=''), 'collections.tsv: empty release'),
+            (setting('interactions', 0, target='MIMAT0000002'), 'interactions.tsv: target is the accession of its level'),
+            (setting('interactions', 0, target_level='gene'), 'interactions.tsv: target_level is mature or hairpin'),
+            (setting('interactions', 0, direction='+'), 'interactions.tsv: direction is 1, -1 or 0'),
+            (setting('interactions', 0, regulator=''), 'interactions.tsv: empty regulator'),
+        ]
+        for change, message in cases:
+            with self.subTest(message=message):
+                errors = self.failed(change)
+                self.assertEqual(len(errors), 1, errors)
+                self.assertIn(message, errors[0])
+
+    def test_a_repeated_collection_is_named(self):
+        errors = self.failed(lambda r, s, i: r.append(dict(r[0])))
+        self.assertTrue(any('collections.tsv: repeated collection tf' in e for e in errors), errors)
+
+    def test_a_resource_needs_a_collection(self):
+        self.assertIn('collections.tsv: no collection', mirna_knowledge.check([], []))
+
+
+class FileTests(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.base = Path(self.tmp.name)
+        mirna_knowledge.write(self.base, *resource())
+
+    def run_cli(self):
+        return subprocess.run([sys.executable, str(SCRIPT), 'validate', str(self.base)], capture_output=True, text=True)
+
+    def rewrite(self, name, change):
+        path = self.base / name
+        path.write_text(change(path.read_text()))
+
+    def test_validate_accepts_the_written_directory(self):
+        result = self.run_cli()
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('valid', result.stdout)
+
+    def test_validate_lists_every_failed_rule(self):
+        self.rewrite('sets.tsv', lambda text: text.replace('tf\tTF1\tMIMAT0000001\t1', 'tf\tTF1\tmiR-1\t2'))
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('target is the accession of a mature', result.stderr)
+        self.assertIn('weight is 1 in an unsigned collection', result.stderr)
+
+    def test_rows_out_of_text_order_fail(self):
+        def swap(text):
+            lines = text.splitlines()
+            return '\n'.join([lines[0], lines[2], lines[1]] + lines[3:]) + '\n'
+        self.rewrite('sets.tsv', swap)
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('sets.tsv: the rows are not in text order', result.stderr)
+
+    def test_another_header_or_a_short_line_fails(self):
+        self.rewrite('collections.tsv', lambda text: text.replace('terms_url', 'url', 1))
+        self.assertIn('the header must be', self.run_cli().stderr)
+        mirna_knowledge.write(self.base, *resource())
+        self.rewrite('sets.tsv', lambda text: text + 'tf_signed\tTF3\n')
+        self.assertIn('4 fields expected on every line, not on lines 7', self.run_cli().stderr)
+
+    def test_a_missing_table_fails(self):
+        (self.base / 'sets.tsv').unlink()
+        result = self.run_cli()
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('sets.tsv', result.stderr)
+
+
+if __name__ == '__main__':
+    unittest.main()
