@@ -306,6 +306,15 @@ def check(mdata):
     if unresolved:
         errors.append("mirna: a feature counted in no layer must name, in same_sequence, the feature that counts its "
                       "sequence: {}".format(unresolved[:5]))
+    if mdata.uns.get('route') == 'unitas':   # UNITAS counts matures of one sequence as one: one counted member per group (#575 review)
+        groups = collections.defaultdict(list)
+        for n, k, s, w in zip(mirna.var_names, kinds, mirna.var['sequence'].astype(str), where):
+            if k == 'mature' and s:
+                groups[s].append(w != 'none')
+        several = [s for s, members in groups.items() if len(members) > 1 and sum(members) != 1]
+        if several:
+            errors.append('mirna: matures that share a sequence must have exactly one counted member (UNITAS counts them as '
+                          'one); {} sequence(s) have none or several'.format(len(several)))
     matures = mirna.var[kinds == 'mature']
     if (matures['sequence'].astype(str) == '').any() or (matures['accession'].astype(str) == '').any():
         errors.append('mirna: a mature feature without sequence or accession')

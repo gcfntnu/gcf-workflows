@@ -28,6 +28,7 @@ import argparse
 import collections
 import csv
 import math
+import re
 import sys
 from urllib.parse import unquote
 
@@ -42,9 +43,10 @@ def fail(message):
 
 
 def matures_on_hairpins(path):
-    """{hairpin Name: {(mature Name, MIMAT accession)}} of a miRBase GFF3: miRNA lines by their Derives_from primary
-    transcript. A name can stand for matures of several accessions, so a mature is matched by both."""
-    primary, derived = {}, collections.defaultdict(set)
+    """{hairpin Name: {(mature Name, MIMAT accession): {1-based start on the hairpin}}} of a miRBase GFF3: miRNA lines
+    by their Derives_from primary transcript, with the mature's start counted from the hairpin's 5' end (strand-aware).
+    A name can stand for matures of several accessions, so a mature is matched by both."""
+    primary, derived = {}, collections.defaultdict(lambda: collections.defaultdict(set))
     with open(path) as fh:
         for line in fh:
             cols = line.rstrip('\n').split('\t')
@@ -52,48 +54,71 @@ def matures_on_hairpins(path):
                 continue
             attrs = dict(a.split('=', 1) for a in cols[8].split(';') if '=' in a)
             if cols[2] == 'miRNA_primary_transcript':
-                primary[attrs['ID']] = attrs['Name']
+                primary[attrs['ID']] = (attrs['Name'], int(cols[3]), int(cols[4]))
             elif cols[2] == 'miRNA' and 'Derives_from' in attrs:
                 accession = attrs.get('Alias') or attrs['ID'].split('_')[0]  # ID: MIMAT..._1 on a second locus
-                derived[attrs['Derives_from']].add((attrs['Name'], accession))
-    out = collections.defaultdict(set)
-    for accession, names in derived.items():
-        if accession in primary:
-            out[primary[accession]] |= names
+                derived[attrs['Derives_from']][(attrs['Name'], accession)].add((int(cols[3]), int(cols[4]), cols[6]))
+    out = collections.defaultdict(lambda: collections.defaultdict(set))
+    for parent, matures in derived.items():
+        if parent in primary:
+            name, start, end = primary[parent]
+            for key, spans in matures.items():
+                out[name][key] |= {s - start + 1 if strand != '-' else end - e + 1 for s, e, strand in spans}
     return out
 
 
 def choose_parent(candidates, matures, feature, sequence_of):
-    """(miRBase hairpin, mature name) for a read of `feature` on the route hairpin whose release hairpins are
-    `candidates` (in order): the first that the GFF3 (`matures`, from matures_on_hairpins) gives the feature's mature,
-    by name and accession; else the first that it gives a mature of the feature's sequence (`sequence_of` {MIMAT
-    accession: sequence}), named after that mature. None when there is neither."""
+    """(miRBase hairpin, mature name, mature accession) for a read of `feature` on the route hairpin whose release
+    hairpins are `candidates` (in order): the first that the GFF3 (`matures`, from matures_on_hairpins) gives the
+    feature's mature, by name and accession; else the first that it gives a mature of the feature's sequence
+    (`sequence_of` {MIMAT accession: sequence}), named after that mature. None when there is neither."""
     own = (feature['mirbase_name'], feature['mirbase_accession'])
     for hairpin in candidates:
         if own in matures.get(hairpin, ()):
-            return hairpin, own[0]
+            return hairpin, own[0], own[1]
     for hairpin in candidates:
-        same = sorted(name for name, accession in matures.get(hairpin, ())
+        same = sorted((name, accession) for name, accession in matures.get(hairpin, ())
                       if feature['sequence'] and sequence_of.get(accession) == feature['sequence'])
         if same:
-            return hairpin, same[0]
+            return (hairpin,) + same[0]
     return None
+
+
+def mature_start(cols, values):
+    """The 1-based start on the hairpin of the mature a placed read was placed on (read start minus iso_5p), or None
+    for a read without placement."""
+    if values.get('placement', mirgff3.PLACED) != mirgff3.PLACED:
+        return None
+    shift = re.search(r'iso_5p:([+-]?\d+)', values.get('Variant', ''))
+    return int(cols[3]) - (int(shift.group(1)) if shift else 0)
 
 
 def attributes(text):
     return [(k, unquote(v)) for k, _, v in (a.partition('=') for a in text.split(';') if a)]
 
 
-def whole_counts(expression, weight, where):
-    """The read's whole count per sample: the row's share divided by its weight; stops unless whole."""
-    values = expression.split(',')
-    # shares and weights are written exactly (repr); a share is count x the read's share, the weight the row's shares
-    # summed over the samples over the read's counts, so float roundoff is a few ulps per sample: allow 16 per sample,
-    # with room for the products and the division (for one sample at 10 million reads, about 5e-8)
-    ulps = 16 * (len(values) + 2) * sys.float_info.epsilon
+def read_totals(lines):
+    """{read: ([count per sample], rows)}: each read's counts summed over its rows in the route's mirGFF3, the rows
+    mirtop leaves out included. A read's rows share its reads between its miRNAs (unitas_mirgff3.assign), so the sums
+    are its whole counts per sample, in every sample independently (#575 review)."""
+    out = {}
+    for line in lines:
+        if line.startswith('#') or not line.strip():
+            continue
+        values = dict(attributes(line.rstrip('\n').split('\t')[8]))
+        counts = [float(v) for v in values['Expression'].split(',')]
+        total, rows = out.get(values['Read'], ([0.0] * len(counts), 0))
+        out[values['Read']] = ([a + b for a, b in zip(total, counts)], rows + 1)
+    return out
+
+
+def whole_counts(totals, rows, where):
+    """The read's whole count per sample from its summed shares (read_totals); stops unless whole. The shares are
+    written exactly (repr), so the only error is the roundoff of `rows` products and sums: a few ulps per row, whatever
+    the number of samples."""
+    ulps = 16 * (rows + 2) * sys.float_info.epsilon
     out = []
-    for value in values:
-        count = float(value) / weight
+    for count in totals:
         if not math.isclose(count, round(count), rel_tol=0, abs_tol=ulps * max(1.0, abs(count))):
             fail('{}: the read count {!r} is not a whole number; mirtop needs whole read counts'.format(where, count))
         out.append(str(int(round(count))))
@@ -102,10 +127,14 @@ def whole_counts(expression, weight, where):
 
 def convert(lines, features, parent_of, uid):
     """(header lines, body lines, left-out counts) for mirtop from the lines of the route's mirGFF3. `features` is
-    {mirna_id: feature row}, `parent_of(route hairpin, feature row)` the miRBase hairpin and the mature's name on it,
-    or None, `uid(read)` the UID."""
+    {mirna_id: feature row}, `parent_of(route hairpin, feature row)` the miRBase hairpin, the mature's name on it and
+    the starts on the hairpin miRBase annotates it at (empty: not known), or None; `uid(read)` the UID. A placed read
+    whose mature lies elsewhere on the hairpin than miRBase annotates it (a hairpin that holds the sequence twice) is
+    left out: renaming it would put the named mature at the wrong offset (#575 review)."""
     header, body = [], []
     left_out = collections.Counter()
+    lines = list(lines)
+    totals = read_totals(lines)
     for number, line in enumerate(lines, 1):
         line = line.rstrip('\n')
         if line.startswith('#'):
@@ -131,8 +160,12 @@ def convert(lines, features, parent_of, uid):
         if found is None:
             left_out['matures miRBase does not annotate on the read\'s hairpin'] += 1
             continue
-        parent, name = found
-        expression = whole_counts(values['Expression'], float(values['weight']), 'line {} ({}, {})'.format(number, read, mirna_id))
+        parent, name, starts = found
+        at = mature_start(cols, values)
+        if starts and at is not None and at not in starts:
+            left_out['reads placed on a copy of the mature miRBase does not annotate on the hairpin'] += 1
+            continue
+        expression = whole_counts(*totals[read], 'line {} ({}, {})'.format(number, read, mirna_id))
         out = [('UID', uid(read))]
         for key, value in attrs:
             if key == 'Name':
@@ -178,7 +211,11 @@ def main(argv=None):
     sequence_of = {f['mirbase_accession']: f['sequence'] for f in features.values() if f['mirbase_accession']}
 
     def parent_of(hairpin, feature):
-        return choose_parent([mirbase_id for mirbase_id, _ in on_release.get(hairpin, [])], matures, feature, sequence_of)
+        chosen = choose_parent([mirbase_id for mirbase_id, _ in on_release.get(hairpin, [])], matures, feature, sequence_of)
+        if chosen is None:
+            return None
+        parent, name, accession = chosen
+        return parent, name, matures[parent].get((name, accession), set())
 
     with open(args.gff) as fh:
         header, body, left_out = convert(fh, features, parent_of, mirtop_uid())

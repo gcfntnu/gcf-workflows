@@ -51,7 +51,7 @@ def test_rows_get_mirbase_ids_whole_counts_and_uids(tmp_path, monkeypatch):
         out = by[(row['read'], row['mirna'])]
         named = 'mmu-miR-9003a-3p' if row['hairpin'] == 'miR-9003a' else 'mmu-' + row['mirna']  # see the next test
         assert out['UID'] == 'uid-' + row['read'] and out['Name'] == named
-        whole = [round(row['counts'].get(j, 0) / row['weight']) for j in range(len(samples))]
+        whole = [round(sum(r['counts'].get(j, 0) for r in source if r['read'] == row['read'])) for j in range(len(samples))]
         assert out['Expression'] == ','.join(map(str, whole)) and float(out['weight']) == row['weight']
         assert out['hairpin_id'] == row['hairpin']
     assert any(h.startswith('## MIRTOP: ') and 'rows of features without a miRBase name' in h for h in header)
@@ -107,24 +107,38 @@ def test_a_mature_is_matched_by_accession_as_well_as_name():
     matures = {'mir-a': {('miR-x', 'MIMAT1')}, 'mir-b': {('miR-x', 'MIMAT2')}, 'mir-c': {('miR-y', 'MIMAT3')}}
     sequence_of = {'MIMAT1': 'AAAA', 'MIMAT2': 'CCCC', 'MIMAT3': 'CCCC'}
     feature = {'mirbase_name': 'miR-x', 'mirbase_accession': 'MIMAT2', 'sequence': 'CCCC'}
-    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, sequence_of) == ('mir-b', 'miR-x')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, sequence_of) == ('mir-b', 'miR-x', 'MIMAT2')
     assert unitas_mirtop.choose_parent(['mir-a'], matures, feature, sequence_of) is None
-    assert unitas_mirtop.choose_parent(['mir-a', 'mir-c'], matures, feature, sequence_of) == ('mir-c', 'miR-y')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-c'], matures, feature, sequence_of) == ('mir-c', 'miR-y', 'MIMAT3')
+
+
+def test_a_read_on_a_copy_of_the_mature_mirbase_does_not_annotate_is_left_out():
+    """#575 review: a hairpin can hold a mature's sequence twice; a read placed on the copy miRBase does not annotate
+    (its mature start, read start minus iso_5p, not among miRBase's) is left out and counted, not renamed in place."""
+    def line(start, variant):
+        return '\t'.join(['hp', 'miRBase', 'isomiR', str(start), str(start + 21), '.', '+', '.',
+                          'Read=ACGTACGTACGTACGTACGTAC;Name=f;Parent=hp;Variant={};Cigar=22M;Hits=1;Expression=3;Filter=PASS;'
+                          'placement=placed;weight=1.0'.format(variant)])
+    features = {'f': {'mirbase_name': 'mmu-miR-f', 'mirbase_accession': 'MIMAT1', 'sequence': 'ACGT'}}
+    lines = ['## mirGFF3. VERSION 1.2', line(30, 'NA'), line(9, 'iso_5p:-1'), line(10, 'NA')]
+    _, body, left_out = unitas_mirtop.convert(lines, features, lambda h, f: ('mmu-mir-f', 'mmu-miR-f', {30}), lambda r: 'u')
+    assert len(body) == 1 and body[0].split('\t')[3] == '30'
+    assert left_out == {'reads placed on a copy of the mature miRBase does not annotate on the hairpin': 2}
 
 
 def test_a_high_count_that_is_not_whole_stops():
-    """Only float roundoff passes as whole: 1000000.25 reads is not rounded to 1000000, nor 10000000.0078125 (#575
-    review); whole counts pass over many samples, with the weight from the row's shares summed as mirgff3.py sums them."""
-    assert unitas_mirtop.whole_counts(repr(1000000 * 0.3) + ',' + repr(7 * 0.3), 0.3, 'here') == '1000000,7'
-    for share, weight in ((1000000.25 * 0.5, 0.5), (5000000.00390625, 0.5)):
+    """Only float roundoff passes as whole: 1000000.25 reads is not rounded to 1000000, nor 10000000.00001 in a row of
+    500 samples (#575 review: the tolerance follows the read's rows, not the samples); whole counts shared between rows
+    as unitas_mirgff3.assign shares them pass in every sample."""
+    assert unitas_mirtop.whole_counts([1000000 * 0.3 + 1000000 * 0.7, 7.0], 2, 'here') == '1000000,7'
+    for totals in ([1000000.25], [10000000.00001] + [0.0] * 499):
         with pytest.raises(SystemExit):
-            unitas_mirtop.whole_counts(repr(share), weight, 'here')
+            unitas_mirtop.whole_counts(totals, 1, 'here')
     rng = np.random.default_rng(1)
     for share in (1 / 3, 0.1, 2 / 7):
         counts = rng.integers(0, 20000000, 500)
-        shares = [float(c) * share for c in counts]
-        weight = sum(shares) / sum(float(c) for c in counts)
-        assert unitas_mirtop.whole_counts(','.join(repr(s) for s in shares), weight, 'here') == ','.join(str(c) for c in counts)
+        totals = [float(c) * share + float(c) * (1 - share) for c in counts]
+        assert unitas_mirtop.whole_counts(totals, 2, 'here') == ','.join(str(c) for c in counts)
 
 
 def test_a_read_count_that_is_not_whole_stops(tmp_path, monkeypatch):

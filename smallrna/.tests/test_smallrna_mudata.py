@@ -371,6 +371,9 @@ def set_layer(mdata, layer, value):
      "must name, in same_sequence, the feature that counts its sequence: ['miR-9003a-3p']"),
     (lambda m: set_var(m, 'mirna', 'counted_in', [{'miR-9003a-3p': 'all', 'miR-9003b-3p': 'none'}.get(n, c) for n, c in m.mod['mirna'].var['counted_in'].items()]),
      'a feature counted in no layer (counted_in none) has counts'),
+    # both members of an identical-sequence group counted: the export would add a zero row for one (#575 review)
+    (lambda m: set_var(m, 'mirna', 'counted_in', ['all' if n == 'miR-9003a-3p' else c for n, c in m.mod['mirna'].var['counted_in'].items()]),
+     'matures that share a sequence must have exactly one counted member'),
     (lambda m: set_var(m, 'mirna', 'hairpin_accessions', [''] * m.mod['mirna'].n_vars), "must list as many items"),
     (lambda m: set_var(m, 'mirna', 'hairpin_accessions', ['' if ',' not in h else a for h, a in  # one-hairpin rows without MI
                                                           zip(m.mod['mirna'].var['mirbase_hairpins'], m.mod['mirna'].var['hairpin_accessions'])]),
