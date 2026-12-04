@@ -100,6 +100,24 @@ def test_reads_with_other_bases_are_left_out_and_counted(tmp_path, monkeypatch):
     assert any('1 rows of reads with a base other than A, C, G or T' in h for h in header)
 
 
+def test_a_mature_is_matched_by_accession_as_well_as_name():
+    """Two matures can share a miRBase name with different accessions and sequences: the parent is the hairpin of the
+    feature's own accession, and a hairpin with only the other is used only through a mature of the same sequence."""
+    matures = {'mir-a': {('miR-x', 'MIMAT1')}, 'mir-b': {('miR-x', 'MIMAT2')}, 'mir-c': {('miR-y', 'MIMAT3')}}
+    sequence_of = {'MIMAT1': 'AAAA', 'MIMAT2': 'CCCC', 'MIMAT3': 'CCCC'}
+    feature = {'mirbase_name': 'miR-x', 'mirbase_accession': 'MIMAT2', 'sequence': 'CCCC'}
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, sequence_of) == ('mir-b', 'miR-x')
+    assert unitas_mirtop.choose_parent(['mir-a'], matures, feature, sequence_of) is None
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-c'], matures, feature, sequence_of) == ('mir-c', 'miR-y')
+
+
+def test_a_high_count_that_is_not_whole_stops():
+    """Only float roundoff passes as whole: 1000000.25 reads is not rounded to 1000000."""
+    assert unitas_mirtop.whole_counts(repr(1000000 * 0.3) + ',' + repr(7 * 0.3), 0.3, 'here') == '1000000,7'
+    with pytest.raises(SystemExit):
+        unitas_mirtop.whole_counts(repr(1000000.25 * 0.5), 0.5, 'here')
+
+
 def test_a_read_count_that_is_not_whole_stops(tmp_path, monkeypatch):
     base = route(tmp_path, scales=(1, 2))
     monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: (lambda read: read))

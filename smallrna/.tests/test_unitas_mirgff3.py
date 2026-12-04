@@ -233,6 +233,15 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
+    # an earlier miRBase run's mirtop copy would be delivered with the MirGeneDB results: stop
+    stale = tmp_path / 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff'
+    stale.parent.mkdir(parents=True, exist_ok=True)
+    stale.symlink_to(tmp_path / 'gone.gff')
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode != 0 and 'the mirtop copy of an earlier miRBase run remains' in output, output[-2000:]
+    stale.unlink()
+    returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
+    assert returncode == 0, output
 
 
 def test_the_mirtop_copy_is_planned_and_delivered_for_a_mirbase_dump(tmp_path):

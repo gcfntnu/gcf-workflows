@@ -134,6 +134,13 @@ if UNITAS_MIRNA_DB == 'mirbase':
             'ln -srf {input:q} {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
+else:
+    # A project switched to MirGeneDB after a miRBase run: delivery takes bfq/exprs, so the earlier run's mirtop copy
+    # would be delivered with the MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
+    MIRTOP_STALE = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
+    if os.path.lexists(MIRTOP_STALE):
+        raise ValueError('db.unitas.mirna_db is mirgenedb, but the mirtop copy of an earlier miRBase run remains and would be '
+                         'delivered: {}; delete it, or select miRBase again'.format(MIRTOP_STALE))
 
 if SPIKEIN_ACTIVE:
     rule bfq_level2_spikein:

@@ -362,8 +362,11 @@ def set_layer(mdata, layer, value):
     (lambda m: set_var(m, 'isomir', 'variant', m.mod['isomir'].var['variant'].where(m.mod['isomir'].var['placement'] != 'placed')),
      'a placed row has missing variant fields'),
     (lambda m: set_var(m, 'mirna', 'counted_in', ['all_forms'] * m.mod['mirna'].n_vars), "var['counted_in'] must be all or none for a mature"),
-    (lambda m: set_var(m, 'mirna', 'counted_in', ['none'] * m.mod['mirna'].n_vars), 'a feature counted in no layer must name the feature'),
+    (lambda m: set_var(m, 'mirna', 'counted_in', ['none'] * m.mod['mirna'].n_vars), 'must name, in same_sequence, the feature that counts'),
+    # the whole identical-sequence group in no layer: the delivered table would drop the sequence (also with zero counts)
     (lambda m: set_var(m, 'mirna', 'counted_in', ['none' if n == 'miR-9003b-3p' else c for n, c in m.mod['mirna'].var['counted_in'].items()]),
+     "must name, in same_sequence, the feature that counts its sequence: ['miR-9003a-3p', 'miR-9003b-3p']"),
+    (lambda m: set_var(m, 'mirna', 'counted_in', [{'miR-9003a-3p': 'all', 'miR-9003b-3p': 'none'}.get(n, c) for n, c in m.mod['mirna'].var['counted_in'].items()]),
      'a feature counted in no layer (counted_in none) has counts'),
     (lambda m: set_var(m, 'mirna', 'hairpin_accessions', [''] * m.mod['mirna'].n_vars), "must list as many items"),
     (lambda m: set_var(m, 'mirna', 'hairpin_accessions', ['' if ',' not in h else a for h, a in  # one-hairpin rows without MI

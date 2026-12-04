@@ -42,7 +42,8 @@ def fail(message):
 
 
 def matures_on_hairpins(path):
-    """{hairpin Name: {mature Name}} of a miRBase GFF3: miRNA lines by their Derives_from primary transcript."""
+    """{hairpin Name: {(mature Name, MIMAT accession)}} of a miRBase GFF3: miRNA lines by their Derives_from primary
+    transcript. A name can stand for matures of several accessions, so a mature is matched by both."""
     primary, derived = {}, collections.defaultdict(set)
     with open(path) as fh:
         for line in fh:
@@ -53,12 +54,30 @@ def matures_on_hairpins(path):
             if cols[2] == 'miRNA_primary_transcript':
                 primary[attrs['ID']] = attrs['Name']
             elif cols[2] == 'miRNA' and 'Derives_from' in attrs:
-                derived[attrs['Derives_from']].add(attrs['Name'])
+                accession = attrs.get('Alias') or attrs['ID'].split('_')[0]  # ID: MIMAT..._1 on a second locus
+                derived[attrs['Derives_from']].add((attrs['Name'], accession))
     out = collections.defaultdict(set)
     for accession, names in derived.items():
         if accession in primary:
             out[primary[accession]] |= names
     return out
+
+
+def choose_parent(candidates, matures, feature, sequence_of):
+    """(miRBase hairpin, mature name) for a read of `feature` on the route hairpin whose release hairpins are
+    `candidates` (in order): the first that the GFF3 (`matures`, from matures_on_hairpins) gives the feature's mature,
+    by name and accession; else the first that it gives a mature of the feature's sequence (`sequence_of` {MIMAT
+    accession: sequence}), named after that mature. None when there is neither."""
+    own = (feature['mirbase_name'], feature['mirbase_accession'])
+    for hairpin in candidates:
+        if own in matures.get(hairpin, ()):
+            return hairpin, own[0]
+    for hairpin in candidates:
+        same = sorted(name for name, accession in matures.get(hairpin, ())
+                      if feature['sequence'] and sequence_of.get(accession) == feature['sequence'])
+        if same:
+            return hairpin, same[0]
+    return None
 
 
 def attributes(text):
@@ -70,7 +89,8 @@ def whole_counts(expression, weight, where):
     out = []
     for value in expression.split(','):
         count = float(value) / weight
-        if not math.isclose(count, round(count), rel_tol=0, abs_tol=1e-6 * max(1.0, abs(count))):
+        # shares and weights are written exactly (repr), so only float roundoff separates a whole count from its share
+        if not math.isclose(count, round(count), rel_tol=0, abs_tol=1e-9 * max(1.0, abs(count))):
             fail('{}: the read count {!r} is not a whole number; mirtop needs whole read counts'.format(where, count))
         out.append(str(int(round(count))))
     return ','.join(out)
@@ -78,8 +98,8 @@ def whole_counts(expression, weight, where):
 
 def convert(lines, features, parent_of, uid):
     """(header lines, body lines, left-out counts) for mirtop from the lines of the route's mirGFF3. `features` is
-    {mirna_id: feature row}, `parent_of(route hairpin, miRBase mature name, sequence)` the miRBase hairpin and the
-    mature's name on it, or None, `uid(read)` the UID."""
+    {mirna_id: feature row}, `parent_of(route hairpin, feature row)` the miRBase hairpin and the mature's name on it,
+    or None, `uid(read)` the UID."""
     header, body = [], []
     left_out = collections.Counter()
     for number, line in enumerate(lines, 1):
@@ -103,7 +123,7 @@ def convert(lines, features, parent_of, uid):
         if not name:
             left_out['features without a miRBase name'] += 1
             continue
-        found = parent_of(hairpin, name, feature['sequence'])
+        found = parent_of(hairpin, feature)
         if found is None:
             left_out['matures miRBase does not annotate on the read\'s hairpin'] += 1
             continue
@@ -151,18 +171,10 @@ def main(argv=None):
     _, hairpins = unitas_mirgff3.dump_hairpins(args.dump)
     on_release = unitas_mirgff3.release_hairpins(args.mirbase_hairpins, args.organism.lower(), hairpins)
     matures = matures_on_hairpins(args.mirbase_gff)
-    sequence_of = {f['mirbase_name']: f['sequence'] for f in features.values() if f['mirbase_name']}
+    sequence_of = {f['mirbase_accession']: f['sequence'] for f in features.values() if f['mirbase_accession']}
 
-    def parent_of(hairpin, name, sequence):
-        candidates = [mirbase_id for mirbase_id, _ in on_release.get(hairpin, [])]
-        for mirbase_id in candidates:
-            if name in matures.get(mirbase_id, ()):
-                return mirbase_id, name
-        for mirbase_id in candidates:
-            same = sorted(m for m in matures.get(mirbase_id, ()) if sequence and sequence_of.get(m) == sequence)
-            if same:
-                return mirbase_id, same[0]
-        return None
+    def parent_of(hairpin, feature):
+        return choose_parent([mirbase_id for mirbase_id, _ in on_release.get(hairpin, [])], matures, feature, sequence_of)
 
     with open(args.gff) as fh:
         header, body, left_out = convert(fh, features, parent_of, mirtop_uid())

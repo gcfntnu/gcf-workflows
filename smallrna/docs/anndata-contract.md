@@ -2,6 +2,9 @@
 
 ## Scope
 
+Version 0 is the draft, before the contract's first release: its fields can still change without a new version, and an
+object written under an earlier draft is rebuilt from the route's outputs, not migrated.
+
 This contract defines the canonical object of a small-RNA quantification route in `gcf-workflows`: a MuData file
 (`.h5mu`) with one AnnData modality per feature level over one sample table.
 It is specific to the smallrna workflow until a repository-level contract exists (#548).

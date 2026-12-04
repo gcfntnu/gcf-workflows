@@ -297,8 +297,12 @@ def check(mdata):
     kinds, where = mirna.var['kind'].astype(str), mirna.var['counted_in'].astype(str)
     if (~where.isin(COUNTED_IN)).any() or ((kinds == 'mature') & (where == 'all_forms')).any() or ((kinds == 'arm') & (where == 'all')).any():
         errors.append("mirna: var['counted_in'] must be all or none for a mature, all_forms or none for an arm")
-    if ((where == 'none') & (mirna.var['same_sequence'].astype(str) == '')).any():
-        errors.append("mirna: a feature counted in no layer must name the feature with its sequence (same_sequence)")
+    counted = set(mirna.var_names[(where != 'none').to_numpy()])
+    unresolved = [n for n, s in zip(mirna.var_names[(where == 'none').to_numpy()], mirna.var['same_sequence'].astype(str)[(where == 'none').to_numpy()])
+                  if not counted & set(s.split(','))]
+    if unresolved:
+        errors.append("mirna: a feature counted in no layer must name, in same_sequence, the feature that counts its "
+                      "sequence: {}".format(unresolved[:5]))
     matures = mirna.var[kinds == 'mature']
     if (matures['sequence'].astype(str) == '').any():
         errors.append('mirna: a mature feature without sequence')
