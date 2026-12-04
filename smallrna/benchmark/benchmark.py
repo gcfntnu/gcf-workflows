@@ -1885,6 +1885,44 @@ GENOME_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'unplaced', 'ne
 GENOME_CI_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'near_spill', 'deviation_correlation']
 
 
+def lookalike_lines(units, looks, scores, rows, methods, point, stratum, label, rnd):
+    """The report's section on the near look-alike probe samples (#550): per unit its windows, the matures they
+    resemble and each method's share counted as miRNAs; by the MirGeneDB stratum of the miRNA they land on; and the
+    miRNAs with the most of them."""
+    resembled = collections.defaultdict(set)
+    for row in looks:
+        resembled[row['unit']].update(i for i in row['resembles'].split(',') if i)
+    windows = collections.Counter(row['unit'] for row in looks)
+    lines = ['', '## Near look-alikes counted as miRNAs', '',
+             'Probe samples of windows of other RNA classes one substitution from a miRBase mature, or the mature with a '
+             'templated extension and a short tail (#550; `P_decoy_<class>-lookalike_*`, windows in `lookalikes.tsv`): the reads '
+             'a method counts on miRNAs other than the carrier, minus the control\'s, over the look-alike reads '
+             '(`decoy_as_mirna_<class>-lookalike`; `lookalike_as_mirna` pools them). Every such read is false: an exact route '
+             'counts none, a substitution- or tail-tolerant one counts them on the mature they resemble.', '']
+    lines += md_table(['class', 'windows', 'matures resembled', 'reads'] + methods,
+                      [[u, windows[u], len(resembled[u]), '{:.0f}'.format(scores['truth'][u][1])] + [rnd(scores[r][u][0]) for r in methods]
+                       for u in units])
+    if stratum:
+        lines += ['', 'By the MirGeneDB stratum (#493) of the miRNA they land on (`lookalike_as_mirna_<stratum>`); the matures '
+                  'resembled are {}.'.format(', '.join('{} {}'.format(n, s) for s, n in sorted(collections.Counter(
+                      stratum(i) for u in units for i in resembled[u]).items()))), '']
+        lines += md_table(['stratum'] + methods, [[s] + [rnd(point[r].get('lookalike_as_mirna_' + s, float('nan'))) for r in methods]
+                                                   for s in mirgenedb.STRATA])
+    every = set().union(*resembled.values()) if resembled else set()
+    landed_lines = []
+    for name in methods:
+        total = collections.Counter()
+        for u in units:
+            total.update(scores[name][u][2])
+        top = [(i, v) for i, v in sorted(total.items(), key=lambda item: (-round(item[1], 6), item[0]))[:8] if v >= 1]
+        if top:
+            landed_lines.append('- {}: '.format(name) + '; '.join('{} {:.0f}{}'.format(label(i), v, '' if i in every else ' (resembled by none)')
+                                                                  for i, v in top))
+    if landed_lines:
+        lines += ['', 'The miRNAs with the most look-alike reads (control subtracted):', ''] + landed_lines
+    return lines
+
+
 def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     """The genome-wide synthetic dataset (#412): genome_metrics on the collapsed common table against truth.tsv, with
     the design tables samples.tsv and mirnas.tsv written by prepare."""
@@ -1915,7 +1953,10 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
             point[name]['probe_' + c] = probes[name].get(c, (float('nan'),))[0]
     keys = GENOME_KEYS + ['probe_' + c for c in classes]
     decoy_scores = {name: ev.decoys(name) for name in rows}  # decoy reads counted as miRNAs (#412 PR 2)
-    decoy_units = sorted({u for v in decoy_scores.values() for u in v})
+    every_unit = sorted({u for v in decoy_scores.values() for u in v})
+    decoy_units = [u for u in every_unit if u not in decoys.LOOKALIKE_UNITS]
+    look_units = [u for u in every_unit if u in decoys.LOOKALIKE_UNITS]   # near look-alikes (#550): pooled on their own
+    stratum, source = mirgenedb_strata(args, groups)
     if decoy_units:
         for name in rows:
             scored = decoy_scores[name]
@@ -1929,6 +1970,20 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         for c in overlap_classes:
             point[name]['overlap_on_mirna_' + c], point[name]['overlap_as_mirna_' + c] = overlap_scores[name][c][:2]
     keys += [k + c for c in overlap_classes for k in ('overlap_on_mirna_', 'overlap_as_mirna_')]
+    looks = read_tsv(bench / 'lookalikes.tsv') if look_units and (bench / 'lookalikes.tsv').is_file() else []
+    if look_units:
+        for name in rows:
+            scored = decoy_scores[name]
+            reads = sum(scored[u][1] for u in look_units)
+            landed = collections.Counter()
+            for u in look_units:
+                point[name]['decoy_as_mirna_' + u] = scored[u][0]
+                landed.update(scored[u][2])
+            point[name]['lookalike_as_mirna'] = sum(landed.values()) / reads if reads else float('nan')
+            for s in (mirgenedb.STRATA if stratum else ()):   # by the stratum of the miRNA the reads land on
+                point[name]['lookalike_as_mirna_' + s] = sum(v for i, v in landed.items() if stratum(i) == s) / reads if reads else float('nan')
+        keys += ['lookalike_as_mirna'] + (['lookalike_as_mirna_' + s for s in mirgenedb.STRATA] if stratum else []) + \
+            ['decoy_as_mirna_' + u for u in look_units]
     iso_rows, no_isomirs = isomir_table(args, project, bench, spec, methods, mature, gff, raw, pending)
     with_isomirs = [m for m in methods if m not in no_isomirs]
     iso_tallies, iso_classes = isomirs.synthetic_tallies(truth, iso_rows, samples, with_isomirs, isomirs.representatives(id_to_seq))
@@ -1938,6 +1993,7 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     keys += isomirs.synthetic_keys(iso_classes)
     de_texts = de_results = None
     de_keys, de_lines, de_features = [], [], []
+    entries, look_keys = {i for row in looks for i in row['resembles'].split(',') if i}, []
     de_way = 0
     if 'de' in spec:  # the tests of the ratiometric pools (de.R) on the mixed samples (#447)
         units = de_units(spec, samples)
@@ -1964,6 +2020,14 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         if not any(m.get('de') == '1' for m in ev.mirnas.values()):  # a null scenario (#453): the design, not only the scored
             intro += (' No miRNA is designed to change here, so every call is false: the false-call rate under the generator\'s '
                       'variance alone, not the workflow\'s on real samples (for that, the null comparisons of biological datasets, #449).')
+        if entries:   # #550: calls on the matures near look-alikes resemble, unchanged by design: false by construction
+            for suffix, results in de_results.items():
+                for name, values in de.lookalike_calls(results, de_features, rows, entries, suffix).items():
+                    point[name].update(values)
+            look_keys = [test + '_lookalike_calls' for test in de.TESTS]   # without intervals: not resampled
+            intro += (' `<test>_lookalike_calls` (#550): the share of the {} miRBase matures that near look-alike reads of other '
+                      'RNA classes resemble, unchanged by design, that a test calls (they are also among the unchanged miRNAs '
+                      'of `false_calls`).'.format(len([f for f, d in de_features if f in entries and d == 0])))
         de_lines = de.report_lines(de_results[''], de_features, rows, *de_reports[''][:2], intro)
         de_lines += ['', rounding_line(count, methods, ev.units, ev.mixed, 'miRNAs')]
         de_lines += de.set_lines(
@@ -1977,8 +2041,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     for s in sets if s.suffix and s.arm is None], point, rows, 'truth')
         de_lines += de.arm_lines([(s.suffix[1:], s.folder, de_reports[s.suffix][2], de_reports[s.suffix][1], de_reports[s.suffix][0])
                                   for s in sets if s.suffix == '' or s.arm], point, rows, 'truth', preset=True)
-    table_keys = keys + de.metric_keys(reference='truth') if de_results else keys  # the report's table: other sets have their section
-    keys = keys + de_keys
+    table_keys = keys + de.metric_keys(reference='truth') + look_keys if de_results else keys  # the report's table: other sets have their section
+    keys = keys + de_keys + [k + suffix for suffix in (de_results or {}) for k in look_keys]   # look-alike calls: no intervals
     rnd = lambda v: round(v, 4) if isinstance(v, float) and not math.isnan(v) else ('' if isinstance(v, float) else v)
     metric_rows = [[k] + [rnd(point[name].get(k, float('nan'))) for name in rows] for k in keys]
     per = []
@@ -2005,7 +2069,6 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                  'DE (`edger_*`, `edger_glm_*`, `voom_*`): the section below.' if de_results else
                  'DE: run de.smk, then `evaluate --de` (#447).' if 'de' in spec else ''), '']
     lines += md_table(['metric'] + rows, [row for row in metric_rows if row[0] in table_keys])
-    stratum, source = mirgenedb_strata(args, groups)
     extra_strata = {s: {i for i in ev.units if stratum(i) == s} for s in mirgenedb.STRATA} if stratum else None  # #493
     strata = {name: ev.strata(name, extra_strata) for name in rows}
     names = sorted({k for v in strata.values() for k in v})
@@ -2042,6 +2105,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     label(i), v, ', '.join('{} {:.0f}'.format(u, c) for u, c in ranked(by[i], 3))) for i, v in top))
         if landed_lines:
             lines += ['', 'The miRNAs with the most decoy reads (control subtracted), by class and source:', ''] + landed_lines
+    if look_units:
+        lines += lookalike_lines(look_units, looks, decoy_scores, rows, methods, point, stratum, label, rnd)
     embedded = [c for c in classes if c.startswith('embedded_')]
     if embedded:
         lines += ['', '## miRNAs inside other RNA classes', '',

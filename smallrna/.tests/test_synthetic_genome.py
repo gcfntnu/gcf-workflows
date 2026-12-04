@@ -316,10 +316,11 @@ def test_loader_and_fill_for_genome_mode(tmp_path):
     assert fill.fill(spec, tmp_path, log=lambda *_: None, fetch=fetch) == 0      # a second fill skips every file
 
 
-def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=()):
+def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=(), lookalikes=None):
     """A prepared genome-wide synthetic project whose method tinyrna counts every read on its miRNA; with `declared`, the
     dataset's `de:`; `methods`, the dataset's methods, whose outputs other than tinyrna's the caller writes; with_decoys,
-    DECOYS on fake sources filled in place (#412 PR 2). (project, the benchmark.py command)."""
+    DECOYS on fake sources filled in place (#412 PR 2); `lookalikes`, the declaration's (#550), with the sources' planted
+    look-alike. (project, the benchmark.py command)."""
     ext = tmp_path / 'ext'
     files, matures = fake_mirbase(ext / 'benchmark/smallrna/syn_genome/mirbase/23.1')
     spec = {'name': 'syn_genome', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'Bioo Scientific NEXTflex Small RNA-Seq Kit v4',
@@ -331,7 +332,9 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
         spec['de'] = declared
     if with_decoys:
         spec['synthetic']['decoys'] = copy.deepcopy(DECOYS)
-        for key, path in fake_decoy_sources(ext / 'benchmark/smallrna/syn_genome/decoys', matures).items():
+        if lookalikes:
+            spec['synthetic']['lookalikes'] = copy.deepcopy(lookalikes)
+        for key, path in fake_decoy_sources(ext / 'benchmark/smallrna/syn_genome/decoys', matures, lookalikes=bool(lookalikes)).items():
             path.rename(fill.decoy_path(spec, ext, key, spec['synthetic']['decoys']['sources'][key].get('url')))
     dataset = tmp_path / 'ds.yaml'
     dataset.write_text(yaml.safe_dump(spec, sort_keys=False))  # the groups in their order: control, then case
@@ -1155,3 +1158,57 @@ def test_lookalike_declaration_is_checked(tmp_path):
     sources = {k: v for k, v in DECOYS['sources'].items() if k != 'refseq_rrna'}
     with pytest.raises(SystemExit, match='reads the sources ensembl_ncrna, refseq_rrna of synthetic.decoys'):
         load({'load': {'rRNA-lookalike': 0.1, 'snoRNA-lookalike': 0.1}}, sources)
+
+
+def test_lookalike_calls_score_the_unchanged_entries_alone():
+    """#550: of the look-alike entries unchanged by design, the share a test calls; a designed change and a miRNA no
+    look-alike resembles are not scored, an untested entry is not called."""
+    import de
+    features = [('a', 0.0), ('b', 0.0), ('c', 2.0), ('d', 0.0), ('e', 0.0)]
+    fit = {'a': (1.5, 0.001, 0.01), 'b': (0.1, 0.5, 0.9), 'c': (2.0, 0.001, 0.01), 'd': (1.0, 0.001, 0.01), 'e': (None, None, None)}
+    results = {(row, test, f): fit[f] if row == 'm' else (0.0, 1.0, 1.0) for row in ('truth', 'm') for test in de.TESTS for f in fit}
+    out = de.lookalike_calls(results, features, ['truth', 'm'], {'a', 'b', 'c', 'e'}, '.adjusted')
+    assert out == {'truth': {t + '_lookalike_calls.adjusted': 0.0 for t in de.TESTS},
+                   'm': {t + '_lookalike_calls.adjusted': round(1 / 3, 4) for t in de.TESTS}}
+    assert math.isnan(de.lookalike_calls(results, features, ['m'], set())['m']['voom_lookalike_calls'])   # none scored
+
+
+def test_prepare_and_evaluate_with_lookalikes(tmp_path):
+    """#550: prepare writes the look-alike windows; a route that counts every look-alike read on the mature it resembles
+    has decoy_as_mirna_<class>-lookalike 1 and lookalike_as_mirna 1, the other decoys' pooled share unchanged; by
+    MirGeneDB stratum all of it lands on miRBase-only entries here; the report shows the section."""
+    project, cmd = genome_project(tmp_path, with_decoys=True, lookalikes=LOOKALIKES)
+    bench = project / 'benchmark'
+    looks = benchmark.read_tsv(bench / 'lookalikes.tsv')
+    assert {r['unit'] for r in looks} == set(LOOKALIKES['load']) and any(r['kind'] == 'sub1' and r['resembles'] == 'MIMAT9000023' for r in looks)
+    resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
+    truth = benchmark.read_tsv(bench / 'truth.tsv')
+    probes = {r['sample'] for r in truth if r['sample'].startswith('P_decoy_') and r['sample'].split('_')[2].endswith('-lookalike')}
+    assert probes == {'P_decoy_{}_1'.format(u) for u in LOOKALIKES['load']}
+    # tolerant: the look-alike probe reads counted on the mature each resembles
+    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    lines = table_path.read_text().splitlines()
+    samples = lines[0].split('\t')[3:]
+    counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
+    for r in truth:
+        if r['sample'] in probes and r['source'] == 'lookalike':
+            row = counts.setdefault(resembles[r['sequence']], [0.0] * len(samples))
+            row[samples.index(r['sample'])] += float(r['count'])
+    table_path.write_text('\n'.join([lines[0]] + ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(v) for v in row)
+                                                  for i, row in sorted(counts.items())]) + '\n')
+    (table_path.parent / 'reference.tsv').write_text('field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n'
+                                                     'table_sha256\t{}\tx\n'.format(adapters.table_sha256('tinyrna', table_path.parents[1])))
+    gff = tmp_path / 'MirGeneDB.gff3'
+    gff.write_text('chr1\t.\tmiRNA\t1\t22\t.\t+\t.\tID=Hsa-Mir-X_5p;Alias=MIMAT9999999\n')
+    result = subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '0', '--mirgenedb', str(gff)],
+                            capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stderr
+    table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
+    for u in LOOKALIKES['load']:
+        assert table['decoy_as_mirna_' + u] == ['0.0', '1.0']
+    assert table['lookalike_as_mirna'] == ['0.0', '1.0'] and table['lookalike_as_mirna_mirbase_only'] == ['0.0', '1.0']
+    assert table['lookalike_as_mirna_mirgenedb'] == ['0.0', '0.0'] and table['decoy_as_mirna'] == ['0.0', '0.0']
+    report = (bench / 'report.md').read_text()
+    assert '## Near look-alikes counted as miRNAs' in report and '| snoRNA-lookalike |' in report and 'hsa-miR-T23-5p' in report
+    assert 'the matures resembled are' in report
+    assert '| tRNA-lookalike |' not in report.split('## Near look-alikes')[0]   # not among the other decoys
