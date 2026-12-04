@@ -4,6 +4,7 @@ runs where mirtop is installed (its image)."""
 import subprocess
 import sys
 
+import numpy as np
 import pytest
 
 from unitas_fixture import LET7, SCRIPTS, run, write_route
@@ -112,10 +113,18 @@ def test_a_mature_is_matched_by_accession_as_well_as_name():
 
 
 def test_a_high_count_that_is_not_whole_stops():
-    """Only float roundoff passes as whole: 1000000.25 reads is not rounded to 1000000."""
+    """Only float roundoff passes as whole: 1000000.25 reads is not rounded to 1000000, nor 10000000.0078125 (#575
+    review); whole counts pass over many samples, with the weight from the row's shares summed as mirgff3.py sums them."""
     assert unitas_mirtop.whole_counts(repr(1000000 * 0.3) + ',' + repr(7 * 0.3), 0.3, 'here') == '1000000,7'
-    with pytest.raises(SystemExit):
-        unitas_mirtop.whole_counts(repr(1000000.25 * 0.5), 0.5, 'here')
+    for share, weight in ((1000000.25 * 0.5, 0.5), (5000000.00390625, 0.5)):
+        with pytest.raises(SystemExit):
+            unitas_mirtop.whole_counts(repr(share), weight, 'here')
+    rng = np.random.default_rng(1)
+    for share in (1 / 3, 0.1, 2 / 7):
+        counts = rng.integers(0, 20000000, 500)
+        shares = [float(c) * share for c in counts]
+        weight = sum(shares) / sum(float(c) for c in counts)
+        assert unitas_mirtop.whole_counts(','.join(repr(s) for s in shares), weight, 'here') == ','.join(str(c) for c in counts)
 
 
 def test_a_read_count_that_is_not_whole_stops(tmp_path, monkeypatch):

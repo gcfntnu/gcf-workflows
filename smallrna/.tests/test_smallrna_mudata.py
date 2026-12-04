@@ -366,6 +366,9 @@ def set_layer(mdata, layer, value):
     # the whole identical-sequence group in no layer: the delivered table would drop the sequence (also with zero counts)
     (lambda m: set_var(m, 'mirna', 'counted_in', ['none' if n == 'miR-9003b-3p' else c for n, c in m.mod['mirna'].var['counted_in'].items()]),
      "must name, in same_sequence, the feature that counts its sequence: ['miR-9003a-3p', 'miR-9003b-3p']"),
+    # a mature in no layer naming a counted mature of another sequence: the delivered table would drop its sequence
+    (lambda m: set_var(m, 'mirna', 'sequence', [s + 'A' if n == 'miR-9003b-3p' else s for n, s in m.mod['mirna'].var['sequence'].items()]),
+     "must name, in same_sequence, the feature that counts its sequence: ['miR-9003a-3p']"),
     (lambda m: set_var(m, 'mirna', 'counted_in', [{'miR-9003a-3p': 'all', 'miR-9003b-3p': 'none'}.get(n, c) for n, c in m.mod['mirna'].var['counted_in'].items()]),
      'a feature counted in no layer (counted_in none) has counts'),
     (lambda m: set_var(m, 'mirna', 'hairpin_accessions', [''] * m.mod['mirna'].n_vars), "must list as many items"),

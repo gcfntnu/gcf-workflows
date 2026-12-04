@@ -86,11 +86,15 @@ def attributes(text):
 
 def whole_counts(expression, weight, where):
     """The read's whole count per sample: the row's share divided by its weight; stops unless whole."""
+    values = expression.split(',')
+    # shares and weights are written exactly (repr); a share is count x the read's share, the weight the row's shares
+    # summed over the samples over the read's counts, so float roundoff is a few ulps per sample: allow 16 per sample,
+    # with room for the products and the division (for one sample at 10 million reads, about 5e-8)
+    ulps = 16 * (len(values) + 2) * sys.float_info.epsilon
     out = []
-    for value in expression.split(','):
+    for value in values:
         count = float(value) / weight
-        # shares and weights are written exactly (repr), so only float roundoff separates a whole count from its share
-        if not math.isclose(count, round(count), rel_tol=0, abs_tol=1e-9 * max(1.0, abs(count))):
+        if not math.isclose(count, round(count), rel_tol=0, abs_tol=ulps * max(1.0, abs(count))):
             fail('{}: the read count {!r} is not a whole number; mirtop needs whole read counts'.format(where, count))
         out.append(str(int(round(count))))
     return ','.join(out)

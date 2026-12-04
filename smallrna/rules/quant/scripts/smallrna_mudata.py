@@ -297,9 +297,11 @@ def check(mdata):
     kinds, where = mirna.var['kind'].astype(str), mirna.var['counted_in'].astype(str)
     if (~where.isin(COUNTED_IN)).any() or ((kinds == 'mature') & (where == 'all_forms')).any() or ((kinds == 'arm') & (where == 'all')).any():
         errors.append("mirna: var['counted_in'] must be all or none for a mature, all_forms or none for an arm")
+    # a feature in no layer names a counted feature of its own sequence, which counts its reads (#575 review)
+    sequence = dict(zip(mirna.var_names, mirna.var['sequence'].astype(str)))
     counted = set(mirna.var_names[(where != 'none').to_numpy()])
     unresolved = [n for n, s in zip(mirna.var_names[(where == 'none').to_numpy()], mirna.var['same_sequence'].astype(str)[(where == 'none').to_numpy()])
-                  if not counted & set(s.split(','))]
+                  if not sequence[n] or not any(sequence.get(m) == sequence[n] for m in counted & set(s.split(',')))]
     if unresolved:
         errors.append("mirna: a feature counted in no layer must name, in same_sequence, the feature that counts its "
                       "sequence: {}".format(unresolved[:5]))
