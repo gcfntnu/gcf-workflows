@@ -247,6 +247,16 @@ There is no complete schema validation of the configuration.
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.
 
+## Statistical models
+
+`models:`, `models_file:` and `model_defaults:` configure the statistical models of Level 3 analyses
+([models.md](models.md)).
+The standard pipeline does not read them: they are read when an analysis target is requested, and a model name in both
+`models:` and the models file is an error then.
+`model_defaults` follows the usual precedence: a project's value wins over its workflow file's.
+rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models, until rnaseq
+moves onto `models_file`.
+
 ## Project YAML attachments
 
 ConfigMaker applies the project-scoped SampleSheet attachment when it initializes
