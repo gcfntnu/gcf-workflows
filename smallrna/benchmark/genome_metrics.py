@@ -209,7 +209,8 @@ class Evaluation:
         kind `decoy`, one class and source each; kind `overlap`, one class each): the method's reads on miRNAs other than
         the carrier, minus the control's on them (scaled to the number of samples), over the decoy reads they hold; those
         reads per miRNA above the control's (for display), and per miRNA signed, as the share sums them (#577 review: a
-        pooled or stratum score sums the signed values, as the share does)."""
+        pooled or stratum score sums the signed values, as the share does). The miRNAs are those the method counts in the
+        unit's samples or in the control (#577 review: a control's miRNA the probe samples lack is subtracted too)."""
         control = [s for s, row in self.samples.items() if row['kind'] == 'control']
         by_unit = collections.defaultdict(list)
         for s, row in self.samples.items():
@@ -219,7 +220,7 @@ class Evaluation:
         obs = lambda s, i: self.observed.get((name, s, i), 0.0) if name != 'truth' else self.truth.get((s, i), 0.0)
         out = {}
         for unit, samples in sorted(by_unit.items()):
-            seen = {i for (m, s, i) in self.observed if m == name and s in samples} - carriers if name != 'truth' else set()
+            seen = {i for (m, s, i) in self.observed if m == name and (s in samples or s in control)} - carriers if name != 'truth' else set()
             scale = len(samples) / max(len(control), 1)
             landed = {i: sum(obs(s, i) for s in samples) - sum(obs(cs, i) for cs in control) * scale for i in seen}
             reads = sum(self.decoy_reads[s] for s in samples)

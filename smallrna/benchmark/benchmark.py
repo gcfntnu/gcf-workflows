@@ -630,10 +630,23 @@ def check_lookalikes(syn, path):
         fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
 
 
-# Files the benchmark itself writes beside a project's dataset.yaml: a declared input list (knockout.expected,
-# synthetic.edited.sites) must not take one of these names, or prepare or evaluate would overwrite it (#577 review).
+# Files and folders the benchmark itself writes in a project's benchmark folder (prepare, evaluate and its writers,
+# de, depth, imbalance): a declared input list (knockout.expected, synthetic.edited.sites) must not take one of these
+# names, or a later step would overwrite it (#577 review). test_synthetic_genome checks that an evaluation writes no
+# other name there.
 WRITTEN = {'dataset.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv', 'edited_sites.tsv',
-           'metrics.tsv', 'report.md', 'evaluation.json', *evaluation.EXTRA_FILES}
+           'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
+           'common.tsv', 'unitas_names.tsv', 'isomirs.tsv', 'per_mirna.tsv', 'per_sequence.tsv', 'filter_stages.tsv', 'other_rna.tsv',
+           'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
+
+
+def lookalike_targets(looks, spec):
+    """The matures that look-alike reads in the mixed samples resemble (#550): of the windows in `looks`
+    (lookalikes.tsv) with a weight above 0, in a unit whose mixed-sample load is above 0 (#577 review: a window that
+    supplies no read is no reason for a call)."""
+    load = (((spec.get('synthetic') or {}).get('lookalikes') or {}).get('load') or {})
+    return {i for row in looks if float(load.get(row['unit'], 0)) > 0 and float(row['weight']) > 0
+            for i in row['resembles'].split(',') if i}
 
 
 def check_list_name(name, where):
@@ -2036,7 +2049,7 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     keys += isomirs.synthetic_keys(iso_classes)
     de_texts = de_results = None
     de_keys, de_lines, de_features = [], [], []
-    entries, look_keys = {i for row in looks for i in row['resembles'].split(',') if i}, []
+    entries, look_keys = lookalike_targets(looks, spec), []
     sites_path = bench / 'edited_sites.tsv'
     edited_entries = {row['mature_id'] for row in read_tsv(sites_path) if row['mature_id']} if sites_path.is_file() else set()
     de_way = 0

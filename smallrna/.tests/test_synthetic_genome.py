@@ -203,12 +203,18 @@ def test_near_identical_pairs_and_counts_follow_the_design(mirbase):
     assert math.isclose(pair[1] / pair[0], 100, rel_tol=1e-9)
     scores, loadings = sg.structure(chosen, base, u, spec, spec['groups'], rng)
     assert [s[0] for s in scores] == ['control'] * 3 + ['case'] * 3 and sum(1 for f, _ in loadings.values() if f) == 4
-    table, library, phi = sg.counts(chosen, base, loadings, scores, spec, rng)
+    table, library, phi, per_base = sg.counts(chosen, base, loadings, scores, spec, rng)
     case, control = [j for j, s in enumerate(scores) if s[0] == 'case'], [j for j, s in enumerate(scores) if s[0] == 'control']
     observed = {r: math.log2(sum(table[(j, r)] for j in case) / sum(table[(j, r)] for j in control))
                 for r in chosen if base[r] > 2000}
     shift = float(np.median([v for r, v in observed.items() if not loadings[r][0]]))
     assert len(observed) > 4 and all(abs(v - shift - loadings[r][0]) < 0.1 for r, v in observed.items())
+    # #577 review: per_base is what an unchanged miRNA gets per unit of base, so an extra one drawn with it shifts as they do
+    assert abs(math.log2(sum(per_base[j] for j in case) / sum(per_base[j] for j in control)) - shift) < 0.05
+    unchanged = [r for r in chosen if base[r] > 2000 and not loadings[r][0] and not loadings[r][1]]
+    assert len(unchanged) > 2
+    for r in unchanged:
+        assert all(abs(table[(j, r)] / (base[r] * per_base[j]) - 1) < 0.1 for j in range(len(scores)))
 
 
 def test_probe_samples_hold_a_carrier_and_one_read_class(tmp_path, mirbase):
@@ -851,7 +857,15 @@ def test_decoy_scores_on_hand_made_counts(tmp_path, mirbase):
                           [('below', 'P_decoy_tRNA-gtrnadb_1', '', y, 5), ('below', 'P_control', '', y, 30)], truth, samples, mirnas, ['perfect', 'below'])
     share, reads, landed, signed = below.decoys('below')['tRNA-gtrnadb']
     assert landed == {x: 40.0} and signed[y] < 0 and share < 40 / reads and share == pytest.approx(sum(signed.values()) / reads)
-    assert ev.decoys('leaky')['rRNA-refseq'][0] == 0
+    # #577 review: a miRNA only the control has is subtracted too (30 on x in the probe, 20 on y in the control only)
+    absent = gm.Evaluation(perfect + [('absent',) + row[1:] for row in perfect] + [('absent', 'P_decoy_tRNA-gtrnadb_1', '', x, 30),
+                           ('absent', 'P_control', '', y, 20)], truth, samples, mirnas, ['perfect', 'absent'])
+    share, reads, landed, signed = absent.decoys('absent')['tRNA-gtrnadb']
+    n_control = sum(1 for s in samples if s['kind'] == 'control')
+    assert signed[y] == pytest.approx(-20 / n_control) and share == pytest.approx((30 - 20 / n_control) / reads)
+    rrna = [s['sample'] for s in samples if s['kind'] == 'decoy' and s['probe_class'] == 'rRNA-refseq']
+    share, reads, _, signed = ev.decoys('leaky')['rRNA-refseq']   # the control's 10 on y, not in its samples, subtracted
+    assert signed == {y: pytest.approx(-10 * len(rrna) / n_control)} and share == pytest.approx(-10 * len(rrna) / n_control / reads)
     overlap = {s['probe_class']: s['sample'] for s in samples if s['kind'] == 'overlap' and s['replicate'] == '1'}
     cls = sorted(overlap)[0]
     target = sorted(ev.overlapped[cls])[0]
@@ -1182,6 +1196,28 @@ def test_lookalike_load_follows_the_library_the_nuisance_and_the_group(tmp_path,
         decoys.LookAlikes({'load': {'Y_RNA-lookalike': 0.1}}, sources, universe, sg.hairpin_records(files[1], 'hsa-', universe), reads, 7)
 
 
+def test_no_lookalike_read_is_a_designed_edited_read(tmp_path, mirbase):
+    """#577 review: a look-alike window, modified window or error read that equals an edited read would pass as the
+    edit; with the edited reads to avoid, none is one, and the miRNA reads' own forbidden set is left as it was."""
+    files, matures = mirbase
+    sources = fake_decoy_sources(tmp_path / 'decoys', matures, lookalikes=True)
+    universe = sg.Universe(*files, 'hsa-')
+    hairpins = sg.hairpin_records(files[1], 'hsa-', universe)
+    reads = sg.Reads(universe, [], SPEC, np.random.default_rng(1))
+    before = set(reads.forbidden)
+    plain = decoys.LookAlikes(LOOKALIKES, sources, universe, hairpins, reads, 7)
+    windows = [read for read, _, _ in plain.catalogue['tRNA-lookalike'][0]]
+    errors = {r for row in plain.mixed(400000, 0.0, 0.0) for r in [row[3]] if row[5]}
+    assert errors
+    avoid = {windows[0]} | set(sorted(errors)[:3])
+    look = decoys.LookAlikes(LOOKALIKES, sources, universe, hairpins, reads, 7, avoid)
+    assert not avoid & {read for unit in look.catalogue for read, _, _ in look.catalogue[unit][0]}
+    assert not avoid & {row[3] for _ in range(3) for row in look.mixed(400000, 0.0, 0.0)}
+    assert reads.forbidden == before   # the miRNA reads' errors are drawn as before
+    decoy = decoys.Decoys(decoy_spec()['decoys'], sources, universe, hairpins, reads, 7, avoid)
+    assert avoid <= decoy.forbidden and reads.forbidden == before
+
+
 def test_lookalike_declaration_is_checked(tmp_path):
     def load(lookalikes, decoy_sources=None):
         synthetic = decoy_spec()
@@ -1357,6 +1393,10 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
     # another release: the table's mature differs from the release's, or is missing, so its sites are left out
     assert sg.Edited({}, [(rep, 'x', position, 'C' + seq), ('MIMAT1', 'y', 2, 'AAA')], universe, reads, 3).left_out == \
         [('x', position, 'mature differs in this release'), ('y', 2, 'mature not in this release')]
+    # #577 review: a mature shorter than the minimum read length gives edited reads no route sees
+    short = sg.Reads(universe, [rep], SPEC, np.random.default_rng(1))
+    short.min_length = len(seq) + 1
+    assert sg.Edited({}, [(rep, 'x', position, seq)], universe, short, 3).left_out == [('x', position, 'shorter than the minimum read length')]
     # T3 and T4 differ at one position: T4's base there edited to T3's is T3's mature
     m3, m4 = universe.mirnas['MIMAT9000003']['sequence'], universe.mirnas['MIMAT9000004']['sequence']
     if m4[10] == 'A' and m3[10] == 'G':
@@ -1370,12 +1410,13 @@ def test_edited_share_follows_the_group_and_sites_are_checked(tmp_path, mirbase)
         sg.read_sites(tmp_path / 'c.tsv')
 
 
-def test_an_input_list_named_like_a_written_file_stops(tmp_path):
-    """#577 review: a site table (or knockout list) named like a file the benchmark writes (truth.tsv) would be overwritten
-    by prepare or evaluate, so the declaration is refused."""
-    (tmp_path / 'truth.tsv').write_text('mature_id\tmirna\tmature\tposition\tsource\n')
-    with pytest.raises(SystemExit, match="'truth.tsv', a file the benchmark writes"):
-        benchmark.check_edited({'edited': {'sites': 'truth.tsv'}}, tmp_path / 'ds.yaml')
+@pytest.mark.parametrize('name', ['truth.tsv', 'common.tsv', 'isomirs.tsv'])
+def test_an_input_list_named_like_a_written_file_stops(tmp_path, name):
+    """#577 review: a site table (or knockout list) named like a file the benchmark writes (truth.tsv by prepare;
+    common.tsv and isomirs.tsv only when evaluating) would be overwritten, so the declaration is refused."""
+    (tmp_path / name).write_text('mature_id\tmirna\tmature\tposition\tsource\n')
+    with pytest.raises(SystemExit, match="'{}', a file the benchmark writes".format(name)):
+        benchmark.check_edited({'edited': {'sites': name}}, tmp_path / 'ds.yaml')
 
 
 def test_prepare_and_evaluate_with_edited_reads(tmp_path):
@@ -1390,6 +1431,8 @@ def test_prepare_and_evaluate_with_edited_reads(tmp_path):
     assert result.returncode == 0, result.stderr
     table = {line.split('\t')[0]: line.split('\t')[1:] for line in (bench / 'metrics.tsv').read_text().splitlines()}
     assert table['probe_edited'] == ['1.0', '1.0'] and '| edited |' in (bench / 'report.md').read_text()
+    # every name prepare and evaluate wrote is reserved, so no input list can take one (#577 review)
+    assert {p.name for p in bench.iterdir()} - {'sites_hsa.tsv'} <= benchmark.WRITTEN
 
 
 def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirbase):
@@ -1441,6 +1484,18 @@ def fake_de_outputs(bench, folder, formula, rows, fit):
                   if 'normalisation' in fields else 'none: the library sizes as given',
                   filter='filterByExpr(design = model, min.count = {}) on the library sizes'.format(fields['min_count']) if 'filter' in fields else 'none')
     (base / 'record.tsv').write_text('field\tvalue\n' + ''.join('{}\t{}\n'.format(k, v) for k, v in record.items()))
+
+
+def test_lookalike_de_targets_are_the_windows_that_reach_the_mixed_samples():
+    """#577 review: a window of a unit without mixed-sample load, or of weight 0, supplies no read, so the matures it
+    resembles are no look-alike DE targets."""
+    looks = [{'unit': 'rRNA-lookalike', 'resembles': 'MIMAT1,MIMAT2', 'weight': '0.5'},
+             {'unit': 'rRNA-lookalike', 'resembles': 'MIMAT3', 'weight': '0.0'},
+             {'unit': 'tRNA-lookalike', 'resembles': 'MIMAT4', 'weight': '1.0'},
+             {'unit': 'snoRNA-lookalike', 'resembles': '', 'weight': '1.0'}]
+    spec = {'synthetic': {'lookalikes': {'load': {'rRNA-lookalike': 0.001, 'tRNA-lookalike': 0, 'snoRNA-lookalike': 0.001}}}}
+    assert benchmark.lookalike_targets(looks, spec) == {'MIMAT1', 'MIMAT2'}
+    assert benchmark.lookalike_targets(looks, {}) == set()
 
 
 @pytest.mark.parametrize('extra', [(), ('--no-probes',)])

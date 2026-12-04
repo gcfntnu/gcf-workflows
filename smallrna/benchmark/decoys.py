@@ -380,11 +380,13 @@ def shares_of(parts):
 class Decoys:
     """The declared units' fragment catalogues, the embedded miRNAs, and the decoy rows of mixed and probe samples."""
 
-    def __init__(self, spec, sources, universe, hairpins, reads, seed):
+    def __init__(self, spec, sources, universe, hairpins, reads, seed, avoid=()):
         self.spec = dict(DEFAULTS, **spec)
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(1,)))
         self.reads = reads.fork(self.rng)  # the miRNA reads' error and quality model, on this stream
-        self.forbidden, self.min_length = reads.forbidden, reads.min_length
+        # `avoid`: the designed edited reads (#577 review), which no fragment and none of its error reads may be
+        self.forbidden, self.min_length = reads.forbidden | set(avoid), reads.min_length
+        self.reads.forbidden = self.forbidden
         if self.spec['length'][0] < self.min_length:
             raise ValueError('decoys: length starts at {}, below the filter\'s minimum read length {}; such reads never reach '
                              'a route'.format(self.spec['length'][0], self.min_length))
@@ -635,7 +637,7 @@ class LookAlikes:
     the groups, #550's DE scenario), Poisson, with sequencing errors; probe samples the unit's reads without errors. All
     drawn from a stream of their own, after every other draw, so the other reads are the same with or without them."""
 
-    def __init__(self, spec, sources, universe, hairpins, reads, seed):
+    def __init__(self, spec, sources, universe, hairpins, reads, seed, avoid=()):
         self.spec = dict(LOOKALIKE_DEFAULTS, **spec)
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(5,)))
         self.reads = reads.fork(self.rng)
@@ -643,7 +645,10 @@ class LookAlikes:
         # number) leave them as they are, read for read and in their qualities (#577 review)
         self.probe_rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(8,)))
         self.probe_reads = reads.fork(self.probe_rng)
-        self.forbidden, self.min_length = reads.forbidden, reads.min_length
+        # `avoid`: the designed edited reads (#577 review): no window, modified window or error read of one may be such a
+        # read, or a route that counts it on the miRNA would seem to recover the edit
+        self.forbidden, self.min_length = reads.forbidden | set(avoid), reads.min_length
+        self.reads.forbidden = self.probe_reads.forbidden = self.forbidden
         self.units = list(self.spec['load'])
         self.names = {rep: m['name'] for rep, m in universe.mirnas.items()}
         matures = {rep: m['sequence'] for rep, m in universe.mirnas.items() if m['loci']}

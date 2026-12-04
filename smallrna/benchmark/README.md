@@ -515,14 +515,16 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   `decoy_as_mirna_<class>-lookalike` and `lookalike_as_mirna` (not in `decoy_as_mirna`; both sum the signed,
   control-subtracted reads), by the MirGeneDB stratum of the miRNA the reads land on (`--mirgenedb`), and with DE fits as
   `<test>_lookalike_calls`, the share of the resembled matures, unchanged by design, that a test calls (also without
-  probe samples, `--no-probes`).
+  probe samples, `--no-probes`; the matures of windows that reach the mixed samples: weight and unit load above 0).
+  The control-subtracted reads cover every miRNA a method counts in the unit's samples or in the control.
 - **Edited reads** (#550, `synthetic.edited`): A-to-I sites from a table beside the declaration (`sites`; mature,
   its sequence, the position on it, sources), each an A of the mature; on a release whose mature is missing or
-  differs, the site is left out. A share (`share`, with `group` its log2 change
+  differs, or whose mature is shorter than the minimum read length, the site is left out; no decoy or look-alike read,
+  window or error, is an edited read. A share (`share`, with `group` its log2 change
   between the groups) of a site miRNA's canonical reads without errors is read with G at the site, in place, from a
   stream of their own (truth class `edited`, its miRNA's). Site miRNAs the draw leaves out join as extra truth miRNAs
-  without a designed change (abundance drawn from the truth miRNAs' of at least 20 per million; their reads after the
-  others); `P_edited_<replicate>` holds the edited reads of up to `probes.probe.mirnas` site miRNAs. Scored as the probe
+  without a designed change (abundance drawn from the truth miRNAs' of at least 20 per million, scaled by each sample's
+  composition as the unchanged miRNAs are; their reads after the others); `P_edited_<replicate>` holds the edited reads of up to `probes.probe.mirnas` site miRNAs. Scored as the probe
   class `edited` (recovery and `misplaced`), the isomiR class `edited` (`isomir_recovered_edited`, and in
   `isomir_recovered`; a read that is also a sequencing error's keeps both classes' true reads, and what a route reports
   for it is shared between them), and with DE fits as `<test>_edited_calls`. The sites and their state are in

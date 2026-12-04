@@ -321,7 +321,9 @@ def structure(chosen, base, universe, spec, groups, rng):
 
 
 def counts(chosen, base, loadings, scores, spec, rng):
-    """{(sample index, rep): count} of the mixed samples, their reads, and each miRNA's dispersion."""
+    """{(sample index, rep): count} of the mixed samples, their reads, each miRNA's dispersion, and per sample the
+    expected reads per unit of a miRNA's base abundance (library over the composition sum), with which a miRNA without
+    a designed change, added after the draw, keeps its place among the unchanged ones (#577 review)."""
     reads_spec = spec['reads']
     mean, cv = float(reads_spec['mean']), float(reads_spec.get('cv', 0))
     sigma = math.sqrt(math.log(1 + cv ** 2))
@@ -333,7 +335,8 @@ def counts(chosen, base, loadings, scores, spec, rng):
     v2 = np.array([s[2] for s in scores])
     log_mu = np.log2(b)[:, None] + np.outer(u1, v1) + np.outer(u2, v2)
     p = 2 ** log_mu
-    p /= p.sum(axis=0)
+    composition = p.sum(axis=0)
+    p /= composition
     expected = p * library[None, :]
     disp = spec['dispersion']
     phi = float(disp['asymptotic']) + float(disp['extra']) / np.maximum(expected.mean(axis=1), 1e-9)
@@ -341,7 +344,7 @@ def counts(chosen, base, loadings, scores, spec, rng):
     lam = rng.gamma(shape, expected / shape)
     drawn = rng.poisson(lam)
     table = {(j, r): int(drawn[i, j]) for i, r in enumerate(chosen) for j in range(len(scores))}
-    return table, library, dict(zip(chosen, phi.tolist()))
+    return table, library, dict(zip(chosen, phi.tolist())), library / composition
 
 
 class Reads:
@@ -477,7 +480,8 @@ def draw_carriers(universe, taken, n, prng):
 class Edited:
     """A-to-I edited reads (#550), declared under `synthetic.edited`: the listed sites (`sites`, read_sites; a site must
     be an A of its mature, is left out where the release's mature is missing or differs from the table's, and where the
-    edited read, read as G, equals another mature or a read any miRNA could give) of the chosen miRNAs and of the extra ones (add_extras). In the mixed samples a share `share` of a site miRNA's canonical
+    edited read, read as G, equals another mature or a read any miRNA could give, or is shorter than the minimum read
+    length) of the chosen miRNAs and of the extra ones (add_extras). In the mixed samples a share `share` of a site miRNA's canonical
     reads without errors is edited, its sites sharing it equally; with `group`, the share's log2 change between the
     groups (the second over the first, as the group score is -1/2 or +1/2), at most MAX_EDITED. An edited read keeps its
     miRNA (truth class `edited`). Edited reads replace canonical ones of the same length and place, from a stream of their
@@ -505,18 +509,22 @@ class Edited:
             if not 1 <= position <= len(seq) or seq[position - 1] != 'A':
                 raise ValueError('edited site {} ({}) position {}: not an A of the mature'.format(name, accession, position))
             read = seq[:position - 1] + 'G' + seq[position:]
-            if read in reads.forbidden:
+            if len(read) < reads.min_length:   # filtered out before any route, so it could never be recovered (#577 review)
+                self.left_out.append((name, position, 'shorter than the minimum read length'))
+            elif read in reads.forbidden:
                 self.left_out.append((name, position, 'another miRNA\'s read'))
             elif (position, read) not in self.sites[rep]:
                 self.sites[rep].append((position, read))
         self.sites, self.extras, self.base, self.phi = dict(self.sites), [], {}, {}
         self.universe = universe
 
-    def add_extras(self, chosen, absent, carriers, base, library, dispersion):
+    def add_extras(self, chosen, absent, carriers, base, per_base, dispersion):
         """The site miRNAs the draw left out, as extra truth miRNAs without a designed change (#550): those annotated,
         without near-identical relatives, not absent and not a carrier, each with an abundance drawn from the truth
         miRNAs' of at least FLOOR per million (so each can be a probe miRNA) and the dispersion of counts(); the other
-        sites are left out. Their reads per class come from Reads.add, all on extra_rng."""
+        sites are left out. Their reads per class come from Reads.add, all on extra_rng. `per_base`: counts()' expected
+        reads per unit of base abundance in each mixed sample, so an extra moves with the unchanged miRNAs when the
+        composition does (#577 review)."""
         u = self.universe
         pool = sorted(v for v in base.values() if v >= FLOOR)
         for rep in sorted(self.sites):
@@ -526,15 +534,20 @@ class Edited:
             if m['loci'] and not u.near[rep] and rep not in absent and rep not in carriers and pool:
                 self.extras.append(rep)
                 self.base[rep] = float(self.extra_rng.choice(pool))
-                expected = self.base[rep] / 1e6 * float(np.mean(library))
+                expected = self.base[rep] * float(np.mean(per_base))
                 self.phi[rep] = float(dispersion['asymptotic']) + float(dispersion['extra']) / max(expected, 1e-9)
             else:
                 self.left_out += [(m['name'], p, 'not drawn and not addable') for p, _ in self.sites[rep]]
         self.sites = {r: s for r, s in self.sites.items() if r in chosen or r in self.extras}
 
-    def count(self, rep, library):
-        """An extra miRNA's count in a mixed sample of library size `library`: negative binomial, as counts()."""
-        mu = self.base[rep] / 1e6 * library
+    def edited_reads(self):
+        """The edited reads of the sites in use, which no decoy or look-alike read may be (#577 review)."""
+        return {read for sites in self.sites.values() for _, read in sites}
+
+    def count(self, rep, per_base):
+        """An extra miRNA's count in a mixed sample whose expected reads per unit of base abundance are `per_base`
+        (counts()): negative binomial, as counts()."""
+        mu = self.base[rep] * per_base
         shape = 1 / self.phi[rep]
         return int(self.extra_rng.poisson(self.extra_rng.gamma(shape, mu / shape)))
 
@@ -600,7 +613,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
     chosen, base, roles, absent = choose(universe, spec, rng)
     groups = spec['groups']
     scores, loadings = structure(chosen, base, universe, spec, groups, rng)
-    table, library, phi = counts(chosen, base, loadings, scores, spec, rng)
+    table, library, phi, per_base = counts(chosen, base, loadings, scores, spec, rng)
     # the isomiR design and the reads' errors draw from a stream of their own (#453): the counts' draws take a varying
     # number of random numbers, so a scenario would otherwise change every miRNA's isomiRs
     reads = Reads(universe, chosen, spec, np.random.default_rng(np.random.SeedSequence(int(spec.get('seed', 1)), spawn_key=(4,))), umi)
@@ -609,19 +622,19 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
         declared_probes = spec.get('probes') or {}
         carriers = draw_carriers(universe, set(chosen) | absent, int(declared_probes['carrier']['mirnas']),
                                  np.random.default_rng(np.random.SeedSequence(int(spec.get('seed', 1)), spawn_key=(3,)))) if declared_probes else []
-        edit.add_extras(set(chosen), absent, set(carriers), base, library, spec['dispersion'])
+        edit.add_extras(set(chosen), absent, set(carriers), base, per_base, spec['dispersion'])
         for r in edit.extras:
             reads.add(r, edit.extra_rng)
     decoy = None
     if spec.get('decoys'):  # after every miRNA draw, on a stream of its own
         decoy = decoys.Decoys(spec['decoys'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
-                       int(spec.get('seed', 1)))
+                              int(spec.get('seed', 1)), edit.edited_reads() if edit else ())
     look = None
     if spec.get('lookalikes'):  # #550: on a stream of its own, after every other draw
         if not decoy:
             raise ValueError('synthetic.lookalikes reads the sources of synthetic.decoys, which is not declared')
         look = decoys.LookAlikes(spec['lookalikes'], decoy_sources or {}, universe, hairpin_records(hairpin_fa, prefix, universe), reads,
-                                 int(spec.get('seed', 1)))
+                                 int(spec.get('seed', 1)), edit.edited_reads() if edit else ())
         if tables is not None:
             tables['lookalikes.tsv'] = (decoys.LOOKALIKE_COLUMNS, look.table)
     names = {r: universe.mirnas[r]['name'] for r in universe.mirnas}
@@ -669,7 +682,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
         if edit and edit.extras:   # #550: the extra site miRNAs' reads, after the others, from their own stream
             extra_rows = []
             for r in edit.extras:
-                for c, n in edit.extra_reads.split(r, edit.count(r, library[j])).items():
+                for c, n in edit.extra_reads.split(r, edit.count(r, per_base[j])).items():
                     for read, k, hits in edit.extra_reads.with_errors(reads.reads[r][c], n):
                         parts = edit.split(r, read, k, f1) if c == 'canonical' and not hits else [(read, k, c, '')]
                         for part, kk, cc, origin in parts:
