@@ -13,10 +13,11 @@ prepared again, not migrated. The tables hold nothing specific to small RNA; the
 |---|---|---|
 | Rules and the one writer of the tables | [`gcfdb/scripts/mirna_knowledge.py`](../../gcfdb/scripts/mirna_knowledge.py) (`validate`, `write`; standard library only) | `gcfdb/.tests/test_mirna_knowledge.py` |
 | miRBase name table and name resolution | [`gcfdb/mirbase_names.db`](../../gcfdb/mirbase_names.db), [`gcfdb/scripts/mirbase_names.py`](../../gcfdb/scripts/mirbase_names.py) (`build`, `NameTable`; standard library only) | `gcfdb/.tests/test_mirbase_names.py` |
+| Reference collections: seed families and genomic clusters | [`gcfdb/mirbase_collections.db`](../../gcfdb/mirbase_collections.db), [`gcfdb/scripts/mirbase_collections.py`](../../gcfdb/scripts/mirbase_collections.py) (standard library only) | `gcfdb/.tests/test_mirbase_collections.py` |
 | Join to a route's object, with coverage | [`smallrna_knowledge.py`](../rules/quant/scripts/smallrna_knowledge.py) (`join`) | `smallrna/.tests/test_smallrna_knowledge.py` |
 
-Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. No
-resource is prepared yet; #582 lists the first ones.
+Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. The
+first is the [reference collections](#reference-collections) computed from miRBase itself; #582 lists the next ones.
 
 ## The tables
 
@@ -135,6 +136,27 @@ The sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<rel
 `gcfdb/checksums/mirbase_names.sha256`, checked when downloaded and again before every build. The table is named by a digest of that file and the build scripts
 (`EXT_DIR/mirbase/<organism>/names/mirbase_names.<digest>.tsv`, with `mirbase_hairpin_matures.<digest>.tsv`), so a
 change to any of them gives new files beside the old ones.
+
+## Reference collections
+
+`gcfdb/mirbase_collections.db` computes two collections from the configured miRBase release (`db.mirbase.release`) for
+the organism, as the resource `miRBase` (public domain, as its LICENSE states). They belong to that release, and use no
+names (`names_release` empty).
+
+| Collection | Level | A set | Members |
+|---|---|---|---|
+| `seed_family` | `mature` | a seed, positions 2 to 8 of the mature sequence (DNA), as #578 reads them | every mature of the organism in the release's `mature.fa` with that seed; a seed held by one mature is a set of one, so every mature is in exactly one family |
+| `genomic_cluster` | `hairpin` | hairpin loci of the corrected GFF3 (`mirbase.db`, #429) on one chromosome and strand, chained while the gap from the end of the cluster so far to the start of the next locus is at most 10 kb; two or more different hairpins | the matures of its hairpins by the name table's links of the release, both arms |
+
+- A cluster is named by its first and last hairpin in the order of transcription (`hsa-mir-17~hsa-mir-92a-1`,
+  `hsa-mir-106a~hsa-mir-363` on the minus strand); a name given to two clusters stops the build. Two loci of one
+  hairpin are not a cluster; a hairpin with loci in two clusters is in both.
+- `seed_family` reads the release's `mature.fa` as downloaded for the name table, checked against its pin before the
+  build. `genomic_cluster` reads the corrected GFF3 and the name table's hairpin links. `sources` gives the SHA-256 of
+  the files read.
+- The tables are written to `EXT_DIR/mirbase/<organism>/release-<release>/collections/mirbase.<digest>/`, named by a
+  digest of the prepare script, the table writer and the identities of the corrected GFF3 and the name table; the build's
+  counts are in the release directory's `logs/collections.<digest>.tsv`.
 
 ## Weights
 
