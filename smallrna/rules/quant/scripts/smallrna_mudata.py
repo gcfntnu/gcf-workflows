@@ -27,7 +27,7 @@ import mirgff3
 
 CONTRACT_VERSION = '0'
 MODALITIES = ('mirna', 'isomir')
-MIRNA_COLUMNS = {'name': str, 'kind': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
+MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
                  'counted_in': str}
 MIMAT = re.compile(r'MIMAT\d{7}')
@@ -128,7 +128,7 @@ def identifier_errors(var, database):
     """The contract's rules for the miRBase columns of mod['mirna'].var."""
     errors = []
     # Written objects store string columns as categoricals: compare them as plain strings.
-    var = var[['kind', 'mirbase_name', 'mirbase_accession', 'mirbase_hairpins', 'hairpin_accessions']].astype(str)
+    var = var[['kind', 'accession', 'mirbase_name', 'mirbase_accession', 'mirbase_hairpins', 'hairpin_accessions']].astype(str)
     items = lambda s: s.split(',') if s else []  # an empty field is an empty list; an empty item is an error
     names, accessions = [items(s) for s in var['mirbase_hairpins']], [items(s) for s in var['hairpin_accessions']]
     if [len(n) for n in names] != [len(a) for a in accessions] or any('' in n for n in names):
@@ -139,9 +139,10 @@ def identifier_errors(var, database):
     arms, matures = var[var['kind'] == 'arm'], var[var['kind'] == 'mature']
     if (arms['mirbase_name'] != '').any() or (arms['mirbase_accession'] != '').any():
         errors.append('mirna: an arm feature has a miRBase mature name or accession')
-    if database == 'mirbase' and ((matures['mirbase_name'] == '').any() or (matures['mirbase_accession'] == '').any()
+    if database == 'mirbase' and ((matures['mirbase_name'] == '').any() or (matures['mirbase_accession'] != matures['accession']).any()
                                   or (var['mirbase_hairpins'] == '').any()):
-        errors.append('mirna: from a miRBase reference, every mature has its miRBase name and accession, and every feature its miRBase hairpins')
+        errors.append('mirna: from a miRBase reference, every mature has its miRBase name, its miRBase accession equal to its accession, '
+                      'and every feature its miRBase hairpins')
     if database == 'mirgenedb' and ((var['mirbase_name'] != '') | (var['mirbase_hairpins'] != '') | (var['hairpin_accessions'] != '')).any():
         errors.append('mirna: a MirGeneDB reference records no miRBase names or hairpins')
     return errors
@@ -306,8 +307,10 @@ def check(mdata):
         errors.append("mirna: a feature counted in no layer must name, in same_sequence, the feature that counts its "
                       "sequence: {}".format(unresolved[:5]))
     matures = mirna.var[kinds == 'mature']
-    if (matures['sequence'].astype(str) == '').any():
-        errors.append('mirna: a mature feature without sequence')
+    if (matures['sequence'].astype(str) == '').any() or (matures['accession'].astype(str) == '').any():
+        errors.append('mirna: a mature feature without sequence or accession')
+    if (mirna.var.loc[kinds == 'arm', 'accession'].astype(str) != '').any():
+        errors.append('mirna: an arm feature has an accession')
     errors += identifier_errors(mirna.var, mdata.uns.get('reference', {}).get('mirna_database'))
     var = isomir.var
     unknown = sorted(set(var['mirna']) - set(mirna.var_names))

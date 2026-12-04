@@ -91,6 +91,7 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   | index | str | the route's feature ID (UNITAS: the name without the species code; `<name>_<accession>` for matures that share a name) |
   | `name` | str | the name |
   | `kind` | str | `mature` or `arm` |
+  | `accession` | str | the reference's own ID of the mature: its miRBase accession (MIMAT), or its MirGeneDB ID (a star feature included); empty for an arm. The join key to the reference the object was built from |
   | `mirbase_name` | str | the mature's miRBase ID (`hsa-let-7a-5p`); empty for an arm and from MirGeneDB |
   | `mirbase_accession` | str | the mature's miRBase accession (MIMAT); empty for an arm, and from MirGeneDB where its GFF has no alias |
   | `sequence` | str | the mature sequence (DNA); empty for an arm |

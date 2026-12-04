@@ -181,7 +181,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22'}
     # the shared obsm holds only mudata's own masks of which samples each modality has
     assert set(mdata.obsm) == set(mdata.mod) and all(len(m.obsm) == 0 for m in mdata.mod.values())
-    assert not {'accession', 'route_reads'} & set(mdata.mod['mirna'].var.columns)
+    assert 'accession' in mdata.mod['mirna'].var.columns and 'route_reads' not in mdata.mod['mirna'].var.columns
     assert not {'route_name', 'route_hits', 'cigar'} & set(mdata.mod['isomir'].var.columns)
 
 
@@ -378,6 +378,10 @@ def set_layer(mdata, layer, value):
     (lambda m: set_var(m, 'mirna', 'mirbase_accession', ['MI0000001' if k == 'mature' else '' for k in m.mod['mirna'].var['kind']]),
      "var['mirbase_accession'] must be MIMAT"),
     (lambda m: set_var(m, 'mirna', 'mirbase_name', ['mmu-x'] * m.mod['mirna'].n_vars), 'an arm feature has a miRBase mature name'),
+    # the reference's own ID (#575 review): every mature has it, no arm has it, and from miRBase it is the MIMAT accession
+    (lambda m: set_var(m, 'mirna', 'accession', ['MIMAT9999999'] * m.mod['mirna'].n_vars), 'an arm feature has an accession'),
+    (lambda m: set_var(m, 'mirna', 'accession', ['MIMAT9999999' if k == 'mature' else '' for k in m.mod['mirna'].var['kind']]),
+     'its miRBase accession equal to its accession'),
     (lambda m: set_var(m, 'mirna', 'mirbase_name', [''] * m.mod['mirna'].n_vars), 'every mature has its miRBase name'),
     (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
@@ -417,4 +421,4 @@ def test_modality_order_and_a_mature_without_sequence_fail(fresh):
     assert smallrna_mudata.check(reordered) == ["modalities must start with mirna, isomir; got ['isomir', 'mirna']"]
     var = fresh.mod['mirna'].var
     set_var(fresh, 'mirna', 'sequence', np.where(var.index == var.index[var['kind'] == 'mature'][0], '', var['sequence']))
-    assert 'a mature feature without sequence' in ' | '.join(smallrna_mudata.check(fresh))
+    assert 'a mature feature without sequence or accession' in ' | '.join(smallrna_mudata.check(fresh))
