@@ -131,7 +131,7 @@ Where to look first for a change, and which tests cover it.
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
 | singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py`, dry run |
-| smallrna | `smallrna/` ([MuData contract](../smallrna/docs/anndata-contract.md)) | `smallrna/.tests/test_create_anndata.py`, `test_mirgff3.py`, `test_unitas_mirgff3.py`, `test_smallrna_mudata.py`, dry run |
+| smallrna | `smallrna/` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md)) | `smallrna/.tests/test_create_anndata.py`, `test_mirgff3.py`, `test_unitas_mirgff3.py`, `test_smallrna_mudata.py`, `test_smallrna_knowledge.py`, dry run |
 | metagenome | `metagenome/` | `metagenome/.tests/test_*.py`, dry run |
 | wgs | `wgs/` | `wgs/.tests/test_bfq_qc.py`, dry run |
 | default | `default/` | `default/.tests` dry run |

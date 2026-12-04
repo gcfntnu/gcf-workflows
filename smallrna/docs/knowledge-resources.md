@@ -1,0 +1,144 @@
+# miRNA knowledge-resource tables (v0)
+
+## Scope
+
+Public miRNA knowledge resources (miRNA sets, regulator–miRNA relations) are prepared once into plain tables and read
+offline by analyses (#582). This document defines those tables, their keys and rules, and how a collection is joined to
+a route's MuData object ([MuData contract](anndata-contract.md)).
+
+Version 0 is the draft: fields can still change without a new version, and prepared tables of an earlier draft are
+prepared again, not migrated. The tables hold nothing specific to small RNA; the join is specific to the smallrna object.
+
+| Part | Code | Tests |
+|---|---|---|
+| Rules and the one writer of the tables | [`gcfdb/scripts/mirna_knowledge.py`](../../gcfdb/scripts/mirna_knowledge.py) (`validate`, `write`; standard library only) | `gcfdb/.tests/test_mirna_knowledge.py` |
+| Join to a route's object, with coverage | [`smallrna_knowledge.py`](../rules/quant/scripts/smallrna_knowledge.py) (`join`) | `smallrna/.tests/test_smallrna_knowledge.py` |
+
+Each resource gets its own `gcfdb` getter and prepare script, which write the tables with `mirna_knowledge.write`. No
+resource is prepared yet; #582 lists the first ones.
+
+## The tables
+
+A prepared resource is a directory with `collections.tsv` and `sets.tsv`, and `interactions.tsv` when the resource
+states regulator–target relations. A collection is one kind of set from one resource release for one organism, for
+example a transcription factor's miRNAs, or the miRNAs associated with a GO term.
+
+### `sets.tsv`
+
+One row per member of a set.
+
+| Column | Value |
+|---|---|
+| `collection` | the collection the set belongs to (`collections.tsv`) |
+| `source` | the set, as the resource names it: a transcription factor's symbol, a GO term, a seed |
+| `target` | the member: a mature miRNA's miRBase accession (`MIMAT` and seven digits), always |
+| `weight` | `1` for membership; in a signed collection `1` or `-1`, the direction the resource states |
+
+A member is listed once in its set. A resource that states its members as hairpins has them resolved to their matures,
+both arms, when it is prepared (`level` `hairpin` in the record).
+
+### `collections.tsv`
+
+One row per collection: what a reader needs to know about it, and what a provenance record (#327) would cite.
+
+| Column | Value |
+|---|---|
+| `collection` | its name: lower-case letters, digits and `_`, unique in the directory |
+| `resource`, `release` | the resource and its release, as the resource names them |
+| `organism` | as in the workflow configuration (`homo_sapiens`); a collection exists for an organism only where the resource has it |
+| `level` | `mature` or `hairpin`: the level the resource states its members at |
+| `set` | what one set is |
+| `rule` | how the sets were derived from the source, including any threshold |
+| `signed` | `yes` or `no` |
+| `names_release` | the miRBase release of the names the resource uses; empty for a collection that uses no names (one computed from the reference itself) |
+| `names`, `resolved`, `unresolved`, `ambiguous` | distinct names in the source; those with one accession in `names_release`; those not in it; those with more than one. `names` is the sum of the other three; all four are `0` without `names_release` |
+| `sources` | the source files and their SHA-256, `<file>=<sha256>`, comma-separated, each file once, in file-name order |
+| `terms` | the terms of use as the resource states them, or `none stated` |
+| `terms_url` | where they are stated; may be empty |
+
+The record holds no dates, so preparing the same sources again gives the same file. The download date is in the
+getter's log (#330).
+
+### `interactions.tsv`
+
+One row per statement of the source.
+
+| Column | Value |
+|---|---|
+| `regulator` | the regulator as the source names it; gene identifiers are not mapped |
+| `regulator_type` | what the regulator is, e.g. `tf` |
+| `target`, `target_level` | the miRNA's miRBase accession at the source's level: `MIMAT…` with `mature`, `MI…` with `hairpin` |
+| `direction` | `1` activation, `-1` repression, `0` stated without a direction |
+| `evidence`, `reference`, `context` | as the source gives them (method, PubMed ID, tissue or cell type); may be empty |
+
+Sets are derived from the statements by the collection's `rule`.
+
+### Rules for every table
+
+- UTF-8, tab-separated text with a line feed after every line, the last too, no quoting; the header exactly as above;
+  every line with all fields.
+- Every field has a value unless the table says it may be empty. No field starts or ends with a blank or holds a tab or
+  line break.
+- Rows are sorted by their fields in column order, as text, and `sources` lists its files in file-name order. With
+  the single text form of each weight, a resource prepared twice from the same sources gives identical files.
+
+`mirna_knowledge.py validate <directory>` lists every failed rule of the tables; a table it cannot read (missing,
+header, line ends, field count, encoding) stops it with that error. `mirna_knowledge.write()` sorts the rows, writes
+them into a staged directory beside the target, validates them as read back, and then replaces the previous tables as a
+whole: a reader finds the old tables or the new ones, never a mixture, and a failed write changes nothing.
+
+## Identifiers
+
+The key is the miRBase accession, never a name. Accessions are kept across miRBase releases, names are not: between
+releases 22 and 23.1 nearly a third of the human mature names changed (`hsa-miR-107` became `hsa-miR-107-3p`, both
+`MIMAT0000104`), while most resources use the names of release 22 or older. A resource's names are resolved in the
+release it uses (`names_release`) only, and the record counts what could not be resolved.
+
+## Weights
+
+A weight carries membership and direction only. Evidence counts, scores and P values stay in `interactions.tsv` or the
+source; a collection's `rule` may use them to choose rows, never as weights.
+
+## Joining a collection to an object
+
+`smallrna_knowledge.py join` reads one collection of a `sets.tsv` and the route's object, and writes the sets as the
+object's miRNA features with a coverage table. The prepared tables do not depend on the route, the project or the
+workflow's miRBase release; the join is made at use.
+
+- **Key:** `mod['mirna'].var['mirbase_accession']`. No hairpin column is used, so the join is the same for an object
+  built from MirGeneDB, whose matures have an accession where its GFF has a miRBase alias.
+- **Identical sequences:** the member is the feature that carries the sequence's counts. A mature counted in the layers
+  (`counted_in` `all`) stands for itself; one counted under another name (`counted_in` `none`) is represented by the
+  counted mature of its `same_sequence` with its sequence. The join stops if there is none.
+- **Arm features** (`kind` `arm`) are in no set. A feature without a miRBase accession (a MirGeneDB mature without
+  alias) is never matched by itself, but carries a member whose identical sequence the route counts under it.
+- **One row per pair:** members that fall on one feature become one row. A feature given different weights by its
+  members leaves the set and is counted in `conflicts`.
+
+Output, one row per set and feature:
+
+| Column | Value |
+|---|---|
+| `source` | the set |
+| `target` | the feature (`mod['mirna'].var_names`) |
+| `weight` | its weight |
+
+This is decoupler's network as it is (`source`, `target`, `weight`). Split by `source`, it is limma's index lists:
+unsigned sets for `camera`, `cameraPR`, `fry`, `mroast` and `romer`, signed sets for `fry` and `mroast` as data frames
+of feature and weight (limma 3.68.5 in the R image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
+analysis's choice, not the join's.
+
+Coverage, one row per set of the collection, also a set the object holds no member of:
+
+| Column | Value |
+|---|---|
+| `collection`, `source` | the set |
+| `members` | its members in the collection |
+| `in_object` | those with a feature in the object |
+| `features` | the features in the joined set: its size |
+| `conflicts` | features left out because their members gave them different weights |
+
+## Offline
+
+Only the getters use the network, once per resource release. The prepared tables, the validator and the join read
+local files.
