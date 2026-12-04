@@ -1,5 +1,6 @@
-"""common/models.smk (docs/models.md): models from the configuration and a models file, model_defaults, the arguments a
-rule passes to its engine, and a standard target that does not depend on any of it. Snakemake dry runs."""
+"""common/models.smk (docs/models.md): models from the configuration and a models file, an analysis's defaults file, the
+arguments a rule passes to its engine, reruns, and a standard target that does not depend on any of it. Snakemake 9.7.1
+runs of a small Snakefile."""
 import os
 from pathlib import Path
 import subprocess
@@ -19,17 +20,17 @@ rule standard:
 
 rule de:
     output: "de/{{model}}.tsv"
-    params: args=lambda wildcards: model_args(wildcards.model)
-    shell: "engine {{params.args:q}} --output {{output}}"
+    params: args=lambda wildcards: model_args(wildcards.model, "defaults.yaml", reserved=["output"])
+    shell: "echo engine {{params.args:q}} --output {{output}} > {{output}}"
 
 rule de_all:
     input: lambda wildcards: expand("de/{{model}}.tsv", model=get_models())
 '''
-DEFAULTS = {'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp', 'alpha': 0.05}
+DEFAULTS = 'condition: Sample_Group\nmethod: limma-voom\nnormalization: tmmwsp\nalpha: 0.05\n'
 
 
 class Models(unittest.TestCase):
-    def run_snakemake(self, target, config, models_file=None):
+    def workdir(self, config, models_file=None, defaults=DEFAULTS):
         tmp = tempfile.TemporaryDirectory(prefix='models-')
         self.addCleanup(tmp.cleanup)
         work = Path(tmp.name)
@@ -37,19 +38,26 @@ class Models(unittest.TestCase):
         (work / 'config.yaml').write_text(yaml.safe_dump(config))
         if models_file is not None:
             (work / 'models.yaml').write_text(models_file)
+        if defaults is not None:
+            (work / 'defaults.yaml').write_text(defaults)
+        return work
+
+    def snakemake(self, work, target, dry=True):
         env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
         env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / '.cache'))
-        run = subprocess.run([str(Path(sys.executable).with_name('snakemake')), '-n', '-p', '--cores', '1', target],
-                             cwd=work, env=env, capture_output=True, text=True, timeout=120)
+        command = [str(Path(sys.executable).with_name('snakemake')), '-p', '--cores', '1', target] + (['-n'] if dry else [])
+        run = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, timeout=120)
         return run.returncode, run.stdout + run.stderr
 
+    def run_snakemake(self, target, config, models_file=None, defaults=DEFAULTS):
+        return self.snakemake(self.workdir(config, models_file, defaults), target)
+
     def commands(self, output):
-        prefix = 'Shell command: '
+        prefix = 'Shell command: echo '
         return sorted(line.strip()[len(prefix):] for line in output.splitlines() if line.strip().startswith(prefix + 'engine '))
 
     def test_models_from_the_configuration_and_the_file_over_the_defaults(self):
-        config = {'model_defaults': DEFAULTS, 'models_file': 'models.yaml',
-                  'models': {'treated_vs_control': {'ref_level': 'control', 'block': 'subject'}}}
+        config = {'models_file': 'models.yaml', 'models': {'treated_vs_control': {'ref_level': 'control', 'block': 'subject'}}}
         models = ('dose:\n'
                   '  condition: dose\n'
                   '  ref_level: "0"\n'
@@ -66,46 +74,66 @@ class Models(unittest.TestCase):
         self.assertEqual(self.commands(output), sorted([
             "engine --condition=dose '--contrasts=(low + high)/2 - control,high - low' --covariates=batch,sex "
             "'--formula=~ batch + sex + dose' --method=limma-voom --normalization=tmmwsp --ref_level=0 --robust=true "
-            "'--subset=tissue == '\"'\"'liver'\"'\"'' --output de/dose.tsv",
+            "'--subset=tissue == '\"'\"'liver'\"'\"'' --output de/dose.tsv > de/dose.tsv",
             "engine --alpha=0.05 --block=subject --condition=Sample_Group --method=limma-voom --normalization=tmmwsp "
-            "--ref_level=control --output de/treated_vs_control.tsv"]))
+            "--ref_level=control --output de/treated_vs_control.tsv > de/treated_vs_control.tsv"]))
 
     def test_the_standard_target_does_not_read_the_models(self):
-        for config, models in (({'models_file': 'missing.yaml'}, None),
-                               ({'models_file': 'models.yaml', 'models': {'a': {'ref_level': 'x'}}}, 'a:\n  ref_level: y\n'),
-                               ({'models': ['a'], 'model_defaults': 'tmm'}, None)):
-            code, output = self.run_snakemake('standard', config, models)
+        for config, models, defaults in (({'models_file': 'missing.yaml'}, None, None),
+                                         ({'models_file': 'models.yaml', 'models': {'a': {'ref_level': 'x'}}}, 'a:\n  ref_level: y\n', '[tmm]\n'),
+                                         ({'models': ['a'], 'models_file': ['b']}, None, DEFAULTS)):
+            code, output = self.run_snakemake('standard', config, models, defaults)
             self.assertEqual(code, 0, output)
             self.assertIn('touch standard.txt', output)
 
+    def test_a_changed_model_reruns_and_a_reordered_one_does_not(self):
+        work = self.workdir({'models_file': 'models.yaml'}, 'a:\n  ref_level: control\n  block: subject\n')
+        code, output = self.snakemake(work, 'de_all', dry=False)
+        self.assertEqual(code, 0, output)
+        (work / 'models.yaml').write_text('a:\n  block: subject\n  ref_level: control\n')
+        code, output = self.snakemake(work, 'de_all')
+        self.assertIn('Nothing to be done', output)
+        (work / 'models.yaml').write_text('a:\n  block: subject\n  ref_level: control\n  alpha: 0.01\n')
+        code, output = self.snakemake(work, 'de_all')
+        self.assertIn('rule de:', output)
+        self.assertIn('Params have changed since last execution', output)
+
     def test_errors_name_the_model_and_the_source(self):
         cases = [
-            ({'models_file': 'missing.yaml'}, None, 'models_file: missing.yaml does not exist'),
-            ({'models_file': 'models.yaml', 'models': {'a': {'ref_level': 'x'}, 'b': {}}}, 'a:\n  ref_level: y\nb: {}\nc: {}\n',
+            ({'models_file': 'missing.yaml'}, None, DEFAULTS, 'models_file: missing.yaml: No such file or directory'),
+            ({'models_file': ['b']}, None, DEFAULTS, "models_file must be a file name, not ['b']"),
+            ({'models_file': 'models.yaml', 'models': {'a': {'ref_level': 'x'}, 'b': {}}}, 'a:\n  ref_level: y\nb: {}\nc: {}\n', DEFAULTS,
              'models a, b defined both in models: of the configuration and in models.yaml (models_file): keep one'),
-            ({'models_file': 'models.yaml'}, '- a\n', 'models_file: models.yaml must map model names to models, not list'),
-            ({'models': ['a']}, None, 'models: must map model names to models, not list'),
-            ({'models': {'a/b': {}}}, None, "model name 'a/b': start with a letter or digit"),
-            ({'models': {'a': 'treated'}}, None, 'model a: a model maps keys to values, not str'),
-            ({'models': {'a': {'filter': {'min_count': 10}}}}, None, 'model a: filter is a mapping; model keys are flat'),
-            ({'models': {'a': {'contrasts': ['b - a', None]}}}, None, 'model a: contrasts must be a list of values, not of None'),
-            ({'models': {'a': {'exclude': ['S1,S2']}}}, None, "model a: exclude: 'S1,S2' holds a comma"),
-            ({'models': {'a': {'ref level': 'x'}}}, None, "model a: key 'ref level': start with a letter"),
-            ({'models': {'a': {}}, 'model_defaults': ['tmm']}, None, 'model_defaults: must map keys to values, not list'),
+            ({'models_file': 'models.yaml'}, 'a:\n  ref_level: x\nb: {}\na:\n  ref_level: y\n', DEFAULTS, "models.yaml: line 4: 'a' is defined twice"),
+            ({'models_file': 'models.yaml'}, '- a\n', DEFAULTS, 'models_file: models.yaml must be a mapping, not list'),
+            ({'models_file': 'models.yaml'}, '1:\n  ref_level: x\n', DEFAULTS, 'model name 1 is read as int: quote it'),
+            ({'models_file': 'models.yaml'}, 'no:\n  ref_level: x\n', DEFAULTS, 'model name False is read as bool: quote it'),
+            ({'models': ['a']}, None, DEFAULTS, 'models: must map model names to models, not list'),
+            ({'models': {'a/b': {}}}, None, DEFAULTS, "model name 'a/b': start with a letter or digit"),
+            ({'models': {'a\n': {}}}, None, DEFAULTS, "model name 'a\\n': start with a letter or digit"),
+            ({'models': {'a': 'treated'}}, None, DEFAULTS, 'model a: a model maps keys to values, not str'),
+            ({'models': {'a': {'filter': {'min_count': 10}}}}, None, DEFAULTS, 'model a: filter is a mapping; model keys are flat'),
+            ({'models': {'a': {'contrasts': ['b - a', None]}}}, None, DEFAULTS, 'model a: contrasts must be a list of values, not of None'),
+            ({'models': {'a': {'exclude': ['S1,S2']}}}, None, DEFAULTS, "model a: exclude: 'S1,S2' holds a comma"),
+            ({'models': {'a': {'ref level': 'x'}}}, None, DEFAULTS, "model a: key 'ref level': start with a letter"),
+            ({'models': {'a': {'output': '/elsewhere/a.tsv'}}}, None, DEFAULTS, 'model a: output is set by the rule itself, not by a model'),
+            ({'models_file': 'models.yaml'}, 'a:\n  formula: >\n    ~ batch +\n    dose\n', DEFAULTS,
+             "model a: formula: '~ batch + dose\\n' holds a line break or another control character; write it on one line"),
+            ({'models': {'a': {}}}, None, '[tmm]\n', 'the analysis defaults: defaults.yaml must be a mapping, not list'),
+            ({'models': {'a': {}}}, None, None, 'the analysis defaults: defaults.yaml: No such file or directory'),
         ]
-        for config, models, message in cases:
-            code, output = self.run_snakemake('de_all', config, models)
+        for config, models, defaults, message in cases:
+            code, output = self.run_snakemake('de_all', config, models, defaults)
             self.assertNotEqual(code, 0, message)
             self.assertIn(message, output)
+        work = self.workdir({'models_file': 'models'})
+        (work / 'models').mkdir()
+        code, output = self.snakemake(work, 'de_all')
+        self.assertNotEqual(code, 0, output)
+        self.assertIn('models_file: models: Is a directory', output)
         code, output = self.run_snakemake('de/b.tsv', {'models': {'a': {}}})
         self.assertNotEqual(code, 0, output)
         self.assertIn('no model b (models: a)', output)
-
-    def test_the_smallrna_defaults(self):
-        with open(ROOT / 'smallrna' / 'smallrna.config') as fh:
-            defaults = yaml.safe_load(fh)['model_defaults']
-        self.assertEqual(defaults, {'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp',
-                                    'filter': 'filterByExpr', 'alpha': 0.05, 'adjust': 'BH'})
 
 
 if __name__ == '__main__':

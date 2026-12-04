@@ -3,12 +3,12 @@
 One set of flat keys for statistical models, shared by the workflows, so that a key means the same thing in smallrna,
 rnaseq and later workflows (#548).
 
-Models are Level 3.
+Models drive Level 3 analyses: research on the delivered data, run on request after production.
 `multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
 may have errors or be out of date, which is handled during the analysis.
 The two never share a run.
-Production never reads analysis code or models, so a wrong model, a missing models file or a broken analysis cannot stop
-it ([Running an analysis](#running-an-analysis)).
+Production never reads analysis code, models or their defaults, so a wrong model, a missing models file or a broken
+analysis cannot stop it.
 
 ## Running an analysis
 
@@ -25,8 +25,15 @@ import os
 include: os.path.join(os.getcwd(), 'Snakefile')   # the project's own: same configuration, samples and outputs
 include: '../../common/models.smk'
 
+DE_DEFAULTS = src_gcf('de.defaults.yaml')          # this analysis's defaults, next to it
+
 rule de:
     ...
+    params:
+        script=src_gcf('scripts/de.R'),
+        args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=['counts', 'output'])
+    shell:
+        'Rscript {params.script} --counts {input.counts} --output {output} {params.args:q}'
 
 rule de_all:
     input: lambda wildcards: expand(..., model=get_models())
@@ -37,7 +44,7 @@ rule de_all:
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.
-- **CI** dry-runs each entry file before merge.
+- **Each entry file comes with dry-run tests**; the first, smallrna's differential expression, arrives with #564.
 
 ## Where models come from
 
@@ -57,11 +64,12 @@ paired:
 - **Models** come from `models:` in the project configuration and from the file `models_file:` names.
   - The file has the same form as `models:`: model names to models.
   - The workflow does not look for a models file it is not given.
-  - A model name defined in both is an error that names the model and both sources.
-  - A model's name is its output folder: letters, digits, `_`, `.` and `-`.
-- **Defaults** come from `model_defaults:` in `<workflow>/<workflow>.config`, a flat mapping of keys to values.
-  - A project can override single defaults in its configuration, for example `model_defaults: {alpha: 0.01}`.
-  - A model states only what differs, and a `null` in a model removes a default.
+  - A model name defined in both, or twice in the file, is an error.
+  - A model's name is its output folder: it starts with a letter or digit, and holds only letters, digits, `_`, `.` and
+    `-`. Quote a name that YAML would read as a number or a boolean, such as `"1"` or `"no"`.
+- **Defaults** are the analysis's own: a flat file next to its entry file, such as `smallrna/analysis/de.defaults.yaml`.
+  A model states only what differs, and a `null` in a model removes a default.
+  There are no project-wide defaults: a project's models state what the project needs.
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
 - **rnaseq** still uses a hand-edited include of its SARTools rules, its `load_model('models.yaml')` call and SARTools'
@@ -107,27 +115,23 @@ A workflow's engine documents which keys it supports, and stops on any other.
 
 ## From a model to its engine
 
-A rule passes a model to its engine as arguments, with the helpers in [common/models.smk](../common/models.smk):
+[common/models.smk](../common/models.smk) holds the helpers, functions only:
 
-```python
-rule smallrna_de:
-    ...
-    params:
-        script=src_gcf('rules/analysis/scripts/de.R'),
-        args=lambda wildcards: model_args(wildcards.model)
-    shell:
-        'Rscript {params.script} --counts {input.counts} --output {output} {params.args:q}'
-```
-
-- **Merge.** `model_args()` merges the model over `model_defaults`.
-- **Encoding.** Each key becomes `--<key>=<value>`, in key order:
-  - a list becomes one comma-separated value, and a comma inside an item is an error;
-  - `true` and `false` stay `true` and `false`;
-  - a `null` or an empty list leaves the argument out;
-  - a nested mapping is an error, because keys are flat.
+- **`get_models()`** returns the models of `models:` and of the models file.
+- **`model_args(name, defaults, reserved)`** merges the model over the analysis's defaults file and returns its
+  arguments, for `{params.args:q}`.
+  - Each key becomes `--<key>=<value>`, in key order.
+  - A list becomes one comma-separated value, and a comma inside an item is an error.
+  - `true` and `false` stay `true` and `false`.
+  - A `null` or an empty list leaves the argument out.
+  - A nested mapping, a line break or another control character in a value is an error.
+  - `reserved` lists the rule's own flags, such as `counts` and `output`. A model that sets one is an error, so it
+    cannot replace a rule's input or output.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**
   A changed model or a changed default reruns that model's job; reordering a file does not.
+  For this the params function takes only `wildcards`: Snakemake does not compare a params function that also takes
+  `input`.
 - **Quote levels that YAML would read as something else,** such as `ref_level: "no"` (YAML reads `no` as false) or
   `ref_level: "010"` (YAML reads `010` as 8).
 - **When errors appear.** `get_models()` and `model_args()` stop with a message when Snakemake plans an analysis
@@ -145,9 +149,3 @@ It must:
 - compare levels as text;
 - check values, sample-sheet columns, levels, `subset`, the formula and the contrasts, and stop with a message;
 - write a record of what ran, with its package versions, beside its results.
-
-## Defaults per workflow
-
-| Workflow | `model_defaults` |
-| --- | --- |
-| smallrna | `condition: Sample_Group`, `method: limma-voom`, `normalization: tmmwsp`, `filter: filterByExpr`, `alpha: 0.05`, `adjust: BH` |
