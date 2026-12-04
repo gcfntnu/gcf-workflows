@@ -1520,6 +1520,11 @@ def test_a_lookalike_unit_without_lookalike_reads_is_on_neither_side_of_the_pool
     assert benchmark.lookalike_pooled(scored, ['rRNA-lookalike', 'tRNA-lookalike']) == {'lookalike_as_mirna': 0.1}
     strata = benchmark.lookalike_pooled(scored, ['tRNA-lookalike'], lambda i: 'high')
     assert all(math.isnan(v) for v in strata.values())
+    # nor to the report's ranking of the miRNAs with the most look-alike reads (#581 review)
+    looks = [{'unit': 'rRNA-lookalike', 'read': 'AAAA', 'resembles': 'm1'}, {'unit': 'tRNA-lookalike', 'read': 'CCCC', 'resembles': 'm2'}]
+    scores = {'truth': {u: (float('nan'), v[1], {}, {}) for u, v in scored.items()}, 'r': scored}
+    lines = benchmark.lookalike_lines(list(scored), looks, scores, [], ['r'], {'r': {}}, None, str, '{:.2f}'.format)
+    assert [line for line in lines if line.startswith('- r:')] == ['- r: m1 10']
 
 
 @pytest.mark.parametrize('extra', [(), ('--no-probes',)])

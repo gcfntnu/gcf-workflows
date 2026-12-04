@@ -34,7 +34,6 @@ import math
 import os
 import re
 import sys
-import tempfile
 from urllib.parse import unquote
 
 import mirgff3
@@ -51,10 +50,10 @@ def matures_on_hairpins(path):
     """{hairpin Name: {(mature Name, MIMAT accession): {1-based start on the hairpin}}} of a miRBase GFF3: miRNA lines
     by their Derives_from primary transcript, with the mature's start counted from the hairpin's 5' end (strand-aware).
     A name can stand for matures of several accessions, so a mature is matched by both. A hairpin at several loci can
-    have primary transcripts with suffixed IDs (MI0000001_2, Alias MI0000001) that its matures name by the bare
-    accession: a mature takes the locus of that accession on its chromosome and strand that contains it (#579). A mature
-    no such locus contains gets no start, so the start of its reads is not checked."""
-    primary, derived = {}, collections.defaultdict(lambda: collections.defaultdict(set))
+    have primary transcripts with suffixed IDs (MI0000001_2, Alias MI0000001), and a mature can name either ID: it takes
+    every locus of that accession (the named record's Alias) on its chromosome and strand that contains it (#579, #581
+    review). A mature no such locus contains gets no start, so the start of its reads is not checked."""
+    primary, derived, accession_of = {}, collections.defaultdict(lambda: collections.defaultdict(set)), {}
     loci = collections.defaultdict(list)   # accession -> primary IDs
     with open(path) as fh:
         for line in fh:
@@ -64,6 +63,7 @@ def matures_on_hairpins(path):
             attrs = dict(a.split('=', 1) for a in cols[8].split(';') if '=' in a)
             if cols[2] == 'miRNA_primary_transcript':
                 primary[attrs['ID']] = (attrs['Name'], cols[0], int(cols[3]), int(cols[4]), cols[6])
+                accession_of[attrs['ID']] = attrs.get('Alias') or attrs['ID'].split('_')[0]
                 for accession in {attrs['ID'], attrs['ID'].split('_')[0], attrs.get('Alias', attrs['ID'])}:
                     loci[accession].append(attrs['ID'])
             elif cols[2] == 'miRNA' and 'Derives_from' in attrs:
@@ -72,11 +72,11 @@ def matures_on_hairpins(path):
     out = collections.defaultdict(lambda: collections.defaultdict(set))
     for parent, matures in derived.items():
         for key, spans in matures.items():
+            siblings = list(dict.fromkeys(loci.get(accession_of.get(parent, parent), [])))   # the named record's Alias
             for chrom, s, e, strand in spans:
-                held = [p for p in dict.fromkeys(loci.get(parent, [])) if primary[p][1:2] == (chrom,) and primary[p][4] == strand
+                held = [p for p in siblings if primary[p][1:2] == (chrom,) and primary[p][4] == strand
                         and primary[p][2] <= s and e <= primary[p][3]]
-                anywhere = loci.get(parent) or ([parent] if parent in primary else [])
-                name = primary[held[0]][0] if held else primary[anywhere[0]][0] if anywhere else None
+                name = primary[held[0]][0] if held else primary[parent][0] if parent in primary else primary[siblings[0]][0] if siblings else None
                 if name is None:
                     continue
                 starts = out[name][key]   # the mature is on the hairpin even when no locus gives its start
@@ -250,11 +250,12 @@ def main(argv=None):
 
     # two passes over the route's mirGFF3 (#579, #581 review): the first counts the rows and those left out, for the
     # header; the second writes the header and the body into a temporary file beside the output, renamed over it when
-    # complete, so one copy is on disk at a time and a failure leaves no partial output
-    written = [0]
+    # complete, so one copy is on disk at a time and a failure leaves no partial output. The second pass must find the
+    # header, rows and omissions of the first: an input changed in between stops the run
+    written = [0, 0]
 
-    def count(line):
-        written[0] += 1
+    def count(line, which=0):
+        written[which] += 1
     with open(args.gff) as fh:
         header, _, left_out = convert(fh, features, parent_of, lambda read: '', count)
     if not any(h.startswith('## source-ontology: miRBase') for h in header):
@@ -265,13 +266,21 @@ def main(argv=None):
         args.mirbase_hairpins.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_hairpins),
         args.mirbase_gff.split('/')[-1], unitas_mirgff3.sha256(args.mirbase_gff))
     coldata = [h for h in header if h.startswith('## COLDATA')]
-    handle, partial = tempfile.mkstemp(prefix='.mirtop-', dir=os.path.dirname(os.path.abspath(args.output)))
+    output = os.path.abspath(args.output)
+    partial = os.path.join(os.path.dirname(output), '.{}.{}.partial'.format(os.path.basename(output), os.getpid()))
     try:
-        with os.fdopen(handle, 'w') as out, open(args.gff) as fh:
+        # mode 0666 less the umask, as for any output (mkstemp's 0600 would make a shared export owner-only; #581 review)
+        with os.fdopen(os.open(partial, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o666), 'w') as out, open(args.gff) as fh:
             for line in [h for h in header if not h.startswith('## COLDATA')] + [note, extra] + coldata:
                 out.write(line + '\n')
-            convert(fh, features, parent_of, mirtop_uid(), lambda line: out.write(line + '\n'))
-        os.replace(partial, args.output)
+
+            def write(line):
+                count(line, 1)
+                out.write(line + '\n')
+            again, _, left_again = convert(fh, features, parent_of, mirtop_uid(), write)
+        if (again, written[1], left_again) != (header, written[0], left_out):
+            fail('{}: changed while it was converted (header, rows or rows left out differ between the two passes)'.format(args.gff))
+        os.replace(partial, output)
     finally:
         if os.path.exists(partial):
             os.remove(partial)

@@ -1963,7 +1963,7 @@ GENOME_CI_KEYS = ['recovered', 'precision', 'exact', 'misassigned', 'near_spill'
 def lookalike_lines(units, looks, scores, rows, methods, point, stratum, label, rnd):
     """The report's section on the near look-alike probe samples (#550): per unit its windows, the matures they
     resemble and each method's share counted as miRNAs; by the MirGeneDB stratum of the miRNA they land on; and the
-    miRNAs with the most of them."""
+    miRNAs with the most of them, from the units whose probe samples hold look-alike reads, as lookalike_pooled (#581 review)."""
     resembled = collections.defaultdict(set)
     for row in looks:
         resembled[row['unit']].update(i for i in row['resembles'].split(',') if i)
@@ -1988,7 +1988,8 @@ def lookalike_lines(units, looks, scores, rows, methods, point, stratum, label, 
     for name in methods:
         total = collections.Counter()
         for u in units:
-            total.update(scores[name][u][2])
+            if scores[name][u][1] > 0:   # a carrier-only probe has no look-alike reads to misassign
+                total.update(scores[name][u][2])
         top = [(i, v) for i, v in sorted(total.items(), key=lambda item: (-round(item[1], 6), item[0]))[:8] if v >= 1]
         if top:
             landed_lines.append('- {}: '.format(name) + '; '.join('{} {:.0f}{}'.format(label(i), v, '' if i in every else ' (resembled by none)')

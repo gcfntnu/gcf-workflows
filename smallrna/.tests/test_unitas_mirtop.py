@@ -1,6 +1,7 @@
 """The route's mirGFF3 as mirtop reads it (#549, unitas_mirtop.py): miRBase IDs, whole read counts, UIDs, and the rows
 mirtop cannot take left out. mirtop itself is not needed: UIDs come from a stand-in, except in the last test, which
 runs where mirtop is installed (its image)."""
+import os
 import subprocess
 import sys
 
@@ -147,6 +148,10 @@ def test_a_mature_takes_its_start_from_the_locus_that_holds_it(tmp_path):
     for order in (rows, [rows[1], rows[0], rows[2]]):
         gff.write_text('\n'.join(order) + '\n')
         assert unitas_mirtop.matures_on_hairpins(gff)['hsa-mir-7'][('hsa-miR-7', 'MIMAT7')] == {11, 17}
+    # #581 review: a mature that names the suffixed ID, held by its sibling locus only, gets that locus's start
+    gff.write_text('\n'.join([rows[0], 'chr9\t.\tmiRNA_primary_transcript\t501\t580\t.\t+\t.\tID=MI7_2;Alias=MI7;Name=hsa-mir-7',
+                              rows[2].replace('Derives_from=MI7', 'Derives_from=MI7_2')]) + '\n')
+    assert unitas_mirtop.matures_on_hairpins(gff)['hsa-mir-7'][('hsa-miR-7', 'MIMAT7')] == {11}
 
 
 def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
@@ -166,19 +171,38 @@ def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
 
 def test_the_output_is_written_whole_or_not_at_all(tmp_path, monkeypatch):
     """#581 review: the export goes to a temporary file beside the output, renamed over it when complete: a failure
-    leaves the earlier output as it was and no temporary file."""
+    leaves the earlier output as it was and no temporary file. The file has the mode any output gets (0666 less the
+    umask), and an input that changes between the two passes stops the run."""
     base = route(tmp_path)
-    header, rows = converted(base, monkeypatch)
+    mask = os.umask(0o022)
+    try:
+        header, rows = converted(base, monkeypatch)
+    finally:
+        os.umask(mask)
     output = base / 'mirtop.gff'
     before = output.read_text()
-    assert not list(base.glob('.mirtop-*')) and any(h.startswith('## MIRTOP: ') for h in header)
+    assert not list(base.glob('.mirtop.gff.*')) and any(h.startswith('## MIRTOP: ') for h in header)
+    assert output.stat().st_mode & 0o777 == 0o644
 
     def broken(read):
         raise SystemExit('stop')
     monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: broken)   # fails in the writing pass
     with pytest.raises(SystemExit):
         unitas_mirtop.main(args(base, output))
-    assert output.read_text() == before and not list(base.glob('.mirtop-*'))
+    assert output.read_text() == before and not list(base.glob('.mirtop.gff.*'))
+
+    # the samples swapped in the input between the passes: the header the first pass read no longer fits the counts
+    monkeypatch.setattr(unitas_mirtop, 'mirtop_uid', lambda: (lambda read: 'uid-' + read))
+    convert, calls = unitas_mirtop.convert, []
+
+    def changing(lines, *rest):
+        calls.append(1)
+        lines = list(lines)
+        return convert([line.replace('## COLDATA: ', '## COLDATA: x,') for line in lines] if len(calls) == 2 else lines, *rest)
+    monkeypatch.setattr(unitas_mirtop, 'convert', changing)
+    with pytest.raises(SystemExit, match='changed while it was converted'):
+        unitas_mirtop.main(args(base, output))
+    assert output.read_text() == before and not list(base.glob('.mirtop.gff.*'))
 
 
 def test_the_rows_of_a_read_must_follow_each_other():
