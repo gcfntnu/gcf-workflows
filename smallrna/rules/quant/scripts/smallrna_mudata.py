@@ -16,6 +16,7 @@ mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
 import collections
+import collections.abc
 import re
 import sys
 
@@ -168,20 +169,20 @@ def isomir_var(rows):
 
 
 def window_errors(window, placed):
-    """The contract's rules for uns['placement_window'] (mirgff3.WINDOW_KEYS, whole numbers) and the placed isomiR
-    rows, which must lie inside it."""
-    try:
-        limits = {key: int(window[key]) for key in mirgff3.WINDOW_KEYS}
-        if set(window) != set(limits) or any(limits[key] != window[key] or limits[key] < 0 for key in limits):
-            raise ValueError
-    except (KeyError, TypeError, ValueError):
-        return ["uns['placement_window'] must record {} as whole numbers".format(', '.join(mirgff3.WINDOW_KEYS))]
-    fields = placed[['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']]
-    if fields.isna().any().any():
+    """The contract's rules for uns['placement_window'] (mirgff3.WINDOW_KEYS, each a non-negative integer, not a
+    Boolean) and the placed isomiR rows, whose integer variant fields must lie inside it."""
+    fields = ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv']
+    if not isinstance(window, collections.abc.Mapping) or set(window) != set(mirgff3.WINDOW_KEYS) or \
+            not all(isinstance(v, (int, np.integer)) and not isinstance(v, (bool, np.bool_)) and v >= 0 for v in window.values()):
+        return ["uns['placement_window'] must record {} as non-negative integers".format(', '.join(mirgff3.WINDOW_KEYS))]
+    if not all(pd.api.types.is_integer_dtype(placed[c]) for c in fields):
+        return ['isomir: the variant fields {} must be integers'.format(', '.join(fields))]
+    if placed[fields].isna().any().any():
         return []  # reported as missing variant fields
-    fields = fields.astype('int64')
-    if (fields[['iso_5p', 'iso_3p']].abs() > limits['max_offset']).any().any() or (fields['iso_add3p'] > limits['max_added']).any() or \
-            (fields['iso_snv'] > limits['max_substitutions']).any():
+    offset, added, snv = (int(window[k]) for k in mirgff3.WINDOW_KEYS)
+    values = {c: placed[c].to_numpy(dtype='int64') for c in fields}  # signed bounds, no abs(): no overflow at the minimum
+    if any(((values[c] < -offset) | (values[c] > offset)).any() for c in ('iso_5p', 'iso_3p')) or \
+            ((values['iso_add3p'] < 0) | (values['iso_add3p'] > added)).any() or ((values['iso_snv'] < 0) | (values['iso_snv'] > snv)).any():
         return ["isomir: a placed row lies outside uns['placement_window']"]
     return []
 

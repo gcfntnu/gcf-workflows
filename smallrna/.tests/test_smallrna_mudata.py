@@ -287,9 +287,11 @@ def test_sample_ids_are_read_as_written(tmp_path):
 def test_the_placement_window_is_the_one_the_reads_were_placed_in(built, tmp_path):
     """The window bounds the offsets and tails a placed row can have, so the object records it, from the mirGFF3 header
     (the file's own record of its placement), as whole numbers that read back from the file."""
-    _, mdata = built
+    base, mdata = built
     window = {k: v.item() if hasattr(v, 'item') else v for k, v in dict(mdata.uns['placement_window']).items()}
     assert window == {'max_offset': 3, 'max_added': 3, 'max_substitutions': 1} and all(isinstance(v, int) for v in window.values())
+    # as a written object reads back (other tests change the shared one), the window is valid
+    assert smallrna_mudata.check(mudata.read_h5mu(base / 'unitas.h5mu')) == []
     files = inputs(tmp_path)
     gff = files['gff'].read_text()
     # a file placed in another window: the object records the file's, not this code's constants
@@ -411,6 +413,13 @@ def set_layer(mdata, layer, value):
     (lambda m: m.uns.pop('placement_window'), "uns['placement_window'] must record max_offset, max_added, max_substitutions"),
     (lambda m: m.uns['placement_window'].pop('max_added'), "uns['placement_window'] must record"),
     (lambda m: m.uns['placement_window'].__setitem__('max_offset', 2.5), "uns['placement_window'] must record"),
+    # a Boolean converts to 1, infinity overflows int(): both are malformed limits, not a traceback (#580 review)
+    (lambda m: m.uns['placement_window'].__setitem__('max_substitutions', True), "uns['placement_window'] must record"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_substitutions', float('inf')), "uns['placement_window'] must record"),
+    (lambda m: m.uns['placement_window'].__setitem__('max_offset', -1), "uns['placement_window'] must record"),
+    # a fractional offset is not truncated into the window (#580 review)
+    (lambda m: set_var(m, 'isomir', 'iso_3p', m.mod['isomir'].var['iso_3p'].astype('Float64').mask(m.mod['isomir'].var['iso_3p'] != 0, 3.5)),
+     'the variant fields iso_5p, iso_3p, iso_add3p, iso_snv must be integers'),
     # the fixture has a read trimmed at the 5' end and tailed reads: a narrower window than they were placed in
     (lambda m: m.uns['placement_window'].__setitem__('max_offset', 0), "a placed row lies outside uns['placement_window']"),
     (lambda m: m.uns['placement_window'].__setitem__('max_added', 0), "a placed row lies outside uns['placement_window']"),

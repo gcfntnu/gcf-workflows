@@ -321,6 +321,9 @@ rule unitas_mirgff3:
 # from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator. It holds
 # what downstream analysis needs; provenance and QC are recorded elsewhere (#549).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
+# Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
+smallrna_mudata_revision = '0: placement_window'
+
 rule unitas_mudata:
     input:
         gff = rules.unitas_mirgff3.output.gff,
@@ -331,7 +334,10 @@ rule unitas_mudata:
     output:
         join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
     params:
-        script = src_gcf('scripts/smallrna_mudata.py')
+        script = src_gcf('scripts/smallrna_mudata.py'),
+        # The object's contract revision, here for Snakemake's params trigger alone: changing it rebuilds an object
+        # written under an earlier draft (the validator would reject it downstream), from the retained mirGFF3.
+        contract_revision = smallrna_mudata_revision
     container:
         'docker://' + config['docker']['scanpy']
     shell:
