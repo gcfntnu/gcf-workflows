@@ -236,7 +236,30 @@ no terms of use for the data (`none stated`); its authors ask to be cited.
 A weight carries membership and direction only. Evidence counts, scores and P values stay in `interactions.tsv` or the
 source; a collection's `rule` may use them to choose rows, never as weights.
 
+## Building and finding the tables
+
+No target of the smallrna workflow builds the tables. In a project directory:
+
+```bash
+snakemake --cores 1 mirbase_collections transmir mirpathdb
+snakemake --cores 1 --summary mirbase_collections transmir mirpathdb | grep sets.tsv
+```
+
+The second command lists the current table directories; earlier builds, under other digests, stay beside them.
+TransmiR and miRPathDB are downloaded from the release store, so `winecellar.url` must be set
+([configuration](../../docs/configuration.md#paths)).
+
 ## Joining a collection to an object
+
+In the `scanpy` image (pandas and mudata), from the project directory, with `tables` a directory the summary lists
+and the route's object under the interim directory (`data/tmp` by default, `interim_dir` or `GCF_INTERIM`):
+
+```bash
+python src/gcf-workflows/smallrna/rules/quant/scripts/smallrna_knowledge.py join --sets "$tables/sets.tsv" \
+    --collection transmir_literature --object data/tmp/smallrna/quant/unitas/unitas.h5mu --output net.tsv --coverage coverage.tsv
+```
+
+A signed collection (`transmir_literature_signed`) is joined the same way, here to `signed.tsv`.
 
 `smallrna_knowledge.py join` reads one collection of a `sets.tsv` and the route's object, and writes the sets as the
 object's miRNA features with a coverage table. The prepared tables do not depend on the route, the project or the
@@ -262,8 +285,22 @@ Output, one row per set and feature:
 
 This is decoupler's network as it is (`source`, `target`, `weight`). Split by `source`, it is limma's index lists:
 unsigned sets for `camera`, `cameraPR`, `fry`, `mroast` and `romer`, signed sets for `fry` and `mroast` as data frames
-of feature and weight (limma 3.68.5 in the R image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
+of feature and weight (limma 3.68.5 in the `sartools` image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
 analysis's choice, not the join's.
+
+```r
+net <- read.delim("net.tsv")                                   # an unsigned collection
+sets <- split(net$target, net$source)                          # camera, cameraPR, fry, mroast, romer
+camera(y, sets, design, contrast = 2)
+snet <- read.delim("signed.tsv")                               # a signed collection
+signed <- lapply(split(snet[, c("target", "weight")], snet$source), function(s) { rownames(s) <- NULL; s })   # fry, mroast
+fry(y, signed, design, contrast = 2)
+```
+
+Here `y` is an `EList` or matrix whose row names are the object's miRNA features. `camera` and `fry` drop members
+without a row in `y` and keep a set none is left of, with `NGenes` 0 and no P value. decoupler is not in the `scanpy`
+image; its methods use the weights and skip a set with fewer than `tmin` features in the data (5 by default in decoupler
+2.2), which leaves out most small sets.
 
 Coverage, one row per set of the collection, also a set the object holds no member of:
 
@@ -274,6 +311,21 @@ Coverage, one row per set of the collection, also a set the object holds no memb
 | `in_object` | those with a feature in the object |
 | `features` | the features in the joined set: its size |
 | `conflicts` | features left out because their members gave them different weights |
+
+## Limits
+
+- Curated sets follow the literature, so well-studied miRNAs are in many sets and a set's members are those someone
+  studied.
+- Pathway sets rest on target-interaction evidence and inherit its bias towards studied miRNAs and genes.
+- Many sets are small against the few hundred miRNAs a sample expresses: at miRPathDB's highest tier most rat sets have
+  one member. The coverage table shows each set's size in the object.
+- TransmiR and miRPathDB name miRNAs in miRBase 22 and 21, so miRNAs added later are in none of their sets. A mature
+  renamed since keeps its accession and joins; one whose accession miRBase has removed since has no feature in the
+  object and is counted in coverage as a member not in the object. The reference collections use the configured
+  release.
+- A collection exists for an organism only where the resource has it; there is no transfer between species. In an
+  object built from MirGeneDB, a feature whose MirGeneDB entry has no miRBase alias is matched only through an
+  identical mature that has one (see the join's identical sequences).
 
 ## Offline
 

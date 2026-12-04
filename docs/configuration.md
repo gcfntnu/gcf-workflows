@@ -153,6 +153,11 @@ For the first three, a **nonempty** project value wins, then the environment var
 An empty project value falls through to the environment variable.
 The directories are created when the workflow loads. Relative paths are relative to the Snakemake working directory.
 
+**Release store (`winecellar.url`).** Getters of references GCF builds or archives download them from
+`<winecellar.url>/<resource>/<release>/`: the UNITAS dumps, the miRge3 libraries and the TransmiR and miRPathDB sources,
+among others. The key is in no shared configuration file; the site sets it, for example in the `GCF_SECRET` file. Without
+it the URLs are relative and those downloads fail.
+
 **Custom reference directory (`ref_dir` / `GCF_REFDIR`).** All reader families use a nonempty project `ref_dir`, then a nonempty `GCF_REFDIR`, then their configured getter-managed database.
 Empty strings and YAML null values do not suppress an environment default.
 This applies to `gcfdb/reference_db.db` (rnaseq, singlecell, smallrna and wgs) and the metagenome/microbiome `rules/reference_db.smk` readers.
