@@ -148,6 +148,72 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 
 Unsupported values of these keys stop the workflow at load, except the tiny-count counting rules (`five_prime_offsets`, `three_prime_extension`, `strand`, `length`), which the `tinyrna_features` job checks when it writes the Features Sheet. Precedence between these sources is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
 
+## miRNA knowledge resources
+
+miRNA sets from public resources, prepared as tables keyed by the mature's miRBase accession for enrichment and regulator
+analyses (#582): miRBase's seed families and genomic clusters, TransmiR's transcription factor → miRNA sets (unsigned and
+signed) and miRPathDB's GO, Reactome and WikiPathways sets. The tables and the join are defined in the
+[knowledge-resource contract](docs/knowledge-resources.md); releases, names and terms of each resource are in
+[gcfdb/README.md](../gcfdb/README.md#mirna-knowledge-resources). No target of the workflow builds or reads them, and the
+enrichment analysis is not part of the workflow yet.
+
+**Build** them for the project's organism, in the project directory:
+
+```bash
+snakemake --cores 1 mirbase_collections transmir mirpathdb
+```
+
+TransmiR and miRPathDB are downloaded from the release store, so `winecellar.url` must be set (see
+[configuration](../docs/configuration.md#paths)). Only these getters use the network; the tables and the join are read
+from local files.
+
+**Find** the tables. Their directory is named by a digest, and earlier builds stay beside the current ones; `--summary`
+lists the current ones:
+
+```bash
+snakemake --cores 1 --summary mirbase_collections transmir mirpathdb | grep sets.tsv
+```
+
+**Join** one collection to a route's object, in the `scanpy` image (pandas and mudata):
+
+```bash
+python src/gcf-workflows/smallrna/rules/quant/scripts/smallrna_knowledge.py join --sets <tables>/sets.tsv --collection transmir_literature \
+    --object quant/unitas/unitas.h5mu --output net.tsv --coverage coverage.tsv
+```
+
+`net.tsv` has one row per set and feature: `source` (the set), `target` (the object's miRNA feature) and `weight`. A
+mature counted under an identical sequence's name is represented by that feature. `coverage.tsv` gives, per set, its
+members, those in the object and its size in the object; a minimum set size is the analysis's choice.
+
+**Read** `net.tsv` as decoupler's network as it is, or split by `source` as limma's index lists (limma 3.68.5 in the
+`sartools` image), with `y` an `EList` or matrix whose row names are the object's miRNA features:
+
+```r
+net <- read.delim("net.tsv")
+sets <- split(net$target, net$source)                          # camera, cameraPR, fry, mroast, romer
+signed <- lapply(split(net[, c("target", "weight")], net$source), function(s) { rownames(s) <- NULL; s })   # fry, mroast
+camera(y, sets, design, contrast = 2)
+fry(y, signed, design, contrast = 2)
+```
+
+Signed sets (`transmir_literature_signed`, weights +1 and −1) belong in `fry` and `mroast`, not `camera` (see the
+[contract](docs/knowledge-resources.md#joining-a-collection-to-an-object)). `camera` and `fry` drop members without a
+row in `y` and keep a set none is left of, with `NGenes` 0 and no P value. decoupler is not in the `scanpy` image; its
+methods use the weights and skip a set with fewer than `tmin` features in the data (5 by default in decoupler 2.2), which
+leaves out most small sets.
+
+**Limits.**
+
+- Curated sets follow the literature, so well-studied miRNAs are in many sets and a set's members are those someone
+  studied.
+- Pathway sets rest on target-interaction evidence and inherit its bias towards studied miRNAs and genes.
+- Many sets are small against the few hundred miRNAs a sample expresses: at miRPathDB's highest tier most rat sets have
+  one member. `coverage.tsv` shows each set's size in the object.
+- The resources name miRNAs in miRBase 22 or older (TransmiR 22, miRPathDB 21), so miRNAs added later are in none of their
+  sets. A name miRBase has dropped since is resolved, but the workflow's release has no feature for it.
+- A collection exists for an organism only where the resource has it; there is no transfer between species. In an
+  object built from MirGeneDB, a feature whose MirGeneDB entry has no miRBase alias is in no set.
+
 ## Tests
 
 - `smallrna/.tests`: synthetic dry-run fixture (NEXTflex v3, `mus_musculus`, four samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-small-rna.yml`).
@@ -160,6 +226,7 @@ A dry run shows only that the job graph can be built. See [what the checks prove
 
 - [`methods.txt`](methods.txt): methods text for reports. It is not read by the workflow.
 - [Quantification benchmark](benchmark/README.md)
+- [miRNA knowledge-resource tables](docs/knowledge-resources.md)
 - [Architecture](../docs/architecture.md), [configuration](../docs/configuration.md), [reference data](../gcfdb/README.md)
 
 ## Credits

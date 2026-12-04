@@ -159,6 +159,15 @@ Report rendering and content comparison are integration steps outside these chec
    - `gcfdb/.tests` (the guard against hardcoded roots)
    - dry runs of the affected workflows
 3. Document the database's identity and any reduced test variant in [gcfdb/README.md](../gcfdb/README.md).
+4. **A miRNA knowledge resource** (miRNA sets or regulator–miRNA relations, #582) is a getter as above with:
+   - each source file's SHA-256 pinned in `gcfdb/checksums/<name>.sha256` and checked when downloaded and before every
+     build; a source on an unreliable or unversioned host is archived in the release store (`winecellar.url`) and
+     downloaded from there
+   - a prepare script in `gcfdb/scripts/` that resolves names with the miRBase name table in the one release they are
+     in, stops above a stated share of unresolved names and writes the tables with `mirna_knowledge.write`
+   - the tables named by a digest of the checksum file, the script, the table writer and the name table's identity
+   - a section in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md) and a row in the
+     resource table of [gcfdb/README.md](../gcfdb/README.md#mirna-knowledge-resources)
 
 ### Add a workflow
 
