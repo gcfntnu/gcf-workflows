@@ -132,9 +132,9 @@ The links are not found by sequence alone, because a short mature also lies by c
 GFF3 links to an accession missing from the release's FASTA are left out; the build's record counts them.
 
 The sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` with their SHA-256 pinned in
-`gcfdb/checksums/mirbase_names.sha256`. The table is named by a digest of that file and the script
+`gcfdb/checksums/mirbase_names.sha256`. The table is named by a digest of that file and the build scripts
 (`EXT_DIR/mirbase/<organism>/names/mirbase_names.<digest>.tsv`, with `mirbase_hairpin_matures.<digest>.tsv`), so a
-change to either gives new files beside the old ones.
+change to any of them gives new files beside the old ones.
 
 ## Weights
 

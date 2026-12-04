@@ -207,16 +207,18 @@ def checksums():
 
 def names_id():
     digest = hashlib.sha256()
-    for path in (CHECKSUMS, SCRIPT):
+    for path in (CHECKSUMS, SCRIPT, SCRIPT.parent / 'mirbase_species_fasta.py'):
         digest.update(hashlib.sha256(path.read_bytes()).digest())
     return digest.hexdigest()[:12]
 
 
 class GetterTests(unittest.TestCase):
     def test_every_served_release_has_its_sources_pinned(self):
-        releases = re.search(r"MIRBASE_RELEASES = \(([^)]*)\)", (ROOT / 'gcfdb/mirbase.db').read_text()).group(1)
-        expected = {'release-{}/{}'.format(r, f) for r in re.findall(r"'([^']+)'", releases)
-                    for f in ('mature.fa', 'hairpin.fa', 'hsa.gff3', 'mmu.gff3', 'rno.gff3')}
+        getter = (ROOT / 'gcfdb/mirbase.db').read_text()
+        releases = re.findall(r"'([^']+)'", re.search(r"MIRBASE_RELEASES = \(([^)]*)\)", getter).group(1))
+        species = re.findall(r":\s*'([a-z]+)'", re.search(r"MIR_ORG = \{([^}]*)\}", getter).group(1))
+        self.assertEqual(sorted(species), ['hsa', 'mmu', 'rno'])
+        expected = {'release-{}/{}'.format(r, f) for r in releases for f in ['mature.fa', 'hairpin.fa'] + [s + '.gff3' for s in species]}
         self.assertEqual(set(checksums()), expected)
         self.assertTrue(all(re.fullmatch(r'[0-9a-f]{64}', s) for s in checksums().values()))
 

@@ -5,8 +5,8 @@ resolved with it in the release their names come from, never across releases.
 
 The sources (mature.fa, hairpin.fa and the organism's GFF3 of each release) are kept as downloaded under
 `EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256 in checksums/mirbase_names.sha256; a changed
-download stops the build. The table and its links are named by a digest of that checksum file and the script
-(MIRBASE_NAMES_ID), as the corrected GFF3 is (mirbase.db): a change to either gives new files beside the old ones.
+download stops the build. The table and its links are named by a digest of that checksum file and the build scripts
+(MIRBASE_NAMES_ID), as the corrected GFF3 is (mirbase.db): a change to any of them gives new files beside the old ones.
 These rules leave mirbase.db's rules for the configured release unchanged.
 """
 import hashlib
@@ -35,9 +35,10 @@ def mirbase_names_checksums():
 
 
 def mirbase_names_id():
-    """The first 12 hex digits of a SHA-256 over the SHA-256 of the checksum file and of the build script."""
+    """The first 12 hex digits of a SHA-256 over the SHA-256 of the checksum file, the build script and the FASTA reader
+    it imports."""
     digest = hashlib.sha256()
-    for name in ('checksums/mirbase_names.sha256', 'scripts/mirbase_names.py'):
+    for name in ('checksums/mirbase_names.sha256', 'scripts/mirbase_names.py', 'scripts/mirbase_species_fasta.py'):
         with open(src_gcf(name), 'rb') as source:
             digest.update(hashlib.sha256(source.read()).digest())
     return digest.hexdigest()[:12]
@@ -68,7 +69,7 @@ rule mirbase_names_download:
         join(MIRBASE_DOWNLOADS, 'logs', 'release-{release}_{name}.log')
     wildcard_constraints:
         release = '|'.join(re.escape(r) for r in MIRBASE_RELEASES),
-        name = r'mature\.fa|hairpin\.fa|hsa\.gff3|mmu\.gff3|rno\.gff3'
+        name = '|'.join(re.escape(n) for n in ['mature.fa', 'hairpin.fa'] + ['{}.gff3'.format(o) for o in sorted(set(MIR_ORG.values()))])
     shell:
         """
         wget {params.proxy} -q -O {output}.download {params.url}

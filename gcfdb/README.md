@@ -120,7 +120,7 @@ Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`
 served miRBase release, and the matures of each hairpin (GFF3 `Derives_from`, and by sequence for matures without a GFF3
 row). Its sources are kept as downloaded under `EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256
 in [`checksums/mirbase_names.sha256`](checksums/mirbase_names.sha256); the table and its links are named by a digest of
-that file and the script. The rules of `mirbase.db` for the configured release are unchanged.
+that file and the build scripts. The rules of `mirbase.db` for the configured release are unchanged.
 
 ### Langmead prebuilt Kraken databases
 
