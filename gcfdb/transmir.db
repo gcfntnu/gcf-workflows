@@ -1,0 +1,95 @@
+#-*- mode:snakemake -*-
+"""TransmiR's literature set (#582, scripts/transmir.py): transcription factor → miRNA statements of the organism from
+the literature, prepared as a knowledge resource (smallrna/docs/knowledge-resources.md) with sets by TF, unsigned and
+signed. The release is `db.transmir.release`.
+
+The source is kept as downloaded under `EXT_DIR/transmir/<release>/` and must have the SHA-256 in
+checksums/transmir.sha256, checked when downloaded and again before every build. TransmiR serves it over HTTP only (its
+HTTPS certificate has expired), so the pin is what makes the download trustworthy. Names are resolved with the miRBase
+name table (mirbase_names.db). The tables are named by a digest of the checksum file, the prepare script, the table
+writer and the name table's identity (TRANSMIR_ID): a change to any of them gives new tables beside the old ones.
+"""
+import hashlib
+
+include:
+    'mirbase_names.db'
+
+TRANSMIR_RELEASE = str(config['db']['transmir']['release'])
+TRANSMIR_URLS = {'3.0': 'http://www.cuilab.cn/files/transmir3/download/db_literaturev3.txt'}
+TRANSMIR_CHECKSUMS = src_gcf('checksums/transmir.sha256')
+
+
+def transmir_checksums():
+    """{'<release>/<file>': SHA-256} of checksums/transmir.sha256; the configured release must be served and pinned."""
+    if TRANSMIR_RELEASE not in TRANSMIR_URLS:
+        raise ValueError('db.transmir.release: one of {}, got {!r}'.format(', '.join(TRANSMIR_URLS), TRANSMIR_RELEASE))
+    sums = {}
+    with open(TRANSMIR_CHECKSUMS) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith('#'):
+                digest, path = line.split()
+                sums[path] = digest
+    pinned = '{}/{}'.format(TRANSMIR_RELEASE, basename(TRANSMIR_URLS[TRANSMIR_RELEASE]))
+    if pinned not in sums:
+        raise ValueError('{} has no SHA-256 for {}'.format(TRANSMIR_CHECKSUMS, pinned))
+    return sums[pinned]
+
+
+def transmir_id():
+    """The first 12 hex digits of a SHA-256 over the checksum file, the prepare script, the table writer and
+    MIRBASE_NAMES_ID."""
+    digest = hashlib.sha256()
+    for name in ('checksums/transmir.sha256', 'scripts/transmir.py', 'scripts/mirna_knowledge.py'):
+        with open(src_gcf(name), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    digest.update(MIRBASE_NAMES_ID.encode())
+    return digest.hexdigest()[:12]
+
+
+TRANSMIR_SHA256 = transmir_checksums()
+TRANSMIR_ID = transmir_id()
+TRANSMIR_EXT = join(EXT_DIR, 'transmir', TRANSMIR_RELEASE)
+TRANSMIR_SOURCE = join(TRANSMIR_EXT, basename(TRANSMIR_URLS[TRANSMIR_RELEASE]))
+TRANSMIR = join(TRANSMIR_EXT, ORG, 'transmir.{}'.format(TRANSMIR_ID))
+
+
+rule transmir_download:
+    output:
+        TRANSMIR_SOURCE
+    params:
+        url = TRANSMIR_URLS[TRANSMIR_RELEASE],
+        release = TRANSMIR_RELEASE,
+        sha256 = TRANSMIR_SHA256,
+        proxy = config.get('proxy', {}).get('wget', ''),
+    log:
+        join(TRANSMIR_EXT, 'logs', 'download.log')
+    shell:
+        """
+        wget {params.proxy} -q -O {output:q}.download {params.url}
+        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ echo "{params.url}: not the SHA-256 of gcfdb/checksums/transmir.sha256" >&2; rm -f {output:q}.download; exit 1; }}
+        mv {output:q}.download {output:q}
+        echo "TransmiR {params.release},{params.url},$(date +%d-%m-%Y)" > {log:q}
+        """
+
+rule transmir:
+    input:
+        source = TRANSMIR_SOURCE,
+        names = MIRBASE_NAMES,
+        links = MIRBASE_HAIRPIN_MATURES
+    output:
+        collections = join(TRANSMIR, 'collections.tsv'),
+        sets = join(TRANSMIR, 'sets.tsv'),
+        interactions = join(TRANSMIR, 'interactions.tsv')
+    params:
+        script = src_gcf('scripts/transmir.py'),
+        directory = TRANSMIR,
+        release = TRANSMIR_RELEASE,
+        organism = ORG,
+        pin = lambda wildcards, input: [TRANSMIR_SHA256, input.source]
+    log:
+        join(TRANSMIR_EXT, ORG, 'logs', 'transmir.{}.tsv'.format(TRANSMIR_ID))
+    shell:
+        'printf "%s  %s\\n" {params.pin:q} | sha256sum -c --quiet - || {{ echo "transmir: the source is not the download pinned '
+        'in gcfdb/checksums/transmir.sha256; delete it to download it again" >&2; exit 1; }}; '
+        'python {params.script:q} --release {params.release} --organism {params.organism} --source {input.source:q} '
+        '--names {input.names:q} --links {input.links:q} --output {params.directory:q} --record {log:q}'

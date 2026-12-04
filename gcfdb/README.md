@@ -120,6 +120,12 @@ families (positions 2 to 8) and genomic clusters (hairpin loci of the corrected 
 their matures from the name table), written to `EXT_DIR/mirbase/<organism>/release-<release>/collections/mirbase.<digest>/`.
 The digest covers the prepare script, the table writer and the identities of the corrected GFF3 and the name table.
 
+**TransmiR**'s literature set ([`transmir.db`](transmir.db), [`transmir.py`](scripts/transmir.py), `db.transmir.release`)
+gives transcription factor → miRNA statements for human, mouse and rat, with sets by TF, unsigned and signed. Its file is
+kept as downloaded under `EXT_DIR/transmir/<release>/` with the SHA-256 in
+[`checksums/transmir.sha256`](checksums/transmir.sha256), checked when downloaded and before every build (the host
+serves HTTP only); the tables are written to `EXT_DIR/transmir/<release>/<organism>/transmir.<digest>/`.
+
 Resource names are resolved with the **miRBase name table** ([`mirbase_names.db`](mirbase_names.db),
 [`mirbase_names.py`](scripts/mirbase_names.py)): every mature and hairpin name and accession of the organism in each
 served miRBase release, and the matures of each hairpin (GFF3 `Derives_from`, and by sequence for matures without a GFF3
