@@ -238,16 +238,17 @@ def test_unitas_does_not_require_the_conditional_pirna_file(tmp_path):
     assert 'unitas.annotation_summary.txt' in unitas and 'piRcandidates' not in unitas
 
 
-@pytest.mark.parametrize('release', [None, '109'], ids=['default', '109'])
-def test_rat_on_another_ensembl_release_fails_at_load(tmp_path, release):
+# An explicit null is rejected before the shared Ensembl rules would resolve it (a network request).
+@pytest.mark.parametrize('release, shown', [('unset', "'116'"), (None, 'None'), ('109', "'109'")], ids=['default', 'null', '109'])
+def test_rat_on_another_ensembl_release_fails_at_load(tmp_path, release, shown):
     def update(settings):
         settings.update(organism='rattus_norvegicus')
-        if release:
+        if release != 'unset':
             settings.setdefault('db', {}).setdefault('ensembl', {})['release'] = release
     returncode, output = dry_run(tmp_path, update)
     assert returncode != 0
-    assert ("smallrna supports rat (rattus_norvegicus) on Ensembl 113 (mRatBN7.2) only, got db.ensembl.release '{}'"
-            .format(release or '116')) in output
+    assert ("smallrna supports rat (rattus_norvegicus) on Ensembl 113 (mRatBN7.2) only, got db.ensembl.release {}"
+            .format(shown)) in output
     assert "Set db.ensembl.release: '113' in the project's config.yaml." in output
 
 

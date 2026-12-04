@@ -143,8 +143,9 @@ def test_new_dump_on_another_release_fails_naming_both_and_the_settings(tmp_path
     result, record = run(tmp_path, make_dump(tmp_path, assembly='GRCm39'), gff('miRBase', '23.1'), ensembl_release='113')
     assert result.returncode != 0
     assert 'was built from Ensembl 116 (GRCm39), but the genome is Ensembl 113 (db.ensembl.release)' in result.stderr
-    assert 'select a dump built from Ensembl 113 (db.unitas.release, or db.unitas.mirgenedb_release for MirGeneDB)' in result.stderr
-    assert 'or set db.ensembl.release to 116' in result.stderr
+    assert 'select a dump built from Ensembl 113 in db.unitas.release, or, for human and mouse, set db.ensembl.release to 116' \
+        in result.stderr
+    assert '(smallrna runs rat on Ensembl 113 only)' in result.stderr
     assert record == {}
 
 

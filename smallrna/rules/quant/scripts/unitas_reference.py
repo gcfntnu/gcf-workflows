@@ -120,10 +120,11 @@ def main():
     elif dump_ensembl == 'NA':
         check = 'not checked: the dump has no Ensembl record'
     elif dump_ensembl != args.ensembl_release:
+        setting = 'db.unitas.release' if args.mirna_db == 'mirbase' else 'db.unitas.mirgenedb_release'
         fail('the UNITAS dump {} (release {}) was built from Ensembl {} ({}), but the genome is Ensembl {} (db.ensembl.release); '
-             'select a dump built from Ensembl {} (db.unitas.release, or db.unitas.mirgenedb_release for MirGeneDB), or set '
-             'db.ensembl.release to {}'.format(args.dump, args.release, dump_ensembl, assembly, args.ensembl_release,
-                                                args.ensembl_release, dump_ensembl))
+             'select a dump built from Ensembl {} in {}, or, for human and mouse, set db.ensembl.release to {} (smallrna runs '
+             'rat on Ensembl 113 only)'.format(args.dump, args.release, dump_ensembl, assembly, args.ensembl_release,
+                                               args.ensembl_release, setting, dump_ensembl))
     else:
         check = 'equal to db.ensembl.release {}'.format(args.ensembl_release)
     rows.append(('ensembl_release_check', check, 'configuration'))
