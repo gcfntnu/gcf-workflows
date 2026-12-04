@@ -35,6 +35,7 @@ import os
 import re
 import shutil
 import sys
+import tempfile
 from urllib.parse import unquote
 
 import mirgff3
@@ -80,8 +81,8 @@ def matures_on_hairpins(path):
                 if name is None:
                     continue
                 starts = out[name][key]   # the mature is on the hairpin even when no locus gives its start
-                if held:
-                    _, _, start, end, _ = primary[held[0]]
+                for p in held:   # every locus that holds it, whatever the GFF's row order (#581 review)
+                    _, _, start, end, _ = primary[p]
                     starts.add(s - start + 1 if strand != '-' else end - e + 1)
     return out
 
@@ -95,18 +96,18 @@ def choose_parent(candidates, matures, feature, sequence_of, at=None):
     in that same order (#579: release hairpins of one sequence can annotate the mature at different places)."""
     own = (feature['mirbase_name'], feature['mirbase_accession'])
 
-    def fits(hairpin, key):
+    def rank(hairpin, key):   # 0: the mature starts where the read's does; 1: no start known; 2: it starts elsewhere
         starts = matures[hairpin][key]
-        return at is None or not starts or at in starts
+        return 0 if at is None or at in starts else 1 if not starts else 2
 
-    for strict in (True, False):
+    for tier in (0, 1, 2):   # an exact start on any candidate before an unknown one (#581 review)
         for hairpin in candidates:
-            if own in matures.get(hairpin, ()) and (fits(hairpin, own) or not strict):
+            if own in matures.get(hairpin, ()) and rank(hairpin, own) <= tier:
                 return hairpin, own[0], own[1]
         for hairpin in candidates:
             same = sorted((name, accession) for name, accession in matures.get(hairpin, ())
                           if feature['sequence'] and sequence_of.get(accession) == feature['sequence']
-                          and (fits(hairpin, (name, accession)) or not strict))
+                          and rank(hairpin, (name, accession)) <= tier)
             if same:
                 return (hairpin,) + same[0]
     return None
@@ -248,16 +249,24 @@ def main(argv=None):
         parent, name, accession = chosen
         return parent, name, matures[parent].get((name, accession), set())
 
-    # the body goes to a file beside the output as it is made, and follows the header, whose counts come last (#579)
-    spool = args.output + '.body'
+    # the body goes to a temporary file beside the output as it is made, and follows the header, whose counts come last
+    # (#579); a file of its own, removed whatever happens (#581 review)
+    handle, spool = tempfile.mkstemp(prefix='.mirtop-body-', dir=os.path.dirname(os.path.abspath(args.output)))
+    try:
+        main_body(args, features, parent_of, spool, handle)
+    finally:
+        if os.path.exists(spool):
+            os.remove(spool)
+
+
+def main_body(args, features, parent_of, spool, handle):
     written = [0]
-    with open(args.gff) as fh, open(spool, 'w') as body_out:
+    with open(args.gff) as fh, os.fdopen(handle, 'w') as body_out:
         def emit(line):
             body_out.write(line + '\n')
             written[0] += 1
         header, _, left_out = convert(fh, features, parent_of, mirtop_uid(), emit)
     if not any(h.startswith('## source-ontology: miRBase') for h in header):
-        os.remove(spool)
         fail('{}: not from a miRBase dump; the mirtop copy needs miRBase names'.format(args.gff))
     note = '## MIRTOP: for mirtop (miRBase Name and Parent, whole read counts, UID); {} rows; left out: {}'.format(
         written[0], ', '.join('{} rows of {}'.format(n, k) for k, n in sorted(left_out.items())) or 'none')
@@ -269,7 +278,6 @@ def main(argv=None):
         for line in [h for h in header if not h.startswith('## COLDATA')] + [note, extra] + coldata:
             out.write(line + '\n')
         shutil.copyfileobj(body_in, out)
-    os.remove(spool)
 
 
 if __name__ == '__main__':

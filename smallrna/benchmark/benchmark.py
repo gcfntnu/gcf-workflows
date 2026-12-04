@@ -645,8 +645,10 @@ def lookalike_targets(looks, truth, samples):
     (lookalikes.tsv), those the mixed samples' truth holds without errors (#577, #579 reviews: a window that put no read
     in them is no reason for a call, whatever its weight or its unit's load; an error read of a window need not resemble
     what the window does)."""
+    if not looks:   # no catalogue: nothing to scan (and a truth table prepared before #550 has no source column)
+        return set()
     mixed = {s['sample'] for s in samples if s['kind'] == 'mixed'}
-    emitted = {r['sequence'] for r in truth if r['sample'] in mixed and r['source'] == 'lookalike' and float(r['count']) > 0}
+    emitted = {r['sequence'] for r in truth if r['sample'] in mixed and r.get('source') == 'lookalike' and float(r['count']) > 0}
     return {i for row in looks if row['read'] in emitted for i in row['resembles'].split(',') if i}
 
 

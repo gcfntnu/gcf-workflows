@@ -140,6 +140,13 @@ def test_a_mature_takes_its_start_from_the_locus_that_holds_it(tmp_path):
     # the first locus: 1011 - 1001 + 1 = 11; the second, on the minus strand: 3080 - 3071 + 1 = 10, not 3050 - 1001 + 1
     assert matures['hsa-mir-1'][('hsa-miR-1', 'MIMAT1')] == {11, 10}
     assert matures['hsa-mir-1'][('hsa-miR-2', 'MIMAT2')] == set()   # on no locus of its hairpin: no start, not checked
+    # #581 review: two overlapping same-strand loci that both hold a mature give it both starts, in either row order
+    rows = ['chr7\t.\tmiRNA_primary_transcript\t101\t180\t.\t+\t.\tID=MI7;Alias=MI7;Name=hsa-mir-7',
+            'chr7\t.\tmiRNA_primary_transcript\t95\t180\t.\t+\t.\tID=MI7_2;Alias=MI7;Name=hsa-mir-7',
+            'chr7\t.\tmiRNA\t111\t132\t.\t+\t.\tID=MIMAT7;Alias=MIMAT7;Name=hsa-miR-7;Derives_from=MI7']
+    for order in (rows, [rows[1], rows[0], rows[2]]):
+        gff.write_text('\n'.join(order) + '\n')
+        assert unitas_mirtop.matures_on_hairpins(gff)['hsa-mir-7'][('hsa-miR-7', 'MIMAT7')] == {11, 17}
 
 
 def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
@@ -151,6 +158,25 @@ def test_the_parent_is_a_hairpin_that_annotates_the_mature_where_the_read_is():
     assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 30) == ('mir-a', 'miR-x', 'MIMAT1')
     assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}) == ('mir-a', 'miR-x', 'MIMAT1')
     assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 20) == ('mir-a', 'miR-x', 'MIMAT1')   # left out later
+    # #581 review: an exact start on a later candidate comes before an unknown start on an earlier one
+    matures = {'mir-a': {('miR-x', 'MIMAT1'): set()}, 'mir-b': {('miR-x', 'MIMAT1'): {10}}}
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 10) == ('mir-b', 'miR-x', 'MIMAT1')
+    assert unitas_mirtop.choose_parent(['mir-a', 'mir-b'], matures, feature, {}, 20) == ('mir-a', 'miR-x', 'MIMAT1')   # unknown before a mismatch
+
+
+def test_the_body_spool_is_a_file_of_its_own_and_goes_away(tmp_path, monkeypatch):
+    """#581 review: the body is spooled to a temporary file of its own beside the output, removed after a conversion and
+    after a failure, and never a file that is already there."""
+    base = route(tmp_path)
+    keep = base / 'mirtop.gff.body'
+    keep.write_text('not mine\n')
+    converted(base, monkeypatch)
+    assert keep.read_text() == 'not mine\n' and not list(base.glob('.mirtop-body-*'))
+    gff = base / 'unitas.mirgff3.gff'
+    gff.write_text(gff.read_text().replace('## source-ontology: miRBase', '## source-ontology: MirGeneDB'))
+    with pytest.raises(SystemExit):
+        converted(base, monkeypatch)
+    assert not list(base.glob('.mirtop-body-*'))
 
 
 def test_the_rows_of_a_read_must_follow_each_other():

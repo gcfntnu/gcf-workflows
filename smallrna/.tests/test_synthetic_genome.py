@@ -1506,6 +1506,9 @@ def test_lookalike_de_targets_are_the_windows_that_reach_the_mixed_samples():
              {'sample': 'M1', 'source': 'mirbase', 'sequence': 'CCCC', 'count': '5'}]
     assert benchmark.lookalike_targets(looks, truth, samples) == {'MIMAT1', 'MIMAT2'}
     assert benchmark.lookalike_targets(looks, [], samples) == set()
+    # a truth table prepared before #550 has no source column: no catalogue, no scan; with one, its rows are not look-alikes
+    old = [{k: v for k, v in r.items() if k != 'source'} for r in truth]
+    assert benchmark.lookalike_targets([], old, samples) == set() and benchmark.lookalike_targets(looks, old, samples) == set()
 
 
 def test_a_lookalike_unit_without_lookalike_reads_is_on_neither_side_of_the_pooled_score():
