@@ -22,7 +22,7 @@ rule de:
     params: args=lambda wildcards: model_args(wildcards.model)
     shell: "engine {{params.args:q}} --output {{output}}"
 
-rule analysis_all:
+rule de_all:
     input: lambda wildcards: expand("de/{{model}}.tsv", model=get_models())
 '''
 DEFAULTS = {'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp', 'alpha': 0.05}
@@ -60,7 +60,7 @@ class Models(unittest.TestCase):
                   '  exclude: []\n'
                   '  alpha: null\n'
                   '  robust: true\n')
-        code, output = self.run_snakemake('analysis_all', config, models)
+        code, output = self.run_snakemake('de_all', config, models)
         self.assertEqual(code, 0, output)
         self.maxDiff = None
         self.assertEqual(self.commands(output), sorted([
@@ -94,7 +94,7 @@ class Models(unittest.TestCase):
             ({'models': {'a': {}}, 'model_defaults': ['tmm']}, None, 'model_defaults: must map keys to values, not list'),
         ]
         for config, models, message in cases:
-            code, output = self.run_snakemake('analysis_all', config, models)
+            code, output = self.run_snakemake('de_all', config, models)
             self.assertNotEqual(code, 0, message)
             self.assertIn(message, output)
         code, output = self.run_snakemake('de/b.tsv', {'models': {'a': {}}})

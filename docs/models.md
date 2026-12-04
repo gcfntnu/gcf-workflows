@@ -4,8 +4,40 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 Models are Level 3.
-The analyses they drive are separate targets (such as `analysis_all`), run on request downstream of `multiqc_report`.
-The standard pipeline never reads models: a missing models file or a wrong model cannot stop it.
+`multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
+may have errors or be out of date, which is handled during the analysis.
+The two never share a run.
+Production never reads analysis code or models, so a wrong model, a missing models file or a broken analysis cannot stop
+it ([Running an analysis](#running-an-analysis)).
+
+## Running an analysis
+
+Each analysis is its own entry file, `<workflow>/analysis/<name>.smk`, run from the project directory after
+production:
+
+```bash
+snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --cores 8 de_all
+```
+
+```python
+# smallrna/analysis/de.smk
+import os
+include: os.path.join(os.getcwd(), 'Snakefile')   # the project's own: same configuration, samples and outputs
+include: '../../common/models.smk'
+
+rule de:
+    ...
+
+rule de_all:
+    input: lambda wildcards: expand(..., model=get_models())
+```
+
+- **The project's own `Snakefile`** gives the analysis the production run's configuration, samples and outputs.
+  Production outputs are reused, so nothing reruns; a deleted one is rebuilt, as Snakemake always does.
+- **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
+  analysis.
+  Code shared by analyses goes in a file that the analyses needing it include.
+- **CI** dry-runs each entry file before merge.
 
 ## Where models come from
 
@@ -31,10 +63,9 @@ paired:
   - A project can override single defaults in its configuration, for example `model_defaults: {alpha: 0.01}`.
   - A model states only what differs, and a `null` in a model removes a default.
 - **Simple models can be written before the run starts.**
-  Their analysis still runs as its own Snakemake call after the standard targets, not in the same call: an error in
-  a model found while Snakemake plans a call stops that whole call.
-- **rnaseq** still uses its hand-written `load_model('models.yaml')` call and SARTools' own keys, until it moves onto
-  these keys (#548).
+  Their analysis still runs as its own call after production.
+- **rnaseq** still uses a hand-edited include of its SARTools rules, its `load_model('models.yaml')` call and SARTools'
+  own keys, until it moves to `rnaseq/analysis/sartools.smk` and these keys (#548).
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -100,7 +131,7 @@ rule smallrna_de:
 - **Quote levels that YAML would read as something else,** such as `ref_level: "no"` (YAML reads `no` as false) or
   `ref_level: "010"` (YAML reads `010` as 8).
 - **When errors appear.** `get_models()` and `model_args()` stop with a message when Snakemake plans an analysis
-  target, as does any key that selects a rule's inputs, such as `feature`.
+  call, as does any key that selects a rule's inputs, such as `feature`.
   Everything else is the engine's to check, when its job runs.
 
 ## The engine

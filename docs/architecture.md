@@ -128,7 +128,7 @@ Where to look first for a change, and which tests cover it.
 | Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/test_langmead_release.py`, `metagenome/.tests/test_bracken_database.py` ([gcfdb/README.md](../gcfdb/README.md)) |
 | Reporting and provenance | `postprocess.smk`, `misc/multiqc/` | `misc/multiqc/.tests/` ([misc/multiqc/README.md](../misc/multiqc/README.md)) |
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
-| Statistical models (Level 3) | `common/models.smk`, `model_defaults` in `<workflow>/<workflow>.config` | `.tests/test_models.py` ([models.md](models.md)) |
+| Statistical models and analyses (Level 3) | `<workflow>/analysis/<name>.smk` entry files, `common/models.smk`, `model_defaults` in `<workflow>/<workflow>.config` | `.tests/test_models.py` ([models.md](models.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
 | singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py`, dry run |
