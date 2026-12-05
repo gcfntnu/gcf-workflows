@@ -52,7 +52,8 @@ rule de_all:
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.
-- **Each entry file comes with dry-run tests**; the first, smallrna's differential expression, arrives with #564.
+- **Each entry file comes with dry-run tests**; the first is smallrna's
+  [differential expression](../smallrna/docs/differential-expression.md).
 
 ## Where models come from
 
@@ -113,7 +114,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
   - limma adds it as a fixed term when the condition varies within the blocks (pairs), and estimates the correlation
     within blocks (`duplicateCorrelation`, `voomLmFit(block=)`) when it varies between them (repeated samples of a
     subject).
-    A design that mixes the two is not decided yet (#564); until it is, the engine stops with a message.
+    A design that mixes the two is not decided yet; until it is, the engine stops with a message.
 - **Formulas** use the part of R's formula syntax that other formula parsers read the same way: terms, `+`, `:`, `*`,
   and `0 +` or `- 1`.
   There is no random-effect syntax such as `(1 | subject)`: that is what `block` is for.
@@ -122,8 +123,8 @@ A workflow's engine documents which keys it supports, and stops on any other.
   condition's levels ambiguous: its effect can differ between tissues.
   Until a later version defines that, the engine stops on such a formula.
 - **Library size** belongs to what a workflow counts, not to a key.
-  In smallrna it is a sample's miRNA total; #564 defines which one, because the counted miRNA matrix and the recorded
-  miRNA library size can differ.
+  In smallrna it is a sample's total in the counted miRNA matrix, before filtering
+  ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)).
 
 ## From a model to its engine
 
