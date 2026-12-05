@@ -1,4 +1,4 @@
-"""Synthetic Parse metadata contracts; no scientific tools or facility inputs."""
+"""Synthetic Parse and 10x metadata contracts; no scientific tools or facility inputs."""
 import copy
 import importlib.util
 from pathlib import Path
@@ -221,6 +221,72 @@ def test_converter_cli_preserves_two_level_metadata(tmp_path, input_format):
     assert obs.External_ID.tolist() == ['0007', '0008', '0007', '0008']
     assert obs.Concentration.tolist() == ['0', '0', '3', '3']
     assert data.shape == (4, 3) and data.X.sum() == 14
+
+
+def write_10x_library(directory, barcodes):
+    """A Cell Ranger filtered matrix directory (genes by cells) for one library."""
+    import gzip
+    from scipy.io import mmwrite
+    from scipy.sparse import csr_matrix
+
+    directory.mkdir(parents=True)
+    with gzip.open(directory / 'features.tsv.gz', 'wt') as handle:
+        handle.write('g1\tGeneA\tGene Expression\ng2\tGeneB\tGene Expression\ng3\tGeneC\tGene Expression\n')
+    with gzip.open(directory / 'barcodes.tsv.gz', 'wt') as handle:
+        handle.write('\n'.join(barcodes) + '\n')
+    mmwrite(directory / 'matrix.mtx', csr_matrix([[1, 0], [2, 3], [0, 1]]))
+    with open(directory / 'matrix.mtx', 'rb') as source, gzip.open(directory / 'matrix.mtx.gz', 'wb') as target:
+        target.write(source.read())
+    (directory / 'matrix.mtx').unlink()
+    return directory / 'matrix.mtx.gz'
+
+
+def test_non_parse_converter_keeps_sheet_values_as_written(tmp_path):
+    """#604: a 10x conversion reads the sample and library tables and the barcode keys as text, as Parse does:
+    numeric-looking values, booleans, the word NA and gaps come back as written, and the identities 001 and 1
+    stay two libraries and two samples."""
+    source = config()
+    source['libprepkit'] = '10x Test'
+    del source['wells']
+    written = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
+    for i, sample_id in enumerate(['001', '1']):
+        source['samples'][sample_id].update({column: values[i] for column, values in written.items()})
+    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(source))
+    sample, library = tmp_path / 'sample_info.tsv', tmp_path / 'library_info.tsv'
+    subprocess.run([sys.executable, str(SCRIPTS / 'create_metadata_tables.py'), '--configfile', str(tmp_path / 'config.yaml'),
+                    '--sample-info', str(sample), '--library-info', str(library)], check=True)
+    sheet = pd.read_csv(sample, sep='\t', dtype=str, keep_default_na=False).set_index('Sample_ID')
+    assert sheet.loc[['001', '1'], 'batch'].tolist() == ['010', '1.50']
+    matrices, rows = [], ['barcode\tsource_barcode\tlibrary_id\tSample_ID']
+    for index, library_id in enumerate(['001', '1'], start=1):
+        matrices.append(str(write_10x_library(tmp_path / library_id / 'outs' / 'filtered_feature_bc_matrix', ['AAAC-1', 'AAAG-1'])))
+        rows += [f'{core}-{index}\t{core}-1\t{library_id}\t{library_id}' for core in ('AAAC', 'AAAG')]
+    barcode = tmp_path / 'barcode_info.tsv'
+    barcode.write_text('\n'.join(rows) + '\n')
+    output = tmp_path / 'filtered.h5ad'
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'convert_scanpy.py'), *matrices,
+        '-f', 'cellranger', '-o', str(output), '--barcode-rename', 'skip',
+        '--sample-info', str(sample), '--library-info', str(library), '--barcode-info', str(barcode)],
+        capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    obs = anndata.read_h5ad(output).obs.loc[['AAAC-1', 'AAAG-1', 'AAAC-2', 'AAAG-2']]
+    assert obs.Sample_ID.astype(str).tolist() == ['001', '001', '1', '1']
+    assert obs.library_id.astype(str).tolist() == ['001', '001', '1', '1']
+    for column in sheet.columns.intersection(obs.columns):
+        assert obs[column].astype(object).tolist() == sheet.loc[obs.Sample_ID.astype(str), column].tolist(), column
+    for column, values in written.items():
+        assert obs[column].astype(object).tolist() == [values[0], values[0], values[1], values[1]], column
+
+
+def test_aggregated_barcode_tables_keep_identities_as_text(tmp_path):
+    """#604: sidecar tables are aggregated with their identities as written; workflow results keep their types."""
+    aggr = load('aggr_barcode_info')
+    path = tmp_path / 'sidecar.tsv'
+    path.write_text('barcode\tlibrary_id\tSample_ID\tscore\n0001\t001\t007\t1.5\nAAAC-2\t1\t7\t2\n')
+    table = aggr.read_barcode_table(path)
+    assert table.index.tolist() == ['0001', 'AAAC-2']
+    assert table.library_id.tolist() == ['001', '1'] and table.Sample_ID.tolist() == ['007', '7']
+    assert table.score.tolist() == [1.5, 2.0]
 
 
 def test_export_does_not_coerce_integer_beside_missing_value(tmp_path):

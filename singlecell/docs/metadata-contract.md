@@ -401,9 +401,13 @@ library metadata. Numeric zero and boolean false are populated values.
 Mapping keys must be nonempty text. Embedded identities, when supplied, must agree
 exactly with their mapping key. Export and attachment preserve the text, including
 leading zeroes and surrounding spaces; they do not repair values transformed upstream.
-TSV metadata is read as text for Parse attachment, so numeric-looking annotations and
-literal strings such as `NA` are not inferred as numbers or nulls. Missing TSV cells
+The sample and library tables, and the identity columns of barcode tables (`barcode`,
+`Sample_ID`, `library_id`, `source_barcode`), are read as text for every input format,
+so numeric-looking annotations and literal strings such as `NA` are not inferred as
+numbers or nulls, and `001` and `1` stay two identities (#604). Missing TSV cells
 remain empty strings. Numeric values retain their serialized form, including zero.
+Identity keys keep surrounding spaces for Parse; other input formats trim them.
+Other barcode-table columns are workflow results and keep their inferred types.
 
 AnnData receives biological annotations through `Sample_ID` and library annotations
 through `library_id`, both established by `barcode_info.tsv`. When both entity tables
