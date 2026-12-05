@@ -1,7 +1,8 @@
 #-*- mode:snakemake -*-
 # biocore 2.0 (quant.method: biocore; #624, plan in #526): every class from one alignment per sample. The filtered reads
 # collapsed and named by their sequence, Bowtie 2 end to end to the extended genome (#585), featureCounts against its
-# features (#620), each sequence assigned once (scripts/biocore_assign.py) and the project's tables written with
+# features (#620), each sequence assigned once (scripts/biocore_assign.py; a second alignment to the added sequences
+# and the arms finds the records the -k cap leaves out) and the project's tables written with
 # shared reads split by one rule (scripts/biocore_tables.py, #554). The extended genome exists for human, mouse and rat,
 # the organisms smallrna runs (gcfdb/unitas.db stops the others at load); its names are defined only for these, so
 # the rules reach them through biocore_references().
@@ -21,13 +22,19 @@ BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human,
 BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_BOWTIE2 + ' --norc'
 BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
 BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
+# The priority alignment (#624): the same settings, to the extended genome's added sequences and windows around the
+# arms (scripts/biocore_priority.py), so a read with over 100 genome loci keeps its arm or added sequence. A read
+# overlapping an arm fits its window when it is at most BIOCORE_PRIORITY_FLANK bases longer than the overlap.
+BIOCORE_PRIORITY_FLANK = 200
+BIOCORE_PRIORITY_DIR = join(BIOCORE_DIR, 'priority')
+BIOCORE_PRIORITY_INDEX = join(BIOCORE_PRIORITY_DIR, 'priority')
 
 
 def biocore_references():
-    """The extended genome's Bowtie 2 index prefix and #620's feature files."""
+    """The extended genome's FASTA and Bowtie 2 index prefix and #620's feature files."""
     index = join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME)
-    return {'index': index, 'index_file': index + '.1.bt2', 'saf': EXTENDED_FEATURES + '.saf',
-            'features': EXTENDED_FEATURES + '.tsv'}
+    return {'fasta': join(REF_DIR, 'fasta', EXTENDED_GENOME + '.fa'), 'index': index, 'index_file': index + '.1.bt2',
+            'saf': EXTENDED_FEATURES + '.saf', 'features': EXTENDED_FEATURES + '.tsv'}
 
 
 def biocore_reads(wildcards):
@@ -43,6 +50,8 @@ def biocore_settings():
     """The settings that decide the route's counting, recorded with its table (quant_settings, #417)."""
     references = biocore_references()
     return [('aligner', 'Bowtie 2 end to end ' + BIOCORE_BOWTIE2, 'fixed'),
+            ('priority', 'the same, to the added sequences and the arms with {} bases on each side; records with an arm or on '
+                         'an added sequence join'.format(BIOCORE_PRIORITY_FLANK), 'fixed'),
             ('reference', os.path.basename(references['index']), 'db.ensembl'),
             ('features', os.path.basename(EXTENDED_FEATURES), 'db.ensembl, db.mirbase'),
             ('annotation', 'featureCounts ' + BIOCORE_FEATURECOUNTS, 'fixed'),
@@ -99,6 +108,65 @@ rule biocore_align:
         '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
 
 
+rule biocore_priority_reference:
+    input:
+        fasta = lambda wildcards: biocore_references()['fasta'],
+        features = lambda wildcards: biocore_references()['features'],
+        saf = lambda wildcards: biocore_references()['saf']
+    output:
+        fasta = join(BIOCORE_PRIORITY_DIR, 'priority.fa'),
+        saf = join(BIOCORE_PRIORITY_DIR, 'priority.saf')
+    params:
+        script = src_gcf('scripts/biocore_priority.py'),
+        flank = BIOCORE_PRIORITY_FLANK
+    resources:
+        mem_mb = 4000
+    log:
+        join(BIOCORE_DIR, 'logs', 'priority.log')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --fasta {input.fasta:q} --features {input.features:q} --saf {input.saf:q} '
+        '--flank {params.flank} --out-fasta {output.fasta:q} --out-saf {output.saf:q} > {log:q} 2>&1'
+
+
+rule biocore_priority_index:
+    input:
+        rules.biocore_priority_reference.output.fasta
+    output:
+        [BIOCORE_PRIORITY_INDEX + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES]
+    params:
+        index = BIOCORE_PRIORITY_INDEX
+    log:
+        join(BIOCORE_DIR, 'logs', 'priority.bowtie2-build.log')
+    container:
+        'docker://' + config['docker']['smallrna_bowtie2']
+    shell:
+        'bowtie2-build {input:q} {params.index:q} > {log:q} 2>&1'
+
+
+rule biocore_priority_align:
+    input:
+        fasta = rules.biocore_collapse.output.fasta,
+        index = rules.biocore_priority_index.output
+    output:
+        temp(join(BIOCORE_DIR, '{sample}', 'priority.sam'))
+    params:
+        index = BIOCORE_PRIORITY_INDEX,
+        args = BIOCORE_BOWTIE2
+    threads:
+        4
+    resources:
+        mem_mb = 2000
+    log:
+        join(BIOCORE_DIR, 'logs', '{sample}.priority.bowtie2.log')
+    container:
+        'docker://' + config['docker']['smallrna_bowtie2']
+    shell:
+        'if [ -s {input.fasta:q} ]; then bowtie2 -p {threads} {params.args} -x {params.index:q} -U {input.fasta:q} '
+        '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
+
+
 if SPIKEIN_NATIVE:
     rule biocore_spikein_index:
         input:
@@ -139,9 +207,12 @@ if SPIKEIN_NATIVE:
 rule biocore_featurecounts:
     input:
         sam = rules.biocore_align.output,
-        saf = lambda wildcards: biocore_references()['saf']
+        saf = lambda wildcards: biocore_references()['saf'],
+        priority = rules.biocore_priority_align.output,
+        priority_saf = rules.biocore_priority_reference.output.saf
     output:
-        temp(join(BIOCORE_DIR, '{sample}', 'annotated.sam'))
+        genome = temp(join(BIOCORE_DIR, '{sample}', 'annotated.sam')),
+        priority = temp(join(BIOCORE_DIR, '{sample}', 'annotated.priority.sam'))
     params:
         args = BIOCORE_FEATURECOUNTS,
         workdir = join(BIOCORE_DIR, '{sample}', 'featurecounts')
@@ -157,13 +228,17 @@ rule biocore_featurecounts:
         # featureCounts writes the annotated SAM as <input name>.featureCounts.sam under --Rpath
         'if [ -s {input.sam:q} ]; then mkdir -p {params.workdir:q} && featureCounts {params.args} -a {input.saf:q} '
         '-o {params.workdir:q}/counts.txt -R SAM --Rpath {params.workdir:q} {input.sam:q} > {log:q} 2>&1 && '
-        'mv {params.workdir:q}/aligned.sam.featureCounts.sam {output:q} && rm -r {params.workdir:q}; '
-        'else : > {output:q}; echo "no reads" > {log:q}; fi'
+        'featureCounts {params.args} -a {input.priority_saf:q} -o {params.workdir:q}/priority.txt -R SAM '
+        '--Rpath {params.workdir:q} {input.priority:q} >> {log:q} 2>&1 && '
+        'mv {params.workdir:q}/aligned.sam.featureCounts.sam {output.genome:q} && '
+        'mv {params.workdir:q}/priority.sam.featureCounts.sam {output.priority:q} && rm -r {params.workdir:q}; '
+        'else : > {output.genome:q}; : > {output.priority:q}; echo "no reads" > {log:q}; fi'
 
 
 rule biocore_assign:
     input:
-        sam = rules.biocore_featurecounts.output,
+        sam = rules.biocore_featurecounts.output.genome,
+        priority = rules.biocore_featurecounts.output.priority,
         counts = rules.biocore_collapse.output.counts,
         features = lambda wildcards: biocore_references()['features'],
         saf = lambda wildcards: biocore_references()['saf'],
@@ -184,7 +259,8 @@ rule biocore_assign:
     container:
         'docker://' + config['docker']['default']
     shell:
-        'python {params.script:q} --sam {input.sam:q} --counts {input.counts:q} --features {input.features:q} '
+        'python {params.script:q} --sam {input.sam:q} --priority-sam {input.priority:q} --counts {input.counts:q} '
+        '--features {input.features:q} '
         '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} {params.spikein} --output {output:q}'
 
 

@@ -1,6 +1,7 @@
-"""biocore 2.0's scripts (#624) on synthetic data: the collapse, the assignment of each sequence from featureCounts'
-per-alignment SAM (usable records, miRNA first, added sequences, majority-structured across loci, mitochondrial
-overlap, hairpin), and the project's tables with shared reads split by one rule for all samples (#554)."""
+"""biocore 2.0's scripts (#624) on synthetic data: the collapse, the priority reference, the assignment of each
+sequence from featureCounts' per-alignment SAM (the priority alignment's records, usable records, miRNA first, added
+sequences, majority-structured across loci, mitochondrial overlap, hairpin), and the project's tables with shared reads
+split by one rule for all samples (#554)."""
 import csv
 import gzip
 import subprocess
@@ -69,6 +70,36 @@ def assign(*lines, spikein=()):
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
     return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, records(*spikein))
+
+
+def added_references():
+    return {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
+
+
+def test_priority_records_join_with_an_arm_or_on_an_added_sequence_at_their_genome_position():
+    genome = records(*[sam(READ, '2', 1000 + 50 * i, found=('GLNC',)) for i in range(100)])  # a capped read: no arm
+    window = sam(READ, '9@51', 51, found=('MIMAT1@MI1',))  # genome 9:101, the arm
+    merged, joined = biocore_assign.with_priority(genome, records(window), features(), added_references())
+    assert joined == 1 and (merged[-1].reference, merged[-1].position) == ('9', 101)
+    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[2:4] == (
+        ['MIMAT1'], ['miRNA'])
+    # not joined: a window record without an arm, a locus the genome alignment has, an unaligned record
+    for other in (sam(READ, '9@51', 1, found=('GHOST',)), sam(READ, '2', 1000, found=('GLNC',)), sam(READ, flag=4)):
+        assert biocore_assign.with_priority(genome, records(other), features(), added_references())[1] == 0
+    # an added sequence's record joins (features or not) and wins over the genomic ones
+    trna = records(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 40, found=('tRNA-Gly-GCC-1',)))
+    merged, joined = biocore_assign.with_priority(records(sam(TRNA_READ, '2', 7, found=('GLNC',))), trna, features(), added_references())
+    assert joined == 1
+    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[2:4] == (
+        ['tRNA-Gly-GCC-1'], ['tRNA'])
+
+
+def test_a_better_priority_record_makes_the_capped_genome_records_unusable():
+    genome = records(*[sam(READ, '2', 1000 + 50 * i, md='5A16', score=-6, found=('GLNC',)) for i in range(100)])
+    merged, _ = biocore_assign.with_priority(genome, records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',))), features(),
+                                             added_references())
+    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[:3] == (
+        'assigned', 'templated', ['MIMAT1'])
 
 
 def test_spikein_reads_count_first_by_their_usable_forward_records():
@@ -186,14 +217,18 @@ def run(script, *args):
     return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True)
 
 
-def run_assign(tmp_path, sam_lines, counts, spikein=None):
+def run_assign(tmp_path, sam_lines, counts, spikein=None, priority=None):
+    """The assignment script on synthetic SAMs; the priority SAM defaults to every read unaligned, in sam_lines' order."""
     write_features(tmp_path)
     (tmp_path / 'annotated.sam').write_text(''.join(line + '\n' for line in sam_lines))
+    if priority is None:
+        priority = [sam(read, flag=4) for read in dict.fromkeys(line.split('\t', 1)[0] for line in sam_lines)]
+    (tmp_path / 'priority.sam').write_text(''.join(line + '\n' for line in priority))
     (tmp_path / 'collapsed.tsv').write_text('sequence\treads\n' + ''.join('{}\t{}\n'.format(*c) for c in counts))
-    extra = []
+    extra = ['--priority-sam', tmp_path / 'priority.sam']
     if spikein is not None:
         (tmp_path / 'spikein.sam').write_text(''.join(line + '\n' for line in spikein))
-        extra = ['--spikein-sam', tmp_path / 'spikein.sam']
+        extra += ['--spikein-sam', tmp_path / 'spikein.sam']
     return run('biocore_assign.py', '--sam', tmp_path / 'annotated.sam', '--counts', tmp_path / 'collapsed.tsv',
                '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--classes', rna_classes.TSV,
                '--mt-sequence', 'MT', *extra, '--output', tmp_path / 'assigned.tsv.gz')
@@ -238,6 +273,63 @@ def test_assign_reads_the_spikein_alignments_in_step(tmp_path):
     assert result.returncode != 0 and 'is not the next read' in result.stderr
     result = run_assign(tmp_path, genome[:1], [(READ, 7)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
     assert result.returncode != 0 and 'is not in' in result.stderr
+
+
+def test_assign_reads_the_priority_alignments_in_step(tmp_path):
+    other = 'ACGTACGTACGTACGTACGTAC'
+    genome = [sam(READ, '2', 1000, found=('GLNC',)), sam(other, flag=4)]
+    priority = [sam(READ, '9@51', 51, found=('MIMAT1@MI1',)), sam(other, flag=4)]
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], priority=priority)
+    assert result.returncode == 0, result.stderr
+    rows = read_assigned(tmp_path / 'assigned.tsv.gz')
+    assert [(r['candidates'], r['records'], r['priority_records']) for r in rows] == [('MIMAT1', '1', '1'), ('', '0', '0')]
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], priority=priority[::-1])
+    assert result.returncode != 0 and 'is not the next read' in result.stderr
+    result = run_assign(tmp_path, genome[:1], [(READ, 7)], priority=priority)
+    assert result.returncode != 0 and 'is not in' in result.stderr
+
+
+def write_genome(path, lengths):
+    """A synthetic FASTA with sequences of the given lengths (a different base pattern each), 60 bases a line."""
+    sequences = {}
+    with open(path, 'w') as fh:
+        for i, (name, length) in enumerate(lengths.items()):
+            sequences[name] = ''.join('ACGT'[(j * (i + 1) + j // 7) % 4] for j in range(length))
+            fh.write('>{} description\n'.format(name))
+            fh.write(''.join(sequences[name][k:k + 60] + '\n' for k in range(0, length, 60)))
+    return sequences
+
+
+def test_priority_reference_holds_the_added_sequences_and_merged_clipped_windows_around_the_arms(tmp_path):
+    write_features(tmp_path)
+    genome = write_genome(tmp_path / 'genome.fa', {'9': 1000, '11': 560, '2': 6000, 'tRNA-Gly-GCC-1': 80,
+                                                   'rDNA_45S': 6000, 'MT': 4000})
+    result = run('biocore_priority.py', '--fasta', tmp_path / 'genome.fa', '--features', tmp_path / 'features.tsv',
+                 '--saf', tmp_path / 'features.saf', '--flank', 50, '--out-fasta', tmp_path / 'priority.fa',
+                 '--out-saf', tmp_path / 'priority.saf')
+    assert result.returncode == 0, result.stderr
+    fasta = dict(zip(*[iter((tmp_path / 'priority.fa').read_text().split())] * 2))
+    # the arms at 9:101-122 and 9:140-161 share one window, 11:501-522's is clipped at the sequence's end
+    assert set(fasta) == {'>9@51', '>11@451', '>tRNA-Gly-GCC-1', '>rDNA_45S'}
+    assert fasta['>9@51'] == genome['9'][50:211] and fasta['>11@451'] == genome['11'][450:560]
+    assert fasta['>tRNA-Gly-GCC-1'] == genome['tRNA-Gly-GCC-1']
+    with open(tmp_path / 'priority.saf', newline='') as fh:
+        saf = {r['GeneID']: (r['Chr'], r['Start'], r['End']) for r in csv.DictReader(fh, delimiter='\t')}
+    assert saf == {'MIMAT1@MI1': ('9@51', '51', '72'), 'MIMAT2@MI1': ('9@51', '90', '111'), 'MIMAT1@MI2': ('11@451', '51', '72'),
+                   'tRNA-Gly-GCC-1': ('tRNA-Gly-GCC-1', '1', '74'), 'RDNA_18S': ('rDNA_45S', '3658', '5526')}
+    # an arm's window position comes back to the genome by with_priority's conversion
+    window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))
+    merged, _ = biocore_assign.with_priority([], window, features(), added_references())
+    assert (merged[0].reference, merged[0].position) == ('9', 101)
+
+
+def test_priority_reference_stops_without_a_sequence_it_needs(tmp_path):
+    write_features(tmp_path)
+    write_genome(tmp_path / 'genome.fa', {'9': 1000, 'tRNA-Gly-GCC-1': 80, 'rDNA_45S': 6000})
+    result = run('biocore_priority.py', '--fasta', tmp_path / 'genome.fa', '--features', tmp_path / 'features.tsv',
+                 '--saf', tmp_path / 'features.saf', '--flank', 50, '--out-fasta', tmp_path / 'priority.fa',
+                 '--out-saf', tmp_path / 'priority.saf')
+    assert result.returncode != 0 and 'no sequence 11' in result.stderr and not (tmp_path / 'priority.fa').exists()
 
 
 def test_assign_of_a_sample_without_reads_writes_the_header_only(tmp_path):

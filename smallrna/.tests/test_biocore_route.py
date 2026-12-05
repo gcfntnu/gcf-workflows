@@ -24,9 +24,10 @@ def shell_words(output, rule):
 def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_its_features(tmp_path, update, genome):
     returncode, output = dry_run(tmp_path, 'biocore', update, printshell=True)
     assert returncode == 0, output
-    for rule in ('biocore_collapse', 'biocore_align', 'biocore_featurecounts', 'biocore_assign'):
+    for rule in ('biocore_collapse', 'biocore_align', 'biocore_priority_align', 'biocore_featurecounts', 'biocore_assign'):
         assert output.count('rule {}:'.format(rule)) == 4, rule
-    assert output.count('rule biocore_tables:') == 1
+    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables'):
+        assert output.count('rule {}:'.format(rule)) == 1, rule
     assert 'rule unitas' not in output
     align = ' '.join(shell_words(output, 'biocore_align'))
     index = re.search(r'-x (\S+)', align).group(1)
@@ -35,7 +36,16 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     annotate = ' '.join(shell_words(output, 'biocore_featurecounts'))
     assert '-F SAF -s 1 -O -M -Q 0 -T 1' in annotate and '-R SAM' in annotate
     assert re.search(r'-a data/ext/ensembl/{}/anno/features\.extended-trna-rrna\.mirbase-23\.1\.\w+\.saf '.format(genome), annotate)
+    # the priority alignment: the same settings, to the added sequences and windows around the arms of the extended genome
+    words = shell_words(output, 'biocore_priority_reference')
+    assert re.fullmatch(r'data/ext/ensembl/{}/fasta/genome\.extended-trna-rrna\.\w+\.fa'.format(genome),
+                        words[words.index('--fasta') + 1])
+    assert words[words.index('--flank') + 1] == '200'
+    priority = ' '.join(shell_words(output, 'biocore_priority_align'))
+    assert '-f --reorder -k 100 -L 16 -i S,1,0.50 -x data/tmp/smallrna/quant/biocore/priority/priority ' in priority
+    assert '-a data/tmp/smallrna/quant/biocore/priority/priority.saf ' in annotate
     words = shell_words(output, 'biocore_assign')
+    assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/annotated\.priority\.sam', words[words.index('--priority-sam') + 1])
     assert words[words.index('--classes') + 1].endswith('smallrna/rules/quant/rna_classes.tsv')
     assert words[words.index('--mt-sequence') + 1] == 'MT'
     # the class map and its reader are inputs: an edit of either reassigns the reads

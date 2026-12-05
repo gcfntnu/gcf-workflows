@@ -5,8 +5,16 @@ alignments to the extended genome (#585) as featureCounts annotated them with th
 Input: featureCounts' per-alignment SAM (--sam; -R SAM, -T 1, so a read's records stay together, in the order of the
 collapsed FASTA), the sample's collapsed counts (--counts, sequence and reads, in the same order; a read is named by
 its sequence), the feature table and SAF of #620 (--features, --saf) and the class map (--classes,
-rna_classes.tsv via rna_classes.py, #623). With spike-ins the route estimates itself (filter.spikein.quantifier:
-native), Bowtie 2's SAM of the same reads against the project's spike-ins, forward strand only (--spikein-sam).
+rna_classes.tsv via rna_classes.py, #623), and featureCounts' SAM of the same reads aligned to the priority reference
+(--priority-sam; biocore_priority.py: the added sequences and windows around the arms). With spike-ins the route
+estimates itself (filter.spikein.quantifier: native), Bowtie 2's SAM of the same reads against the project's
+spike-ins, forward strand only (--spikein-sam).
+
+Bowtie 2 reports at most 100 alignments, an arbitrary choice among more equally good ones, so a repeat-derived read
+can lack its arm or added sequence in the genome alignment. The priority alignment adds them: its records that carry
+an arm or lie on an added sequence join the read's genome records, a window's record at its genome position, unless
+the genome alignment already has that locus. Its other records take no part, so the votes of other classes are those
+of the genome alignment.
 
 Per read:
 0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
@@ -34,14 +42,16 @@ Reads on an Ensembl miRNA gene but on no arm are class `hairpin` (the class map)
 Output (--output, gzipped TSV, one row per sequence of the sample): sequence, reads, status (assigned, no feature: a
 usable record but none with a feature, unusable: aligned without a usable record, unaligned), form, records (the
 read's alignments; Bowtie 2 reports at most 100), candidates and candidate_classes (comma-separated, in step: mature
-accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm features, for its hairpins). The
+accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm features, for its hairpins),
+priority_records (the records the priority alignment added). The
 project step shares a read with several candidates (biocore_tables.py).
 
-Stops: a SAM record of a read that is not next in the counts, a spike-in SAM out of step with it, a read whose records are not together, a count without
+Stops: a SAM record of a read that is not next in the counts, a priority or spike-in SAM out of step with it, a read whose records are not together, a count without
 records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
 
-Usage: biocore_assign.py --sam FC.sam --counts collapsed.tsv --features features.tsv --saf features.saf
-                         --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam] --output assigned.tsv.gz
+Usage: biocore_assign.py --sam FC.sam --priority-sam FC.priority.sam --counts collapsed.tsv --features features.tsv
+                         --saf features.saf --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam]
+                         --output assigned.tsv.gz
 """
 import argparse
 import collections
@@ -56,7 +66,7 @@ import rna_classes
 TAIL, TAIL_MAX = 3, 2
 TRNA_MAX = 1
 ARM_BIOTYPE = 'mature_miRNA'
-COLUMNS = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms')
+COLUMNS = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms', 'priority_records')
 MD_PART = re.compile(r'(\d+)|([A-Z])|(\^[A-Z]+)')
 ALL_MATCH = re.compile(r'\d+M')
 Feature = collections.namedtuple('Feature', 'biotype cls level accession added')
@@ -128,6 +138,27 @@ def groups(path):
             records.append(record)
     if current is not None:
         yield current, records
+
+
+def with_priority(records, priority, features, added_references):
+    """(the read's records with the priority alignment's, the number added): a priority record joins when it carries an
+    arm or lies on an added sequence and the genome records lack its locus (reference, position, strand); a window's
+    record (<sequence>@<start>, biocore_priority.py) is moved to its genome position first."""
+    loci = {(r.reference, r.position, r.flag & 16) for r in records if r.mapped}
+    joined = []
+    for r in priority:
+        if not r.mapped:
+            continue
+        if r.reference not in added_references:
+            if not any(f in features and features[f].biotype == ARM_BIOTYPE for f in r.features):
+                continue
+            sequence, start = r.reference.rsplit('@', 1)
+            r.reference, r.position = sequence, int(start) + r.position - 1
+        locus = (r.reference, r.position, r.flag & 16)
+        if locus not in loci:
+            loci.add(locus)
+            joined.append(r)
+    return records + joined, len(joined)
 
 
 def usable(records, is_trna):
@@ -227,7 +258,7 @@ def read_saf(path, features, mt_sequence):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    for option in ('--sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output'):
+    for option in ('--sam', '--priority-sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output'):
         parser.add_argument(option, required=True)
     parser.add_argument('--spikein-sam')
     args = parser.parse_args()
@@ -241,10 +272,16 @@ def main():
             fail('{}: header must be sequence, reads'.format(args.counts))
         out.write('\t'.join(COLUMNS) + '\n')
         spikein = groups(args.spikein_sam) if args.spikein_sam and os.path.getsize(args.spikein_sam) else None
+        priority = groups(args.priority_sam) if os.path.getsize(args.priority_sam) else iter(())
         for read, records in (groups(args.sam) if os.path.getsize(args.sam) else ()):
             row = next(counts, None)
             if row is None or row[0] != read:
                 fail('{}: read {} is not the next sequence of {} ({})'.format(args.sam, read, args.counts, row and row[0]))
+            name, on_priority = next(priority, (None, ()))
+            if name != read:
+                fail('{}: read {} is not the next read of {} ({})'.format(args.priority_sam, read, args.sam, name))
+            mapped = sum(r.mapped for r in records)
+            records, joined = with_priority(records, on_priority, features, added_references)
             on_spikein = ()
             if spikein is not None:
                 name, on_spikein = next(spikein, (None, ()))
@@ -252,15 +289,15 @@ def main():
                     fail('{}: read {} is not the next read of {} ({})'.format(args.spikein_sam, read, args.sam, name))
             status, form, candidates, classes, arms = assign(records, features, structured, args.mt_sequence, mt_spans,
                                                              added_references, on_spikein)
-            mapped = sum(r.mapped for r in records)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
-                                 ','.join(arms))) + '\n')
+                                 ','.join(arms), str(joined))) + '\n')
         rest = next(counts, None)
         if rest is not None:
             fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
-        extra = next(spikein, None) if spikein is not None else None
-        if extra is not None:
-            fail('{}: read {} is not in {}'.format(args.spikein_sam, extra[0], args.sam))
+        for path, rest in ((args.priority_sam, priority), (args.spikein_sam, spikein)):
+            extra = next(rest, None) if rest is not None else None
+            if extra is not None:
+                fail('{}: read {} is not in {}'.format(path, extra[0], args.sam))
     os.replace(tmp, args.output)
 
 
