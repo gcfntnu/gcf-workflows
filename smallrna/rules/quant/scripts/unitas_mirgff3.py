@@ -42,6 +42,7 @@ gcf_mirgenedb.gff3; MirGeneDB records no miRBase names, and its hairpins stay Mi
 
 The miR tables are still read: the script stops when a row's tail columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
 (mir_counts.tsv), or when a sample's miRNA reads in the annotation matrix differ, read by read, from its miR table.
+The three outputs (--gff, --features, --hairpin-table) appear under their names only when all three are written.
 
 Usage: unitas_mirgff3.py --dump DIR --organism homo_sapiens --reference reference.tsv --mir-counts mir_counts.tsv
                          --tool LABEL --gff OUT.gff --features OUT.tsv --hairpin-table OUT.tsv
@@ -456,8 +457,8 @@ def main(argv=None):
     header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}{}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name,
                                                                          sha256(hairpin_file), identifiers),
               mirgff3.window_header()]
-    mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
-    with open(args.features, 'w', newline='') as out:
+    mirgff3.write(args.gff + '.tmp', rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
+    with open(args.features + '.tmp', 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)
         for f in feats.values():
@@ -465,9 +466,11 @@ def main(argv=None):
                              ','.join(f['hairpins']), f['mirbase_hairpins'], f['hairpin_accessions'], f['arm'], f['same_sequence'],
                              str(f['route_reads'])])
     try:
-        mirgff3.write_hairpins(args.hairpin_table, feats, hairpins, on_release)
+        mirgff3.write_hairpins(args.hairpin_table + '.tmp', feats, hairpins, on_release)
     except ValueError as error:
         fail(str(error))
+    for path in (args.gff, args.features, args.hairpin_table):
+        os.replace(path + '.tmp', path)
 
 
 if __name__ == '__main__':

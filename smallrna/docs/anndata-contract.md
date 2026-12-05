@@ -147,8 +147,8 @@ Later levels (e.g. `isotrf`) are added after them.
   | Column | Content |
   | --- | --- |
   | `hairpin` | the route's name, as in `var['hairpins']` and in the isomiRs' `hairpin` |
-  | `sequence` | the sequence the reads are placed on (DNA); it holds the mature sequence of every feature on the hairpin |
-  | `mirbase_hairpins` | the miRBase hairpin IDs with this sequence, comma-separated (several where a dump keeps one of identical hairpins); empty from MirGeneDB |
+  | `sequence` | the sequence the reads are placed on (DNA); it holds the mature sequence of every feature on the hairpin and, at a placed isomiR's `start`, its templated part (the read without `iso_add3p`, `iso_snv_ref` at `iso_snv_pos`) |
+  | `mirbase_hairpins` | the miRBase hairpin IDs with this sequence, comma-separated (several where a dump keeps one of identical hairpins); at least one from miRBase, empty from MirGeneDB. A feature's `var['mirbase_hairpins']` and `var['hairpin_accessions']` are the pairs of its hairpins' rows |
   | `hairpin_accessions` | their MI accessions, in the same order |
 
   The route's mirGFF3 script writes the table beside the mirGFF3 (`mirgff3.HAIRPIN_COLUMNS`), and
@@ -329,7 +329,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 7, `hits`
-  and `weight`, the `uns` keys, placed rows inside the placement window, no sparse `obsm`, and the
+  and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
+  the placed isomiRs, no sparse `obsm`, and the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
   should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples

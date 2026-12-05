@@ -80,6 +80,17 @@ def test_the_hairpin_table_has_every_hairpin_of_the_features_with_the_sequence_r
     assert table['miR-9001'][1:] == ('mmu-mir-9001', 'MI9000003') and table['miR-9004'][1:] == ('mmu-mir-9004c', 'MI9000008')
 
 
+def test_outputs_replace_the_earlier_ones_only_when_all_are_written(tmp_path):
+    """#640 review: a hairpin table that cannot be written leaves the earlier mirGFF3 and features as they were."""
+    tables = write_route(tmp_path)
+    assert run(tmp_path, tables).returncode == 0
+    earlier = {name: (tmp_path / name).read_bytes() for name in ('unitas.mirgff3.gff', 'unitas_mirna_features.tsv')}
+    (tmp_path / 'unitas.mirgff3.gff').write_text('earlier\n')
+    result = run(tmp_path, tables, hairpin_table=tmp_path / 'missing' / 'unitas_hairpins.tsv')
+    assert result.returncode != 0 and (tmp_path / 'unitas.mirgff3.gff').read_text() == 'earlier\n'
+    assert (tmp_path / 'unitas_mirna_features.tsv').read_bytes() == earlier['unitas_mirna_features.tsv']
+
+
 def test_matures_that_share_a_name_are_features_of_their_own(tmp_path):
     """#571: two matures named alike (miRBase 23.1, rat miR-3084b-3p): IDs by accession, and a read UNITAS labels with
     that name goes to the one it places on."""

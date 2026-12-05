@@ -200,11 +200,11 @@ def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, lab
     return tables
 
 
-def run(base, tables):
+def run(base, tables, hairpin_table=None):
     return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_mirgff3.py'), '--dump', str(base / 'dump'), '--organism', 'mus_musculus',
                            '--reference', str(base / 'reference.tsv'), '--mir-counts', str(base / 'mir_counts.tsv'),
                            '--tool', 'gcfntnu/unitas:test', '--gff', str(base / 'unitas.mirgff3.gff'),
-                           '--features', str(base / 'unitas_mirna_features.tsv'), '--hairpin-table', str(base / 'unitas_hairpins.tsv'),
+                           '--features', str(base / 'unitas_mirna_features.tsv'), '--hairpin-table', str(hairpin_table or base / 'unitas_hairpins.tsv'),
                            '--tables', *map(str, tables),
                            '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables],
                            '--mirbase-hairpins', *([str(base / 'hairpin.fa')] if (base / 'hairpin.fa').exists() else [])],
