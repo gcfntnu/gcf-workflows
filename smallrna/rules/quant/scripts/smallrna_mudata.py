@@ -9,7 +9,7 @@ recorded elsewhere, not in the object.
     smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
         --sample-info sample_info.tsv --totals ncrna/totals.tsv --ncrna-features ncrna/features.tsv \\
         --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] [--loci isomir_loci.tsv] --reference reference.tsv \
-        --output unitas.h5mu
+        --hairpin-table unitas_hairpins.tsv --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv [--class-counts class_counts.tsv] \
@@ -135,6 +135,12 @@ def read_loci(path):
         return table.astype({'start': 'int64', 'end': 'int64'})
     except ValueError:
         fail('{}: start and end must be integers'.format(path))
+
+
+def read_hairpins(path):
+    """mod['mirna'].uns['hairpins'] from a route's table of mirgff3.HAIRPIN_COLUMNS (unitas_mirgff3.py,
+    biocore_mirgff3.py), read as format v1: every value text, an empty one an empty string."""
+    return read_v1(path, mirgff3.HAIRPIN_COLUMNS)[list(mirgff3.HAIRPIN_COLUMNS)].reset_index(drop=True)
 
 
 def counts_of(table, column, path):
@@ -311,8 +317,9 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None):
-    """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci."""
+def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None, *, hairpins):
+    """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci; `hairpins` is
+    the route's table of the hairpins its reads are placed on."""
     import anndata as ad
     import mudata
 
@@ -336,6 +343,7 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
         isomir.uns['loci'] = read_loci(loci)
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
+    mirna.uns['hairpins'] = read_hairpins(hairpins)
     mods = {'mirna': mirna, 'isomir': isomir, 'classes': ad.AnnData(X=cx, obs=obs.copy(), var=cvar),
             'ncrna': ad.AnnData(X=nx, obs=obs.copy(), var=nvar)}
     if trf is not None:
@@ -489,6 +497,77 @@ def loci_errors(isomir, mirna_names):
     return errors
 
 
+def hairpin_errors(mirna, isomir, database):
+    """mod['mirna'].uns['hairpins']: a table of mirgff3.HAIRPIN_COLUMNS, all text, with one row for each hairpin that
+    var['hairpins'] names and no other; a DNA sequence in each that holds the mature sequence of every feature on it and,
+    at a placed isomiR's span, the read's templated part (with its one substitution); one MI accession per miRBase
+    hairpin, miRBase hairpins on every row from miRBase and on none from MirGeneDB (`database`), and for each feature the
+    pairs of its var['mirbase_hairpins'] and var['hairpin_accessions'] over its hairpins' rows; every isomiR's hairpin
+    among them."""
+    table, columns = mirna.uns.get('hairpins'), list(mirgff3.HAIRPIN_COLUMNS)
+    if not isinstance(table, pd.DataFrame) or [c for c in columns if c not in table.columns]:
+        return ["mirna: uns['hairpins'] must be a table with the columns {}".format(', '.join(columns))]
+    if not all(isinstance(v, str) for v in table[columns].astype(object).to_numpy().ravel()):
+        return ["mirna: uns['hairpins'] must be text in every cell (an empty string for no value)"]
+    errors = []
+    if (table['hairpin'] == '').any() or table['hairpin'].duplicated().any():
+        errors.append("mirna: uns['hairpins'] must name each hairpin once")
+    if not table['sequence'].str.fullmatch('[ACGTN]+').all():
+        errors.append("mirna: uns['hairpins'] sequences must be DNA (A, C, G, T, N)")
+    items = lambda s: s.split(',') if s else []  # as identifier_errors(): an empty item is an error
+    names, accessions = [items(s) for s in table['mirbase_hairpins']], [items(s) for s in table['hairpin_accessions']]
+    if [len(n) for n in names] != [len(a) for a in accessions] or any('' in n for n in names) or \
+            not all(MI.fullmatch(a) for a_list in accessions for a in a_list):
+        errors.append("mirna: uns['hairpins'] must give one MI accession per miRBase hairpin")
+    if database == 'mirbase' and not all(names):
+        errors.append("mirna: from a miRBase reference, every row of uns['hairpins'] names its miRBase hairpins")
+    if database == 'mirgenedb' and any(names + accessions):
+        errors.append("mirna: a MirGeneDB reference records no miRBase hairpins in uns['hairpins']")
+    sequence = dict(zip(table['hairpin'], table['sequence']))
+    named = {h for value in mirna.var['hairpins'].astype(str) for h in value.split(',') if h}
+    if named - set(sequence) or set(sequence) - named:
+        errors.append("mirna: uns['hairpins'] must have a row for each hairpin of var['hairpins'] and no other; missing {}, "
+                      "extra {}".format(sorted(named - set(sequence))[:5], sorted(set(sequence) - named)[:5]))
+    var = mirna.var[['kind', 'sequence', 'hairpins', 'mirbase_hairpins', 'hairpin_accessions']].astype(str)
+    outside = [n for n, kind, mature, on in zip(mirna.var_names, var['kind'], var['sequence'], var['hairpins'])
+               if kind == 'mature' and any(h in sequence and mature not in sequence[h] for h in on.split(',') if h)]
+    if outside:
+        errors.append("mirna: matures whose sequence is not in each of their hairpins in uns['hairpins']: {}".format(outside[:5]))
+    pairs = {h: set(zip(n, a)) for h, n, a in zip(table['hairpin'], names, accessions)}
+    differ = [f for f, on, n, a in zip(mirna.var_names, var['hairpins'], var['mirbase_hairpins'], var['hairpin_accessions'])
+              if all(h in pairs for h in items(on)) and set().union(*(pairs[h] for h in items(on))) != set(zip(items(n), items(a)))]
+    if differ:
+        errors.append("mirna: features whose var['mirbase_hairpins'] and var['hairpin_accessions'] are not those of their hairpins' "
+                      "rows in uns['hairpins']: {}".format(differ[:5]))
+    unknown = sorted(set(isomir.var['hairpin'].astype(str)) - set(sequence))
+    if unknown:
+        errors.append("isomir: var['hairpin'] names hairpins without a row in mirna.uns['hairpins']: {}".format(unknown[:5]))
+    placed = isomir.var[isomir.var['placement'] == mirgff3.PLACED]
+    fields = placed[['iso_add3p', 'iso_snv_pos', 'iso_snv_ref', 'iso_snv_alt']]
+    if not fields.isna().any().any():  # else reported as missing variant fields
+        wrong = []
+        for name, read, hairpin, start, added, position, ref, alt in zip(
+                placed.index, placed['read'].astype(str), placed['hairpin'].astype(str), placed['start'].astype('int64'),
+                fields['iso_add3p'].astype('int64'), fields['iso_snv_pos'].astype('int64'), fields['iso_snv_ref'].astype(str),
+                fields['iso_snv_alt'].astype(str)):
+            if hairpin not in sequence:
+                continue
+            templated = read[:len(read) - added] if 0 <= added < len(read) else ''
+            span = sequence[hairpin][start - 1:start - 1 + len(templated)] if start >= 1 else ''
+            if position:  # the hairpin base there is iso_snv_ref, the read base iso_snv_alt, the rest is equal
+                k = position - 1
+                same = 0 <= k < len(templated) == len(span) and span[k] == ref and templated[k] == alt and \
+                    span[:k] == templated[:k] and span[k + 1:] == templated[k + 1:]
+            else:
+                same = templated != '' and span == templated
+            if not same:
+                wrong.append(name)
+        if wrong:
+            errors.append("isomir: placed reads whose templated part is not their hairpin's sequence in mirna.uns['hairpins'] "
+                          "at their span: {}".format(wrong[:5]))
+    return errors
+
+
 def check(mdata):
     """The contract's rules that `mdata` breaks, as messages (empty: valid)."""
     errors = []
@@ -582,6 +661,7 @@ def check(mdata):
         errors.append('isomir: iso_add3p or iso_snv disagree with their details')
     errors += window_errors(mdata.uns.get('placement_window'), placed)
     errors += loci_errors(isomir, mirna.var_names)
+    errors += hairpin_errors(mirna, isomir, mdata.uns.get('reference', {}).get('mirna_database'))
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
     per_read = var.groupby('read', sort=False)
@@ -802,6 +882,7 @@ def main(argv=None):
         b.add_argument('--' + name, required=True)
     b.add_argument('--trf', help="the route's tRNA fragments (trf.tsv); without it the object has no trf modality")
     b.add_argument('--loci', help="where the route's isomiRs lie (LOCI_COLUMNS); without it the object has no uns['loci']")
+    b.add_argument('--hairpin-table', required=True, help="the hairpins the route places its reads on (mirgff3.HAIRPIN_COLUMNS)")
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -814,7 +895,7 @@ def main(argv=None):
     import mudata
     if args.command == 'build':
         mdata = build(args.gff, args.features, args.sample_info, args.totals, args.ncrna_features, args.ncrna_counts, args.trf,
-                      args.reference, args.route, args.loci)
+                      args.reference, args.route, args.loci, hairpins=args.hairpin_table)
         try:
             validate(mdata)
         except ContractError as error:

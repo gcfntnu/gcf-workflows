@@ -2,7 +2,8 @@
 Validation): the shared R reader common/scripts/read_h5mu.R on an object from the real writer, against mudata's
 reader, with the comparison of common/.tests/anndata_r.py. Per modality: identities and order, every obs and var
 value with its type and missing values, X and the layers with their storage, fractional values included, and the
-isomiR loci table in the isomir modality's uns. The file-level obs and uns are outside a modality and not compared.
+isomiR loci table in the isomir modality's uns and the hairpin table in the mirna modality's. The file-level obs and
+uns are outside a modality and not compared.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
 import os
@@ -61,7 +62,7 @@ def test_r_reads_every_column_with_its_type_and_missing_values(read, frame):
 def test_r_reads_x_and_the_layers(read):
     mdata, r = read
     for name, mod in mdata.mod.items():
-        anndata_r.assert_conforms(mod, r[name], name, uns_tables=('loci',) if name == 'isomir' else ())
+        anndata_r.assert_conforms(mod, r[name], name, uns_tables={'isomir': ('loci',), 'mirna': ('hairpins',)}.get(name, ()))
     # the object has both storages: dense miRNA X, sparse isomiR X
     assert not sp.issparse(mdata.mod['mirna'].X) and sp.issparse(mdata.mod['isomir'].X)
     # fractional counts (shares of reads that map to several miRNAs) are among the values compared

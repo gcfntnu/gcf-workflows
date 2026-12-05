@@ -301,7 +301,9 @@ rule biocore_mirgff3:
         features = join(BIOCORE_DIR, 'biocore_mirna_features.tsv'),
         reference = join(BIOCORE_DIR, 'reference.tsv'),
         # where the mirGFF3's reads lie, for the object's isomir modality (uns['loci'])
-        isomir_loci = join(BIOCORE_DIR, 'isomir_loci.tsv')
+        isomir_loci = join(BIOCORE_DIR, 'isomir_loci.tsv'),
+        # the hairpins the reads are placed on, for the object's mirna modality (uns['hairpins'], #556)
+        hairpins = join(BIOCORE_DIR, 'biocore_hairpins.tsv')
     params:
         script = src_gcf('scripts/biocore_mirgff3.py'),
         samples = SAMPLES,
@@ -318,7 +320,7 @@ rule biocore_mirgff3:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
         '--mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
         '--loci {input.loci:q} --gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q} '
-        '--isomir-loci {output.isomir_loci:q}'
+        '--isomir-loci {output.isomir_loci:q} --hairpin-table {output.hairpins:q}'
 
 
 # The route's MuData object (#628, #549; smallrna/docs/anndata-contract.md), built and validated by the writer: the
@@ -327,6 +329,7 @@ rule biocore_mudata:
     input:
         gff = rules.biocore_mirgff3.output.gff,
         features = rules.biocore_mirgff3.output.features,
+        hairpins = rules.biocore_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         totals = rules.biocore_tables.output.totals,
         ncrna_features = rules.biocore_tables.output.ncrna_features,
@@ -343,7 +346,7 @@ rule biocore_mudata:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
-        '--sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
+        '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
         '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} --output {output:q}'
 
 
