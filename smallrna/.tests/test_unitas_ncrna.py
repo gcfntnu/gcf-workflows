@@ -184,3 +184,50 @@ def test_stops_on_a_piRNA_part_that_differs(tmp_path):
 def test_stops_on_summaries_of_other_samples(tmp_path):
     write_project(tmp_path)
     assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
+
+
+def test_spikein_and_contaminant(tmp_path):
+    """The project's added references take the read in full, whatever else it matches; both on one read split evenly."""
+    reads = [('SP1', {'S1': 2}, ['Spikein|ERCC-00002 (1-20)']),
+             ('SP2', {'S1': 1}, ['Spikein|ERCC-00002 (5-24)', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
+             ('CT', {'S1': 2}, ['Contaminant|UniVec-0001 (1-20)', 'Spikein|ERCC-00003 (1-20)']),
+             ('C', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('Spikein', 4), ('Contaminant', 1), ('snRNA', 1)], 0)}, samples=('S1',))
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    rows = table(tmp_path / 'out' / 'totals.tsv')
+    assert [(r['class'], r['part'], float(r['count'])) for r in rows] == [
+        ('miRNA', '', 0), ('snRNA', 'nuclear', 1), ('spike-in', '', 4), ('contaminant', '', 1),
+        ('no annotation', 'piRNA cluster', 0), ('no annotation', 'unannotated', 0), ('low_complexity', '', 0)]
+    assert [r['feature_id'] for r in table(tmp_path / 'out' / 'counts.tsv')] == ['snRNA|{}06'.format(G)]
+
+
+def test_a_trna_with_an_absolute_count_alone_is_listed(tmp_path):
+    """A tRNA that shares reads only with a tRNA that has reads of its own gets no share, but its fragments' absolute
+    count names it in trf.tsv, so features.tsv lists it (#625 review)."""
+    reads = [('R', {'S1': 1}, ['3p-tRF from tRNA-Gly-GCC-1-1 (40-60)']),
+             ('Q', {'S1': 2}, ['3p-tRF from tRNA-Gly-GCC-1-1 (41-61)', '3p-tRF from tRNA-Ala-AGC-1-1 (41-61)'])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('tRNA', 3)], 0)}, samples=('S1',))
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    out = tmp_path / 'out'
+    assert [(r['feature_id'], float(r['count'])) for r in table(out / 'counts.tsv')] == [('tRNA|tRNA-Gly-GCC-1-1', 3)]
+    assert {(r['feature_id'], float(r['count']), float(r['absolute'])) for r in table(out / 'trf.tsv')} == {
+        ('tRNA|tRNA-Ala-AGC-1-1', 0, 2), ('tRNA|tRNA-Gly-GCC-1-1', 3, 3)}
+    assert [r['feature_id'] for r in table(out / 'features.tsv')] == ['tRNA|tRNA-Ala-AGC-1-1', 'tRNA|tRNA-Gly-GCC-1-1']
+
+
+def test_stops_on_a_label_without_position_after_the_same_label_with_one(tmp_path):
+    reads = [('V', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (1-20)'.format(G)]), ('W', {'S1': 1}, ['snRNA|Rnu1-{}06.1'.format(G)])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('snRNA', 2)], 0)}, samples=('S1',))
+    assert 'none of the forms' in run(tmp_path, samples=('S1',))
+
+
+def test_keeps_earlier_outputs_when_a_sample_fails(tmp_path):
+    """The four files are moved into place only when every sample has passed its checks."""
+    write_project(tmp_path, summaries=dict(SUMMARIES, S2=([('miRNA', 2), ('snoRNA', 10), ('no annotation', 1)], 0)))
+    out = tmp_path / 'out'
+    out.mkdir()
+    for name in ('features', 'counts', 'trf', 'totals'):
+        (out / (name + '.tsv')).write_text('earlier\n')
+    assert 'S2: miRNA' in run(tmp_path)
+    assert sorted(p.name for p in out.iterdir()) == ['counts.tsv', 'features.tsv', 'totals.tsv', 'trf.tsv']
+    assert {p.read_text() for p in out.iterdir()} == {'earlier\n'}

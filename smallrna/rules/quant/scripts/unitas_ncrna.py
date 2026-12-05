@@ -12,6 +12,10 @@ Labels: unitas.pl lists each read's annotations in the matrix, a label per colum
 - `<biotype>|<reference name> (<start>-<end>)`: an Ensembl ncRNA or cDNA record, a SILVA record (`rRNA|SSU:...`,
   `rRNA|LSU:...`) or the 45S pre-rRNA (`rRNA|45S_pre-rRNA-<accession>`);
 - `<fragment type> from <tRNA> (<start>-<end>)`, the fragment types of FRAGMENT_TYPES;
+- `Spikein|<name> (<start>-<end>)`, `Contaminant|<name> (<start>-<end>)`: the project's spike-in and contaminant
+  sequences, which the workflow adds to UNITAS's references (filter.spikein quantifier native, filter.contaminants
+  quantifier unitas). The read counts for `spike-in` or `contaminant` in full, whatever else it matches: those
+  sequences are added to catch exactly these reads. A read with both is split evenly between the two;
 - `low_complexity`, alone;
 - `piR-cluster:<locus>`: a read without other annotation inside a piRNA cluster (no annotation, part `piRNA cluster`);
 - none: no annotation (part `unannotated`).
@@ -35,12 +39,14 @@ Counting (#555; the rule biocore 2.0 shares, #526):
 A tRNA unit's `absolute` count takes each of its reads in full, as UNITAS's tRF table does, so it is not additive.
 
 Outputs, tab-separated with a header, counts as plain decimals in their shortest exact form:
-- --features: feature_id, class, compartment (nuclear, mitochondrial), gene_id, name; the features with reads.
+- --features: feature_id, class, compartment (nuclear, mitochondrial), gene_id, name; the features with reads in
+  --counts or --trf (a tRNA can have an absolute count without a share).
 - --counts: sample, feature_id, count; rows with reads.
 - --trf: sample, feature_id, fragment_type, count, absolute; per sample and tRNA feature the counts add up to --counts.
 - --totals: sample, class, part, count; every sample has the same rows, zeros included: miRNA, each class and
-  compartment of the features, `no annotation` (parts `piRNA cluster`, `unannotated`) and `low_complexity`. A sample's
-  rows add up to its reads.
+  compartment of the features, `spike-in` and `contaminant` when a sample has them, `no annotation` (parts
+  `piRNA cluster`, `unannotated`) and `low_complexity`. A sample's rows add up to its reads.
+The four files are written beside their paths and moved into place only when every sample has passed its checks.
 
 Checks: per sample, the reads, miRNA, low_complexity, no annotation and its piRNA-cluster part must equal UNITAS's
 summary (precedence cannot move them). Memory follows the units and labels, not the reads: a read's labels are not
@@ -51,6 +57,7 @@ import collections
 import csv
 import decimal
 import math
+import os
 from pathlib import Path
 import re
 import sys
@@ -71,6 +78,7 @@ RDNA_GENE = re.compile(r'(?:RNA|Rn)?(?:5[-_.]?8S|18S|28S|45S)(?:N\d*)?(?:_?rRNA)
 RDNA = '45S rDNA'
 TRNA_PREFIX = re.compile(r'^(?:tRF-1|tRNA-leader)_\[*\d*\]*_*')  # unitas.pl's flank record names
 MIRNA, LOW_COMPLEXITY, NO_ANNOTATION = 'miRNA', 'low_complexity', 'no annotation'
+ADDED = {'Spikein': 'spike-in', 'Contaminant': 'contaminant'}  # the classes of spikein_unitas.py and contaminants_unitas.py
 PIRNA_PART, UNANNOTATED_PART = 'piRNA cluster', 'unannotated'
 COMPARTMENTS = ('nuclear', 'mitochondrial')
 FEATURE_COLUMNS = ['feature_id', 'class', 'compartment', 'gene_id', 'name']
@@ -180,17 +188,20 @@ class Labels:
     def parse(self, label, where):
         """MIRNA, LOW_COMPLEXITY, PIRNA_PART or a Unit."""
         position = POSITION.fullmatch(label)
-        key = position.group(1) if position else label
+        name = position.group(1) if position else label
+        key = (name, bool(position))  # a label without its position is not the positioned one (#625 review)
         if key not in self.cache:
             if label == LOW_COMPLEXITY:
                 self.cache[key] = LOW_COMPLEXITY
             elif label.startswith('piR-cluster:'):
                 self.cache[key] = PIRNA_PART
-            elif position and FRAGMENT.fullmatch(key):
-                fragment_type, source = FRAGMENT.fullmatch(key).groups()
+            elif position and FRAGMENT.fullmatch(name):
+                fragment_type, source = FRAGMENT.fullmatch(name).groups()
                 self.cache[key] = self.fragment(fragment_type, source, where)
-            elif position and '|' in key:
-                self.cache[key] = self.record(*key.split('|', 1), where)
+            elif position and '|' in name and name.partition('|')[0] in ADDED:
+                self.cache[key] = ADDED[name.partition('|')[0]]
+            elif position and '|' in name:
+                self.cache[key] = self.record(*name.split('|', 1), where)
             elif unitas_mirgff3.is_mirna_label(label, self.feats, self.hairpins, self.names):
                 self.cache[key] = MIRNA
             else:
@@ -198,13 +209,17 @@ class Labels:
         return self.cache[key]
 
     def read(self, labels, where):
-        """(kind, winning units): kind MIRNA, LOW_COMPLEXITY, PIRNA_PART, UNANNOTATED_PART or 'units'."""
+        """(kind, winners): kind MIRNA, LOW_COMPLEXITY, PIRNA_PART or UNANNOTATED_PART without winners; 'added' with the
+        spike-in and contaminant rows of the read; or 'units' with the winning units."""
         parsed = {self.parse(label, where) for label in labels}
         if not parsed:
             return UNANNOTATED_PART, ()
         units = {p for p in parsed if isinstance(p, Unit)}
-        if len(parsed) > 1 and len(units) != len(parsed):
+        added = tuple(sorted(p for p in parsed if p in ADDED.values()))
+        if len(parsed) > 1 and len(units) + len(added) != len(parsed):
             fail('{}: labels of more than one kind: {}'.format(where, labels))
+        if added:
+            return 'added', added
         if not units:
             return next(iter(parsed)), ()
         info = self.features
@@ -297,13 +312,27 @@ def main(argv=None):
     for path in args.annotation_matrices:
         for line, read, count, names in matrix_rows(path):
             kind, units = labels.read(names, '{}:{}'.format(path, line))
-            if len(units) == 1:
+            if kind == 'units' and len(units) == 1:
                 alone[units[0]] += count
 
     # Pass 2: each sample's reads to their units, written as each sample is done.
     order = lambda f: (labels.features[f]['level'], labels.features[f]['class'], f)  # noqa: E731
-    with_reads, totals = set(), {}
-    with open(args.counts, 'w', newline='') as counts_out, open(args.trf, 'w', newline='') as trf_out:
+    listed, totals = set(), {}
+    outputs = [args.features, args.counts, args.trf, args.totals]
+    partial = {path: '{}.partial'.format(path) for path in outputs}
+    try:
+        write(args, labels, samples, alone, order, listed, totals, partial)
+        for path in outputs:
+            os.replace(partial[path], path)
+    finally:
+        for path in partial.values():
+            if os.path.exists(path):
+                os.remove(path)
+
+
+def write(args, labels, samples, alone, order, listed, totals, partial):
+    """Pass 2 and the outputs, into the `partial` paths."""
+    with open(partial[args.counts], 'w', newline='') as counts_out, open(partial[args.trf], 'w', newline='') as trf_out:
         counts_writer = csv.writer(counts_out, delimiter='\t', lineterminator='\n')
         trf_writer = csv.writer(trf_out, delimiter='\t', lineterminator='\n')
         counts_writer.writerow(['sample', 'feature_id', 'count'])
@@ -316,6 +345,10 @@ def main(argv=None):
             for line, read, count, names in matrix_rows(path):
                 reads += count
                 kind, units = labels.read(names, '{}:{}'.format(path, line))
+                if kind == 'added':
+                    for row in units:
+                        sample_totals[(row, '')] += count / len(units)
+                    continue
                 if kind != 'units':
                     sample_totals[{MIRNA: (MIRNA, ''), LOW_COMPLEXITY: (LOW_COMPLEXITY, '')}.get(kind, (NO_ANNOTATION, kind))] += count
                     continue
@@ -331,26 +364,28 @@ def main(argv=None):
                 info = labels.features[feature]
                 counts_writer.writerow([sample, feature, plain(per_feature[feature])])
                 sample_totals[(info['class'], info['compartment'])] += per_feature[feature]
-                with_reads.add(feature)
+                listed.add(feature)
             for unit in sorted(absolute, key=lambda u: (order(u.feature), FRAGMENT_TYPES.index(u.fragment))):
                 trf_writer.writerow([sample, unit.feature, unit.fragment, plain(per_unit[unit]), plain(absolute[unit])])
+                listed.add(unit.feature)  # a tRNA's absolute count without a share still names its feature (#625 review)
             if not close(sum(sample_totals.values()), reads):
                 fail('{}: classes add up to {!r}, the matrix has {!r} reads'.format(sample, sum(sample_totals.values()), reads))
             check_summary(sample, summary_path, reads, sample_totals)
             totals[sample] = sample_totals
 
-    with open(args.features, 'w', newline='') as out:
+    with open(partial[args.features], 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)
-        for feature in sorted(with_reads, key=order):
+        for feature in sorted(listed, key=order):
             info = labels.features[feature]
             writer.writerow([feature, info['class'], info['compartment'], info['gene_id'], info['name']])
     levels = rna_classes.load(args.classes)
     level_of = {class_: level for class_, level in levels.values()}
     keys = {k for t in totals.values() for k in t if k[0] in level_of and k[0] != MIRNA}
-    rows = [(MIRNA, '')] + sorted(keys, key=lambda k: (level_of[k[0]], k[0], COMPARTMENTS.index(k[1]))) + \
+    added = [(row, '') for row in ADDED.values() if any((row, '') in t for t in totals.values())]
+    rows = [(MIRNA, '')] + sorted(keys, key=lambda k: (level_of[k[0]], k[0], COMPARTMENTS.index(k[1]))) + added + \
         [(NO_ANNOTATION, PIRNA_PART), (NO_ANNOTATION, UNANNOTATED_PART), (LOW_COMPLEXITY, '')]
-    with open(args.totals, 'w', newline='') as out:
+    with open(partial[args.totals], 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(['sample', 'class', 'part', 'count'])
         for sample in samples:
