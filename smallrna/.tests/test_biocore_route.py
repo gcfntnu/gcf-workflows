@@ -1,11 +1,13 @@
 """quant.method: biocore (#624) in dry runs: its steps per sample and per project, the extended genome and features they
 read for each organism, the reads they start from, the settings it records, and the settings it does not support."""
+import os
 import re
 import shlex
+from pathlib import Path
 
 import pytest
 
-from test_quant_methods import dry_run, rat, rule_block, settings_of
+from test_quant_methods import ROOT, dry_run, rat, rule_block, settings_of, snakemake
 
 
 def spikein(**settings):
@@ -124,3 +126,44 @@ def test_unitas_projects_plan_no_biocore_step(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
     assert 'rule biocore_' not in output
+
+
+
+def planned_files(output, rule=None):
+    """(inputs, outputs) of every planned job of a rule, or of every planned job, from a dry run's job blocks."""
+    inputs, outputs = [], []
+    for block in re.split(r'^(?:local)?rule ', output, flags=re.M)[1:]:
+        name, _, body = block.partition(':')
+        if rule not in (None, name):
+            continue
+        for line in body.splitlines()[1:]:
+            key, _, value = line.strip().partition(': ')
+            if key in ('input', 'output'):
+                (inputs if key == 'input' else outputs).extend(v.strip() for v in value.split(','))
+            elif line and not line.startswith(' '):
+                break
+    return inputs, outputs
+
+
+def test_a_checkout_of_the_class_map_does_not_rerun_the_assignment_or_the_tables(tmp_path):
+    # A checkout gives the class map and its reader the checkout time, later than a project's earlier assignment; the
+    # assignment's SAM inputs are temporary, so a rerun would align every sample again (#633). Both rules read them as
+    # ancient() inputs, with a digest of their content as a parameter, which only a recorded run compares.
+    returncode, output = dry_run(tmp_path, 'biocore')
+    assert returncode == 0, output
+    for rule in ('biocore_assign', 'biocore_tables'):
+        inputs = planned_files(output, rule)[0]
+        assert {'rna_classes.tsv', 'rna_classes.py'} <= {Path(path).name for path in inputs if path.startswith(str(ROOT))}
+    # the project as an earlier run left it: every file of the plan outside the repository, older than the checkout
+    before = (ROOT / 'smallrna/rules/quant/rna_classes.tsv').stat().st_mtime - 86400
+    for name in sorted(set(sum(planned_files(output), []))):
+        if name.startswith(str(ROOT)):
+            continue
+        path = tmp_path / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text('x\n')
+        os.utime(path, (before, before))
+    returncode, output = dry_run(tmp_path, 'biocore')
+    assert returncode == 0, output
+    assert not re.search(r'^(?:local)?rule biocore_', output, flags=re.M), output
