@@ -77,6 +77,8 @@ read's position against the mature: a read longer than the mature at its 3' end 
 The mirGFF3 describes reads against the miRBase hairpins, and a few end at their mature or start just before it.
 There a templated extension past the hairpin's end is written as a non-templated addition (`iso_add3p`), and a read
 that starts before the hairpin is `beyond_limits`, located at its best fit on the hairpin.
+A read of a mature with several hairpins is described against whichever fits it within the window, which need not
+be the hairpin at its locus.
 `loci.tsv.gz` has every read's place on the genome.
 Matures of one sequence are features of their own, each with its share of the reads (#554); UNITAS counts them as one.
 
