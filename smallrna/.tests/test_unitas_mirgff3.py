@@ -1,12 +1,14 @@
 """UNITAS's miR tables as mirGFF3 and the miRNA features of its dump (#549), on a synthetic dump and synthetic tables:
 UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
 import os
+import shutil
 import sys
 import time
 
 import pytest
 
-from test_quant_methods import dry_run, rule_block, snakemake
+from test_biocore_route import CLASS_FILES, classes_id, made_before, planned_files
+from test_quant_methods import ROOT, dry_run, rule_block, snakemake
 from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
                             SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
                             write_simplified)
@@ -298,7 +300,7 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
 
 def test_a_fresh_checkout_plans_no_unitas_ncrna_or_object(tmp_path):
     """A checkout gives the repository's files the checkout time. The class map and its reader are ancient() inputs of
-    unitas_ncrna (an edit reruns it through params.classes_digest), so a project whose files are all older plans nothing."""
+    unitas_ncrna (an edit reruns it through params.classes_id), so a project whose files are all older plans nothing."""
     returncode, output = dry_run(tmp_path, 'unitas', target=H5MU)
     assert returncode == 0, output
     returncode, output = snakemake(tmp_path, '-n', '--summary', H5MU)
@@ -316,3 +318,32 @@ def test_a_fresh_checkout_plans_no_unitas_ncrna_or_object(tmp_path):
     returncode, output = snakemake(tmp_path, '-n', H5MU)
     assert returncode == 0, output
     assert 'rule unitas_ncrna:' not in output and 'rule unitas_mudata:' not in output, output
+
+
+@pytest.mark.parametrize('edited', CLASS_FILES)
+def test_an_edit_of_the_class_map_or_its_reader_reruns_unitas_ncrna(tmp_path, edited):
+    """In a copy of the repository, a project recorded as done plans unitas_ncrna again for its changed params.classes_id
+    (test_biocore_route.py's test of #634 for the UNITAS route); its own plan, as an upstream rerun would hide the reason."""
+    repo, project = tmp_path / 'repo', tmp_path / 'project'
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
+    dry_run(project, 'unitas')
+    (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+                                       f'include: {str(repo / "smallrna/smallrna.smk")!r}\n')
+    returncode, plan = dry_run(project, 'unitas', target=H5MU)
+    assert returncode == 0, plan
+    targets = planned_files(plan, 'unitas_ncrna')[1]
+    before = min((repo / name).stat().st_mtime for name in CLASS_FILES) - 86400
+    made_before(project, plan, repo, before)
+    returncode, output = snakemake(project, H5MU, '--touch', '--forcerun', 'unitas_ncrna')
+    assert returncode == 0, output
+    made_before(project, plan, repo, before)  # the recorded run removed the temporary files its consumers had read
+    returncode, output = dry_run(project, 'unitas', target=H5MU)
+    assert returncode == 0 and 'rule unitas_ncrna:' not in output, output
+    path = repo / edited
+    old = classes_id(repo)
+    path.write_bytes(path.read_bytes() + b'\n')
+    returncode, output = snakemake(project, '-n', *targets, '--allowed-rules', 'unitas_ncrna')
+    assert returncode == 0, output
+    reason = next(line for line in rule_block(output, 'unitas_ncrna').splitlines() if line.strip().startswith('reason:'))
+    assert reason.split(':', 1)[1].strip() == ("Params have changed since last execution: Union of exclusive params before and now "
+                                               "across all output: before: '{}' now: '{}'".format(old, classes_id(repo))), reason

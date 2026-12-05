@@ -326,15 +326,15 @@ rule unitas_mirgff3:
 # UNITAS's reads per RNA class, ncRNA feature and tRNA fragment, re-assigned from each sample's annotation matrix by
 # the class precedence biocore 2.0 shares (#555, scripts/unitas_ncrna.py), in the MuData writer's input format v1.
 # Stops unless each sample's reads, miRNA, low-complexity and unannotated reads equal UNITAS's summary.
-# The class map and its reader are ancient() inputs, so a fresh checkout's file times do not rerun every project; an
-# edit of either reassigns the reads through the digest of their contents (classes_digest), as gcfdb/mirbase.db does.
-def unitas_ncrna_classes_digest():
+# The class map and its reader are ancient() inputs, so a checkout's file times do not rerun every project; an edit of
+# either reassigns the reads through params.classes_id, the digest biocore.smk names them by (#633).
+def unitas_classes_id():
     import hashlib
     digest = hashlib.sha256()
     for path in (src_gcf('rna_classes.tsv'), src_gcf('scripts/rna_classes.py')):
         with open(path, 'rb') as source:
             digest.update(hashlib.sha256(source.read()).digest())
-    return digest.hexdigest()[:16]
+    return digest.hexdigest()[:12]
 
 rule unitas_ncrna:
     input:
@@ -351,7 +351,7 @@ rule unitas_ncrna:
     params:
         script = src_gcf('scripts/unitas_ncrna.py'),
         organism = config['organism'],
-        classes_digest = unitas_ncrna_classes_digest()
+        classes_id = unitas_classes_id()
     resources:
         # memory follows the reference units and labels, not the reads: 146 MB at peak for 30 public samples (#555)
         mem_mb = 2000
