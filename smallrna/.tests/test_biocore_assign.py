@@ -64,11 +64,22 @@ def records(*lines):
     return [biocore_assign.Record(line) for line in lines]
 
 
-def assign(*lines):
+def assign(*lines, spikein=()):
     saf = {f: [(start, end)] for f, (*_, reference, start, end) in FEATURES.items() if reference == 'MT'}
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
-    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added)
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, records(*spikein))
+
+
+def test_spikein_reads_count_first_by_their_usable_forward_records():
+    arm = sam(READ, '9', 101, found=('MIMAT1@MI1',))
+    assert assign(arm, spikein=[sam(READ, 'cal-2', 5), sam(READ, 'cal-1', 5)]) == (
+        'assigned', 'templated', ['cal-1', 'cal-2'], ['spike-in', 'spike-in'], [])
+    assert assign(sam(READ, flag=4), spikein=[sam(READ, 'cal-1', 5, md='20A0C0', score=-12)])[:4] == (
+        'assigned', 'tails', ['cal-1'], ['spike-in'])
+    # a reverse-strand record, or one with a mismatch away from the 3' end, is no spike-in read
+    for other in (sam(READ, 'cal-1', 5, flag=16), sam(READ, 'cal-1', 5, md='5A16', score=-6), sam(READ, flag=4)):
+        assert assign(arm, spikein=[other])[2:4] == (['MIMAT1'], ['miRNA'])
 
 
 def test_featurecounts_tags_follow_the_aligners_own_and_a_negative_score_comes_back():
@@ -175,13 +186,17 @@ def run(script, *args):
     return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True)
 
 
-def run_assign(tmp_path, sam_lines, counts):
+def run_assign(tmp_path, sam_lines, counts, spikein=None):
     write_features(tmp_path)
     (tmp_path / 'annotated.sam').write_text(''.join(line + '\n' for line in sam_lines))
     (tmp_path / 'collapsed.tsv').write_text('sequence\treads\n' + ''.join('{}\t{}\n'.format(*c) for c in counts))
+    extra = []
+    if spikein is not None:
+        (tmp_path / 'spikein.sam').write_text(''.join(line + '\n' for line in spikein))
+        extra = ['--spikein-sam', tmp_path / 'spikein.sam']
     return run('biocore_assign.py', '--sam', tmp_path / 'annotated.sam', '--counts', tmp_path / 'collapsed.tsv',
                '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--classes', rna_classes.TSV,
-               '--mt-sequence', 'MT', '--output', tmp_path / 'assigned.tsv.gz')
+               '--mt-sequence', 'MT', *extra, '--output', tmp_path / 'assigned.tsv.gz')
 
 
 def read_assigned(path):
@@ -210,6 +225,19 @@ def test_assign_stops_when_alignments_and_counts_are_out_of_step(tmp_path):
     assert result.returncode != 0 and 'has no records' in result.stderr
     result = run_assign(tmp_path, [sam(READ, found=('GNONE',))], [(READ, 7)])
     assert result.returncode != 0 and 'not in the feature table' in result.stderr
+
+
+def test_assign_reads_the_spikein_alignments_in_step(tmp_path):
+    other = 'ACGTACGTACGTACGTACGTAC'
+    genome = [sam(READ, found=('GHOST',)), sam(other, flag=4)]
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
+    assert result.returncode == 0, result.stderr
+    assert [(r['status'], r['candidate_classes']) for r in read_assigned(tmp_path / 'assigned.tsv.gz')] == [
+        ('assigned', 'mRNA'), ('assigned', 'spike-in')]
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[sam(other, 'cal-1', 3), sam(READ, flag=4)])
+    assert result.returncode != 0 and 'is not the next read' in result.stderr
+    result = run_assign(tmp_path, genome[:1], [(READ, 7)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
+    assert result.returncode != 0 and 'is not in' in result.stderr
 
 
 def test_assign_of_a_sample_without_reads_writes_the_header_only(tmp_path):
@@ -275,4 +303,27 @@ def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_
     assert classes['miRNA'] == ['38', '14'] and classes['snoRNA'] == ['6', '0'] and classes['hairpin'] == ['0', '0']
     assert classes['unaligned'] == ['5', '0'] and classes['no feature'] == ['0', '3']
     assert [sum(float(v[i]) for v in classes.values()) for i in (0, 1)] == [49, 17]
-    assert list(classes)[-3:] == ['no feature', 'unusable', 'unaligned']
+    assert list(classes)[-3:] == ['no feature', 'unusable', 'unaligned'] and 'spike-in' not in classes
+
+
+def test_tables_count_spikeins_with_every_spikein_of_the_project(tmp_path):
+    write_features(tmp_path)
+    (tmp_path / 'spikein.fa').write_text('>cal-1 calibrator\nACGT\n>cal-2\nTTTT\n>cal-3\nGGGG\n')
+    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 6, 'assigned', 'cal-1', 'spike-in'),
+                                           ('CCC', 4, 'assigned', 'cal-1,cal-2', 'spike-in,spike-in'),
+                                           ('GGG', 5, 'assigned', 'MIMAT1', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [('TTT', 2, 'assigned', 'cal-2', 'spike-in')])
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'spike.tsv')}
+    args = ['--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv',
+            '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'],
+            '--class-counts', out['classes.tsv']]
+    result = run('biocore_tables.py', *args, '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
+    assert result.returncode == 0, result.stderr
+    header, spike = read_table(out['spike.tsv'])
+    # CCC splits by cal-1's and cal-2's reads alone over both samples, 6:2
+    assert header == ['spikein', 'S1', 'S2'] and spike == {'cal-1': ['9', '0'], 'cal-2': ['1', '2'], 'cal-3': ['0', '0']}
+    header, classes = read_table(out['classes.tsv'])
+    assert classes['spike-in'] == ['10', '2'] and list(classes)[-4:] == ['spike-in', 'no feature', 'unusable', 'unaligned']
+    # spike-in reads without the project's spike-ins stop
+    result = run('biocore_tables.py', *args)
+    assert result.returncode != 0 and 'class spike-in' in result.stderr

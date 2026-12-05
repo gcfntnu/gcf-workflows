@@ -52,14 +52,36 @@ def test_biocore_collapses_the_filtered_reads(tmp_path, update, reads):
     assert collapse and '--fastq {} '.format(reads) in collapse[0]
 
 
-@pytest.mark.parametrize('update, message', [
-    (spikein(ref='smallrna_calibrators', quantifier='native'), 'quant.method: biocore does not estimate spike-ins'),
-    (lambda s: s.setdefault('filter', {}).setdefault('contaminants', {}).update(quantifier='unitas'),
-     'quant.method: biocore does not quantify contaminants'),
-])
-def test_biocore_stops_for_reads_left_to_a_quantifier(tmp_path, update, message):
-    returncode, output = dry_run(tmp_path, 'biocore', update)
-    assert returncode != 0 and message in output
+def test_biocore_stops_for_contaminants_left_to_unitas(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore',
+                                 lambda s: s.setdefault('filter', {}).setdefault('contaminants', {}).update(quantifier='unitas'))
+    assert returncode != 0 and 'quant.method: biocore does not quantify contaminants' in output
+
+
+def test_biocore_estimates_native_spikeins_from_the_reads_with_them(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', spikein(ref='smallrna_calibrators', quantifier='native'), printshell=True)
+    assert returncode == 0, output
+    collapse = [b for b in output.split('rule biocore_collapse:')[1:] if '/SR01/' in b.split('\n', 3)[2]]
+    assert '--fastq data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq ' in collapse[0]
+    assert output.count('rule biocore_spikein_index:') == 1 and output.count('rule biocore_spikein_align:') == 4
+    align = ' '.join(shell_words(output, 'biocore_spikein_align'))
+    assert '-f --reorder -k 100 -L 16 -i S,1,0.50 --norc' in align
+    assert '-x data/tmp/smallrna/quant/biocore/spikein/spikein ' in align
+    words = shell_words(output, 'biocore_assign')
+    assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/spikein\.sam', words[words.index('--spikein-sam') + 1])
+    words = shell_words(output, 'biocore_tables')
+    assert words[words.index('--spikein-fasta') + 1] == 'data/tmp/smallrna/filter/spikein/spikein.fa'
+    assert words[words.index('--spikein-counts') + 1] == 'data/tmp/smallrna/quant/biocore/spikein_counts.tsv'
+    rows, _ = settings_of(output)['biocore']
+    assert dict((f, v) for f, v, _ in rows)['spike-ins'].startswith('estimated: Bowtie 2 ')
+
+
+def test_biocore_without_native_spikeins_plans_no_spikein_step(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', spikein(ref='smallrna_calibrators', quantifier='bowtie'), printshell=True)
+    assert returncode == 0, output
+    assert 'rule biocore_spikein' not in output and '--spikein-sam' not in output and '--spikein-fasta' not in output
+    rows, _ = settings_of(output)['biocore']
+    assert dict((f, v) for f, v, _ in rows)['spike-ins'] == 'removed before quantification by bowtie'
 
 
 def test_biocore_records_its_settings_after_its_mirna_table(tmp_path):

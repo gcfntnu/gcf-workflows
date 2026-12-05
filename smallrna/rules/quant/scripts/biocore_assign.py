@@ -5,9 +5,12 @@ alignments to the extended genome (#585) as featureCounts annotated them with th
 Input: featureCounts' per-alignment SAM (--sam; -R SAM, -T 1, so a read's records stay together, in the order of the
 collapsed FASTA), the sample's collapsed counts (--counts, sequence and reads, in the same order; a read is named by
 its sequence), the feature table and SAF of #620 (--features, --saf) and the class map (--classes,
-rna_classes.tsv via rna_classes.py, #623).
+rna_classes.tsv via rna_classes.py, #623). With spike-ins the route estimates itself (filter.spikein.quantifier:
+native), Bowtie 2's SAM of the same reads against the project's spike-ins, forward strand only (--spikein-sam).
 
 Per read:
+0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
+   spike-ins (class `spike-in`), whatever its genome alignments.
 1. Usable records: the read's best-scoring alignments (AS) without indels or clipping that are templated (no
    mismatch) or have at most TAIL_MAX mismatches, all in the read's last TAIL bases (tails). When none is, the tRNA
    rule: a record on a tRNA feature, best-scoring, without indels, whose mismatches, after setting aside those in the
@@ -34,11 +37,11 @@ read's alignments; Bowtie 2 reports at most 100), candidates and candidate_class
 accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm features, for its hairpins). The
 project step shares a read with several candidates (biocore_tables.py).
 
-Stops: a SAM record of a read that is not next in the counts, a read whose records are not together, a count without
+Stops: a SAM record of a read that is not next in the counts, a spike-in SAM out of step with it, a read whose records are not together, a count without
 records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
 
 Usage: biocore_assign.py --sam FC.sam --counts collapsed.tsv --features features.tsv --saf features.saf
-                         --classes rna_classes.tsv --mt-sequence MT --output assigned.tsv.gz
+                         --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam] --output assigned.tsv.gz
 """
 import argparse
 import collections
@@ -151,11 +154,15 @@ def overlap(start, end, record):
     return max(0, min(end, stop) - max(start, record.position) + 1)
 
 
-def assign(records, features, structured, mt_sequence, mt_spans, added_references):
-    """(status, form, candidates, candidate classes, arms) of one read (module text, steps 1-4): features is
-    {feature: Feature}, structured the level of the first host class (mRNA)."""
+def assign(records, features, structured, mt_sequence, mt_spans, added_references, spikein=()):
+    """(status, form, candidates, candidate classes, arms) of one read (module text, steps 0-4): features is
+    {feature: Feature}, structured the level of the first host class (mRNA), spikein the read's spike-in records."""
     def is_trna(feature):
         return features[feature].cls == 'tRNA'
+    form, on_spikein = usable([r for r in spikein if not r.flag & 16], lambda feature: False)
+    if on_spikein:
+        names = sorted({r.reference for r in on_spikein})
+        return 'assigned', form, names, ['spike-in'] * len(names), []
     if not any(r.mapped for r in records):
         return 'unaligned', '', [], [], []
     for r in records:
@@ -222,6 +229,7 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
     for option in ('--sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output'):
         parser.add_argument(option, required=True)
+    parser.add_argument('--spikein-sam')
     args = parser.parse_args()
     features = read_features(args.features, args.classes)
     structured = rna_classes.level('mRNA', args.classes)
@@ -232,18 +240,27 @@ def main():
         if next(counts, None) != ['sequence', 'reads']:
             fail('{}: header must be sequence, reads'.format(args.counts))
         out.write('\t'.join(COLUMNS) + '\n')
+        spikein = groups(args.spikein_sam) if args.spikein_sam and os.path.getsize(args.spikein_sam) else None
         for read, records in (groups(args.sam) if os.path.getsize(args.sam) else ()):
             row = next(counts, None)
             if row is None or row[0] != read:
                 fail('{}: read {} is not the next sequence of {} ({})'.format(args.sam, read, args.counts, row and row[0]))
+            on_spikein = ()
+            if spikein is not None:
+                name, on_spikein = next(spikein, (None, ()))
+                if name != read:
+                    fail('{}: read {} is not the next read of {} ({})'.format(args.spikein_sam, read, args.sam, name))
             status, form, candidates, classes, arms = assign(records, features, structured, args.mt_sequence, mt_spans,
-                                                             added_references)
+                                                             added_references, on_spikein)
             mapped = sum(r.mapped for r in records)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms))) + '\n')
         rest = next(counts, None)
         if rest is not None:
             fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
+        extra = next(spikein, None) if spikein is not None else None
+        if extra is not None:
+            fail('{}: read {} is not in {}'.format(args.spikein_sam, extra[0], args.sam))
     os.replace(tmp, args.output)
 
 

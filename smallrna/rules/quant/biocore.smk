@@ -6,6 +6,8 @@
 # the organisms smallrna runs (gcfdb/unitas.db stops the others at load); its names are defined only for these, so
 # the rules reach them through biocore_references().
 
+import shlex
+
 BIOCORE_DIR = join(QUANT_INTERIM, 'biocore')
 # Bowtie 2 end to end, 16-nt seeds, up to 100 alignments per read; evaluated in #526 (E7, E8)
 BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
@@ -14,6 +16,11 @@ BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
 BIOCORE_FEATURECOUNTS = '-F SAF -s 1 -O -M -Q 0 -T 1'
 BIOCORE_CLASSES = src_gcf('rna_classes.tsv')
 BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human, mouse, rat)
+# With filter.spikein.quantifier: native, the route estimates the spike-ins itself: the same alignment, forward strand
+# only, to the project's spike-in sets (filter/spikein_bowtie.smk combines them), counted before anything else
+BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_BOWTIE2 + ' --norc'
+BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
+BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
 
 
 def biocore_references():
@@ -24,15 +31,12 @@ def biocore_references():
 
 
 def biocore_reads(wildcards):
-    """The sample's filtered reads (spike-ins removed by filter.spikein); stops for settings that leave reads to a
-    quantifier's own handling, which this route does not do."""
-    if SPIKEIN_NATIVE:
-        raise ValueError('quant.method: biocore does not estimate spike-ins; with filter.spikein.ref set, use '
-                         'filter.spikein.quantifier: bowtie')
+    """The sample's reads: with native spike-ins the trimmed reads, spike-ins included, otherwise the filtered reads
+    (native_spikein_fastq_pattern). Stops when contaminants are left to UNITAS, which this route does not quantify."""
     if config['filter']['contaminants']['quantifier'] == 'unitas':
         raise ValueError('quant.method: biocore does not quantify contaminants; filter.contaminants.quantifier: unitas '
                          'leaves them to UNITAS')
-    return filtered_fastq_pattern().format(sample=wildcards.sample)
+    return native_spikein_fastq_pattern().format(sample=wildcards.sample)
 
 
 def biocore_settings():
@@ -47,6 +51,8 @@ def biocore_settings():
             ('assignment', 'miRNA arms first; added sequences win ties; class map precedence, majority-structured '
                            'across loci; mitochondrial features by largest overlap', 'fixed'),
             ('classes', os.path.basename(BIOCORE_CLASSES), 'fixed'),
+            ('spike-ins', 'estimated: Bowtie 2 ' + BIOCORE_SPIKEIN_BOWTIE2 + ', counted first' if SPIKEIN_NATIVE
+             else 'removed before quantification by bowtie' if SPIKEIN_ACTIVE else 'none', 'filter.spikein'),
             ('sharing', 'pooled-proportional over the project\'s samples (#554)', 'fixed')]
 
 
@@ -93,6 +99,43 @@ rule biocore_align:
         '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
 
 
+if SPIKEIN_NATIVE:
+    rule biocore_spikein_index:
+        input:
+            rules.spikein_bowtie_fasta.output
+        output:
+            [BIOCORE_SPIKEIN_INDEX + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES]
+        params:
+            index = BIOCORE_SPIKEIN_INDEX
+        log:
+            join(BIOCORE_DIR, 'logs', 'spikein.bowtie2-build.log')
+        container:
+            'docker://' + config['docker']['smallrna_bowtie2']
+        shell:
+            'bowtie2-build {input:q} {params.index:q} > {log:q} 2>&1'
+
+    rule biocore_spikein_align:
+        input:
+            fasta = rules.biocore_collapse.output.fasta,
+            index = rules.biocore_spikein_index.output
+        output:
+            temp(join(BIOCORE_DIR, '{sample}', 'spikein.sam'))
+        params:
+            index = BIOCORE_SPIKEIN_INDEX,
+            args = BIOCORE_SPIKEIN_BOWTIE2
+        threads:
+            4
+        resources:
+            mem_mb = 2000
+        log:
+            join(BIOCORE_DIR, 'logs', '{sample}.spikein.bowtie2.log')
+        container:
+            'docker://' + config['docker']['smallrna_bowtie2']
+        shell:
+            'if [ -s {input.fasta:q} ]; then bowtie2 -p {threads} {params.args} -x {params.index:q} -U {input.fasta:q} '
+            '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
+
+
 rule biocore_featurecounts:
     input:
         sam = rules.biocore_align.output,
@@ -126,12 +169,14 @@ rule biocore_assign:
         saf = lambda wildcards: biocore_references()['saf'],
         # the class map and its reader: an edit of either reassigns the reads
         classes = BIOCORE_CLASSES,
-        reader = src_gcf('scripts/rna_classes.py')
+        reader = src_gcf('scripts/rna_classes.py'),
+        spikein = rules.biocore_spikein_align.output if SPIKEIN_NATIVE else []
     output:
         join(BIOCORE_DIR, '{sample}', 'assigned.tsv.gz')
     params:
         script = src_gcf('scripts/biocore_assign.py'),
-        mt = BIOCORE_MT_SEQUENCE
+        mt = BIOCORE_MT_SEQUENCE,
+        spikein = lambda wildcards, input: '--spikein-sam ' + shlex.quote(str(input.spikein)) if SPIKEIN_NATIVE else ''
     resources:
         mem_mb = 2000
     benchmark:
@@ -140,7 +185,14 @@ rule biocore_assign:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script:q} --sam {input.sam:q} --counts {input.counts:q} --features {input.features:q} '
-        '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} --output {output:q}'
+        '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} {params.spikein} --output {output:q}'
+
+
+# the spike-in table only when the route estimates them
+BIOCORE_TABLES = {'mir_counts': join(BIOCORE_DIR, 'mir_counts.tsv'), 'isomir_counts': join(BIOCORE_DIR, 'isomir_counts.tsv'),
+                  'class_counts': join(BIOCORE_DIR, 'class_counts.tsv')}
+if SPIKEIN_NATIVE:
+    BIOCORE_TABLES['spikein_counts'] = join(BIOCORE_DIR, 'spikein_counts.tsv')
 
 
 rule biocore_tables:
@@ -148,14 +200,15 @@ rule biocore_tables:
         assigned = expand(rules.biocore_assign.output, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
         classes = BIOCORE_CLASSES,
-        reader = src_gcf('scripts/rna_classes.py')
+        reader = src_gcf('scripts/rna_classes.py'),
+        spikein = rules.spikein_bowtie_fasta.output if SPIKEIN_NATIVE else []
     output:
-        mir_counts = join(BIOCORE_DIR, 'mir_counts.tsv'),
-        isomir_counts = join(BIOCORE_DIR, 'isomir_counts.tsv'),
-        class_counts = join(BIOCORE_DIR, 'class_counts.tsv')
+        **BIOCORE_TABLES
     params:
         script = src_gcf('scripts/biocore_tables.py'),
-        samples = SAMPLES
+        samples = SAMPLES,
+        spikein = lambda wildcards, input, output: '--spikein-fasta {} --spikein-counts {}'.format(
+            shlex.quote(str(input.spikein)), shlex.quote(output.spikein_counts)) if SPIKEIN_NATIVE else ''
     resources:
         mem_mb = 4000
     benchmark:
@@ -165,7 +218,7 @@ rule biocore_tables:
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
         '--classes {input.classes:q} --mir-counts {output.mir_counts:q} --isomir-counts {output.isomir_counts:q} '
-        '--class-counts {output.class_counts:q}'
+        '--class-counts {output.class_counts:q} {params.spikein}'
 
 
 rule biocore_all:
