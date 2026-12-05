@@ -327,7 +327,7 @@ rule unitas_mirgff3:
 # what downstream analysis needs; provenance and QC are recorded elsewhere (#549).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: placement_window'
+smallrna_mudata_revision = '0: placement_window, obs as written'
 
 rule unitas_mudata:
     input:

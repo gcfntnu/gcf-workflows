@@ -47,7 +47,8 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   Every value is the text of `sample_info.tsv` (`010` stays `010`, `1.50` stays `1.50`, `NA` stays `NA`), and a gap is
   an empty string: no type is inferred from the values. A type is not a statistical role, so an analysis that needs a
   number converts the text ([analysis architecture](../../docs/analysis-architecture.md), #604).
-  A written object stores the text columns as categoricals, whose values are the same text.
+  The text values are the guarantee; a written object may store a column as categorical text or as plain strings
+  (anndata leaves a column with a different value for every sample as strings).
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
