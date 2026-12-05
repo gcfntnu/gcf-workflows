@@ -3,9 +3,9 @@ import json
 
 import os
 
-# The workflow's quantification routes (quant.method): UNITAS. Quantifiers compared with them run in the smallrna
-# benchmark (smallrna/benchmark/), a workflow of its own that reads a project's files.
-QUANT_METHODS = ('unitas',)
+# The workflow's quantification routes (quant.method): UNITAS and biocore 2.0 (#624). Quantifiers compared with them run
+# in the smallrna benchmark (smallrna/benchmark/), a workflow of its own that reads a project's files.
+QUANT_METHODS = ('unitas', 'biocore')
 QUANT_SELECTED = [m.strip() for m in str(config['quant']['method']).split(',')]
 # Snakemake benchmark files of the routes' rules (runtime and memory, read by the benchmark's evaluate, #386):
 # <rule>/<sample>.tsv per sample, <rule>.tsv per project.
@@ -25,14 +25,16 @@ def mem_from_reads(floor_mb, per_mb, base_mb=0, key='fastq'):
 
 include:
     'quant/unitas.smk'
+include:
+    'quant/biocore.smk'
 
 
 def quant_table(route):
     """A route's count table, which the benchmark reads (adapters.TABLES)."""
-    return {'unitas': rules.unitas_mirtable.output.counts}[route]
+    return {'unitas': rules.unitas_mirtable.output.counts, 'biocore': rules.biocore_tables.output.mir_counts}[route]
 
 
-ROUTE_SETTINGS = {'unitas': unitas_settings}
+ROUTE_SETTINGS = {'unitas': unitas_settings, 'biocore': biocore_settings}
 
 
 rule quant_settings:
@@ -65,6 +67,8 @@ def quant_all(wildcards):
     for m in methods:
         if m == 'unitas':
             out.extend(rules.unitas_all.input)
+        if m == 'biocore':
+            out.extend(rules.biocore_all.input)
     out.extend(join(QUANT_INTERIM, m, 'settings.tsv') for m in methods)  # each route's counting settings (#417)
     return out
 
