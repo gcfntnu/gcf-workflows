@@ -1,0 +1,178 @@
+#!/usr/bin/env python
+"""biocore 2.0's miRNA reads as mirGFF3, and the miRNA features of the route (#628, #526 part 3); the UNITAS route's
+counterpart is unitas_mirgff3.py.
+
+Reads the samples' assignments (biocore_assign.py, one file per sample, in the order of --samples), the route's
+feature table (#620) and the miRBase release's mature and hairpin sequences of the organism, and writes:
+- --gff, the mirGFF3 (mirgff3.py): one line per read sequence and mature miRNA. A read's reads are shared over its
+  matures as in mir_counts.tsv (biocore_tables.shares(), #554), so its shares (`weight`) are the same in every sample,
+  and it is placed on the mature's miRBase hairpins by mirgff3.place(); `route_name` is the mature accession and
+  `route_hits` the read's number of matures;
+- --mirna-features, the feature table of the `mirna` modality (unitas_mirgff3.FEATURE_COLUMNS): every mature of the
+  feature table (biotype mature_miRNA), keyed as in mir_counts.tsv (biocore_tables.mirna_ids()), with its miRBase
+  hairpins (the route's own names) and their MI accessions, its arm by position (unitas_mirgff3.arm_of()) and the
+  matures of the same sequence. The route counts every mature apart, matures of one sequence too (their reads shared
+  by the #554 rule), so every feature has reads in every layer (`route_reads` True);
+- --reference, the miRNA reference of the object (field, value, source, as the UNITAS route's reference.tsv):
+  mirna_database, mirna_release, and the checksums of the mature and hairpin files.
+
+A miRNA read is one with a usable alignment that overlaps an arm (biocore_assign.py, step 2), wherever on the arm. A
+read outside mirgff3's window is counted on the mature without variant fields (placement `beyond_limits`), in the
+`all_forms` layer only. The route's own form (templated, tails, trna; isomir_counts.tsv) is about mismatches to the
+genome, the variant fields about the read against the mature.
+
+Stops: a mature without a sequence in --mature or with another name there, a hairpin missing from --hairpins or with
+another accession there, a mature on none of its hairpins, a read's accession the feature table lacks, and a sample
+whose mirGFF3 reads differ from its miRNA reads in the assignment.
+
+Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv
+                          --mature mature.fa --hairpins hairpin.fa --release 23.1 --tool LABEL [--tool LABEL ...]
+                          --gff biocore.mirgff3.gff --mirna-features biocore_mirna_features.tsv --reference reference.tsv
+"""
+import argparse
+import collections
+import csv
+import hashlib
+import math
+import os
+import sys
+
+import biocore_tables
+import mirgff3
+import unitas_mirgff3
+
+ARM_BIOTYPE = 'mature_miRNA'
+MIRNA = 'miRNA'
+DATABASE = 'mirbase'
+
+
+def fail(message):
+    sys.exit('biocore_mirgff3.py: ' + message)
+
+
+def records(path, key):
+    """{ID or accession (key 0 or 1): (ID, accession, DNA sequence)} of a miRBase FASTA (headers `ID ACCESSION Genus
+    species ...`). Matures are keyed by accession: a name can have two (rat rno-miR-3084b-3p)."""
+    out = {}
+    for header, sequence in unitas_mirgff3.fasta(path):
+        head = header.split()
+        if len(head) < 2 or head[key] in out:
+            fail('{}: a header without ID and accession, or {} twice: {}'.format(path, ('an ID', 'an accession')[key], header))
+        out[head[key]] = (head[0], head[1], sequence)
+    return out
+
+
+def matures(path):
+    """{accession: (name, {hairpin: MI accession})} of the feature table's mature arms."""
+    out = {}
+    with open(path, newline='') as fh:
+        for row in csv.DictReader(fh, delimiter='\t'):
+            if row['biotype'] != ARM_BIOTYPE:
+                continue
+            if not (row['mirbase_accession'] and row['mirbase_hairpin'] and row['mirbase_hairpin_accession']):
+                fail('{}: arm {} without its miRBase accession or hairpin'.format(path, row['feature']))
+            name, hairpins = out.setdefault(row['mirbase_accession'], (row['name'], {}))
+            if name != row['name'] or hairpins.get(row['mirbase_hairpin'], row['mirbase_hairpin_accession']) != row['mirbase_hairpin_accession']:
+                fail('{}: arms of {} with other names or hairpin accessions'.format(path, row['mirbase_accession']))
+            hairpins[row['mirbase_hairpin']] = row['mirbase_hairpin_accession']
+    return out
+
+
+def mirna_features(ids, arms, mature, hairpin):
+    """{feature ID: feature} (FEATURE_COLUMNS, hairpins as a list) and {hairpin: sequence} of the matures' hairpins;
+    mature is records(mature.fa, 1), hairpin records(hairpin.fa, 0)."""
+    sequences, out, by_sequence = {}, {}, collections.defaultdict(list)
+    for accession, (name, holders) in sorted(arms.items(), key=lambda item: ids[item[0]]):
+        if accession not in mature or mature[accession][0] != name:
+            fail('mature {} ({}) is not in the mature FASTA under that name'.format(name, accession))
+        sequence = mature[accession][2]
+        for h, mi in holders.items():
+            if h not in hairpin or hairpin[h][1] != mi:
+                fail('hairpin {} ({}) is not in the hairpin FASTA under that accession'.format(h, mi))
+            sequences[h] = hairpin[h][2]
+        on = sorted(h for h in holders if sequence in sequences[h])
+        if not on:
+            fail('mature {} ({}) is on none of its hairpins {}'.format(name, accession, sorted(holders)))
+        arm = sorted({unitas_mirgff3.arm_of(sequences[h].find(sequence), len(sequence), len(sequences[h])) for h in on})
+        key = ids[accession]
+        by_sequence[sequence].append(key)
+        out[key] = {'mirna_id': key, 'kind': 'mature', 'name': name, 'accession': accession, 'mirbase_name': name,
+                    'mirbase_accession': accession, 'sequence': sequence, 'hairpins': sorted(holders),
+                    'mirbase_hairpins': ','.join(sorted(holders)), 'hairpin_accessions': ','.join(holders[h] for h in sorted(holders)),
+                    'arm': ','.join(arm), 'route_reads': True}
+    for key, feature in out.items():
+        feature['same_sequence'] = ','.join(k for k in by_sequence[feature['sequence']] if k != key)
+    return out, sequences
+
+
+def counted(paths, alone, ids, totals):
+    """mirgff3.isomir_rows()'s input from the assignments: (read, feature ID, {sample index: reads}, accession, matures)
+    per miRNA read and mature; adds each sample's miRNA reads to totals."""
+    for j, path in enumerate(paths):
+        for row in biocore_tables.rows(path):
+            if row['status'] != 'assigned' or set(row['candidate_classes'].split(',')) != {MIRNA}:
+                continue
+            totals[j] += float(row['reads'])
+            parts = biocore_tables.shares(row, alone)
+            for accession, _, reads in parts:
+                if accession not in ids:
+                    fail('{}: mature accession {} is not in the feature table'.format(path, accession))
+                yield row['sequence'], ids[accession], {j: reads}, accession, len(parts)
+
+
+def sha256(path):
+    digest = hashlib.sha256()
+    with open(path, 'rb') as fh:
+        for block in iter(lambda: fh.read(1 << 20), b''):
+            digest.update(block)
+    return digest.hexdigest()
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    parser.add_argument('--assigned', nargs='+', required=True)
+    parser.add_argument('--samples', nargs='+', required=True)
+    parser.add_argument('--tool', action='append', required=True)
+    for option in ('--features', '--mature', '--hairpins', '--release', '--gff', '--mirna-features', '--reference'):
+        parser.add_argument(option, required=True)
+    args = parser.parse_args(argv)
+    if len(args.samples) != len(args.assigned) or len(set(args.samples)) != len(args.samples):
+        fail('give one distinct sample name per assignment file ({} names, {} files)'.format(len(args.samples), len(args.assigned)))
+    ids = biocore_tables.mirna_ids(args.features)
+    features, hairpins = mirna_features(ids, matures(args.features), records(args.mature, 1), records(args.hairpins, 0))
+    placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in features.items()}
+    totals = [0.0] * len(args.samples)
+    try:
+        rows = mirgff3.isomir_rows(counted(args.assigned, biocore_tables.alone_reads(args.assigned), ids, totals), placing, hairpins)
+    except ValueError as error:
+        fail(str(error))
+    written = [0.0] * len(args.samples)
+    for row in rows:
+        for j, reads in row['counts'].items():
+            written[j] += reads
+    for sample, a, b in zip(args.samples, totals, written):
+        if not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6):
+            fail('sample {}: {!r} miRNA reads in the assignment, {!r} in the mirGFF3'.format(sample, a, b))
+    header = ['REFERENCE: {} sha256 {}; {} sha256 {}'.format(os.path.basename(args.mature), sha256(args.mature),
+                                                            os.path.basename(args.hairpins), sha256(args.hairpins)),
+              mirgff3.window_header()]
+    mirgff3.write(args.gff + '.tmp', rows, args.samples, DATABASE, args.release, args.tool, header)
+    with open(args.mirna_features + '.tmp', 'w', newline='') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(unitas_mirgff3.FEATURE_COLUMNS)
+        for f in features.values():
+            writer.writerow([f['mirna_id'], f['kind'], f['name'], f['accession'], f['mirbase_name'], f['mirbase_accession'],
+                             f['sequence'], ','.join(f['hairpins']), f['mirbase_hairpins'], f['hairpin_accessions'], f['arm'],
+                             f['same_sequence'], str(f['route_reads'])])
+    with open(args.reference + '.tmp', 'w', newline='') as out:
+        out.write('field\tvalue\tsource\n')
+        for row in (('mirna_database', DATABASE, 'fixed'), ('mirna_release', args.release, 'db.mirbase.release'),
+                    ('mature_sha256', sha256(args.mature), os.path.basename(args.mature)),
+                    ('hairpin_sha256', sha256(args.hairpins), os.path.basename(args.hairpins))):
+            out.write('\t'.join(row) + '\n')
+    for path in (args.gff, args.mirna_features, args.reference):
+        os.replace(path + '.tmp', path)
+
+
+if __name__ == '__main__':
+    main()

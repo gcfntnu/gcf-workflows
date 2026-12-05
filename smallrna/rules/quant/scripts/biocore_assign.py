@@ -46,12 +46,16 @@ accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm
 priority_records (the records the priority alignment added). The
 project step shares a read with several candidates (biocore_tables.py).
 
+Loci (--loci, gzipped TSV): the records behind an assigned read's candidates, one row per candidate and record:
+sequence, class, candidate, reference, start, end (1-based, inclusive; the read's span, its tail included) and strand.
+A record on an added sequence or a spike-in has that sequence's coordinates, not the genome's.
+
 Stops: a SAM record of a read that is not next in the counts, a priority or spike-in SAM out of step with it, a read whose records are not together, a count without
 records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
 
 Usage: biocore_assign.py --sam FC.sam --priority-sam FC.priority.sam --counts collapsed.tsv --features features.tsv
                          --saf features.saf --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam]
-                         --output assigned.tsv.gz
+                         --output assigned.tsv.gz --loci loci.tsv.gz
 """
 import argparse
 import collections
@@ -67,6 +71,7 @@ TAIL, TAIL_MAX = 3, 2
 TRNA_MAX = 1
 ARM_BIOTYPE = 'mature_miRNA'
 COLUMNS = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms', 'priority_records')
+LOCI_COLUMNS = ('sequence', 'class', 'candidate', 'reference', 'start', 'end', 'strand')
 MD_PART = re.compile(r'(\d+)|([A-Z])|(\^[A-Z]+)')
 ALL_MATCH = re.compile(r'\d+M')
 Feature = collections.namedtuple('Feature', 'biotype cls level accession added')
@@ -187,33 +192,35 @@ def overlap(start, end, record):
 
 
 def assign(records, features, structured, mt_sequence, mt_spans, added_references, spikein=()):
-    """(status, form, candidates, candidate classes, arms) of one read (module text, steps 0-4): features is
-    {feature: Feature}, structured the level of the first host class (mRNA), spikein the read's spike-in records."""
+    """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 0-4): features is
+    {feature: Feature}, structured the level of the first host class (mRNA), spikein the read's spike-in records; loci
+    are (candidate, Record) for the records behind each candidate."""
     def is_trna(feature):
         return features[feature].cls == 'tRNA'
     form, on_spikein = usable([r for r in spikein if not r.flag & 16], lambda feature: False)
     if on_spikein:
         names = sorted({r.reference for r in on_spikein})
-        return 'assigned', form, names, ['spike-in'] * len(names), []
+        return 'assigned', form, names, ['spike-in'] * len(names), [], [(r.reference, r) for r in on_spikein]
     if not any(r.mapped for r in records):
-        return 'unaligned', '', [], [], []
+        return 'unaligned', '', [], [], [], []
     for r in records:
         missing = [f for f in r.features if f not in features]
         if missing:
             fail('read {}: features not in the feature table: {}'.format(r.read, ', '.join(missing)))
     form, kept = usable(records, is_trna)
     if not kept:
-        return 'unusable', '', [], [], []
+        return 'unusable', '', [], [], [], []
     kept = [r for r in kept if r.features]
     if not kept:
-        return 'no feature', form, [], [], []
+        return 'no feature', form, [], [], [], []
     arms = sorted({f for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE})
     if arms:
         accessions = sorted({features[f].accession for f in arms})
-        return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms
+        loci = {(features[f].accession, id(r)): r for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE}
+        return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms, [(a, r) for (a, _), r in loci.items()]
     if any(r.reference in added_references for r in kept):
         kept = [r for r in kept if r.reference in added_references]
-    votes, voters, level_of = {}, {}, {}
+    votes, voters, level_of, at = {}, {}, {}, []
     for r in kept:
         on_locus = r.features
         if r.reference == mt_sequence and len(on_locus) > 1:
@@ -225,6 +232,7 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
             votes[cls] = votes.get(cls, 0) + 1
             level_of[cls] = top
             voters.setdefault(cls, set()).update(f for f in on_locus if features[f].cls == cls)
+            at.extend((cls, f, r) for f in on_locus if features[f].cls == cls)
     if any(level_of[c] < structured for c in votes):
         votes = {c: v for c, v in votes.items() if level_of[c] < structured}
     most = max(votes.values())
@@ -232,7 +240,8 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
     lowest = min(level_of[c] for c in tied)
     winners = sorted(c for c in tied if level_of[c] == lowest)
     candidates = sorted((f, c) for c in winners for f in voters[c])
-    return 'assigned', form, [f for f, _ in candidates], [c for _, c in candidates], []
+    return ('assigned', form, [f for f, _ in candidates], [c for _, c in candidates], [],
+            [(f, r) for c, f, r in at if c in winners])
 
 
 def read_features(path, classes):
@@ -259,19 +268,21 @@ def read_saf(path, features, mt_sequence):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
-    for option in ('--sam', '--priority-sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output'):
+    for option in ('--sam', '--priority-sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output',
+                   '--loci'):
         parser.add_argument(option, required=True)
     parser.add_argument('--spikein-sam')
     args = parser.parse_args()
     features = read_features(args.features, args.classes)
     structured = rna_classes.level('mRNA', args.classes)
     mt_spans, added_references = read_saf(args.saf, features, args.mt_sequence)
-    tmp = args.output + '.tmp'
-    with open(args.counts, newline='') as counts_fh, gzip.open(tmp, 'wt') as out:
+    tmp, loci_tmp = args.output + '.tmp', args.loci + '.tmp'
+    with open(args.counts, newline='') as counts_fh, gzip.open(tmp, 'wt') as out, gzip.open(loci_tmp, 'wt') as loci_out:
         counts = csv.reader(counts_fh, delimiter='\t')
         if next(counts, None) != ['sequence', 'reads']:
             fail('{}: header must be sequence, reads'.format(args.counts))
         out.write('\t'.join(COLUMNS) + '\n')
+        loci_out.write('\t'.join(LOCI_COLUMNS) + '\n')
         # an empty SAM has no reads, so a truncated one is out of step with the counts
         spikein = groups(args.spikein_sam) if args.spikein_sam else None
         priority = groups(args.priority_sam)
@@ -289,10 +300,14 @@ def main():
                 name, on_spikein = next(spikein, (None, ()))
                 if name != read:
                     fail('{}: read {} is not the next read of {} ({})'.format(args.spikein_sam, read, args.sam, name))
-            status, form, candidates, classes, arms = assign(records, features, structured, args.mt_sequence, mt_spans,
-                                                             added_references, on_spikein)
+            status, form, candidates, classes, arms, loci = assign(records, features, structured, args.mt_sequence, mt_spans,
+                                                                   added_references, on_spikein)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms), str(joined))) + '\n')
+            class_of = dict(zip(candidates, classes))
+            for candidate, r in sorted(loci, key=lambda item: (item[0], item[1].reference, item[1].position, item[1].flag & 16)):
+                loci_out.write('\t'.join((read, class_of[candidate], candidate, r.reference, str(r.position),
+                                           str(r.position + len(read) - 1), '-' if r.flag & 16 else '+')) + '\n')
         rest = next(counts, None)
         if rest is not None:
             fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
@@ -300,6 +315,7 @@ def main():
             extra = next(rest, None) if rest is not None else None
             if extra is not None:
                 fail('{}: read {} is not in {}'.format(path, extra[0], args.sam))
+    os.replace(loci_tmp, args.loci)
     os.replace(tmp, args.output)
 
 
