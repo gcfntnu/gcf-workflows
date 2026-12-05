@@ -49,9 +49,21 @@ def write_unitas(base, reverse):
         (out / 'unitas.annotation_summary.txt').write_text(''.join(lines))
 
 
+def write_dump(base, *mt_trnas):
+    """A dump's ncRNA.fas with its Mt_tRNA records (default MT-TA's) and their pre-tRNA records, which unitas_trftable.py
+    reads to know the mitochondrial tRNAs (#627)."""
+    dump = base / 'UNITAS_refdump_mus_musculus'
+    dump.mkdir(parents=True)
+    names = mt_trnas or ('MT-TA-ENSG00000210127.1',)
+    (dump / 'ncRNA.fas').write_text('>tRNA|tRNA-Glu-CTC-1-1\nACGT\n' + ''.join(
+        f'>Mt_tRNA|{n}\nACGT\n>Mt_tRNA|tRNA-leader_{n.split("-ENS")[0]}\nACGT\n' for n in names))
+    return dump
+
+
 def build(tmp_path, reverse):
     base = tmp_path / ('reversed' if reverse else 'forward')
     write_unitas(base / 'unitas', reverse)
+    dump = write_dump(base)
     tables = base / 'tables'
     tables.mkdir()
     files = lambda name: [str(base / 'unitas' / s / name) for s in SAMPLES]
@@ -59,7 +71,8 @@ def build(tmp_path, reverse):
         with open(stdout, 'w') if stdout else open('/dev/null', 'w') as out:
             subprocess.run([sys.executable, str(SCRIPTS / script), *args], check=True, stdout=out)
     run('unitas_mirtable.py', files('miR-table_Mouse.simplified.txt'), tables / 'mir_counts.tsv')
-    run('unitas_trftable.py', ['--tables', *files('unitas.tRF-table.txt'), '--summaries', *files('unitas.annotation_summary.txt')],
+    run('unitas_trftable.py', ['--dump', str(dump), '--tables', *files('unitas.tRF-table.txt'),
+                               '--summaries', *files('unitas.annotation_summary.txt')],
         tables / 'trf_counts.tsv')
     run('unitas_isomirtable.py', [*files('unitas.miR-table_Mouse.txt'), '--output', str(tables / 'isomir_counts.tsv')])
     run('unitas_isotrftable.py', files('unitas.tRF-table.txt'), tables / 'isotrf_counts.tsv')
@@ -107,8 +120,15 @@ def test_trf_counts_are_isoacceptors_with_mitochondrial_and_pre_trna_reads(table
     assert table.sum().tolist() == [12.0, 24.0]
 
 
-def trftable(tmp_path, *args):
-    return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_trftable.py'), *args], capture_output=True, text=True)
+def trftable(tmp_path, *args, dump=None):
+    dump = dump or write_dump(tmp_path / 'dump')
+    return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_trftable.py'), '--dump', str(dump), *args],
+                          capture_output=True, text=True)
+
+
+def trftable_args(base):
+    return ['--tables', *[str(base / s / 'unitas.tRF-table.txt') for s in SAMPLES],
+            '--summaries', *[str(base / s / 'unitas.annotation_summary.txt') for s in SAMPLES]]
 
 
 def test_trf_counts_stop_when_they_differ_from_the_trna_class(tmp_path):
@@ -138,3 +158,41 @@ def test_annotation_rows_carry_their_parent_levels(tables):
     assert list(zip(s1.Level1, s1.Level2, s1.Level3, s1.Count)) == [
         ('miRNA', '', '', 60), ('miRNA', 'mmu-let-7a-5p', '', 30), ('miRNA', 'mmu-miR-21a-5p', '', 20),
         ('tRNA', '', '', 12), ('tRNA', "5'-tR-half", '', 7), ('tRNA', "5'-tR-half", 'tRNA-Gly-GCC', 5)]
+
+
+def test_trf_counts_know_mitochondrial_trnas_by_the_dump_not_by_name(tmp_path):
+    """#627: Ensembl names rat's mitochondrial tRNAs by GenBank accession. The dump's Mt_tRNA records place them, under
+    the name without the gene ID, the pre-tRNA record summed in."""
+    base = tmp_path / 'u'
+    write_unitas(base, reverse=False)
+    for sample in SAMPLES:
+        table = base / sample / 'unitas.tRF-table.txt'
+        table.write_text(table.read_text().replace('MT-TA-ENSG00000210127.1', 'AY172581.1-ENSRNOG00000029070.3')
+                         .replace('\nMT-TA\t', '\nAY172581.1\t'))
+    dump = write_dump(tmp_path / 'dump', 'AY172581.1-ENSRNOG00000029070.3')
+    result = trftable(tmp_path, *trftable_args(base), dump=dump)
+    assert result.returncode == 0, result.stderr
+    rows = dict(line.split('\t', 1) for line in result.stdout.splitlines()[1:])
+    assert rows['AY172581.1'] == '3.0\t6.0'
+
+
+def test_trf_counts_stop_on_a_mitochondrial_looking_name_the_dump_lacks(tmp_path):
+    base = tmp_path / 'u'
+    write_unitas(base, reverse=False)
+    dump = write_dump(tmp_path / 'dump', 'MT-TC-ENSG00000210140.1')
+    result = trftable(tmp_path, *trftable_args(base), dump=dump)
+    assert result.returncode != 0 and "cannot place tRNA 'MT-TA" in result.stderr
+
+
+def test_trf_counts_stop_on_a_row_without_a_trna_name_even_if_the_dump_has_a_nameless_record(tmp_path):
+    """#629 review: a nameless mitochondrial flank record in the dump must not place a nameless row."""
+    base = tmp_path / 'u'
+    write_unitas(base, reverse=False)
+    for sample in SAMPLES:
+        table = base / sample / 'unitas.tRF-table.txt'
+        table.write_text(table.read_text().replace('\nMT-TA\t', '\n\t'))
+    dump = write_dump(tmp_path / 'dump')
+    with open(dump / 'ncRNA.fas', 'a') as fh:
+        fh.write('>Mt_tRNA|tRNA-leader_\nACGT\n')
+    result = trftable(tmp_path, *trftable_args(base), dump=dump)
+    assert result.returncode != 0 and 'a tRNA row without a tRNA name' in result.stderr
