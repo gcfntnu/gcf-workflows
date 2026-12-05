@@ -10,7 +10,7 @@ import sys
 import pytest
 import yaml
 
-from test_quant_methods import rat, rule_block
+from test_quant_methods import MIRBASE_GFF_ID, rat, rule_block
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -355,6 +355,30 @@ def test_extended_genome_is_planned_beside_the_genome_only_when_asked(tmp_path, 
     returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule extended_genome' not in output
+
+
+@pytest.mark.parametrize('update, ref, arms', [
+    (human, 'release-116/homo_sapiens/GRCh38', 'mirbase/homo_sapiens/release-23.1/anno/genes.{}.gff3'.format(MIRBASE_GFF_ID)),
+    (lambda settings: None, 'release-116/mus_musculus/GRCm39', 'mirbase/mus_musculus/release-23.1/anno/genes.{}.gff3'.format(MIRBASE_GFF_ID)),
+    (rat, 'release-113/rattus_norvegicus/mRatBN7.2', 'ensembl/release-113/rattus_norvegicus/mRatBN7.2/anno/mirbase-23.1/genes.placed.')],
+    ids=['human', 'mouse', 'rat'])
+def test_extended_features_are_planned_beside_the_extended_genome_only_when_asked(tmp_path, update, ref, arms):
+    """featureCounts' annotation of the extended genome (#620): built from the extended GTF, miRBase's arms (its corrected
+    GFF3 for human and mouse, the placement for rat), the mature FASTA, the genome and the rDNA mask, under the genome's
+    anno/ and named after what it annotates; the delivery does not request it yet."""
+    returncode, output = dry_run(tmp_path, update, printshell=True, target='extended_features_all')
+    assert returncode == 0, output
+    build = rule_block(output, 'extended_features')
+    assert re.search(r'--gtf \S*{}/anno/genes\.extended-trna-rrna\.[0-9a-f]{{12}}\.gtf '.format(re.escape(ref)), build)
+    assert '--arms data/ext/' + arms in build
+    assert '/release-23.1/fasta/mature.fa ' in build and '--genome data/ext/ensembl/{}/fasta/genome.fa '.format(ref) in build
+    assert re.search(r'--mask \S*{}/anno/rdna-[0-9a-f]{{12}}/mask\.bed '.format(re.escape(ref)), build)
+    assert re.search(r'--out-saf \S*{0}/anno/(features\.extended-trna-rrna\.mirbase-23\.1\.[0-9a-f]{{12}})\.saf '
+                     r'--out-features \S*{0}/anno/\1\.tsv --out-arms \S*{0}/anno/\1\.arms\.tsv '.format(re.escape(ref)), build)
+    assert ('rule mirbase_genome_gff:' in output) == (update is rat)
+    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule extended_features' not in output
 
 
 def test_rat_placement_stops_for_another_mirbase_release(tmp_path):

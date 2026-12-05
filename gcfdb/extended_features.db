@@ -1,0 +1,68 @@
+#-*- mode:snakemake -*-
+"""featureCounts' annotation of the extended genome (#620), biocore 2.0's (#526): the extended GTF's genes (#585) and
+miRBase's mature arms on the genome, one SAF, with a table of the features and the arms' check on the genome
+(scripts/extended_features.py). The arms come from miRBase's corrected GFF3 (mirbase.db, #438) for human and mouse,
+whose GFF3 is on the genome's assembly, and from the placement by sequence (mirbase_genome.db, #587) for rat.
+
+Under the genome's reference directory, beside the extended genome. In the names, `extended-trna-rrna.mirbase-<release>`
+says what is annotated, for readers; <id> is a digest of the extended genome's name, the arms' identity
+(MIRBASE_GFF_ID, or the placement's MIRBASE_GENOME_ID), the miRBase release and the script:
+
+- `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf`: the SAF;
+- `anno/features.extended-trna-rrna.mirbase-<release>.<id>.tsv`: one row per feature (name, biotype, source, whether
+  on an added sequence, a genomic tRNA gene's mature copy and the genes an added tRNA copies, an arm's miRBase
+  accessions and hairpin);
+- `anno/features.extended-trna-rrna.mirbase-<release>.<id>.arms.tsv`: every arm locus with its mismatches against
+  the genome and whether the rDNA mask covers it.
+
+Nothing reads them yet. Target: extended_features_all.
+"""
+import hashlib
+import json
+
+if ORG in RDNA_UNITS:
+
+    def extended_features_arms(wildcards):
+        """The miRBase arms on the genome: the placement for rat, miRBase's corrected GFF3 for human and mouse."""
+        return rules.mirbase_genome_gff.output.gff if ORG == 'rattus_norvegicus' else MIRBASE_GFF
+
+    def extended_features_id():
+        """The first 12 hex digits of a SHA-256 over the extended genome's name, the arms' identity, the miRBase release
+        and the script."""
+        arms = MIRBASE_GENOME_ID if ORG == 'rattus_norvegicus' else MIRBASE_GFF_ID
+        digest = hashlib.sha256(json.dumps([EXTENDED_GENOME, arms, MIRBASE_RELEASE]).encode())
+        with open(src_gcf('scripts/extended_features.py'), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+        return digest.hexdigest()[:12]
+
+    EXTENDED_FEATURES = join(REF_DIR, 'anno', 'features.extended-trna-rrna.mirbase-{}.{}'.format(MIRBASE_RELEASE, extended_features_id()))
+
+    rule extended_features:
+        input:
+            gtf = rules.extended_genome.output.gtf,
+            arms = extended_features_arms,
+            mature = rules.mirbase_mature_fasta.output.fasta,
+            genome = join(REF_DIR, 'fasta', 'genome.fa'),
+            mask = rules.rdna_mask.output.bed
+        output:
+            saf = EXTENDED_FEATURES + '.saf',
+            features = EXTENDED_FEATURES + '.tsv',
+            arms = EXTENDED_FEATURES + '.arms.tsv'
+        params:
+            script = src_gcf('scripts/extended_features.py'),
+            gtf_source = 'Ensembl {}'.format(ENS_RELEASE),
+            release = MIRBASE_RELEASE
+        resources:
+            mem_mb = 4000
+        log:
+            join(REF_DIR, 'logs', os.path.basename(EXTENDED_FEATURES) + '.log')
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'python {params.script} --gtf {input.gtf} --arms {input.arms} --mature {input.mature} --genome {input.genome} '
+            '--mask {input.mask} --gtf-source "{params.gtf_source}" --release {params.release} '
+            '--out-saf {output.saf} --out-features {output.features} --out-arms {output.arms} > {log} 2>&1'
+
+    rule extended_features_all:
+        input:
+            rules.extended_features.output
