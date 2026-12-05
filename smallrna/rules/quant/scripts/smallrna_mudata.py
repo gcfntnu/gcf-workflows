@@ -764,7 +764,7 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
     validate(mdata)
     asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
                                    trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci).items() if v}
-    has = {'trf': 'trf' in mdata.mod, 'loci': 'loci' in mdata.mod['isomir'].uns}
+    has = {'trf': 'trf' in mdata.mod, 'loci': mdata.mod['isomir'].uns.get('loci') is not None}  # None: no loci, as in loci_errors
     lacking = sorted(k for k in asked if not has[NEEDS[k]])
     if lacking:
         raise ExportError('the object has no {} for {}'.format(
@@ -791,7 +791,7 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
     if trf_fragment_absolute:
         write_counts(mdata.mod['trf'].layers['absolute'], mdata.mod['trf'].var_names, samples, trf_fragment_absolute, 'trf_id')
     if isomir_loci:
-        mdata.mod['isomir'].uns['loci'][list(LOCI_COLUMNS)].to_csv(isomir_loci, sep='\t', index=False)
+        mdata.mod['isomir'].uns['loci'].to_csv(isomir_loci, sep='\t', index=False)  # as stored, any further columns too
 
 
 def main(argv=None):

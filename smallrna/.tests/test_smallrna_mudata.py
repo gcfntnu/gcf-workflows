@@ -563,16 +563,30 @@ def test_a_table_the_object_cannot_give_stops_the_export_before_it_writes(tmp_pa
 
 
 def test_isomir_loci_is_the_objects_loci_table(tmp_path):
-    """#628: isomir_loci.tsv is mod['isomir'].uns['loci'] as is."""
+    """#628: isomir_loci.tsv is mod['isomir'].uns['loci'] as is, with a column beyond the contract's (#639 review)."""
     files = inputs(tmp_path, route='biocore')
     mdata = build_object(files, route='biocore')
-    mdata.mod['isomir'].uns['loci'] = loci_of(mdata)
+    stored = loci_of(mdata).assign(source='bowtie2')
+    mdata.mod['isomir'].uns['loci'] = stored
     mdata.write(tmp_path / 'biocore.h5mu')
     result, out = export_cli(tmp_path / 'biocore.h5mu', tmp_path, isomir_loci=True)
     assert result.returncode == 0, result.stderr
     loci = pd.read_csv(out['isomir_loci'], sep='\t', dtype=str, keep_default_na=False)
-    assert list(loci.columns) == list(smallrna_mudata.LOCI_COLUMNS)
-    assert loci.to_numpy().tolist() == loci_of(mdata).astype(str).to_numpy().tolist()
+    assert list(loci.columns) == list(smallrna_mudata.LOCI_COLUMNS) + ['source']
+    assert loci.to_numpy().tolist() == stored.astype(str).to_numpy().tolist()
+
+
+def test_loci_set_to_none_are_no_loci_for_the_export(tmp_path):
+    """#639 review: uns['loci'] None passes the validator as no loci, so asking for isomir_loci.tsv stops before writing."""
+    files = inputs(tmp_path, route='biocore')
+    mdata = build_object(files, route='biocore')
+    mdata.mod['isomir'].uns['loci'] = None
+    out = tmp_path / 'out'
+    out.mkdir()
+    names = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'isomir_loci')
+    with pytest.raises(smallrna_mudata.ExportError, match=r"no mod\['isomir'\].uns\['loci'\] for isomir_loci.tsv"):
+        smallrna_mudata.export(mdata, *(str(out / (name + '.tsv')) for name in names[:4]), isomir_loci=str(out / 'isomir_loci.tsv'))
+    assert list(out.iterdir()) == []
 
 
 def test_isoacceptor_rows_of_trna_features():
