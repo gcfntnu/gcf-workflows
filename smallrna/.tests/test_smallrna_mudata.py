@@ -49,11 +49,11 @@ FEATURES = [('tRNA|tRNA-Glu-CTC-1-1', 'tRNA', 'nuclear', '', 'tRNA-Glu-CTC-1-1',
             ('snoRNA|ENSMUSG00000088185', 'snoRNA', 'nuclear', 'ENSMUSG00000088185', 'Snord15a', 2)]
 FRAGMENTS = [('tRNA|tRNA-Glu-CTC-1-1', '5p-tR-half', 8.5, 12), ('tRNA|tRNA-Glu-CTC-1-1', 'tRF-1', 2, 2),
              ('tRNA|tRNA-Gly-GCC-2-1', '3p-CCA-tRF', 6, 6), ('tRNA|ENSMUSG00000064336', 'misc-tRF', 4.5, 9)]
-# Classes without features: UNITAS's, then biocore 2.0's (#628) with its own parts of no annotation and no low complexity
+# Classes without features: UNITAS's, then biocore 2.0's (#628) with its own parts of no annotation and no low complexity.
+# biocore reads the reads without spike-ins (the shared bowtie prefilter), UNITAS estimates them itself.
 OTHER_CLASSES = {'unitas': [('spike-in', '', 4), ('no annotation', 'piRNA cluster', 2), ('no annotation', 'unannotated', 20),
                             ('low_complexity', '', 10)],
-                 'biocore': [('spike-in', '', 4), ('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1),
-                             ('no annotation', 'unaligned', 7)]}
+                 'biocore': [('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1), ('no annotation', 'unaligned', 7)]}
 
 
 def write_v1(base, route='unitas', samples=SAMPLES):
@@ -254,7 +254,7 @@ def test_a_biocore_shaped_route_has_no_trf_and_its_own_parts(tmp_path):
     mdata = build_object(files, route='biocore')
     assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna'] and smallrna_mudata.check(mdata) == []
     mir = mdata.obs['libsize_mirna'].to_numpy()
-    assert (mdata.obs['libsize_input'].to_numpy() - mir).tolist() == [43, 42]
+    assert (mdata.obs['libsize_input'].to_numpy() - mir).tolist() == [39, 38]
     assert (mdata.obs['libsize_assigned'].to_numpy() - mir).tolist() == [26, 25]
     assert 'no annotation|unaligned' in mdata.mod['classes'].var_names
     both = ['all' if n == 'miR-9003a-3p' else c for n, c in mdata.mod['mirna'].var['counted_in'].items()]
