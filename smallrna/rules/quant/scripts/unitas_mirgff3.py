@@ -7,7 +7,9 @@ sample) and the reference dump the run used, and writes:
 - the feature table of the `mirna` modality: every mature miRNA of the organism in the dump (miRBase_mature, or
   MirGeneDB's mature and star sequences in a MirGeneDB dump), with the hairpins that hold it, and a feature for each
   hairpin arm (`<hairpin>-5p`, `<hairpin>-3p`) without exactly one mature sequence (by position, as UNITAS tells the
-  arms apart), unless a mature has that name.
+  arms apart), unless a mature has that name;
+- the hairpins the features name (mirgff3.HAIRPIN_COLUMNS, #556): the dump's sequence the reads are placed on and, from
+  a miRBase dump, the release's hairpins with that sequence.
 
 Which reads are miRNA reads, and their best hits, stay UNITAS's decision; which miRNA a read is counted on is
 derived here, by one rule for every sample (#554). UNITAS's miR table files each hit under the read's tail-trimmed
@@ -40,9 +42,10 @@ gcf_mirgenedb.gff3; MirGeneDB records no miRBase names, and its hairpins stay Mi
 
 The miR tables are still read: the script stops when a row's tail columns do not add up to its total, when the reads per name and sample differ from UNITAS's simplified table
 (mir_counts.tsv), or when a sample's miRNA reads in the annotation matrix differ, read by read, from its miR table.
+The three outputs (--gff, --features, --hairpin-table) appear under their names only when all three are written.
 
 Usage: unitas_mirgff3.py --dump DIR --organism homo_sapiens --reference reference.tsv --mir-counts mir_counts.tsv
-                         --tool LABEL --gff OUT.gff --features OUT.tsv
+                         --tool LABEL --gff OUT.gff --features OUT.tsv --hairpin-table OUT.tsv
                          --tables miR-table... --annotation-matrices full_annotation_matrix...
                          [--mirbase-hairpins hairpin.fa (a miRBase dump: the release's hairpins of the organism)]
 """
@@ -389,6 +392,7 @@ def main(argv=None):
     parser.add_argument('--tool', required=True, help='the UNITAS image')
     parser.add_argument('--gff', required=True)
     parser.add_argument('--features', required=True)
+    parser.add_argument('--hairpin-table', required=True, help='the hairpins the features name, with their sequences (mirgff3.HAIRPIN_COLUMNS)')
     parser.add_argument('--tables', nargs='+', required=True, help='unitas.miR-table_<Species>.txt, one per sample')
     parser.add_argument('--annotation-matrices', nargs='+', required=True,
                         help='unitas.full_annotation_matrix.txt, one per sample, in the order of --tables')
@@ -405,10 +409,12 @@ def main(argv=None):
     feats, on_arm = features(matures, hairpins)
     names = named(feats)
     database = reference['mirna_database']
+    on_release = None
     if database == 'mirbase':
         if len(args.mirbase_hairpins) != 1:
             fail("a miRBase dump needs the release's hairpin.fa (--mirbase-hairpins), got {}".format(len(args.mirbase_hairpins)))
-        add_identifiers(feats, matures, database, on_release=release_hairpins(args.mirbase_hairpins[0], args.organism.lower(), hairpins))
+        on_release = release_hairpins(args.mirbase_hairpins[0], args.organism.lower(), hairpins)
+        add_identifiers(feats, matures, database, on_release=on_release)
     else:
         if args.mirbase_hairpins:
             fail('--mirbase-hairpins is for a miRBase dump; this one is {}'.format(database))
@@ -451,14 +457,20 @@ def main(argv=None):
     header = ['REFERENCE: miRBase_mature sha256 {}; {} sha256 {}{}'.format(sha256(args.dump / 'miRBase_mature'), hairpin_file.name,
                                                                          sha256(hairpin_file), identifiers),
               mirgff3.window_header()]
-    mirgff3.write(args.gff, rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
-    with open(args.features, 'w', newline='') as out:
+    mirgff3.write(args.gff + '.tmp', rows, samples, reference['mirna_database'], reference['mirna_release'], ['unitas ' + args.tool], header)
+    with open(args.features + '.tmp', 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(FEATURE_COLUMNS)
         for f in feats.values():
             writer.writerow([f['mirna_id'], f['kind'], f['name'], f['accession'], f['mirbase_name'], f['mirbase_accession'], f['sequence'],
                              ','.join(f['hairpins']), f['mirbase_hairpins'], f['hairpin_accessions'], f['arm'], f['same_sequence'],
                              str(f['route_reads'])])
+    try:
+        mirgff3.write_hairpins(args.hairpin_table + '.tmp', feats, hairpins, on_release)
+    except ValueError as error:
+        fail(str(error))
+    for path in (args.gff, args.features, args.hairpin_table):
+        os.replace(path + '.tmp', path)
 
 
 if __name__ == '__main__':

@@ -20,7 +20,9 @@ feature table (#620) and the miRBase release's mature and hairpin sequences of t
   mirna_database, mirna_release, and the checksums of the mature and hairpin files;
 - --isomir-loci, where the mirGFF3's reads lie (the isomir modality's uns['loci'], smallrna_mudata.LOCI_COLUMNS; plain
   TSV): from the project's loci table (--loci, biocore_tables.py), the miRNA rows of each read and mature with a
-  mirGFF3 line, the accession given as the feature ID. A read and mature have a row per locus (a mature of two hairpins).
+  mirGFF3 line, the accession given as the feature ID. A read and mature have a row per locus (a mature of two hairpins);
+- --hairpin-table, the hairpins the features name (mirgff3.HAIRPIN_COLUMNS, #556): the release's hairpin sequence the
+  reads are placed on, with its ID and MI accession.
 
 A miRNA read is one with a usable alignment that overlaps an arm (biocore_assign.py, step 2), wherever on the arm. A
 read outside mirgff3's window is counted on the mature without variant fields (placement `beyond_limits`), in the
@@ -37,7 +39,7 @@ mirGFF3 read and mature without a locus in --loci.
 Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv
                           --mature mature.fa --hairpins hairpin.fa --release 23.1 --tool LABEL [--tool LABEL ...]
                           --loci loci.tsv.gz --gff biocore.mirgff3.gff --mirna-features biocore_mirna_features.tsv
-                          --reference reference.tsv --isomir-loci isomir_loci.tsv
+                          --reference reference.tsv --isomir-loci isomir_loci.tsv --hairpin-table hairpins.tsv
 """
 import argparse
 import collections
@@ -176,13 +178,14 @@ def main(argv=None):
     parser.add_argument('--samples', nargs='+', required=True)
     parser.add_argument('--tool', action='append', required=True)
     for option in ('--features', '--mature', '--hairpins', '--release', '--loci', '--gff', '--mirna-features', '--reference',
-                   '--isomir-loci'):
+                   '--isomir-loci', '--hairpin-table'):
         parser.add_argument(option, required=True)
     args = parser.parse_args(argv)
     if len(args.samples) != len(args.assigned) or len(set(args.samples)) != len(args.samples):
         fail('give one distinct sample name per assignment file ({} names, {} files)'.format(len(args.samples), len(args.assigned)))
     ids = biocore_tables.mirna_ids(args.features)
-    features, hairpins = mirna_features(ids, matures(args.features), records(args.mature, 1), records(args.hairpins, 0))
+    hairpin_records = records(args.hairpins, 0)
+    features, hairpins = mirna_features(ids, matures(args.features), records(args.mature, 1), hairpin_records)
     placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in features.items()}
     totals = [0.0] * len(args.samples)
     try:
@@ -218,7 +221,11 @@ def main(argv=None):
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(LOCI_COLUMNS)
         writer.writerows(loci)
-    for path in (args.gff, args.mirna_features, args.reference, args.isomir_loci):
+    try:
+        mirgff3.write_hairpins(args.hairpin_table + '.tmp', features, hairpins, {h: [hairpin_records[h][:2]] for h in hairpins})
+    except ValueError as error:
+        fail(str(error))
+    for path in (args.gff, args.mirna_features, args.reference, args.isomir_loci, args.hairpin_table):
         os.replace(path + '.tmp', path)
 
 
