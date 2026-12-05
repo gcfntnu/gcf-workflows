@@ -68,6 +68,17 @@ class RdnaUnitTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(''.join((self.tmp / 'unit.fa').read_text().splitlines()[1:]), revcomp(UNIT_PLUS))
 
+    def test_ambiguity_codes_are_complemented_on_the_minus_strand(self):
+        record = RECORD[:200] + 'RYKMBDHV' + RECORD[208:]
+        (self.tmp / 'genome.fa').write_text('>3\n{}\n'.format(record))
+        expected = record[208:410].translate(str.maketrans('ACGT', 'TGCA'))[::-1] + 'BDHVKMRY' + revcomp(record[10:200])
+        result = run('rdna_unit.py', ['--source', self.tmp / 'genome.fa', '--seqid', '3', '--start', 11, '--end', 410,
+                                      '--strand', '-', '--sha256', hashlib.sha256(expected.encode()).hexdigest(),
+                                      '--parts', PARTS, '--name', 'rDNA_45S', '--label', 'test',
+                                      '--out-fasta', self.tmp / 'unit.fa', '--out-gtf', self.tmp / 'unit.gtf'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertEqual(''.join((self.tmp / 'unit.fa').read_text().splitlines()[1:]), expected)
+
     def test_a_unit_that_differs_from_its_pinned_checksum_stops(self):
         result = self.cut(sha256='0' * 64)
         self.assertNotEqual(result.returncode, 0)
@@ -156,6 +167,13 @@ class RdnaMaskTest(unittest.TestCase):
         self.assertIn('pass 2 still found 1 copies (14:2001-3800): the passes have not converged', result.stderr)
         self.assertFalse((self.tmp / 'mask.bed').exists())
 
+    def test_a_gtf_naming_the_sequences_otherwise_stops(self):
+        (self.tmp / 'gtf').write_text(''.join('chr' + line + '\n' for line in GTF[1:]))
+        result = self.mask(PASSES)
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn("none of the 4 sequences the unit aligns to (14, 21, 5, GL000220.1) has a gene in", result.stderr)
+        self.assertIn("does it name the genome's sequences differently?", result.stderr)
+
     def test_no_alignment_stops(self):
         result = self.mask([[], []])
         self.assertNotEqual(result.returncode, 0)
@@ -217,7 +235,7 @@ class MinimapTest(unittest.TestCase):
                     result = run('rdna_mask.py', ['genome', '--paf'] + pafs + ['--min-length', 1000, '--min-identity', 0.9,
                                                                                '--genome', tmp / 'genome.fa', '--out-genome', target])
                     self.assertEqual(result.returncode, 0, result.stderr)
-            (tmp / 'gtf').write_text('')
+            (tmp / 'gtf').write_text('1\ttest\tgene\t1\t100\t.\t+\t.\tgene_id "G1";\n')
             result = run('rdna_mask.py', ['mask', '--paf'] + pafs + [
                 '--gtf', tmp / 'gtf', '--min-length', 1000, '--min-identity', 0.9, '--out-bed', tmp / 'mask.bed',
                 '--out-alignments', tmp / 'alignments.tsv', '--out-overlaps', tmp / 'overlaps.tsv'])

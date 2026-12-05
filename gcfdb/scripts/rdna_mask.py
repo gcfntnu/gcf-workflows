@@ -102,14 +102,17 @@ def attribute(text, key):
 
 
 def gene_overlaps(path, mask):
-    """[row] of the GTF's genes that overlap the mask; GTF starts are 1-based."""
-    rows = []
+    """[row] of the GTF's genes that overlap the mask (GTF starts are 1-based), and the sequences with genes."""
+    rows, annotated = [], set()
     with open(path) as fh:
         for line in fh:
             if line.startswith('#'):
                 continue
             f = line.split('\t', 8)
-            if len(f) < 9 or f[2] != 'gene' or f[0] not in mask:
+            if len(f) < 9 or f[2] != 'gene':
+                continue
+            annotated.add(f[0])
+            if f[0] not in mask:
                 continue
             start, end = int(f[3]) - 1, int(f[4])
             masked = sum(max(0, min(end, e) - max(start, s)) for s, e in mask[f[0]])
@@ -118,7 +121,7 @@ def gene_overlaps(path, mask):
                              'gene_biotype': attribute(f[8], 'gene_biotype'), 'sequence': f[0], 'start': start + 1,
                              'end': end, 'strand': f[6], 'length': end - start, 'masked_bases': masked,
                              'masked_fraction': '{:.3f}'.format(masked / (end - start))})
-    return sorted(rows, key=lambda r: (r['sequence'], r['start'], r['gene_id']))
+    return sorted(rows, key=lambda r: (r['sequence'], r['start'], r['gene_id'])), annotated
 
 
 def write_table(path, columns, rows):
@@ -156,6 +159,11 @@ def main():
             len(args.paf), sum(a['masked'] == 'yes' for a in alignments), bases, len(regions)))
         return
 
+    overlaps, annotated = gene_overlaps(args.gtf, regions)
+    aligned = sorted({a['sequence'] for a in alignments})
+    if not annotated & set(aligned):
+        fail('none of the {} sequences the unit aligns to ({}) has a gene in {}: does it name the genome\'s sequences '
+             'differently?'.format(len(aligned), ', '.join(aligned[:5]), args.gtf))
     late = [a for a in alignments if a['pass'] == len(args.paf) and a['masked'] == 'yes']
     if late:
         fail('pass {} still found {} copies ({}): the passes have not converged; raise the number of passes'.format(
@@ -166,7 +174,6 @@ def main():
                 out.write('{}\t{}\t{}\n'.format(sequence, start, end))
     write_table(args.out_alignments, ALIGNMENT_COLUMNS,
                 sorted(alignments, key=lambda a: (a['pass'], a['sequence'], a['start'], a['end'])))
-    overlaps = gene_overlaps(args.gtf, regions)
     write_table(args.out_overlaps, OVERLAP_COLUMNS, overlaps)
 
     for number in range(1, len(args.paf) + 1):

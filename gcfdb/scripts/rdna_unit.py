@@ -18,7 +18,7 @@ import hashlib
 import re
 import sys
 
-COMPLEMENT = str.maketrans('ACGTN', 'TGCAN')
+COMPLEMENT = str.maketrans('ACGTRYKMSWBDHVN', 'TGCAYRMKSWVHDBN')  # IUPAC
 
 
 def fail(message):
