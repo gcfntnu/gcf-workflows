@@ -75,26 +75,17 @@ def encode_column_names(frame):
 
 
 def sample_obs(path, samples):
-    """The sample sheet rows of `samples`, in that order, without its file columns (FILE_COLUMNS). Text columns get ''
-    for a gap, numeric columns NaN."""
-    with open(path) as fh:
-        first = fh.readline().rstrip('\n').split('\t')[0]
-    sheet = pd.read_csv(path, sep='\t', index_col=0, dtype={first: str})  # sample IDs as written (007 stays 007)
+    """The sample sheet rows of `samples`, in that order, without its file columns (FILE_COLUMNS). Every value is the
+    sheet's text as written (010 stays 010, a gap is ''): no type is inferred, and an analysis that needs a number
+    converts it (#604)."""
+    sheet = pd.read_csv(path, sep='\t', index_col=0, dtype=str, keep_default_na=False)
     sheet.index.name = None
     if sheet.index.duplicated().any():
         fail('{}: duplicate samples {}'.format(path, sorted(set(sheet.index[sheet.index.duplicated()]))))
     missing = [s for s in samples if s not in sheet.index]
     if missing:
         fail('{}: no row for samples {}'.format(path, missing))
-    obs = sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
-    for column in obs.columns:
-        if pd.api.types.is_bool_dtype(obs[column]):
-            continue
-        if pd.api.types.is_numeric_dtype(obs[column]):
-            obs[column] = obs[column].astype('float64') if obs[column].isna().any() else obs[column]
-        else:
-            obs[column] = [('' if pd.isna(v) else str(v)) for v in obs[column]]
-    return obs
+    return sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
 
 
 def class_sizes(path, samples):
@@ -308,8 +299,9 @@ def check(mdata):
         if absent:
             errors.append('{}: var lacks {}'.format(name, absent))
     for column in mdata.obs.columns:
-        if not pd.api.types.is_numeric_dtype(mdata.obs[column]) and mdata.obs[column].isna().any():
-            errors.append('obs[{!r}] has missing values; text gaps are empty strings'.format(column))
+        # the sample sheet's columns are text as written (stored as categoricals once written); only library sizes are numbers
+        if column not in LIBRARY_SIZES and not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
+            errors.append('obs[{!r}] must hold the sample sheet as written: text, a gap an empty string'.format(column))
     for column in LIBRARY_SIZES:
         if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
             errors.append('obs[{!r}] must be present and finite'.format(column))
