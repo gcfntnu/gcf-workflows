@@ -175,7 +175,7 @@ def test_unknown_spikein_set_fails_at_load(tmp_path):
 
 @pytest.mark.parametrize('mirna_db, feature_info', [
     ('mirbase', f'data/ext/mirbase/mus_musculus/release-23.1/anno/genes.{MIRBASE_GFF_ID}.tsv'),
-    ('mirgenedb', 'data/ext/unitas/04-12-2026-mirgenedb/anno/mirgenedb_genes_mus_musculus.tsv')])
+    ('mirgenedb', 'data/ext/unitas/05-12-2026-mirgenedb/anno/mirgenedb_genes_mus_musculus.tsv')])
 def test_unitas_mirna_feature_info_follows_the_dump(tmp_path, mirna_db, feature_info):
     """A MirGeneDB dump names miRNAs as MirGeneDB does, so the AnnData annotation comes from the dump's GFF."""
     def select(settings):
@@ -188,14 +188,14 @@ def test_unitas_mirna_feature_info_follows_the_dump(tmp_path, mirna_db, feature_
 
 @pytest.mark.parametrize('mirna_db, annotation', [
     ('mirbase', MIRBASE_GFF),
-    ('mirgenedb', 'data/ext/unitas/04-12-2026-mirgenedb/UNITAS_refdump_mus_musculus/gcf_mirgenedb.gff3')])
+    ('mirgenedb', 'data/ext/unitas/05-12-2026-mirgenedb/UNITAS_refdump_mus_musculus/gcf_mirgenedb.gff3')])
 def test_unitas_reference_is_checked_before_counts_meet_annotations(tmp_path, mirna_db, annotation):
     """The dump is verified once in EXT_DIR, then checked against the annotation the AnnData joins it to."""
     def select(settings):
         settings.setdefault('db', {}).setdefault('unitas', {})['mirna_db'] = mirna_db
     returncode, output = dry_run(tmp_path, 'unitas', update=select, target='unitas_mirna_anndata', printshell=True)
     assert returncode == 0, output
-    release = '04-12-2026-mirgenedb' if mirna_db == 'mirgenedb' else '04-12-2026'
+    release = '05-12-2026-mirgenedb' if mirna_db == 'mirgenedb' else '05-12-2026'
     assert f'--output data/ext/unitas/{release}/verify/UNITAS_refdump_mus_musculus.tsv' in output
     check = output.split('rule unitas_reference:', 1)[1].split('rule ', 1)[0]
     assert f'--mirna-db {mirna_db} --annotation {annotation} --release {release}' in check
