@@ -21,7 +21,8 @@ Each modality is an ordinary AnnData, so a reader of one level reads that modali
 (`mudata.read_h5ad(path, 'mirna')`); Bioconductor's MuData package reads the file into a MultiAssayExperiment.
 In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) reads one
 modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
-what mudata reads.
+each modality's obs, var, X and layers as mudata does. anndataR's SingleCellExperiment conversion of the result makes
+column names syntactic (`Project ID` becomes `Project.ID`); the values stay as written.
 Only the container library `mudata` is needed, not `muon`.
 
 The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the

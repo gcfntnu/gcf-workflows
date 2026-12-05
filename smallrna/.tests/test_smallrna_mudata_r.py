@@ -1,8 +1,9 @@
-"""R reads the smallrna MuData object as mudata does (#604; docs/analysis-architecture.md, Validation): the shared R
-reader common/scripts/read_h5mu.R on an object from the real writer, against mudata's reader. Identities and order,
-every obs and var value with its type and missing values, X and the layers, fractional values included.
-Needs mudata and MUDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of
-docker.config, which CI uses); skipped without them."""
+"""R reads each modality of the smallrna MuData object as mudata does (#604; docs/analysis-architecture.md,
+Validation): the shared R reader common/scripts/read_h5mu.R on an object from the real writer, against mudata's
+reader. Per modality: identities and order, every obs and var value with its type and missing values, X and the
+layers, fractional values included. The file-level obs and uns are outside a modality and not compared.
+Runs with MUDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
+which CI uses), and needs mudata then; skipped without MUDATA_RSCRIPT."""
 import json
 import os
 from pathlib import Path
@@ -10,7 +11,11 @@ import subprocess
 
 import pytest
 
-mudata = pytest.importorskip('mudata')
+RSCRIPT = os.environ.get('MUDATA_RSCRIPT')
+if not RSCRIPT:
+    pytest.skip('MUDATA_RSCRIPT: an Rscript with anndataR, rhdf5 and jsonlite (the r-analysis image)', allow_module_level=True)
+# with a runner given, a missing mudata is an error, not a skip
+import mudata  # noqa: E402
 import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
@@ -20,8 +25,6 @@ from test_smallrna_mudata import WRITTEN, add_written_columns, build_cli, inputs
 ROOT = Path(__file__).resolve().parents[2]
 READER = ROOT / 'common/scripts/read_h5mu.R'
 DUMP = Path(__file__).resolve().parent / 'dump_h5mu.R'
-RSCRIPT = os.environ.get('MUDATA_RSCRIPT')
-pytestmark = pytest.mark.skipif(not RSCRIPT, reason='MUDATA_RSCRIPT: an Rscript with anndataR, rhdf5 and jsonlite (the r-analysis image)')
 
 # R's classes for the values of a pandas column: text (str, categorical) is character or factor, numbers are numbers
 R_CLASSES = {'text': {'character', 'factor'}, 'number': {'integer', 'numeric'}, 'logical': {'logical'}}
