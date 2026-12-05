@@ -161,11 +161,11 @@ if ORG in RDNA_UNITS:
         log:
             join(RDNA_DIR, 'logs', 'rdna_hits.pass{n}.log')
         wildcard_constraints:
-            n = '[1-9]'
+            n = '[1-9][0-9]*'
         container:
             'docker://' + config['docker']['minimap2']
         shell:
-            'minimap2 -t {threads} {params.options} {input.genome} {input.unit} > {output} 2> {log}'
+            'minimap2 -t {threads} {params.options} {input.genome} {input.unit} > {output}.part 2> {log} && mv {output}.part {output}'
 
     rule rdna_pass_genome:
         input:
@@ -182,7 +182,7 @@ if ORG in RDNA_UNITS:
         log:
             join(RDNA_DIR, 'logs', 'rdna_pass_genome.pass{n}.log')
         wildcard_constraints:
-            n = '[1-9]'
+            n = '[1-9][0-9]*'
         container:
             'docker://' + config['docker']['default']
         shell:

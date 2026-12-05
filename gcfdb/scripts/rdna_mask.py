@@ -23,6 +23,7 @@ Both take --min-length N --min-identity F.
 """
 import argparse
 import collections
+import os
 import re
 import sys
 
@@ -73,9 +74,10 @@ def merge(spans):
 
 
 def masked_genome(path, mask, out):
-    """Copy a FASTA file, replacing the mask's spans by N line by line."""
+    """Copy a FASTA file, replacing the mask's spans by N line by line; the copy appears under its name only when
+    complete."""
     spans, position = [], 0
-    with open(path) as fh, open(out, 'w') as dest:
+    with open(path) as fh, open(out + '.part', 'w') as dest:
         for line in fh:
             if line.startswith('>'):
                 spans, position = list(mask.get(line[1:].split()[0], ())), 0
@@ -94,6 +96,7 @@ def masked_genome(path, mask, out):
                 sequence = chars.decode()
             dest.write(sequence + '\n')
             position = end
+    os.replace(out + '.part', out)
 
 
 def attribute(text, key):
