@@ -43,7 +43,8 @@ Outputs, tab-separated with a header, counts as plain decimals in their shortest
   rows add up to its reads.
 
 Checks: per sample, the reads, miRNA, low_complexity, no annotation and its piRNA-cluster part must equal UNITAS's
-summary (precedence cannot move them), and a read's labels must be the same in every sample.
+summary (precedence cannot move them). Memory follows the units and labels, not the reads: a read's labels are not
+compared between samples, as every sample's UNITAS run reads the same reference dump (a new dump reruns them all).
 """
 import argparse
 import collections
@@ -291,16 +292,13 @@ def main(argv=None):
     feats, _ = unitas_mirgff3.features(matures, hairpins)
     labels = Labels(args.classes, feats, hairpins, mitochondrial_trnas(args.dump))
 
-    # Pass 1: each unit's reads from reads on it alone, over all samples; a read's labels must not differ between samples.
-    alone, seen = collections.defaultdict(float), {}
-    for sample, path in zip(samples, args.annotation_matrices):
+    # Pass 1: each unit's reads from reads on it alone, over all samples.
+    alone = collections.defaultdict(float)
+    for path in args.annotation_matrices:
         for line, read, count, names in matrix_rows(path):
-            if seen.setdefault(read, hash(frozenset(names))) != hash(frozenset(names)):
-                fail('{}:{}: {} has other labels than in an earlier sample'.format(path, line, read))
             kind, units = labels.read(names, '{}:{}'.format(path, line))
             if len(units) == 1:
                 alone[units[0]] += count
-    del seen
 
     # Pass 2: each sample's reads to their units, written as each sample is done.
     order = lambda f: (labels.features[f]['level'], labels.features[f]['class'], f)  # noqa: E731

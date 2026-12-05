@@ -181,13 +181,6 @@ def test_stops_on_a_piRNA_part_that_differs(tmp_path):
     assert 'S1: no annotation, piRNA cluster 3.0 in the annotation matrix, 2.0 in' in run(tmp_path)
 
 
-def test_stops_on_labels_that_differ_between_samples(tmp_path):
-    reads = READS + [('Z', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (1-20)'.format(G)]), ('Z', {'S2': 1}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)])]
-    summaries = {'S1': (SUMMARIES['S1'][0] + [('snRNA', 1)], 3), 'S2': (SUMMARIES['S2'][0] + [('snRNA', 1)], 0)}
-    write_project(tmp_path, reads=reads, summaries=summaries)
-    assert 'Z has other labels than in an earlier sample' in run(tmp_path)
-
-
 def test_stops_on_summaries_of_other_samples(tmp_path):
     write_project(tmp_path)
     assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
