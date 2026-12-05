@@ -134,9 +134,10 @@ rule unitas_isomirtable:
         'python {params.script} {input} --min-count {params.min_count} --output {output.counts}'
 
 # tRNA reads per isoacceptor, nuclear and mitochondrial, pre-tRNA fragments included: UNITAS's fractionated counts,
-# checked to add up to each sample's tRNA class (#558).
+# checked to add up to each sample's tRNA class (#558); mitochondrial tRNAs known by the dump's Mt_tRNA records (#627).
 rule unitas_trftable:
     input:
+        db = rules.unitas_db.output.db,
         tables = expand(rules.unitas.output.trftable_ext, sample=SAMPLES),
         summaries = expand(rules.unitas.output.annotation, sample=SAMPLES)
     params:
@@ -144,7 +145,7 @@ rule unitas_trftable:
     output:
         join(QUANT_INTERIM, 'unitas', 'trf_counts.tsv')
     shell:
-        'python {params.script:q} --tables {input.tables:q} --summaries {input.summaries:q} --output {output:q}'
+        'python {params.script:q} --dump {input.db:q} --tables {input.tables:q} --summaries {input.summaries:q} --output {output:q}'
         
 rule unitas_isotrftable:
     input:

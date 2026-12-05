@@ -2,7 +2,9 @@
 """UNITAS's tRNA reads per isoacceptor and sample (`trf_counts.tsv`), from each sample's `unitas.tRF-table.txt` (#558).
 
 A row is a nuclear isoacceptor (`tRNA-<amino acid>-<anticodon>`, the gene copies `-<n>-<n>` summed) or a mitochondrial
-tRNA (`MT-T*`/`mt-T*`, its Ensembl record and its pre-tRNA record summed). The counts are UNITAS's fractionated counts
+tRNA, its Ensembl record and its pre-tRNA record summed under the name without the gene ID. A tRNA is mitochondrial when
+that name is one of the dump's Mt_tRNA records (unitas_ncrna.mitochondrial_trnas), not by its form: Ensembl names rat's
+by GenBank accession (`AY172581.1-ENSRNOG00000029070.3`, row `AY172581.1`; #627), human's and mouse's `MT-T*`/`mt-T*`. The counts are UNITAS's fractionated counts
 (a read divided over the tRNAs it matches), summed over every fragment type including the pre-tRNA ones (tRF-1 and
 tRNA-leader), so per sample the table adds up to UNITAS's tRNA class. The absolute counts (a read counted in full at
 every matching tRNA) are not used. The script stops when a sample's total differs from the tRNA class of its
@@ -11,32 +13,38 @@ every matching tRNA) are not used. The script stops when a sample's total differ
 UNITAS's simplified table (`unitas.tRF-table.simplified.txt`), used before, leaves out the pre-tRNA reads in its second
 column and every mitochondrial tRNA in both.
 
-Usage: unitas_trftable.py --tables unitas.tRF-table.txt... --summaries unitas.annotation_summary.txt... [--output OUT]
+Usage: unitas_trftable.py --dump UNITAS_refdump_<organism> --tables unitas.tRF-table.txt...
+           --summaries unitas.annotation_summary.txt... [--output OUT]
 """
 import argparse
 import math
 import os
+from pathlib import Path
 import re
 import sys
 
+import unitas_ncrna
+
 NUCLEAR = re.compile(r'(tRNA-[A-Za-z]+-[ACGTN]{3})(?:-\d+){0,2}')
-MITOCHONDRIAL = re.compile(r'((?:MT|mt)-T[A-Za-z0-9]+)(?:-ENS[A-Z]*G\d+(?:\.\d+)?)?')
 
 
 def fail(message):
     sys.exit('unitas_trftable.py: {}'.format(message))
 
 
-def isoacceptor(name):
-    """The row a tRNA of the table goes to."""
-    for pattern in (NUCLEAR, MITOCHONDRIAL):
-        match = pattern.fullmatch(name)
-        if match:
-            return match.group(1)
-    fail('cannot place tRNA {!r}'.format(name))
+def isoacceptor(name, mt_trnas):
+    """The row a tRNA of the table goes to; `mt_trnas`: the dump's Mt_tRNA names, without gene IDs."""
+    match = NUCLEAR.fullmatch(name)
+    if match:
+        return match.group(1)
+    gene = unitas_ncrna.GENE.fullmatch(name)
+    key = (gene['name'] or gene['gene']) if gene else name
+    if key in mt_trnas:
+        return key
+    fail('cannot place tRNA {!r}: not a nuclear isoacceptor nor an Mt_tRNA record of the dump'.format(name))
 
 
-def trf_totals(path):
+def trf_totals(path, mt_trnas):
     """{isoacceptor: fractionated reads} of a unitas.tRF-table.txt (UNITAS writes notes before its header line)."""
     with open(path) as fh:
         lines = fh.read().splitlines()
@@ -54,7 +62,7 @@ def trf_totals(path):
         fields = line.split('\t')
         if len(fields) != len(header):
             fail('{}:{}: {} fields, the header has {}'.format(path, number, len(fields), len(header)))
-        key = isoacceptor(fields[0])
+        key = isoacceptor(fields[0], mt_trnas)
         totals[key] = totals.get(key, 0.0) + sum(float(fields[i] or 0) for i in columns)
     return totals
 
@@ -71,6 +79,7 @@ def trna_class(path):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
+    parser.add_argument('--dump', required=True, type=Path, help='the UNITAS reference dump the samples ran on')
     parser.add_argument('--tables', nargs='+', required=True, help='unitas.tRF-table.txt, one per sample')
     parser.add_argument('--summaries', nargs='+', required=True,
                         help='unitas.annotation_summary.txt, one per sample, in the order of --tables')
@@ -81,9 +90,10 @@ def main(argv=None):
         fail('sample directories are not unique: {}'.format(samples))
     if [os.path.basename(os.path.dirname(s)) for s in args.summaries] != samples:
         fail('the annotation summaries are not the samples of the tRF tables, in their order')
+    mt_trnas = set(unitas_ncrna.mitochondrial_trnas(args.dump))
     per_sample = []
     for sample, table, summary in zip(samples, args.tables, args.summaries):
-        totals = trf_totals(table)
+        totals = trf_totals(table, mt_trnas)
         expected = trna_class(summary)
         if not math.isclose(sum(totals.values()), expected, rel_tol=1e-9, abs_tol=1e-6):
             fail('{}: the tRF table adds up to {!r} reads, the tRNA class of its summary is {!r}'.format(
