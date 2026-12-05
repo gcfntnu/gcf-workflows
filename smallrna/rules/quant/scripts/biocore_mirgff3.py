@@ -138,10 +138,18 @@ def counted(paths, alone, ids, totals):
 
 def isomir_loci(path, ids, pairs):
     """[LOCI_COLUMNS row] of the mirGFF3's (read, feature ID) pairs from the project's loci table (biocore_tables.py),
-    in its order; stops when a pair has no locus."""
+    in its order; stops on another header than that table's, a line with another number of fields, and a pair without
+    a locus."""
     out, found = [], set()
     with gzip.open(path, 'rt', newline='') as fh:
-        for row in csv.DictReader(fh, delimiter='\t'):
+        lines = csv.reader(fh, delimiter='\t')
+        header = next(lines, None)
+        if header != list(biocore_tables.LOCI_COLUMNS):
+            fail('{}: the header is {}, not the loci table\'s {}'.format(path, header, list(biocore_tables.LOCI_COLUMNS)))
+        for number, fields in enumerate(lines, 2):
+            if len(fields) != len(header):
+                fail('{}: line {} has {} fields, the header has {}'.format(path, number, len(fields), len(header)))
+            row = dict(zip(header, fields))
             if row['class'] != MIRNA:
                 continue
             key = (row['sequence'], ids.get(row['candidate']))

@@ -454,7 +454,8 @@ def level_errors(mdata):
 
 def loci_errors(isomir, mirna_names):
     """mod['isomir'].uns['loci'], when present: a table of LOCI_COLUMNS, one row per read, miRNA and locus (a read and
-    miRNA can have several loci), whose miRNAs are features; coordinates 1-based and inclusive, strand + or -."""
+    miRNA can have several loci), whose miRNAs are features and whose (read, miRNA) pairs are isomiRs of the modality;
+    coordinates 1-based and inclusive, strand + or -."""
     loci = isomir.uns.get('loci')
     if loci is None:
         return []
@@ -467,6 +468,10 @@ def loci_errors(isomir, mirna_names):
     unknown = sorted(set(loci['mirna'].astype(str)) - set(mirna_names))
     if unknown:
         errors.append("isomir: uns['loci'] names miRNAs that are not features: {}".format(unknown[:5]))
+    stray = sorted(set(zip(loci['read'].astype(str), loci['mirna'].astype(str))) -
+                   set(zip(isomir.var['read'].astype(str), isomir.var['mirna'].astype(str))))
+    if stray:
+        errors.append("isomir: uns['loci'] has reads and miRNAs that are not isomiRs: {}".format(stray[:3]))
     if not (pd.api.types.is_integer_dtype(loci['start']) and pd.api.types.is_integer_dtype(loci['end'])) or \
             not ((loci['start'] >= 1) & (loci['start'] <= loci['end'])).all():
         errors.append("isomir: uns['loci'] start and end must be integers, 1 <= start <= end")

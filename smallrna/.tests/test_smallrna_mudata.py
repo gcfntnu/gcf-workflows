@@ -290,6 +290,13 @@ def test_the_isomir_modality_can_hold_where_its_reads_lie(fresh, tmp_path):
     loci.loc[0, 'mirna'] = 'miR-0000'
     fresh.mod['isomir'].uns['loci'] = loci
     assert "uns['loci'] names miRNAs that are not features: ['miR-0000']" in ' | '.join(smallrna_mudata.check(fresh))
+    # a feature the read is not counted on: a locus for an isomiR the object does not have (#638 review)
+    loci = loci_of(fresh)
+    var = fresh.mod['isomir'].var
+    loci.loc[0, 'mirna'] = next(n for n in fresh.mod['mirna'].var_names if (loci.loc[0, 'read'], n) not in set(zip(var['read'], var['mirna'])))
+    fresh.mod['isomir'].uns['loci'] = loci
+    assert "uns['loci'] has reads and miRNAs that are not isomiRs: [('{}', '{}')]".format(loci.loc[0, 'read'], loci.loc[0, 'mirna']) in \
+        ' | '.join(smallrna_mudata.check(fresh))
     # a read and miRNA at a second locus (a mature of two hairpins) is a row of its own
     loci = loci_of(fresh)
     fresh.mod['isomir'].uns['loci'] = pd.concat([loci, loci.iloc[[0]].assign(reference='7', start=501, end=522)], ignore_index=True)
