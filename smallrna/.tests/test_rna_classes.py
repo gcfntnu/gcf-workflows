@@ -15,7 +15,7 @@ import classes  # noqa: E402
 
 # The precedence decided for biocore 2.0 (#526) and UNITAS (#555): lower levels win, one level shares.
 LEVELS = {'miRNA': 1, 'tRNA': 2, 'rRNA': 3, 'snoRNA': 4, 'snRNA': 4, 'misc ncRNA': 4, 'mRNA': 5, 'lncRNA': 6,
-          'pseudogene': 7}
+          'pseudogene': 7, 'other': 8}
 
 
 def test_levels_are_the_agreed_precedence():
@@ -30,8 +30,8 @@ def test_benchmark_classes_agree(biotype):
 
 
 def test_unknown_biotype_stops():
-    with pytest.raises(ValueError, match="'artifact' has no row"):
-        rna_classes.lookup('artifact')
+    with pytest.raises(ValueError, match="'novel_biotype' has no row"):
+        rna_classes.lookup('novel_biotype')
     with pytest.raises(ValueError, match="'piRNA' has no row"):
         rna_classes.level('piRNA')
 

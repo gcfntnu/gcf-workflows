@@ -1,5 +1,6 @@
 biotype	class	level
 miRNA	miRNA	1
+mature_miRNA	miRNA	1
 tRNA	tRNA	2
 Mt_tRNA	tRNA	2
 rRNA	rRNA	3
@@ -49,3 +50,4 @@ IG_J_pseudogene	pseudogene	7
 IG_V_pseudogene	pseudogene	7
 TR_J_pseudogene	pseudogene	7
 TR_V_pseudogene	pseudogene	7
+artifact	other	8

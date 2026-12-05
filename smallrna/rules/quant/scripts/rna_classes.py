@@ -1,6 +1,7 @@
 """RNA classes of small-RNA reads for every quantification route (#555, #526): the biotype map and two name rules.
 
-rna_classes.tsv (next to this folder) gives each Ensembl biotype (and UNITAS's `tRNA`) its class and level; a read
+rna_classes.tsv (next to this folder) gives each Ensembl biotype (and UNITAS's `tRNA`, the arms' `mature_miRNA` of the
+extended features) its class and level, `other` (Ensembl's `artifact`) last; a read
 annotated with features of several classes counts for the classes of the lowest level, and classes on one level share
 it. The class names are those of smallrna/benchmark/classes.py, and the two must agree (test_rna_classes.py). A
 biotype without a row stops the caller instead of falling into a class.
