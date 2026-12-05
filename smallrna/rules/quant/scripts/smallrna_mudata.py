@@ -12,10 +12,13 @@ recorded elsewhere, not in the object.
         --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
-        --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv
+        --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv [--class-counts class_counts.tsv] \
+        [--ncrna-counts ncrna_counts.tsv] [--ncrna-features ncrna_features.tsv] [--misc-rna-families misc_rna_families.tsv] \
+        [--trf-counts trf_counts.tsv] [--trf-fragment-counts trf_fragment_counts.tsv] \
+        [--trf-fragment-absolute trf_fragment_absolute.tsv] [--isomir-loci isomir_loci.tsv]
 
 `build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
-file; `export` writes the delivered tables from a valid object (#560), so they cannot disagree with it. Needs anndata,
+file; `export` writes the delivered tables from a valid object (#560, #555), so they cannot disagree with it. Needs anndata,
 mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
@@ -69,6 +72,10 @@ RESERVED_OBS = ('sample_key', 'donor')
 FILE_COLUMNS = ('R1', 'R2', 'paired_end')
 class ContractError(ValueError):
     pass
+
+
+class ExportError(ValueError):
+    """A table export cannot write from a valid object (one it lacks the data for, a tRNA it cannot place)."""
 
 
 def fail(message):
@@ -647,18 +654,23 @@ def delivered_mir_features(mdata):
     return var
 
 
-def write_isomir_counts(mdata, path, chunk=50000):
-    """isomir_counts.tsv: mod['isomir'].X, rows `read|mirna` (its var_names), written in chunks of rows so a large
-    sparse matrix is never dense in full. Counts as mirgff3.number writes them: whole numbers without a decimal point,
-    others exactly, so the table reads back to the object's values."""
-    isomir = mdata.mod['isomir']
-    X = isomir.X.T.tocsr() if sp.issparse(isomir.X) else np.asarray(isomir.X).T
+def write_counts(X, names, samples, path, index_name, chunk=50000):
+    """A delivered count table: a row per feature (`names`, the columns of X), a column per sample, written in chunks
+    of rows so a large sparse matrix is never dense in full. Counts as mirgff3.number writes them: whole numbers
+    without a decimal point, others exactly, so the table reads back to the object's values."""
+    X = sp.csr_matrix(X).T.tocsr() if sp.issparse(X) else np.asarray(X).T
     with open(path, 'w') as out:
-        out.write('\t'.join(['isomir_id'] + [str(s) for s in mdata.obs_names]) + '\n')
+        out.write('\t'.join([index_name] + [str(s) for s in samples]) + '\n')
         for start in range(0, X.shape[0], chunk):
             block = X[start:start + chunk]
-            frame = pd.DataFrame(block.toarray() if sp.issparse(block) else block, index=isomir.var_names[start:start + chunk])
+            frame = pd.DataFrame(block.toarray() if sp.issparse(block) else block, index=names[start:start + chunk])
             frame.to_csv(out, sep='\t', header=False, float_format=mirgff3.number)
+
+
+def write_isomir_counts(mdata, path, chunk=50000):
+    """isomir_counts.tsv: mod['isomir'].X, rows `read|mirna` (its var_names)."""
+    isomir = mdata.mod['isomir']
+    write_counts(isomir.X, isomir.var_names, mdata.obs_names, path, 'isomir_id', chunk)
 
 
 def delivered_isomir_anno(mdata):
@@ -668,12 +680,113 @@ def delivered_isomir_anno(mdata):
     return var
 
 
-def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno):
+def delivered_ncrna_features(mdata):
+    """ncrna_features.tsv: mod['ncrna'].var, every feature."""
+    var = mdata.mod['ncrna'].var[list(NCRNA_COLUMNS)].astype(str)
+    var.index.name = 'ncrna_id'
+    return var
+
+
+# A GtRNAdb tRNA name and its isoacceptor (tRNA-<amino acid>-<anticodon>), the gene copies -<n>-<n> dropped
+NUCLEAR_TRNA = re.compile(r'(tRNA-[A-Za-z]+-[ACGTN]{3})(?:-\d+){0,2}')
+
+
+def isoacceptor(name, gene_id, compartment):
+    """The trf_counts.tsv row of a tRNA feature: a nuclear tRNA's isoacceptor; a mitochondrial tRNA by its name (MT-TL1,
+    rat's GenBank accession; #627), or its gene ID without one. Stops on a nuclear name of another form."""
+    if compartment == 'mitochondrial':
+        return name or gene_id
+    match = NUCLEAR_TRNA.fullmatch(name)
+    if not match:
+        raise ExportError('trf_counts: cannot place the nuclear tRNA {!r} in an isoacceptor'.format(name or gene_id))
+    return match.group(1)
+
+
+def delivered_trf_counts(mdata):
+    """trf_counts.tsv: the tRNA fragments' reads (mod['trf'].X) summed per isoacceptor and sample (#558 layout: rows
+    TRNA_ID, sorted). The fragments of a tRNA add up to its count in mod['ncrna'] (the validator's rule), so per sample
+    the table adds up to the tRNA class."""
+    trf, nvar = mdata.mod['trf'], mdata.mod['ncrna'].var[list(NCRNA_COLUMNS)].astype(str)
+    parents = nvar.loc[trf.var['ncrna'].astype(str)]
+    rows = [isoacceptor(n, g, c) for n, g, c in zip(parents['name'], parents['gene_id'], parents['compartment'])]
+    names = sorted(set(rows))
+    position = {n: i for i, n in enumerate(names)}
+    group = sp.csr_matrix((np.ones(len(rows)), (np.arange(len(rows)), [position[r] for r in rows])), shape=(len(rows), len(names)))
+    return (sp.csr_matrix(trf.X) @ group), pd.Index(names)
+
+
+# misc ncRNA families (#379) by gene name, the first match counting (case ignored): (row, name prefixes). Ensembl names
+# many of its Rfam-derived genes after the family (Y_RNA, 7SK, Metazoa_SRP).
+FAMILIES = (('Y_RNA', ('RNY', 'Y_RNA')), ('7SK', ('RN7SK', '7SK')), ('7SL', ('RN7S', 'Metazoa_SRP')), ('other', ()))
+FAMILY_NAMES = tuple(name for name, _ in FAMILIES)
+
+
+def family(name, gene_id='', y_rna_genes=()):
+    """The family of a misc ncRNA feature: Y RNA when its Ensembl gene (version dropped) is one of `y_rna_genes` (Y RNA
+    genes that Ensembl files under another biotype or without a symbol, which the class map moves to misc ncRNA:
+    rna_classes.Y_RNA_GENES), otherwise by its name's prefix, `other` without a match."""
+    if (gene_id or '').split('.', 1)[0] in y_rna_genes:
+        return FAMILY_NAMES[0]
+    upper = (name or '').upper()
+    return next((row for row, prefixes in FAMILIES if prefixes and upper.startswith(tuple(p.upper() for p in prefixes))),
+                FAMILY_NAMES[-1])
+
+
+def delivered_misc_rna_families(mdata):
+    """misc_rna_families.tsv: the reads of the misc ncRNA features (both compartments) summed by family (family(), with
+    the Y RNA genes of rna_classes.Y_RNA_GENES; #379, #423), a row per family in FAMILY_NAMES order. They add up to the
+    misc ncRNA class rows of mod['classes'] (the validator's rule)."""
+    import rna_classes
+    ncrna = mdata.mod['ncrna']
+    nvar = ncrna.var[list(NCRNA_COLUMNS)].astype(str)
+    misc = (nvar['class'] == rna_classes.Y_RNA_CLASS).to_numpy()
+    rows = [FAMILY_NAMES.index(family(n, g, rna_classes.Y_RNA_GENES)) for n, g in zip(nvar['name'][misc], nvar['gene_id'][misc])]
+    group = sp.csr_matrix((np.ones(len(rows)), (np.arange(len(rows)), rows)), shape=(len(rows), len(FAMILY_NAMES)))
+    return sp.csr_matrix(ncrna.X)[:, misc] @ group, pd.Index(FAMILY_NAMES)
+
+
+# export's optional outputs, and what the object needs for those it can lack (the trf modality, uns['loci'])
+EXPORT_OPTIONAL = ('class_counts', 'ncrna_counts', 'ncrna_features', 'misc_rna_families', 'trf_counts', 'trf_fragment_counts',
+                   'trf_fragment_absolute', 'isomir_loci')
+NEEDS = {'trf_counts': 'trf', 'trf_fragment_counts': 'trf', 'trf_fragment_absolute': 'trf', 'isomir_loci': 'loci'}
+
+
+def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_counts=None, ncrna_counts=None,
+           ncrna_features=None, misc_rna_families=None, trf_counts=None, trf_fragment_counts=None,
+           trf_fragment_absolute=None, isomir_loci=None):
+    """Writes the delivered tables from a valid object. The tRNA tables need its trf modality and isomir_loci.tsv its
+    mod['isomir'].uns['loci']: asking for one the object lacks stops before anything is written."""
     validate(mdata)
+    asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
+                                   trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci).items() if v}
+    has = {'trf': 'trf' in mdata.mod, 'loci': 'loci' in mdata.mod['isomir'].uns}
+    lacking = sorted(k for k in asked if not has[NEEDS[k]])
+    if lacking:
+        raise ExportError('the object has no {} for {}'.format(
+            ' or '.join(sorted({"trf modality" if NEEDS[k] == 'trf' else "mod['isomir'].uns['loci']" for k in lacking})),
+            ', '.join(k + '.tsv' for k in lacking)))
+    samples = mdata.obs_names
+    trf_table = delivered_trf_counts(mdata) if trf_counts else None  # stops on a tRNA it cannot place, before writing
     delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format=mirgff3.number)
     delivered_mir_features(mdata).to_csv(mir_features, sep='\t')
     write_isomir_counts(mdata, isomir_counts)
     delivered_isomir_anno(mdata).to_csv(isomir_anno, sep='\t', na_rep='NA')
+    if class_counts:
+        write_counts(mdata.mod['classes'].X, mdata.mod['classes'].var_names, samples, class_counts, 'class_id')
+    if ncrna_counts:
+        write_counts(mdata.mod['ncrna'].X, mdata.mod['ncrna'].var_names, samples, ncrna_counts, 'ncrna_id')
+    if ncrna_features:
+        delivered_ncrna_features(mdata).to_csv(ncrna_features, sep='\t')
+    if misc_rna_families:
+        write_counts(*delivered_misc_rna_families(mdata), samples, misc_rna_families, 'family')
+    if trf_counts:
+        write_counts(*trf_table, samples, trf_counts, 'TRNA_ID')
+    if trf_fragment_counts:
+        write_counts(mdata.mod['trf'].X, mdata.mod['trf'].var_names, samples, trf_fragment_counts, 'trf_id')
+    if trf_fragment_absolute:
+        write_counts(mdata.mod['trf'].layers['absolute'], mdata.mod['trf'].var_names, samples, trf_fragment_absolute, 'trf_id')
+    if isomir_loci:
+        mdata.mod['isomir'].uns['loci'][list(LOCI_COLUMNS)].to_csv(isomir_loci, sep='\t', index=False)
 
 
 def main(argv=None):
@@ -690,6 +803,8 @@ def main(argv=None):
     e.add_argument('h5mu')
     for name in ('mir-counts', 'mir-features', 'isomir-counts', 'isomir-anno'):
         e.add_argument('--' + name, required=True)
+    for name in EXPORT_OPTIONAL:
+        e.add_argument('--' + name.replace('_', '-'), help='{}.tsv'.format(name))
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
@@ -704,11 +819,14 @@ def main(argv=None):
         try:
             mdata = mudata.read_h5mu(args.h5mu)
             if args.command == 'export':
-                export(mdata, args.mir_counts, args.mir_features, args.isomir_counts, args.isomir_anno)
+                export(mdata, args.mir_counts, args.mir_features, args.isomir_counts, args.isomir_anno,
+                       **{name: getattr(args, name) for name in EXPORT_OPTIONAL})
             else:
                 validate(mdata)
         except ContractError as error:
             fail('{} breaks the contract: {}'.format(args.h5mu, error))
+        except ExportError as error:
+            fail('{}: {}'.format(args.h5mu, error))
 
 
 if __name__ == '__main__':

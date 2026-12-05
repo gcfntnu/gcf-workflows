@@ -347,8 +347,9 @@ rule biocore_mudata:
         '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} --output {output:q}'
 
 
-# The tables exported from the object, as for UNITAS (unitas_export, #560): miRNA counts per feature (the default rule),
-# the feature table, and the isomiRs with their placement; delivery by quant.method is #628 step 3.
+# The tables exported from the object, as for UNITAS (unitas_export, #560, #555): miRNA counts per feature (the default
+# rule), the feature table, and the isomiRs with their placement and their loci; the RNA classes, the ncRNA features with
+# their counts and the misc ncRNA families. No tRNA fragment tables: the route has no trf modality.
 rule biocore_export:
     input:
         rules.biocore_mudata.output
@@ -356,14 +357,21 @@ rule biocore_export:
         mir_counts = join(BIOCORE_DIR, 'export', 'mir_counts.tsv'),
         mir_features = join(BIOCORE_DIR, 'export', 'mir_features.tsv'),
         isomir_counts = join(BIOCORE_DIR, 'export', 'isomir_counts.tsv'),
-        isomir_anno = join(BIOCORE_DIR, 'export', 'isomir_counts_anno.tsv')
+        isomir_anno = join(BIOCORE_DIR, 'export', 'isomir_counts_anno.tsv'),
+        isomir_loci = join(BIOCORE_DIR, 'export', 'isomir_loci.tsv'),
+        class_counts = join(BIOCORE_DIR, 'export', 'class_counts.tsv'),
+        ncrna_counts = join(BIOCORE_DIR, 'export', 'ncrna_counts.tsv'),
+        ncrna_features = join(BIOCORE_DIR, 'export', 'ncrna_features.tsv'),
+        misc_rna_families = join(BIOCORE_DIR, 'export', 'misc_rna_families.tsv')
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
-        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q}'
+        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} --isomir-loci {output.isomir_loci:q} '
+        '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
+        '--misc-rna-families {output.misc_rna_families:q}'
 
 
 # The route's outputs and its object, as unitas_all (the exported tables are reached through delivery, #628 step 3)
