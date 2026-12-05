@@ -61,7 +61,9 @@ GTF = ('#!genome-build test\n'
        + gtf_row('rDNA_45S', 'gene', 1, 100, '+', 'gene_id "45S-18S"; gene_name "45S-18S"; gene_biotype "rRNA"; '
                  'compartment "nuclear"; source "GenBank test";')
        + gtf_row('tRNA-Ala-AGC-1-1_CCA', 'gene', 1, 75, '+', 'gene_id "tRNA-Ala-AGC-1-1_CCA"; gene_biotype "tRNA"; '
-                 'compartment "nuclear"; source "GtRNAdb test";'))
+                 'compartment "nuclear"; source "GtRNAdb test"; members "tRNA-Ala-AGC-1-1,tRNA-Ala-AGC-1-2";')
+       + gtf_row('MT-TF_CCA', 'gene', 1, 73, '+', 'gene_id "MT-TF_CCA"; gene_biotype "Mt_tRNA"; compartment "mitochondrial"; '
+                 'source "Ensembl 0"; ensembl_gene_id "G9";'))
 
 
 def fasta_text(records, width=60):
@@ -104,10 +106,11 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assertEqual(read_tsv(self.tmp / 'out.saf'), [dict(zip(('GeneID', 'Chr', 'Start', 'End', 'Strand'), row)) for row in (
             ('G1', '1', '1', '150', '+'), ('G2', '2', '10', '80', '-'), ('tRNA-Ala-AGC-1-1', '1', '250', '290', '-'),
             ('45S-18S', 'rDNA_45S', '1', '100', '+'), ('tRNA-Ala-AGC-1-1_CCA', 'tRNA-Ala-AGC-1-1_CCA', '1', '75', '+'),
+            ('MT-TF_CCA', 'MT-TF_CCA', '1', '73', '+'),
             ('MIMAT0000001@MI0000001', '1', '20', '41', '+'), ('MIMAT0000002@MI0000001', '1', '60', '81', '-'),
             ('MIMAT0000003@MI0000002', '2', '100', '121', '+'), ('MIMAT0000003@MI0000003', '1', '200', '221', '+'),
             ('MIMAT0000004@MI0000004', 'MT', '10', '31', '+'))])
-        self.assertIn('genes: 5 (2 on added sequences); arms: 5 loci of 5 features, 4 exact, 1 with 1-2 mismatches '
+        self.assertIn('genes: 6 (3 on added sequences); arms: 5 loci of 5 features, 4 exact, 1 with 1-2 mismatches '
                       '(hsa-miR-2-5p), 1 in masked spans', result.stdout)
 
     def test_features_name_their_biotype_source_added_sequence_and_mirbase_accessions(self):
@@ -115,11 +118,13 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         rows = {row['feature']: row for row in read_tsv(self.tmp / 'out.tsv')}
         self.assertEqual(rows['G1'], {'feature': 'G1', 'name': 'Host1', 'biotype': 'lncRNA', 'source': 'Ensembl 0', 'added': '0',
-                                      'mature_sequence': '', 'mirbase_accession': '', 'mirbase_hairpin': '',
+                                      'mature_sequence': '', 'copy_of': '', 'mirbase_accession': '', 'mirbase_hairpin': '',
                                       'mirbase_hairpin_accession': ''})
         self.assertEqual(rows['G2']['name'], 'G2')  # a gene without gene_name keeps its id
         self.assertEqual([rows[f]['added'] for f in ('tRNA-Ala-AGC-1-1', '45S-18S', 'tRNA-Ala-AGC-1-1_CCA')], ['0', '1', '1'])
         self.assertEqual(rows['tRNA-Ala-AGC-1-1']['mature_sequence'], 'tRNA-Ala-AGC-1-1_CCA')
+        # an added tRNA names the genome genes it copies: GtRNAdb's members, or the Ensembl gene of a mitochondrial one
+        self.assertEqual([rows[f]['copy_of'] for f in ('tRNA-Ala-AGC-1-1_CCA', 'MT-TF_CCA')], ['tRNA-Ala-AGC-1-1,tRNA-Ala-AGC-1-2', 'G9'])
         self.assertEqual(rows['45S-18S']['source'], 'GenBank test')
         # one mature accession in two hairpins: a feature for each, with its own hairpin
         self.assertEqual({f: (rows[f]['name'], rows[f]['mirbase_hairpin']) for f in ('MIMAT0000003@MI0000002', 'MIMAT0000003@MI0000003')},
@@ -183,6 +188,14 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assert_stops(self.run_script(gtf=GTF.replace(' gene_biotype "protein_coding";', '')),
                           'a gene row needs gene_id, gene_biotype and a strand')
         self.assert_stops(self.run_script(gtf=GTF.replace('gene_id "G2"', 'gene_id "G1"')), 'gene_id G1 is given twice')
+
+    def test_a_mature_row_without_alias_stops(self):
+        self.assert_stops(self.run_script(arms=ARMS.replace('ID=MIMAT0000004;Alias=MIMAT0000004;', 'ID=MIMAT0000004;')),
+                          '(hsa-miR-3-5p): no Alias (the mature accession)')
+
+    def test_an_arm_feature_named_like_a_gene_stops(self):
+        self.assert_stops(self.run_script(gtf=GTF.replace('"G2"', '"MIMAT0000001@MI0000001"')),
+                          'arm features named like genes: MIMAT0000001@MI0000001')
 
     def test_feature_names_with_a_comma_stop(self):
         self.assert_stops(self.run_script(gtf=GTF.replace('"G2"', '"G2,a"')), 'feature names with a comma or whitespace: G2,a')

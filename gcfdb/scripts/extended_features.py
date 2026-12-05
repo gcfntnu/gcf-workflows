@@ -12,7 +12,8 @@ An arm on a sequence the genome names without `chr` (`chr1` for `1`, `chrM` for 
 Features (--out-features, TSV, one row per feature): feature, name, biotype (the GTF's gene_biotype; `mature_miRNA`
 for an arm), source (the row's `source` attribute, else --gtf-source; `miRBase <--release>` for an arm), added (1 for
 a gene on a sequence the genome (--genome) lacks: the extended genome's added sequences), mature_sequence (the added
-sequence of a genomic tRNA gene's mature tRNA), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession.
+sequence of a genomic tRNA gene's mature tRNA), copy_of (the genome genes an added tRNA sequence copies, comma-separated:
+its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession.
 
 Arms (--out-arms, TSV, one row per arm locus): feature, name, sequence, start, end, strand, mismatches (between the
 genome's sequence at the arm and miRBase's mature sequence, --mature), masked (1 when the arm overlaps a span of the
@@ -36,8 +37,8 @@ import sys
 MAX_MISMATCHES = 2
 GTF_ATTRIBUTE = re.compile(r'\s*([^\s;]+)\s+"([^"]*)"')
 COMPLEMENT = str.maketrans('ACGTN', 'TGCAN')
-FEATURE_COLUMNS = ('feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'mirbase_accession', 'mirbase_hairpin',
-                   'mirbase_hairpin_accession')
+FEATURE_COLUMNS = ('feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
+                   'mirbase_hairpin', 'mirbase_hairpin_accession')
 ARM_COLUMNS = ('feature', 'name', 'sequence', 'start', 'end', 'strand', 'mismatches', 'masked')
 
 
@@ -180,7 +181,8 @@ def read_genes(path, genome, gtf_source):
             seen.add(gene_id)
             feature = {'feature': gene_id, 'name': attributes.get('gene_name', gene_id), 'biotype': biotype,
                        'source': attributes.get('source', gtf_source), 'added': int(fields[0] not in genome),
-                       'mature_sequence': attributes.get('mature_sequence', '')}
+                       'mature_sequence': attributes.get('mature_sequence', ''),
+                       'copy_of': attributes.get('members', attributes.get('ensembl_gene_id', ''))}
             genes.append((feature, (gene_id, fields[0], fields[3], fields[4], fields[6])))
     return genes
 
@@ -205,14 +207,14 @@ def main():
     genes = read_genes(args.gtf, genome, args.gtf_source)
     features, saf = [], []
     for feature, row in genes:
-        features.append([feature[c] for c in FEATURE_COLUMNS[:6]] + ['', '', ''])
+        features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', ''])
         saf.append(row)
     seen = set()
     for arm in arms:
         saf.append((arm['feature'], arm['sequence'], arm['start'], arm['end'], arm['strand']))
         if arm['feature'] not in seen:
             seen.add(arm['feature'])
-            features.append([arm['feature'], arm['name'], 'mature_miRNA', 'miRBase ' + args.release, 0, '',
+            features.append([arm['feature'], arm['name'], 'mature_miRNA', 'miRBase ' + args.release, 0, '', '',
                              arm['accession'], arm['hairpin'], arm['hairpin_accession']])
     clash = seen & {feature['feature'] for feature, _ in genes}
     if clash:

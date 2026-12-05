@@ -94,6 +94,11 @@ rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/gen
 plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
 `extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
 
+[`extended_features.db`](extended_features.db) writes featureCounts' annotation of the extended genome beside it:
+`anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` (the extended GTF's genes and miRBase's mature arms,
+from the corrected GFF3 or, for rat, the placement), a table of the features and the arms' check on the genome (target
+`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). Nothing reads it yet.
+
 ### Small-RNA quantifier references
 
 The smallrna quantification route's reference is under `EXT_DIR`; the getter file's docstring gives its identity,
