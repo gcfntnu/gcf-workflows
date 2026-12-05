@@ -9,7 +9,8 @@
 # library size is a sample's column sum of the counted miRNA matrix, before filtering.
 #
 # Model: limma-voom (voomLmFit) on ~ 0 + condition + covariates (or the formula's other terms), so contrasts are
-# expressions over the condition's levels; by default every level against ref_level. block: a fixed term when every
+# expressions over the condition's levels; by default every level against ref_level. Design variables are the sheet's
+# text, so each is a factor; a slope is written in the formula, as.numeric(age). block: a fixed term when every
 # block holds several levels of the condition (pairs), voomLmFit(block=) when every block holds one (repeated samples of
 # a subject); a design that mixes the two stops. lfc > 0 tests with TREAT.
 #
@@ -122,9 +123,14 @@ counts <- matrix(suppressWarnings(as.numeric(as.matrix(counts_text[-1]))), nrow 
 if (any(!is.finite(counts)) || any(counts < 0)) fail(args$counts, ': counts must be finite numbers, 0 or more')
 features <- read_tsv(args$features)
 if (!all(c('mirna_id', 'counted_in') %in% names(features))) fail(args$features, ': needs mirna_id and counted_in columns')
-if (!setequal(colnames(counts), sheet$Sample_ID))
-  fail('the samples of ', args$counts, ' and the Sample_IDs of ', args$samples, ' differ: ',
-       paste(c(setdiff(colnames(counts), sheet$Sample_ID), setdiff(sheet$Sample_ID, colnames(counts))), collapse = ', '))
+not_in_sheet <- setdiff(colnames(counts), sheet$Sample_ID)
+if (length(not_in_sheet)) fail('samples of ', args$counts, ' not in ', args$samples, ': ', paste(not_in_sheet, collapse = ', '))
+# a sample in the sheet that the route did not count is left out (the MuData contract) and recorded
+sheet_ids <- sheet$Sample_ID
+not_in_input <- setdiff(sheet_ids, colnames(counts))
+levels_all <- unique(sheet[[args$condition]])
+full_sheet <- sheet
+sheet <- sheet[sheet$Sample_ID %in% colnames(counts), , drop = FALSE]
 unknown <- setdiff(rownames(counts), features$mirna_id)
 if (length(unknown)) fail(args$counts, ': features not in ', args$features, ': ', paste(head(unknown, 5), collapse = ', '))
 
@@ -135,6 +141,25 @@ formula <- NULL
 if (!is.null(args$formula)) {
   formula <- tryCatch(as.formula(args$formula), error = function(e) fail('--formula=', args$formula, ': ', conditionMessage(e)))
   if (length(formula) != 2) fail('--formula=', args$formula, ': a formula has no left-hand side here, such as ~ batch + treatment')
+  # forms this engine cannot represent faithfully stop rather than being changed
+  if ('.' %in% all.vars(formula)) fail('--formula=', args$formula, ": '.' is not supported: name the variables")
+  labels <- attr(terms(formula), 'term.labels')
+  terms_parsed <- lapply(labels, str2lang)
+  # a term's function, namespace dropped: stats::offset(x) is offset, (1 | subject) is |, treatment:visit is :
+  head_of <- function(e) if (!is.call(e)) '' else if (is.call(e[[1]]) && as.character(e[[1]][[1]]) %in% c('::', ':::')) as.character(e[[1]][[3]]) else as.character(e[[1]])[1]
+  heads <- vapply(terms_parsed, head_of, '')
+  if (any(heads %in% c('|', '||'))) fail('--formula=', args$formula, ': random-effect terms are not supported; use --block')
+  if (!is.null(attr(terms(formula), 'offset')) || 'offset' %in% heads) fail('--formula=', args$formula, ': offset() is not supported')
+  term_vars <- lapply(labels, function(label) all.vars(as.formula(paste('~', label))))
+  plain <- vapply(terms_parsed, function(e) is.name(e) && identical(as.character(e), args$condition), TRUE)
+  for (i in seq_along(labels)) {
+    if (args$condition %in% term_vars[[i]] && length(term_vars[[i]]) > 1)
+      fail(sprintf("--formula=%s: the term '%s' combines the condition with another variable, so a contrast between its levels would be ambiguous", args$formula, labels[i]))
+    if (identical(term_vars[[i]], args$condition) && !plain[i])
+      fail(sprintf("--formula=%s: the term '%s' transforms the condition; the condition is always a factor of its levels", args$formula, labels[i]))
+  }
+  if (!any(plain))
+    fail(sprintf("--formula=%s: the formula must contain the condition '%s' as a term of its own", args$formula, args$condition))
   named <- c(named, setNames(all.vars(formula), rep('formula', length(all.vars(formula)))))
 }
 absent <- named[!named %in% names(sheet)]
@@ -142,15 +167,17 @@ if (length(absent)) fail_all(sprintf("--%s: '%s' is not a sample-sheet column", 
 if (!is.null(args$block) && args$block == args$condition) fail('--block cannot be the condition')
 if (args$condition %in% covariates) fail('--covariates cannot hold the condition')
 
-typed <- sheet
-typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
-# a column whose values are all numbers is read as numbers (a covariate then is a slope); IDs, levels and blocks stay text
+# --subset sees the sheet with R's inferred column types (trusted R code); IDs, levels and blocks stay text
+# (types are inferred over the whole sheet, so leaving out uncounted samples does not change them)
+typed <- full_sheet
+typed[] <- lapply(full_sheet, function(x) type.convert(x, as.is = TRUE))
+typed <- typed[full_sheet$Sample_ID %in% sheet$Sample_ID, , drop = FALSE]
 typed$Sample_ID <- sheet$Sample_ID
 typed[[args$condition]] <- sheet[[args$condition]]
 if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
 keep <- rep(TRUE, nrow(sheet))
 excluded <- as_list(args$exclude)
-missing_ids <- setdiff(excluded, sheet$Sample_ID)
+missing_ids <- setdiff(excluded, sheet_ids)
 if (length(missing_ids)) fail('--exclude: not in the sample sheet: ', paste(missing_ids, collapse = ', '))
 keep <- keep & !sheet$Sample_ID %in% excluded
 subset_out <- character()
@@ -162,14 +189,16 @@ if (!is.null(args$subset)) {
   subset_out <- sheet$Sample_ID[keep & !chosen]
   keep <- keep & chosen
 }
-data <- typed[keep, , drop = FALSE]
+# The design is built from the sheet as written: every variable is text, so R makes a factor of it, and a slope is
+# written in the formula (as.numeric(age)), which then converts the text, not factor codes.
+data <- sheet[keep, , drop = FALSE]
 ids <- sheet$Sample_ID[keep]
-levels_all <- unique(sheet[[args$condition]])
 levels_kept <- unique(data[[args$condition]])
+left_out <- 'in the counts after --subset and --exclude'
 if (!args$ref_level %in% levels_all)
   fail(sprintf("--ref_level=%s is not a value of '%s' (%s)", args$ref_level, args$condition, paste(sort(levels_all), collapse = ', ')))
-if (!args$ref_level %in% levels_kept) fail(sprintf('--ref_level=%s has no samples after --subset and --exclude', args$ref_level))
-if (length(levels_kept) < 2) fail(sprintf("'%s' has fewer than two levels after --subset and --exclude", args$condition))
+if (!args$ref_level %in% levels_kept) fail(sprintf('--ref_level=%s has no samples %s', args$ref_level, left_out))
+if (length(levels_kept) < 2) fail(sprintf("'%s' has fewer than two levels %s", args$condition, left_out))
 if (any(data[[args$condition]] == ''))
   fail(sprintf("'%s' has no value for %s: leave them out with --exclude or --subset", args$condition,
                paste(ids[data[[args$condition]] == ''], collapse = ', ')))
@@ -177,15 +206,7 @@ condition <- factor(data[[args$condition]], levels = c(args$ref_level, sort(setd
 
 # --- design ---------------------------------------------------------------------------------------------------------
 rest <- covariates
-if (!is.null(formula)) {
-  labels <- attr(terms(formula), 'term.labels')
-  term_vars <- lapply(labels, function(label) all.vars(as.formula(paste('~', label))))
-  for (i in seq_along(labels)) {
-    if (args$condition %in% term_vars[[i]] && length(term_vars[[i]]) > 1)
-      fail(sprintf("--formula=%s: the term '%s' combines the condition with another variable, so a contrast between its levels would be ambiguous", args$formula, labels[i]))
-  }
-  rest <- labels[!vapply(term_vars, identical, TRUE, args$condition)]
-}
+if (!is.null(formula)) rest <- labels[!plain]
 block_handling <- 'none'
 block <- NULL
 if (!is.null(args$block)) {
@@ -211,7 +232,20 @@ rest_terms <- vapply(rest, function(x) if (grepl('^`', x) || !x %in% names(data)
 condition_var <- tail(make.unique(c(names(data), '.condition')), 1)  # a name no sample-sheet column has
 data[[condition_var]] <- condition
 design_formula <- as.formula(paste(sprintf('~ 0 + `%s`', condition_var), paste(c('', rest_terms), collapse = ' + ')))
-design <- tryCatch(model.matrix(design_formula, data = data), error = function(e) fail('the design: ', conditionMessage(e)))
+# no sample may leave the design silently: a value the formula cannot use (as.numeric('abc'), 'NA') stops the job
+design_warnings <- character()
+frame <- tryCatch(withCallingHandlers(model.frame(design_formula, data = data, na.action = na.pass),
+                                      warning = function(w) { design_warnings <<- c(design_warnings, conditionMessage(w)); invokeRestart('muffleWarning') }),
+                  error = function(e) fail('the design: ', conditionMessage(e)))
+incomplete <- !complete.cases(frame)
+if (any(incomplete))
+  fail(sprintf('the design has no usable value for %s (%s)', paste(ids[incomplete], collapse = ', '),
+               paste(unique(c(design_warnings, 'a missing value')), collapse = '; ')))
+if (length(design_warnings)) fail('the design: ', paste(unique(design_warnings), collapse = '; '))
+design <- tryCatch(model.matrix(attr(frame, 'terms'), data = frame), error = function(e) fail('the design: ', conditionMessage(e)))
+if (nrow(design) != length(ids)) fail(sprintf('the design has %d rows for %d samples', nrow(design), length(ids)))
+not_finite <- !apply(is.finite(design), 1, all)
+if (any(not_finite)) fail('the design has a value that is not finite for ', paste(ids[not_finite], collapse = ', '))
 # The condition's columns are found by their term, not by name, and every coefficient gets an internal name: a level
 # such as batchb2 can then share its name with a covariate's column without either being tested in the other's place.
 condition_columns <- which(attr(design, 'assign') == 1)
@@ -237,7 +271,7 @@ if (is.null(args$contrasts)) {
   gone <- setdiff(used, levels(condition))
   if (length(gone)) {
     unnamed <- levels(condition)[make.names(levels(condition)) != levels(condition)]
-    fail_all(c(sprintf('--contrasts: %s %s', gone, ifelse(gone %in% levels_all, 'has no samples after --subset and --exclude',
+    fail_all(c(sprintf('--contrasts: %s %s', gone, ifelse(gone %in% levels_all, sprintf('has no samples %s', left_out),
                                                            sprintf("is not a level of '%s'", args$condition))),
                if (length(unnamed)) sprintf('(the levels %s are not R names, so a contrast cannot name them)', paste(unnamed, collapse = ', '))))
   }
@@ -297,7 +331,7 @@ invisible(dev.off())
 record <- list(
   model = args$name, arguments = args[setdiff(names(args), IO)],
   inputs = list(counts = args$counts, features = args$features, samples = args$samples),
-  samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
+  samples = list(used = I(ids), not_in_input = I(not_in_input), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),
   design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), block = args$block, block_handling = block_handling,
                 consensus_correlation = if (!is.null(fit$correlation)) fit$correlation else NULL),

@@ -42,7 +42,7 @@ rule de:
         script=src_gcf('scripts/de.R'),
         args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=['counts', 'output'])
     shell:
-        'Rscript {params.script} --counts {input.counts} --output {output} {params.args:q}'
+        'Rscript {params.script} --counts={input.counts} --output={output} {params.args:q}'
 
 rule de_all:
     input: lambda wildcards: expand(..., model=get_models())
@@ -108,7 +108,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |
-| `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `bonferroni`, `none` |
+| `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
 | `lfc` | the smallest log2 fold change tested for (TREAT) |
 
 - **Role words, not tool words.**
