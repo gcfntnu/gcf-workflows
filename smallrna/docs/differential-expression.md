@@ -58,13 +58,23 @@ A model states only what differs from the defaults, and a `null` removes a defau
   `mir_counts.tsv`), taken before filtering.
   This is the miRNAs' own total, not the reads of the run, so the normalization factors correct for composition among
   miRNAs only.
-- **Samples:** the sample sheet (`sample_info.tsv`) after `exclude` and `subset`.
-  `subset` is an R expression on the sheet's columns.
-  A column whose values are all numbers is read as numbers, so a covariate such as `age` is a slope; `Sample_ID`, the
-  condition and the block stay text.
+- **Samples:** the samples of the counts, with their rows of the sample sheet (`sample_info.tsv`), after `exclude` and
+  `subset`.
+  A sample of the sheet that the route did not count is left out and recorded (`not_in_input`); a sample of the counts
+  that the sheet does not have stops the job.
+  `subset` is an R expression on the sheet's columns, with R's own column types (a column of numbers compares as
+  numbers); `Sample_ID`, the condition and the block stay text there.
 - **Design:** `~ 0 + condition + covariates`, or `~ 0 + condition` plus the other terms of `formula`, so each level of
   the condition has its own column and contrasts are differences between levels.
-  A formula term that combines the condition with another variable (`Sample_Group:batch`) stops the job.
+  - Design variables are the sheet's values as written, so each is a factor of its values, also when they look like
+    numbers (batches `1`, `2`, `3`).
+  - A slope is written in the formula: `~ Sample_Group + as.numeric(age)`.
+    A value it cannot convert, such as `abc`, stops the job, as does an empty value: no sample leaves the design
+    unnoticed.
+  - The formula must hold the condition as a term of its own. A term that transforms the condition
+    (`factor(Sample_Group)`) or combines it with another variable (`Sample_Group:batch`), `offset()`, random-effect
+    terms (`(1 | subject)`: use `block`) and `.` stop the job. `0 +` and `- 1` change nothing: the condition always
+    has a column per level.
 - **`block`:**
   - every block holds several levels of the condition (pairs): `block` is a fixed term;
   - every block holds one level (repeated samples of a subject): the correlation within blocks is estimated
@@ -77,6 +87,14 @@ A model states only what differs from the defaults, and a `null` removes a defau
 - **Fit:** limma-voom with `voomLmFit` (edgeR's, or limma's where it has one), then `eBayes`, or `treat` when `lfc` is
   above 0.
   `significant` is the adjusted p-value below `alpha`.
+  The p-values are adjusted per contrast, across the tested miRNAs.
+  Contrasts are computed with `contrasts.fit`.
+  Its standard errors are exact for the condition alone, and approximate when a covariate, a slope or `block` is added:
+  limma's documentation calls them exact only when the compared coefficients are independent.
+  In simulated data the t-statistics differed from an exact fit by up to 6% (median 1%) with a fixed subject term, 2%
+  with a batch covariate, and 4% with an uncentred slope; that can change small p-values by up to about a factor of
+  two.
+  Whether to fit each contrast exactly instead is open (#564).
 
 ## Outputs
 
@@ -85,7 +103,8 @@ Per model, in `<interim>/smallrna/analysis/de/<route>/<model>/`:
 - `results.tsv`: every tested miRNA of every contrast, sorted by p-value within a contrast: `contrast`, `mirna_id`,
   `logFC`, `AveExpr`, `t`, `P.Value`, `adj.P.Val`, `significant`.
 - `volcano.pdf`: a page per contrast.
-- `record.json`: the arguments, the samples used and left out, the design formula and columns, the block handling and
+- `record.json`: the arguments, the samples used and left out (not counted, excluded, removed by `subset`), the design
+  formula and columns, the block handling and
   correlation, the feature counts (in the table, countable, tested, significant), the library sizes, the
   normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.
 - `de.log`: the engine's messages.
@@ -107,9 +126,10 @@ It stops with a message on:
 
 - a flag that is not exactly one of its own, that is given twice, or that has an empty value;
 - a value it does not support, or a number that is not finite;
-- a column the sheet does not have, or a design variable without a value for a used sample;
-- a reference level or contrast level without samples after `subset` and `exclude`;
-- samples that differ between the counts and the sheet, or a sample or feature that is in the counts twice;
+- a column the sheet does not have, or a design variable without a usable value for a used sample;
+- a formula the engine cannot represent faithfully (see [What it tests](#what-it-tests));
+- a reference level or contrast level without samples in the counts after `subset` and `exclude`;
+- a sample of the counts that the sheet does not have, or a sample or feature that is in the counts twice;
 - a design that cannot be estimated or leaves no residual degrees of freedom;
 - fewer than two features after filtering.
 

@@ -221,7 +221,7 @@ def test_three_levels_default_and_explicit_contrasts_and_treat(tmp_path):
 @pytest.mark.parametrize('model, message', [
     ({'level': 'control'}, 'unknown flag --level'),
     ({'ref_level': 'Control'}, "--ref_level=Control is not a value of 'Sample_Group' (control, treated)"),
-    ({'exclude': 'S01,S03,S05,S07,S09,S11'}, '--ref_level=control has no samples after --subset and --exclude'),
+    ({'exclude': 'S01,S03,S05,S07,S09,S11'}, '--ref_level=control has no samples in the counts after --subset and --exclude'),
     ({'contrasts': 'treated - placebo'}, "--contrasts: placebo is not a level of 'Sample_Group'"),
     ({'subset': "batch == 'b1'", 'contrasts': 'treated - control', 'exclude': 'S02'}, None),
     ({'subset': 'batch'}, "--subset=batch: must give TRUE or FALSE for every sample"),
@@ -233,6 +233,14 @@ def test_three_levels_default_and_explicit_contrasts_and_treat(tmp_path):
     ({'formula': '~ Sample_Group * batch'}, "the term 'Sample_Group:batch' combines the condition with another variable"),
     ({'formula': '~ batch', 'covariates': 'batch'}, '--formula replaces --covariates: give one of them'),
     ({'formula': '~ `Sample_Group` + batch'}, None),
+    ({'formula': '~ 0 + Sample_Group + batch'}, None),
+    ({'formula': '~ batch'}, "--formula=~ batch: the formula must contain the condition 'Sample_Group' as a term of its own"),
+    ({'formula': '~ factor(Sample_Group) + batch'}, "the term 'factor(Sample_Group)' transforms the condition"),
+    ({'formula': '~ I(Sample_Group)'}, "the term 'I(Sample_Group)' transforms the condition"),
+    ({'formula': '~ Sample_Group + offset(batch)'}, 'offset() is not supported'),
+    ({'formula': '~ Sample_Group + (1 | subject)'}, 'random-effect terms are not supported; use --block'),
+    ({'formula': '~ Sample_Group + (1 || subject)'}, 'random-effect terms are not supported; use --block'),
+    ({'formula': '~ .'}, "'.' is not supported: name the variables"),
     ({'covariates': 'tissue'}, "--covariates: 'tissue' is not a sample-sheet column"),
     ({'normalization': None}, 'missing --normalization'),
 ])
@@ -367,3 +375,102 @@ def test_the_record_names_the_engine(tmp_path):
     data = write_data(tmp_path / 'd', paired())
     assert engine(data, ref_level='control')[0] == 0
     assert outputs(data)[1]['engine'] == {'path': str(ENGINE), 'md5': hashlib.md5(ENGINE.read_bytes()).hexdigest()}
+
+
+def set_column(data, name, values):
+    """Add or replace a sample-sheet column, `values` in the sheet's row order."""
+    lines = (data / 'sample_info.tsv').read_text().splitlines()
+    header = lines[0].split('\t')
+    rows = [line.split('\t') for line in lines[1:]]
+    if name in header:
+        i = header.index(name)
+        for row, value in zip(rows, values):
+            row[i] = value
+    else:
+        header.append(name)
+        for row, value in zip(rows, values):
+            row.append(value)
+    (data / 'sample_info.tsv').write_text('\n'.join('\t'.join(r) for r in [header] + rows) + '\n')
+
+
+@needs_r
+def test_a_numeric_coded_covariate_is_a_factor(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'batch', ['1', '2', '3'] * 4)
+    code, err = engine(data, ref_level='control', covariates='batch')
+    assert code == 0, err
+    assert outputs(data)[1]['design']['columns'] == ['control', 'treated', 'batch2', 'batch3']
+
+
+AGES = ['10', '2', '30', '4', '50', '6', '7', '80', '9', '11', '25', '3']
+
+
+@needs_r
+def test_a_slope_written_in_the_formula_converts_the_values_not_factor_codes(tmp_path):
+    """as.numeric(age) and as.numeric(age + 100) span the same design, so the condition's log fold changes are equal. The
+    two columns' text sorts in different orders, so factor codes would span different designs and differ. (The
+    t-statistics differ slightly: contrasts.fit's standard errors are approximate when precision weights meet a
+    non-orthogonal design, and the approximation depends on the parametrization.)"""
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'age', AGES)
+    set_column(data, 'age_shifted', [str(int(a) + 100) for a in AGES])
+    results = {}
+    for column in ('age', 'age_shifted'):
+        code, err = engine(data, out=column, ref_level='control', formula=f'~ Sample_Group + as.numeric({column})')
+        assert code == 0, err
+        rows, record = outputs(data, column)
+        assert record['design']['columns'] == ['control', 'treated', f'as.numeric({column})']
+        assert record['samples']['used'] == [d[0] for d in paired()]
+        results[column] = {r['mirna_id']: float(r['logFC']) for r in rows}
+    assert results['age'].keys() == results['age_shifted'].keys()
+    for mirna, lfc in results['age'].items():
+        assert lfc == pytest.approx(results['age_shifted'][mirna], rel=1e-9, abs=1e-9)
+    code, err = engine(data, out='factor', ref_level='control', formula='~ Sample_Group + age')
+    assert code == 1 and 'the design cannot be estimated' in err  # without as.numeric, age is a factor of 12 levels
+
+
+@needs_r
+@pytest.mark.parametrize('value, message', [
+    ('abc', 'the design has no usable value for S03 (NAs introduced by coercion'),
+    ('NA', 'the design has no usable value for S03'),
+    ('', "'age' has no value for S03"),
+])
+def test_a_value_the_formula_cannot_use_stops_instead_of_dropping_the_sample(tmp_path, value, message):
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'age', AGES[:2] + [value] + AGES[3:])
+    code, err = engine(data, ref_level='control', formula='~ Sample_Group + as.numeric(age)')
+    assert code == 1 and message in err
+
+
+def drop_count_columns(data, samples):
+    lines = [line.split('\t') for line in (data / 'mir_counts.tsv').read_text().splitlines()]
+    keep = [i for i, name in enumerate(lines[0]) if name not in samples]
+    (data / 'mir_counts.tsv').write_text(''.join('\t'.join(row[i] for i in keep) + '\n' for row in lines))
+
+
+@needs_r
+def test_sheet_samples_the_route_did_not_count_are_left_out_and_recorded(tmp_path):
+    design = [(f'S{4 * g + i + 1:02d}', c, f'q{4 * g + i}', f'b{i % 2 + 1}') for g, c in enumerate(('control', 'low', 'high')) for i in range(4)]
+    data = write_data(tmp_path / 'd', design)
+    drop_count_columns(data, {'S03'})
+    code, err = engine(data, ref_level='control')
+    assert code == 0, err
+    record = outputs(data)[1]
+    assert record['samples']['not_in_input'] == ['S03'] and 'S03' not in record['samples']['used']
+    assert len(record['samples']['used']) == 11
+    drop_count_columns(data, {'S09', 'S10', 'S11', 'S12'})  # every sample of 'high'
+    code, err = engine(data, out='no_high', ref_level='control')
+    assert code == 0, err
+    record = outputs(data, 'no_high')[1]
+    assert record['contrasts'] == ['low - control'] and record['samples']['not_in_input'] == ['S03', 'S09', 'S10', 'S11', 'S12']
+    code, err = engine(data, out='bad', ref_level='control', contrasts='high - control')
+    assert code == 1 and 'high has no samples in the counts after --subset and --exclude' in err
+
+
+@needs_r
+def test_a_counted_sample_missing_from_the_sheet_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    lines = (data / 'sample_info.tsv').read_text().splitlines()
+    (data / 'sample_info.tsv').write_text('\n'.join(lines[:-1]) + '\n')
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and 'mir_counts.tsv not in' in err and 'sample_info.tsv: S12' in err
