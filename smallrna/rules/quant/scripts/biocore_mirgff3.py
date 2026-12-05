@@ -7,10 +7,13 @@ feature table (#620) and the miRBase release's mature and hairpin sequences of t
 - --gff, the mirGFF3 (mirgff3.py): one line per read sequence and mature miRNA. A read's reads are shared over its
   matures as in mir_counts.tsv (biocore_tables.shares(), #554), so its shares (`weight`) are the same in every sample,
   and it is placed on the mature's miRBase hairpins by mirgff3.place(); `route_name` is the mature accession and
-  `route_hits` the read's number of matures;
+  `route_hits` the read's number of matures. A mature whose share is zero (no reads of its own beside one with some)
+  gets no line, as in the tables;
 - --mirna-features, the feature table of the `mirna` modality (unitas_mirgff3.FEATURE_COLUMNS): every mature of the
-  feature table (biotype mature_miRNA), keyed as in mir_counts.tsv (biocore_tables.mirna_ids()), with its miRBase
-  hairpins (the route's own names) and their MI accessions, its arm by position (unitas_mirgff3.arm_of()) and the
+  feature table (biotype mature_miRNA), keyed as in mir_counts.tsv (biocore_tables.mirna_ids()), with the miRBase
+  hairpins that hold its sequence (as the UNITAS route's; the feature table also places a few matures on a paralogous
+  hairpin that differs, e.g. mmu-let-7f-5p on mmu-let-7f-2) and their MI accessions, its arm by position
+  (unitas_mirgff3.arm_of()) and the
   matures of the same sequence. The route counts every mature apart, matures of one sequence too (their reads shared
   by the #554 rule), so every feature has reads in every layer (`route_reads` True);
 - --reference, the miRNA reference of the object (field, value, source, as the UNITAS route's reference.tsv):
@@ -23,9 +26,9 @@ genome, the variant fields about the read against the mature on miRBase's hairpi
 a templated extension past the end is an addition, and a read starting before the hairpin is beyond_limits
 (mirgff3.place()).
 
-Stops: a mature without a sequence in --mature or with another name there, a hairpin missing from --hairpins or with
-another accession there, a mature on none of its hairpins, a read's accession the feature table lacks, and a sample
-whose mirGFF3 reads differ from its miRNA reads in the assignment.
+Stops: an empty sequence in --mature or --hairpins, a mature without a sequence in --mature or with another name
+there, a hairpin missing from --hairpins or with another accession there, a mature on none of its hairpins, a read's
+accession the feature table lacks, and a sample whose mirGFF3 reads differ from its miRNA reads in the assignment.
 
 Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv
                           --mature mature.fa --hairpins hairpin.fa --release 23.1 --tool LABEL [--tool LABEL ...]
@@ -60,6 +63,8 @@ def records(path, key):
         head = header.split()
         if len(head) < 2 or head[key] in out:
             fail('{}: a header without ID and accession, or {} twice: {}'.format(path, ('an ID', 'an accession')[key], header))
+        if not sequence:
+            fail('{}: {} has no sequence'.format(path, head[0]))
         out[head[key]] = (head[0], head[1], sequence)
     return out
 
@@ -91,16 +96,16 @@ def mirna_features(ids, arms, mature, hairpin):
         for h, mi in holders.items():
             if h not in hairpin or hairpin[h][1] != mi:
                 fail('hairpin {} ({}) is not in the hairpin FASTA under that accession'.format(h, mi))
-            sequences[h] = hairpin[h][2]
-        on = sorted(h for h in holders if sequence in sequences[h])
+        on = sorted(h for h in holders if sequence in hairpin[h][2])  # only these place its reads
         if not on:
             fail('mature {} ({}) is on none of its hairpins {}'.format(name, accession, sorted(holders)))
+        sequences.update((h, hairpin[h][2]) for h in on)
         arm = sorted({unitas_mirgff3.arm_of(sequences[h].find(sequence), len(sequence), len(sequences[h])) for h in on})
         key = ids[accession]
         by_sequence[sequence].append(key)
         out[key] = {'mirna_id': key, 'kind': 'mature', 'name': name, 'accession': accession, 'mirbase_name': name,
-                    'mirbase_accession': accession, 'sequence': sequence, 'hairpins': sorted(holders),
-                    'mirbase_hairpins': ','.join(sorted(holders)), 'hairpin_accessions': ','.join(holders[h] for h in sorted(holders)),
+                    'mirbase_accession': accession, 'sequence': sequence, 'hairpins': on,
+                    'mirbase_hairpins': ','.join(on), 'hairpin_accessions': ','.join(holders[h] for h in on),
                     'arm': ','.join(arm), 'route_reads': True}
     for key, feature in out.items():
         feature['same_sequence'] = ','.join(k for k in by_sequence[feature['sequence']] if k != key)
@@ -119,7 +124,8 @@ def counted(paths, alone, ids, totals):
             for accession, _, reads in parts:
                 if accession not in ids:
                     fail('{}: mature accession {} is not in the feature table'.format(path, accession))
-                yield row['sequence'], ids[accession], {j: reads}, accession, len(parts)
+                if reads:
+                    yield row['sequence'], ids[accession], {j: reads}, accession, len(parts)
 
 
 def sha256(path):

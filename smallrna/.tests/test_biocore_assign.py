@@ -468,7 +468,7 @@ def test_tables_keep_a_spikein_named_like_a_mature_accession_out_of_the_mirna_sh
                  '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
                  '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
     assert result.returncode == 0, result.stderr
-    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-5p': ['0', '0'], 'xx-let-7a-3p': ['5', '0']}
+    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-3p': ['5', '0']}  # MIMAT1's zero share: no row
     assert read_table(out['spike.tsv'])[1] == {'MIMAT1': ['90', '0']}
 
 
@@ -604,3 +604,66 @@ def test_mirgff3_stops_on_a_mature_on_none_of_its_hairpins(tmp_path):
     result = run_mirgff3(tmp_path)
     assert result.returncode != 0 and 'xx-let-7a-3p (MIMAT2) is on none of its hairpins' in result.stderr
     assert not (tmp_path / 'out.gff').exists()
+
+
+def test_a_mature_with_a_zero_share_of_a_read_is_in_no_table_and_has_no_mirgff3_line(tmp_path):
+    # the read is on both matures, and only the 5p one has reads of its own (#554): the 3p one's share is zero
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    shared = 'GGGTCACACCCACCACTGGG'
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (shared, 3, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'out.gff')
+    assert [(r['read'], r['mirna'], r['weight'], r['hits'], r['route_hits']) for r in rows if r['read'] == shared] == [
+        (shared, 'xx-let-7a-5p', 1.0, 1, 2)]
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv')}
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz',
+                 '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV,
+                 '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'])
+    assert result.returncode == 0, result.stderr
+    assert [r[0] for r in read_tsv(out['mir.tsv'])[1:]] == ['xx-let-7a-5p']
+    assert [r[:2] for r in read_tsv(out['iso.tsv'])[1:]] == [('xx-let-7a-5p', shared), ('xx-let-7a-5p', MATURE_5P)]
+
+
+def test_a_read_longer_than_its_hairpins_is_beyond_the_window_on_a_whole_hairpin(tmp_path):
+    # an arm-overlapping read can be longer than every hairpin of its mature: counted, not a stop (#628 review)
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    long = 'AA' + HAIRPINS['xx-let-7a-1'][1] + 'CC'
+    write_assigned(tmp_path / 'a.tsv.gz', [(long, 2, 'assigned', 'MIMAT1', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    (row,) = mirgff3.read(tmp_path / 'out.gff')[2]
+    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['counts']) == (
+        'beyond_limits', 'xx-let-7a-1', 1, len(HAIRPINS['xx-let-7a-1'][1]), {0: 2.0})
+
+
+def test_a_mature_lists_only_the_hairpins_that_hold_its_sequence(tmp_path):
+    # the feature table can place a mature on a paralogous hairpin that differs (e.g. mmu-let-7f-5p on mmu-let-7f-2)
+    write_features(tmp_path)
+    with open(tmp_path / 'features.tsv', 'a') as fh:
+        fh.write('\t'.join(['MIMAT2@MI2', 'xx-let-7a-3p', 'mature_miRNA', 'synthetic', '0', '', '', 'MIMAT2', 'xx-let-7a-2',
+                            'MI2']) + '\n')
+    write_mirbase(tmp_path)
+    assert MATURE_3P not in HAIRPINS['xx-let-7a-2'][1]
+    write_assigned(tmp_path / 'a.tsv.gz', [('ACGT' + MATURE_3P, 1, 'assigned', 'MIMAT2', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    features = {r[0]: r for r in read_tsv(tmp_path / 'mirna_features.tsv')[1:]}
+    assert features['xx-let-7a-3p'][7:10] == ('xx-let-7a-1', 'xx-let-7a-1', 'MI1')
+    assert [r['hairpin'] for r in mirgff3.read(tmp_path / 'out.gff')[2]] == ['xx-let-7a-1']
+
+
+def test_mirgff3_stops_on_an_empty_mature_sequence(tmp_path):
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    (tmp_path / 'mature.fa').write_text('>xx-let-7a-5p MIMAT1 Xx yy let-7a-5p\n{}\n>xx-let-7a-3p MIMAT2 Xx yy let-7a-3p\n\n'.format(MATURE_5P))
+    write_assigned(tmp_path / 'a.tsv.gz', [])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and 'xx-let-7a-3p has no sequence' in result.stderr

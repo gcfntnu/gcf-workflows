@@ -64,6 +64,7 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
 
 Reads with several candidates are shared in proportion to each candidate's reads from reads on it alone, summed over
 all the project's samples (#554, as in the UNITAS route); equally when no candidate has such reads.
+A candidate whose share is zero is in no output.
 A miRNA read is divided by mature accession.
 
 **isomiRs.** Each miRNA read is placed on its matures' miRBase hairpins and described against the mature, as the
@@ -91,7 +92,7 @@ Matures of one sequence are features of their own, each with its share of the re
 | `class_counts.tsv` | Reads per class of the class map, then `spike-in` (native spike-ins), `no feature`, `unusable` and `unaligned`; each sample's column sums to the reads the route read |
 | `spikein_counts.tsv` | With native spike-ins: reads per spike-in, every spike-in of the project's sets, zeros included |
 | `biocore.mirgff3.gff` | The miRNA reads as mirGFF3: one line per read and mature, with its shares (`weight`), placement and variant fields; `route_name` is the mature accession |
-| `biocore_mirna_features.tsv` | Every mature of the route's features, with its miRBase hairpins and accessions, arm and matures of the same sequence (the `mirna` modality's features) |
+| `biocore_mirna_features.tsv` | Every mature of the route's features, with the miRBase hairpins that hold its sequence and their accessions, arm and matures of the same sequence (the `mirna` modality's features) |
 | `reference.tsv` | The miRNA reference: database, release, checksums of the release's mature and hairpin files |
 | `ncrna/features.tsv`, `ncrna/counts.tsv`, `ncrna/totals.tsv` | The classes in the MuData writer's input format (#555): features `<class>\|<gene ID or name>` with their compartment, reads per feature and sample, and per sample the reads per class and compartment, with `no feature`, `unusable` and `unaligned` as parts of `no annotation` |
 | `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates), once per sequence |

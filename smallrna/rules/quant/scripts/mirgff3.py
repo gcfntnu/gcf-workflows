@@ -23,7 +23,8 @@ Variant fields (mirGFF3 1.2 conventions: `+` is a shift to the right, towards th
 A read without any of them is the mature sequence (mirGFF3 type ref_miRNA, Variant NA).
 
 mirGFF3 (Desvignes et al. 2019): one line per (read, miRNA), seqid the hairpin, start/end the read's 1-based span on it
-(end = start + read length - 1, the added bases included), attributes Read, Name (the miRNA feature), Parent (hairpin),
+(end = start + read length - 1, the added bases included; a read without variant fields that is longer than every
+hairpin of its miRNA spans a whole hairpin), attributes Read, Name (the miRNA feature), Parent (hairpin),
 Variant, Cigar, Hits, Expression (one count per sample, in COLDATA order) and Filter. Cigar is `M` runs over the
 templated part, the hairpin base at a substitution, then `<n>I` for the added bases. Filter PASS; PASS:ignore for a
 read without variant fields. No UID: mirtop's copy of the file (unitas_mirtop.py) adds them.
@@ -127,8 +128,9 @@ def place(read, mature, hairpins):
 
 def locate(read, hairpins):
     """(hairpin, start, end) of the read's ungapped placement with the fewest mismatches anywhere on `hairpins`
-    (first hairpin by name, then leftmost, on a tie), for a read without variant fields; None if it is longer than
-    every hairpin."""
+    (first hairpin by name, then leftmost, on a tie), for a read without variant fields. A read longer than every
+    hairpin (a route can count a read that only overlaps an arm) spans a whole hairpin: the one the read holds with the
+    fewest mismatches. None without hairpins."""
     best = None
     for name in sorted(hairpins):
         hairpin = hairpins[name]
@@ -136,6 +138,13 @@ def locate(read, hairpins):
             mismatches = sum(a != b for a, b in zip(read, hairpin[begin:begin + len(read)]))
             if best is None or mismatches < best[0]:
                 best = mismatches, (name, begin + 1, begin + len(read))
+    if best is None:
+        for name in sorted(hairpins):
+            hairpin = hairpins[name]
+            for offset in range(len(read) - len(hairpin) + 1):
+                mismatches = sum(a != b for a, b in zip(hairpin, read[offset:offset + len(hairpin)]))
+                if best is None or mismatches < best[0]:
+                    best = mismatches, (name, 1, len(hairpin))
     return best[1] if best else None
 
 
@@ -253,7 +262,7 @@ def isomir_rows(counted, features, hairpins):
         row.update(fields(read, placement, status))
         where = (placement.hairpin, placement.start, placement.end) if placement else locate(read, own)
         if where is None:
-            raise ValueError('{}|{}: the read is longer than every hairpin of the miRNA'.format(read, mirna))
+            raise ValueError('{}|{}: the miRNA has no hairpin'.format(read, mirna))
         row['hairpin'], row['start'], row['end'] = where
         row['hits'] = hits[read]
         row['weight'] = sum(row['counts'].values()) / per_read[read] if per_read[read] else 1.0 / hits[read]

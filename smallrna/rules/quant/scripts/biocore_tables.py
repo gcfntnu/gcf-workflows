@@ -4,7 +4,8 @@ by one rule for every sample (#554, as the UNITAS route).
 
 A read with one candidate counts there whole. A read with several (mature accessions of a miRNA read, or features of
 the winning classes) is shared in proportion to each candidate's reads from reads on it alone, summed over all samples,
-so a sequence's shares are the same in every sample; when none of its candidates has such reads, equally.
+so a sequence's shares are the same in every sample; when none of its candidates has such reads, equally. A candidate
+whose share is zero (no reads of its own beside one with some) is in no table, as in the mirGFF3.
 
 Writes, one column per sample (--samples, in the order of --assigned):
 - --mir-counts: reads per mature miRNA (templated + tails, the default count; and tRNA-rule reads, which reach a
@@ -217,12 +218,16 @@ def main():
             for candidate, cls, share in shares(row, alone):
                 if cls not in classes:
                     fail('{}: class {} of {} is not in the class map {}'.format(path, cls, candidate, args.classes))
+                if cls == 'miRNA' and candidate not in ids:
+                    fail('{}: mature accession {} is not in the feature table {}'.format(path, candidate, args.features))
+                if cls not in ('miRNA', 'spike-in') and candidate not in info:
+                    fail('{}: feature {} is not in the feature table {}'.format(path, candidate, args.features))
+                if not share:
+                    continue  # a candidate without reads of its own beside one with some (#554): in no table
                 totals[cls][sample] = totals[cls].get(sample, 0.0) + share
                 if cls in ('miRNA', 'spike-in'):
                     v1_totals[sample, cls, ''] += share
                 else:
-                    if candidate not in info:
-                        fail('{}: feature {} is not in the feature table {}'.format(path, candidate, args.features))
                     gene_id, name, compartment = info[candidate]
                     key = '{}|{}'.format(cls, gene_id or name)
                     if v1_ids.setdefault(key, (candidate, cls, compartment, gene_id, name))[0] != candidate:
@@ -232,8 +237,6 @@ def main():
                 if cls == 'spike-in':
                     spike[candidate][sample] = spike[candidate].get(sample, 0.0) + share
                 elif cls == 'miRNA':
-                    if candidate not in ids:
-                        fail('{}: mature accession {} is not in the feature table {}'.format(path, candidate, args.features))
                     name = ids[candidate]
                     mir[name][sample] = mir[name].get(sample, 0.0) + share
                     key = (name, row['sequence'])
