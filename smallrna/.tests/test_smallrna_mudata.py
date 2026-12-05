@@ -1,6 +1,7 @@
 """The smallrna MuData object (#549, smallrna/docs/anndata-contract.md) built from synthetic UNITAS outputs: the layers
 as sums of the isomiRs under their rules, the shared sample table, UNITAS's totals reproduced from the object, only
 what analysis needs (no provenance), and each validator rule failing. Needs mudata (not in the `scanpy` image yet); skipped without it."""
+import collections
 import csv
 from pathlib import Path
 import subprocess
@@ -16,8 +17,9 @@ import scipy.sparse as sp  # noqa: E402
 from unitas_fixture import EVIDENCE_9001, H9001, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
+import mirgff3  # noqa: E402
 import smallrna_mudata  # noqa: E402
-from smallrna_mudata import _dense  # noqa: E402
+from smallrna_mudata import MIRNA_CLASS as MIRNA, _dense  # noqa: E402
 
 FIXTURE_SHEET = Path(__file__).resolve().parent / 'data/tmp/sample_info.tsv'
 
@@ -38,30 +40,67 @@ def write_sheet(path, samples=SAMPLES, drop_r1=False):
     path.write_text('\n'.join('\t'.join(r) for r in [header] + body) + '\n')
 
 
-def write_classes(path, samples=SAMPLES):
-    lines = ['Level1\tLevel2\tLevel3\tCount\tSample_ID']
-    for i, sample in enumerate(samples):
-        lines += ['miRNA\t\t\t{}\t{}'.format(40 + i, sample), 'miRNA\tmiRNA:Mouse\t\t{}\t{}'.format(40 + i, sample),
-                  'tRNA\t\t\t30\t{}'.format(sample), 'no annotation\t\t\t20\t{}'.format(sample), 'low_complexity\t\t\t10\t{}'.format(sample)]
-    path.write_text('\n'.join(lines) + '\n')
+# The writer's input format v1 (#555): (feature_id, class, compartment, gene_id, name), per-sample counts (sample i adds i
+# to the first), and tRNA fragments as (feature, type, count, absolute) adding up to their feature.
+FEATURES = [('tRNA|tRNA-Glu-CTC-1-1', 'tRNA', 'nuclear', '', 'tRNA-Glu-CTC-1-1', 10.5),
+            ('tRNA|tRNA-Gly-GCC-2-1', 'tRNA', 'nuclear', '', 'tRNA-Gly-GCC-2-1', 6),
+            ('tRNA|ENSMUSG00000064336', 'tRNA', 'mitochondrial', 'ENSMUSG00000064336', 'mt-Tf', 4.5),
+            ('rRNA|45S rDNA', 'rRNA', 'nuclear', '', '45S rDNA', 3),
+            ('snoRNA|ENSMUSG00000088185', 'snoRNA', 'nuclear', 'ENSMUSG00000088185', 'Snord15a', 2)]
+FRAGMENTS = [('tRNA|tRNA-Glu-CTC-1-1', '5p-tR-half', 8.5, 12), ('tRNA|tRNA-Glu-CTC-1-1', 'tRF-1', 2, 2),
+             ('tRNA|tRNA-Gly-GCC-2-1', '3p-CCA-tRF', 6, 6), ('tRNA|ENSMUSG00000064336', 'misc-tRF', 4.5, 9)]
+# Classes without features: UNITAS's, then biocore 2.0's (#628) with its own parts of no annotation and no low complexity
+OTHER_CLASSES = {'unitas': [('spike-in', '', 4), ('no annotation', 'piRNA cluster', 2), ('no annotation', 'unannotated', 20),
+                            ('low_complexity', '', 10)],
+                 'biocore': [('spike-in', '', 4), ('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1),
+                             ('no annotation', 'unaligned', 7)]}
 
 
-def inputs(base, extra=(), per_sample=None, labels=None):
+def write_v1(base, route='unitas', samples=SAMPLES):
+    """The route's classes, ncRNA features and (UNITAS) tRNA fragments, each sample's miRNA class its miRNA reads in the
+    mirGFF3. The snoRNA feature has reads in the first sample only."""
+    _, gff_samples, rows = mirgff3.read(base / 'unitas.mirgff3.gff')
+    mirna = {s: sum(r['counts'].get(j, 0) for r in rows) for j, s in enumerate(gff_samples)}
+    counts = {s: {f[0]: f[5] + (i if k == 0 else 0) for k, f in enumerate(FEATURES) if not (f[1] == 'snoRNA' and i)}
+              for i, s in enumerate(samples)}
+    lines = ['sample\tclass\tpart\tcount']
+    for s in samples:
+        by_class = collections.Counter()
+        for f in FEATURES:
+            by_class[(f[1], f[2])] += counts[s].get(f[0], 0)
+        class_rows = [(MIRNA, '', mirna[s])] + [(c, p, n) for (c, p), n in by_class.items()] + OTHER_CLASSES[route]
+        lines += ['{}\t{}\t{}\t{}'.format(s, c, p, mirgff3.number(n)) for c, p, n in class_rows]
+    (base / 'totals.tsv').write_text('\n'.join(lines) + '\n')
+    (base / 'features.tsv').write_text('\n'.join(['feature_id\tclass\tcompartment\tgene_id\tname'] + ['\t'.join(f[:5]) for f in FEATURES]) + '\n')
+    (base / 'counts.tsv').write_text('\n'.join(['sample\tfeature_id\tcount'] + [
+        '{}\t{}\t{}'.format(s, f, mirgff3.number(n)) for s in samples for f, n in counts[s].items()]) + '\n')
+    trf = None
+    if route == 'unitas':
+        trf = base / 'trf.tsv'
+        trf.write_text('\n'.join(['sample\tfeature_id\tfragment_type\tcount\tabsolute'] + [
+            '{}\t{}\t{}\t{}\t{}'.format(s, f, t, mirgff3.number(n + (i if k == 0 else 0)), mirgff3.number(a + (i if k == 0 else 0)))
+            for i, s in enumerate(samples) for k, (f, t, n, a) in enumerate(FRAGMENTS)]) + '\n')
+    return dict(totals=base / 'totals.tsv', ncrna_features=base / 'features.tsv', ncrna_counts=base / 'counts.tsv', trf=trf)
+
+
+def inputs(base, extra=(), per_sample=None, labels=None, route='unitas'):
     tables = write_route(base, extra=extra, per_sample=per_sample, labels=labels)
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
-    write_classes(base / 'annotations.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                class_summary=base / 'annotations.tsv', reference=base / 'reference.tsv')
+                reference=base / 'reference.tsv', **write_v1(base, route))
 
 
-def build_object(files):
-    return smallrna_mudata.build(*(str(files[k]) for k in ('gff', 'features', 'sample_info', 'class_summary', 'reference')), 'unitas')
+BUILD_ARGS = ('gff', 'features', 'sample_info', 'totals', 'ncrna_features', 'ncrna_counts', 'trf', 'reference')
+
+
+def build_object(files, route='unitas'):
+    return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route)
 
 
 def build_cli(files, output, **override):
-    args = dict({k.replace('_', '-'): v for k, v in files.items()}, route='unitas', output=str(output))
+    args = dict({k.replace('_', '-'): v for k, v in files.items() if v is not None}, route='unitas', output=str(output))
     args.update(override)
     cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'build']
     for k, v in args.items():
@@ -86,9 +125,9 @@ def fresh(tmp_path):
     return mdata
 
 
-def test_the_object_has_mirna_then_isomir_over_one_sample_table(built):
+def test_the_object_has_its_modalities_over_one_sample_table(built):
     base, mdata = built
-    assert list(mdata.mod) == ['mirna', 'isomir'] and list(mdata.obs_names) == SAMPLES
+    assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf'] and list(mdata.obs_names) == SAMPLES
     mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
     assert mirna.X.dtype == np.float64 and isomir.X.dtype == np.float64 and sp.issparse(isomir.X)
     assert list(mirna.var_names) == pd.read_csv(base / 'unitas_mirna_features.tsv', sep='\t')['mirna_id'].tolist()
@@ -165,9 +204,11 @@ def test_samples_carry_the_sheet_and_library_sizes(built):
     assert obs.loc['S2', 'Sample_Biosource'] == '' and obs.loc['S1', 'Ratio 260%2F280'] == '' and obs.loc['S2', 'Ratio 260%2F280'] == '1.9'
     assert dict(mdata.uns['obs_column_names']) == {'Ratio 260%2F280': 'Ratio 260/280'}
     assert obs.loc['S1', 'External_ID'] == '100001' and not {'R1', 'paired_end', 'n_fastq'} & set(obs.columns)
-    assert obs['libsize_input'].tolist() == [100, 101] and obs['libsize_assigned'].tolist() == [70, 71]
     mir_counts = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
     np.testing.assert_allclose(obs['libsize_mirna'].to_numpy(), mir_counts.sum().to_numpy())
+    # all reads of totals.tsv; assigned: without no annotation, low complexity and the spike-in (#555)
+    mir = obs['libsize_mirna'].to_numpy()
+    assert (obs['libsize_input'].to_numpy() - mir).tolist() == [62, 61] and (obs['libsize_assigned'].to_numpy() - mir).tolist() == [26, 25]
     alone = mudata.read_h5ad(base / 'unitas.h5mu', 'mirna')
     assert list(alone.obs.columns) == list(obs.columns)
 
@@ -183,6 +224,84 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     assert set(mdata.obsm) == set(mdata.mod) and all(len(m.obsm) == 0 for m in mdata.mod.values())
     assert 'accession' in mdata.mod['mirna'].var.columns and 'route_reads' not in mdata.mod['mirna'].var.columns
     assert not {'route_name', 'route_hits', 'cigar'} & set(mdata.mod['isomir'].var.columns)
+
+
+def test_classes_ncrna_and_trf_hold_the_routes_v1_tables(built):
+    """#555: the classes as the route's totals, a row per class and part; the ncRNA features with their counts; the
+    tRNA fragments with their shares in X and each read in full in layers['absolute']."""
+    _, mdata = built
+    classes, ncrna, trf = mdata.mod['classes'], mdata.mod['ncrna'], mdata.mod['trf']
+    assert list(classes.var_names) == ['miRNA', 'tRNA|nuclear', 'tRNA|mitochondrial', 'rRNA|nuclear', 'snoRNA|nuclear', 'spike-in',
+                                       'no annotation|piRNA cluster', 'no annotation|unannotated', 'low_complexity']
+    assert classes.var.loc['no annotation|unannotated', 'part'] == 'unannotated' and classes.var.loc['spike-in', 'part'] == ''
+    assert _dense(classes[:, 'tRNA|nuclear'].X).ravel().tolist() == [16.5, 17.5]
+    assert _dense(classes[:, 'snoRNA|nuclear'].X).ravel().tolist() == [2, 0]  # a row in every sample, zero included
+    assert list(ncrna.var_names) == [f[0] for f in FEATURES] and sp.issparse(ncrna.X)
+    assert ncrna.var.loc['rRNA|45S rDNA', 'gene_id'] == '' and ncrna.var.loc['tRNA|ENSMUSG00000064336', 'compartment'] == 'mitochondrial'
+    assert _dense(ncrna[:, 'tRNA|tRNA-Glu-CTC-1-1'].X).ravel().tolist() == [10.5, 11.5]
+    assert list(trf.var_names) == ['tRNA|tRNA-Glu-CTC-1-1|5p-tR-half', 'tRNA|tRNA-Glu-CTC-1-1|tRF-1', 'tRNA|tRNA-Gly-GCC-2-1|3p-CCA-tRF',
+                                   'tRNA|ENSMUSG00000064336|misc-tRF']
+    assert trf.var['ncrna'].tolist()[0] == 'tRNA|tRNA-Glu-CTC-1-1' and trf.var['fragment_type'].tolist()[0] == '5p-tR-half'
+    assert _dense(trf.X)[0].tolist() == [8.5, 2, 6, 4.5] and _dense(trf.layers['absolute'])[0].tolist() == [12, 2, 6, 9]
+    assert smallrna_mudata.check(mdata) == []
+
+
+def test_a_biocore_shaped_route_has_no_trf_and_its_own_parts(tmp_path):
+    """#628: biocore 2.0's v1 tables, without tRNA fragments or low-complexity reads, with its own parts of no annotation;
+    the library sizes by class name alone, and several counted matures of one sequence (each counted, shared by #554)."""
+    files = inputs(tmp_path, route='biocore')
+    assert files['trf'] is None
+    mdata = build_object(files, route='biocore')
+    assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna'] and smallrna_mudata.check(mdata) == []
+    mir = mdata.obs['libsize_mirna'].to_numpy()
+    assert (mdata.obs['libsize_input'].to_numpy() - mir).tolist() == [43, 42]
+    assert (mdata.obs['libsize_assigned'].to_numpy() - mir).tolist() == [26, 25]
+    assert 'no annotation|unaligned' in mdata.mod['classes'].var_names
+    both = ['all' if n == 'miR-9003a-3p' else c for n, c in mdata.mod['mirna'].var['counted_in'].items()]
+    set_var(mdata, 'mirna', 'counted_in', both)
+    assert 'exactly one counted member' not in ' | '.join(smallrna_mudata.check(mdata))
+    mdata.uns['route'] = 'unitas'
+    assert 'exactly one counted member' in ' | '.join(smallrna_mudata.check(mdata))
+
+
+def loci_of(mdata):
+    var = mdata.mod['isomir'].var
+    return pd.DataFrame({'read': var['read'].astype(str).to_numpy(), 'mirna': var['mirna'].astype(str).to_numpy(), 'reference': '19',
+                         'start': np.arange(len(var), dtype='int64') * 100 + 1, 'end': np.arange(len(var), dtype='int64') * 100 + 22,
+                         'strand': pd.Categorical(['+', '-'] * (len(var) // 2) + ['+'] * (len(var) % 2))})
+
+
+def test_the_isomir_modality_can_hold_where_its_reads_lie(fresh, tmp_path):
+    """#628: a route that records its reads' loci keeps them in mod['isomir'].uns['loci'], keyed (read, mirna)."""
+    fresh.mod['isomir'].uns['loci'] = loci_of(fresh)
+    assert smallrna_mudata.check(fresh) == []
+    fresh.write(tmp_path / 'loci.h5mu')
+    back = mudata.read_h5mu(tmp_path / 'loci.h5mu')
+    assert smallrna_mudata.check(back) == [] and back.mod['isomir'].uns['loci']['start'].dtype == np.int64
+    fresh.mod['isomir'].uns['loci'] = loci_of(fresh).drop(columns='strand')
+    assert "uns['loci'] must be a table with the columns" in ' | '.join(smallrna_mudata.check(fresh))
+    loci = loci_of(fresh)
+    loci.loc[0, 'mirna'] = 'miR-0000'
+    fresh.mod['isomir'].uns['loci'] = loci
+    assert "uns['loci'] names miRNAs that are not features: ['miR-0000']" in ' | '.join(smallrna_mudata.check(fresh))
+
+
+def test_the_build_stops_on_v1_tables_that_do_not_fit(tmp_path):
+    files = inputs(tmp_path)
+    text = files['totals'].read_text()
+    (tmp_path / 'other.tsv').write_text(text.replace('S2\tspike-in\t', 'S2\tspike-ins\t'))
+    result = build_cli(dict(files, totals=tmp_path / 'other.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'sample S2 has other class rows than sample S1' in result.stderr and not (tmp_path / 'x.h5mu').exists()
+    (tmp_path / 'bad_counts.tsv').write_text(files['ncrna_counts'].read_text() + 'S1\ttRNA|tRNA-Ala-AGC-1-1\t1\n')
+    result = build_cli(dict(files, ncrna_counts=tmp_path / 'bad_counts.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and "['tRNA|tRNA-Ala-AGC-1-1'] not in" in result.stderr
+    (tmp_path / 'bad_trf.tsv').write_text(files['trf'].read_text().replace('\t12\n', '\tx\n', 1))
+    result = build_cli(dict(files, trf=tmp_path / 'bad_trf.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'absolute must be non-negative numbers' in result.stderr
+    # the miRNA class must be the mirGFF3's miRNA reads: the build validates before it writes
+    (tmp_path / 'mir.tsv').write_text(text.replace('S1\tmiRNA\t\t', 'S1\tmiRNA\t\t1', 1))
+    result = build_cli(dict(files, totals=tmp_path / 'mir.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and "the miRNA class must equal obs['libsize_mirna']" in result.stderr and not (tmp_path / 'x.h5mu').exists()
 
 
 def unitas_totals_agree(base, mdata):
@@ -339,8 +458,8 @@ def test_build_stops_on_unresolved_samples(tmp_path):
     write_sheet(tmp_path / 'other.tsv', samples=['S1', 'S9'])
     result = build_cli(dict(files, sample_info=tmp_path / 'other.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode != 0 and "no row for samples ['S2']" in result.stderr and not (tmp_path / 'x.h5mu').exists()
-    write_classes(tmp_path / 'classes.tsv', samples=['S1'])
-    result = build_cli(dict(files, class_summary=tmp_path / 'classes.tsv'), tmp_path / 'x.h5mu')
+    (tmp_path / 'one.tsv').write_text(''.join(line for line in files['totals'].read_text().splitlines(True) if not line.startswith('S2')))
+    result = build_cli(dict(files, totals=tmp_path / 'one.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode != 0 and 'no classes for sample S2' in result.stderr
     write_sheet(tmp_path / 'nor1.tsv', drop_r1=True)  # the file columns are not needed
     result = build_cli(dict(files, sample_info=tmp_path / 'nor1.tsv'), tmp_path / 'x.h5mu')
@@ -366,7 +485,7 @@ def set_obs(mdata, holders, column, add):
 
 
 def set_all_obs(mdata, column, values):
-    for holder in (mdata, mdata.mod['mirna'], mdata.mod['isomir']):
+    for holder in [mdata] + list(mdata.mod.values()):
         obs = holder.obs.copy()
         obs[column] = pd.Series(values, index=obs.index, dtype=object)
         holder.obs = obs
@@ -472,6 +591,21 @@ def set_layer(mdata, layer, value):
         (m.mod['isomir'].var['placement'] == 'placed').cumsum().eq(1) & (m.mod['isomir'].var['placement'] == 'placed'), 'ACGTA')),
      'iso_add3p or iso_snv disagree with their details'),
     (lambda m: set_var(m, 'isomir', 'weight', [1.5] + list(m.mod['isomir'].var['weight'][1:])), "var['weight'] must be in (0, 1]"),
+    # the classes, the ncRNA features and the tRNA fragments (#555)
+    (lambda m: set_x(m, 'classes', 1.0), "obs['libsize_input'] must be the sum of mod['classes'].X"),
+    (lambda m: set_all_obs(m, 'libsize_assigned', m.obs['libsize_assigned'] + 4), "obs['libsize_assigned'] must be libsize_input without"),
+    (lambda m: set_var(m, 'classes', 'part', ['x'] + list(m.mod['classes'].var['part'][1:])), 'classes: var_names must be'),
+    (lambda m: set_var(m, 'ncrna', 'compartment', ['cytosol'] + list(m.mod['ncrna'].var['compartment'][1:])), "var['compartment'] must be"),
+    (lambda m: set_var(m, 'ncrna', 'gene_id', ['ENSMUSG00000000001'] + list(m.mod['ncrna'].var['gene_id'][1:])), 'ncrna: var_names must be'),
+    (lambda m: set_x(m, 'ncrna', 99.0), "the features' counts must add up to their class and compartment"),
+    (lambda m: set_var(m, 'ncrna', 'class', ['lncRNA'] + list(m.mod['ncrna'].var['class'][1:])), "features of class and compartment that mod['classes'] lacks"),
+    (lambda m: set_x(m, 'trf', 0.5), "a tRNA feature's fragments must add up to its count"),
+    (lambda m: m.mod['trf'].layers.pop('absolute'), "layers['absolute'] must be sparse float64"),
+    (lambda m: m.mod['trf'].layers.__setitem__('absolute', m.mod['trf'].X * 0.5), "layers['absolute'] must be finite and at least X"),
+    (lambda m: set_var(m, 'trf', 'ncrna', ['tRNA|x'] + list(m.mod['trf'].var['ncrna'][1:])), "var['ncrna'] not in the ncrna features"),
+    (lambda m: setattr(m.mod['ncrna'], 'X', np.asarray(m.mod['ncrna'].X.todense())), 'ncrna: X must be sparse'),
+    (lambda m: set_var(m, 'classes', 'class', ['microRNA'] + list(m.mod['classes'].var['class'][1:])), 'the miRNA class must equal'),
+    (lambda m: setattr(m.mod['ncrna'], 'var', m.mod['ncrna'].var.drop(columns='name')), "ncrna: var lacks ['name']"),
 ])
 def test_each_validator_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)
@@ -483,13 +617,15 @@ def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
 
 
 def test_libsize_mirna_must_match_the_isomirs(fresh):
-    change = lambda m: set_obs(m, [m, m.mod['mirna'], m.mod['isomir']], 'libsize_mirna', 1)
+    change = lambda m: set_obs(m, [m] + list(m.mod.values()), 'libsize_mirna', 1)
     assert "obs['libsize_mirna'] must be the sum" in errors_after(fresh, change)
 
 
 def test_modality_order_and_a_mature_without_sequence_fail(fresh):
     reordered = mudata.MuData({'isomir': fresh.mod['isomir'], 'mirna': fresh.mod['mirna']})
-    assert smallrna_mudata.check(reordered) == ["modalities must start with mirna, isomir; got ['isomir', 'mirna']"]
+    assert smallrna_mudata.check(reordered) == ["modalities must be mirna, isomir, classes, ncrna, then trf if present; got ['isomir', 'mirna']"]
+    trf_first = mudata.MuData({n: fresh.mod[n] for n in ('mirna', 'isomir', 'classes', 'trf', 'ncrna')})
+    assert smallrna_mudata.check(trf_first)[0].startswith('modalities must be')
     var = fresh.mod['mirna'].var
     set_var(fresh, 'mirna', 'sequence', np.where(var.index == var.index[var['kind'] == 'mature'][0], '', var['sequence']))
     assert 'a mature feature without sequence or accession' in ' | '.join(smallrna_mudata.check(fresh))

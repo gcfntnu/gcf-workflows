@@ -269,7 +269,15 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--mirbase-hairpins data/ext/mirbase/mus_musculus/release-' in gff and '/fasta/hairpin.fa' in gff
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
-    assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
+    for flag, name in (('--totals', 'totals'), ('--ncrna-features', 'features'), ('--ncrna-counts', 'counts'), ('--trf', 'trf')):
+        assert '{} data/tmp/smallrna/quant/unitas/ncrna/{}.tsv'.format(flag, name) in build
+    assert '--class-summary' not in build and 'annotations.tsv' not in build
+    # the classes, ncRNA features and tRNA fragments from UNITAS's annotation matrices and summaries (#555)
+    ncrna = rule_block(output, 'unitas_ncrna')
+    assert 'unitas_ncrna.py --dump data/ext/unitas/' in ncrna and '--organism mus_musculus' in ncrna and 'rna_classes.tsv' in ncrna
+    assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in ncrna
+    assert '--summaries data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.annotation_summary.txt' in ncrna
+    assert '--totals data/tmp/smallrna/quant/unitas/ncrna/totals.tsv' in ncrna
     assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
     assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
