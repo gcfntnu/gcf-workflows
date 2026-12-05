@@ -1,11 +1,14 @@
 #!/usr/bin/env python
 """The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
-modalities `mirna` and `isomir` over one sample table, built from the route's mirGFF3 and miRNA features. It holds
-what downstream analysis needs: counts, the sample design, library sizes, and the features' and isomiRs' annotation.
-Provenance and QC (images, commits, files, filter reports) are recorded elsewhere, not in the object.
+modalities `mirna`, `isomir`, `classes`, `ncrna` and, when the route has tRNA fragments, `trf`, over one sample table.
+They are built from the route's mirGFF3 and miRNA features, and from its RNA classes, ncRNA features and tRNA fragments
+in the writer's input format v1 (#555). It holds what downstream analysis needs: counts, the sample design, and
+the features' and isomiRs' annotation; library sizes are sums of the classes, taken at analysis time. Provenance and QC (images, commits, files, filter reports) are
+recorded elsewhere, not in the object.
 
     smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
-        --sample-info sample_info.tsv --class-summary annotations.tsv --reference reference.tsv --output unitas.h5mu
+        --sample-info sample_info.tsv --totals ncrna/totals.tsv --ncrna-features ncrna/features.tsv \\
+        --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] --reference reference.tsv --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv
@@ -17,6 +20,7 @@ mudata, numpy, pandas and scipy (the `scanpy` image).
 import argparse
 import collections
 import collections.abc
+import csv
 import re
 import sys
 
@@ -27,7 +31,9 @@ import scipy.sparse as sp
 import mirgff3
 
 CONTRACT_VERSION = '0'
-MODALITIES = ('mirna', 'isomir')
+# Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments.
+MODALITIES = ('mirna', 'isomir', 'classes', 'ncrna')
+OPTIONAL_MODALITIES = ('trf',)
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
                  'counted_in': str}
@@ -45,13 +51,17 @@ ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end'
                   'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
                   'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'hits': int,
                   'weight': float}
-LIBRARY_SIZES = collections.OrderedDict([
-    ('libsize_input', "reads the route classified: the sum of UNITAS's top-level classes (annotations.tsv), i.e. its "
-                      "input after the workflow's filters"),
-    ('libsize_assigned', "libsize_input without UNITAS's `no annotation` and `low_complexity` classes"),
-    ('libsize_mirna', "reads on the organism's miRNAs, every form: the sum of mod['isomir'].X, also "
-                      "mod['mirna'].layers['all_forms'] and UNITAS's mir_counts.tsv per sample")])
-UNASSIGNED = ('no annotation', 'low_complexity')
+MIRNA_CLASS = 'miRNA'
+TRNA_CLASS = 'tRNA'  # the class of the trf modality's features
+# The writer's input format v1 (#555; unitas_ncrna.py, biocore_tables.py) and the var columns it gives.
+TOTALS_COLUMNS = ('sample', 'class', 'part', 'count')
+CLASSES_COLUMNS = {'class': str, 'part': str}
+NCRNA_COLUMNS = {'class': str, 'compartment': str, 'gene_id': str, 'name': str}
+COMPARTMENTS = ('nuclear', 'mitochondrial')
+TRF_COLUMNS = {'ncrna': str, 'fragment_type': str}
+VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS}
+# mod['isomir'].uns['loci'], when a route records where its reads lie (biocore 2.0, #628)
+LOCI_COLUMNS = ('read', 'mirna', 'reference', 'start', 'end', 'strand')
 # Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
 RESERVED_OBS = ('sample_key', 'donor')
 # Sample sheet columns that describe files, not the design: not carried.
@@ -88,18 +98,103 @@ def sample_obs(path, samples):
     return sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
 
 
-def class_sizes(path, samples):
-    """{sample: (libsize_input, libsize_assigned)} from UNITAS's class table (annotations.tsv)."""
-    table = pd.read_csv(path, sep='\t', keep_default_na=False, dtype={'Sample_ID': str})
-    top = table[(table.Level2 == '') & (table.Level3 == '')]
-    out = {}
-    for sample in samples:
-        rows = top[top.Sample_ID == sample]
-        if rows.empty:
+def read_v1(path, columns):
+    """A table of the writer's input format v1 (#555): tab-separated with a header, every value read as written. Stops
+    on a column named twice and on a row with more or fewer fields than the header, which pandas would rename or pad."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    if not rows:
+        fail('{}: no header'.format(path))
+    header = rows[0]
+    twice = sorted({c for c in header if header.count(c) > 1})
+    if twice:
+        fail('{}: columns named twice: {}'.format(path, twice))
+    ragged = next((n for n, row in enumerate(rows[1:], 2) if len(row) != len(header)), None)
+    if ragged:
+        fail('{}: line {} has {} fields, the header has {}'.format(path, ragged, len(rows[ragged - 1]), len(header)))
+    table = pd.DataFrame(rows[1:], columns=header, dtype=str)
+    absent = [c for c in columns if c not in table.columns]
+    if absent:
+        fail('{}: no columns {}'.format(path, absent))
+    return table
+
+
+def counts_of(table, column, path):
+    values = pd.to_numeric(table[column], errors='coerce').to_numpy(dtype='float64')
+    if not np.isfinite(values).all() or (values < 0).any():
+        fail('{}: {} must be non-negative numbers'.format(path, column))
+    return values
+
+
+def positions(values, index, path, what):
+    """The positions of `values` in `index`; stops on a value it lacks."""
+    found = pd.Index(index).get_indexer(values)
+    if (found < 0).any():
+        fail('{}: {} not in {}'.format(path, sorted(set(np.asarray(values)[found < 0]))[:5], what))
+    return found
+
+
+def read_totals(path, samples):
+    """mod['classes'] from the route's totals.tsv: var (class, part) in the file's order, named `<class>` or
+    `<class>|<part>`, and X, samples by rows. Every sample has the same rows; the file names no other sample."""
+    table = read_v1(path, TOTALS_COLUMNS)
+    table['count'] = counts_of(table, 'count', path)
+    if (table['class'] == '').any():
+        fail('{}: a row without a class'.format(path))
+    positions(table['sample'].unique(), samples, path, 'the samples of the mirGFF3')
+    groups = dict(list(table.groupby('sample', sort=False)))
+    rows, X = None, None
+    for i, sample in enumerate(samples):
+        if sample not in groups:
             fail('{}: no classes for sample {}'.format(path, sample))
-        total = float(rows.Count.astype(float).sum())
-        out[sample] = (total, total - float(rows[rows.Level1.isin(UNASSIGNED)].Count.astype(float).sum()))
-    return out
+        part = groups[sample]
+        keys = list(zip(part['class'], part['part']))
+        if len(set(keys)) != len(keys):
+            fail('{}: sample {} has a class row twice'.format(path, sample))
+        if rows is None:
+            rows, X = keys, np.zeros((len(samples), len(keys)), dtype='float64')
+        elif set(keys) != set(rows):
+            fail('{}: sample {} has other class rows than sample {}'.format(path, sample, samples[0]))
+        values = dict(zip(keys, part['count']))
+        X[i] = [values[k] for k in rows]
+    var = pd.DataFrame({'class': [c for c, _ in rows], 'part': [p for _, p in rows]},
+                       index=[c if not p else '{}|{}'.format(c, p) for c, p in rows])
+    return var, X
+
+
+def read_ncrna(features, counts, samples):
+    """mod['ncrna'] from the route's features.tsv and counts.tsv: var in the feature table's order, X sparse."""
+    table = read_v1(features, ('feature_id',) + tuple(NCRNA_COLUMNS))
+    if table['feature_id'].duplicated().any():
+        fail('{}: duplicate features {}'.format(features, sorted(set(table['feature_id'][table['feature_id'].duplicated()]))[:5]))
+    var = table.set_index('feature_id')[list(NCRNA_COLUMNS)]
+    var.index.name = None
+    cells = read_v1(counts, ('sample', 'feature_id', 'count'))
+    if cells.duplicated(['sample', 'feature_id']).any():
+        fail('{}: a feature counted twice in a sample'.format(counts))
+    X = sp.csr_matrix((counts_of(cells, 'count', counts),
+                       (positions(cells['sample'], samples, counts, 'the samples of the mirGFF3'),
+                        positions(cells['feature_id'], var.index, counts, features))),
+                      shape=(len(samples), len(var)), dtype='float64')
+    return var, X
+
+
+def read_trf(path, ncrna_var, samples):
+    """mod['trf'] from the route's trf.tsv: a row per tRNA feature and fragment type, named `<feature>|<type>`, in the
+    ncRNA features' order; X the fragments' counts, layers['absolute'] each read in full on every unit it has."""
+    cells = read_v1(path, ('sample', 'feature_id', 'fragment_type', 'count', 'absolute'))
+    if (cells['fragment_type'] == '').any():
+        fail('{}: a row without a fragment type'.format(path))
+    if cells.duplicated(['sample', 'feature_id', 'fragment_type']).any():
+        fail('{}: a fragment type counted twice in a sample'.format(path))
+    order = positions(cells['feature_id'], ncrna_var.index, path, 'the ncRNA features')
+    units = sorted(set(zip(order, cells['fragment_type'])))
+    var = pd.DataFrame({'ncrna': [ncrna_var.index[f] for f, _ in units], 'fragment_type': [t for _, t in units]},
+                       index=['{}|{}'.format(ncrna_var.index[f], t) for f, t in units])
+    rows = positions(cells['sample'], samples, path, 'the samples of the mirGFF3')
+    cols = var.index.get_indexer(['{}|{}'.format(ncrna_var.index[f], t) for f, t in zip(order, cells['fragment_type'])])
+    matrix = lambda column: sp.csr_matrix((counts_of(cells, column, path), (rows, cols)), shape=(len(samples), len(var)), dtype='float64')
+    return var, matrix('count'), matrix('absolute')
 
 
 def read_features(path):
@@ -198,7 +293,8 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def build(gff, features, sample_info, class_summary, reference, route):
+def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route):
+    """The object; `trf` is None for a route without tRNA fragments."""
     import anndata as ad
     import mudata
 
@@ -209,22 +305,25 @@ def build(gff, features, sample_info, class_summary, reference, route):
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
-    sizes = class_sizes(class_summary, samples)
+    cvar, cx = read_totals(totals, samples)
+    nvar, nx = read_ncrna(ncrna_features, ncrna_counts, samples)
     mvar = read_features(features)
     ivar = isomir_var(rows)
     cells = [(j, i, c) for i, r in enumerate(rows) for j, c in r['counts'].items()]
     counts = sp.csr_matrix((np.array([c for _, _, c in cells], dtype='float64'), ([j for j, _, _ in cells], [i for _, i, _ in cells])),
                            shape=(len(samples), len(rows)), dtype='float64')
-    obs['libsize_input'] = [sizes[s][0] for s in samples]
-    obs['libsize_assigned'] = [sizes[s][1] for s in samples]
-    obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
+    mods = {'mirna': mirna, 'isomir': isomir, 'classes': ad.AnnData(X=cx, obs=obs.copy(), var=cvar),
+            'ncrna': ad.AnnData(X=nx, obs=obs.copy(), var=nvar)}
+    if trf is not None:
+        tvar, tx, absolute = read_trf(trf, nvar, samples)
+        mods['trf'] = ad.AnnData(X=tx, obs=obs.copy(), var=tvar, layers={'absolute': absolute})
     with open(reference, newline='') as fh:
         ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
-    mdata = mudata.MuData({'mirna': mirna, 'isomir': isomir})
+    mdata = mudata.MuData(mods)
     mdata.obs = obs.copy()
     mdata.uns['contract'] = {'name': 'smallrna MuData', 'version': CONTRACT_VERSION, 'document': 'smallrna/docs/anndata-contract.md'}
     mdata.uns['route'] = route
@@ -267,16 +366,114 @@ def same_values(a, b):
     return True
 
 
+def close(a, b):
+    """Counts agree: within 1e-6 absolute plus 1e-9 relative (sums of exact decimals in another order)."""
+    return np.allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), rtol=1e-9, atol=1e-6)
+
+
+def below(x, tolerance):
+    """Whether a sparse matrix has a value below -tolerance (its implicit zeros are not)."""
+    return x.nnz > 0 and x.min() < -tolerance
+
+
+def above(x, tolerance):
+    """Whether a sparse matrix has a value above tolerance (its implicit zeros are not)."""
+    return x.nnz > 0 and x.max() > tolerance
+
+
+def level_errors(mdata):
+    """The contract's rules between the classes, the isomiRs, the ncRNA features and the tRNA fragments."""
+    errors = []
+    classes, ncrna = mdata.mod['classes'], mdata.mod['ncrna']
+    cvar, nvar = classes.var[list(CLASSES_COLUMNS)].astype(str), ncrna.var[list(NCRNA_COLUMNS)].astype(str)
+    if list(classes.var_names) != [c if not p else '{}|{}'.format(c, p) for c, p in zip(cvar['class'], cvar['part'])] or \
+            (cvar['class'] == '').any():
+        errors.append("classes: var_names must be <class>, or <class>|<part> with a part")
+    cx = _dense(classes.X)
+    mirna_class = (cvar['class'] == MIRNA_CLASS).to_numpy()
+    isomirs = np.asarray(mdata.mod['isomir'].X.sum(axis=1), dtype=float).ravel()
+    if not mirna_class.any() or not close(isomirs, cx[:, mirna_class].sum(axis=1)):
+        errors.append("classes: the miRNA class must equal the sum of mod['isomir'].X")
+    if (~nvar['compartment'].isin(COMPARTMENTS)).any():
+        errors.append("ncrna: var['compartment'] must be {}".format(' or '.join(COMPARTMENTS)))
+    if list(ncrna.var_names) != ['{}|{}'.format(c, g or n) for c, g, n in zip(nvar['class'], nvar['gene_id'], nvar['name'])] or \
+            ((nvar['gene_id'] == '') & (nvar['name'] == '')).any():
+        errors.append("ncrna: var_names must be <class>|<gene_id>, or <class>|<name> without a gene ID")
+    # Each class and compartment of the features is a classes row, which their counts add up to; a classes row with a
+    # compartment as its part has features (zero without).
+    row = {(c, p): i for i, (c, p) in enumerate(zip(cvar['class'], cvar['part']))}
+    members = collections.defaultdict(list)
+    for j, key in enumerate(zip(nvar['class'], nvar['compartment'])):
+        members[key].append(j)
+    lacking = sorted(set(members) - set(row))
+    if lacking:
+        errors.append('ncrna: features of class and compartment that mod[\'classes\'] lacks: {}'.format(lacking[:5]))
+    nx = sp.csc_matrix(ncrna.X)
+    unequal = sorted(key for key in set(row) & (set(members) | {k for k in row if k[1] in COMPARTMENTS})
+                     if not close(np.asarray(nx[:, members.get(key, [])].sum(axis=1)).ravel(), cx[:, row[key]]))
+    if unequal:
+        errors.append("ncrna: the features' counts must add up to their class and compartment in mod['classes']: {}".format(unequal[:5]))
+    if 'trf' in mdata.mod:
+        trf = mdata.mod['trf']
+        tvar = trf.var[list(TRF_COLUMNS)].astype(str)
+        if list(trf.var_names) != ['{}|{}'.format(f, t) for f, t in zip(tvar['ncrna'], tvar['fragment_type'])] or (tvar['fragment_type'] == '').any():
+            errors.append("trf: var_names must be <ncrna feature>|<fragment type>")
+        parent = ncrna.var_names.get_indexer(tvar['ncrna'])
+        if (parent < 0).any():
+            errors.append("trf: var['ncrna'] not in the ncrna features: {}".format(sorted(set(tvar['ncrna'][parent < 0]))[:5]))
+            return errors
+        trna = (nvar['class'] == TRNA_CLASS).to_numpy()
+        if not trna[parent].all():
+            errors.append("trf: var['ncrna'] must be tRNA features: {}".format(sorted(set(tvar['ncrna'][~trna[parent]]))[:5]))
+        absolute = trf.layers['absolute'] if 'absolute' in trf.layers else None
+        if absolute is None or absolute.dtype != np.float64 or not sp.issparse(absolute):
+            errors.append("trf: layers['absolute'] must be sparse float64")
+        elif not np.isfinite(absolute.data).all() or below(sp.csr_matrix(absolute) - sp.csr_matrix(trf.X), 1e-9):
+            errors.append("trf: layers['absolute'] must be finite and at least X")
+        # every tRNA feature, with or without fragment rows: its fragments (none: zero) add up to its count
+        group = sp.csr_matrix((np.ones(len(parent)), (np.arange(len(parent)), parent)), shape=(len(parent), ncrna.n_vars))
+        sums = (sp.csr_matrix(trf.X) @ group).tocsc()[:, trna]
+        counts = nx[:, trna]
+        if above(abs(sums - counts) - 1e-9 * abs(counts), 1e-6):
+            errors.append("trf: every tRNA feature's fragments must add up to its count in mod['ncrna']")
+    return errors
+
+
+def loci_errors(isomir, mirna_names):
+    """mod['isomir'].uns['loci'], when present: a table of LOCI_COLUMNS, one row per read, miRNA and locus (a read and
+    miRNA can have several loci), whose miRNAs are features; coordinates 1-based and inclusive, strand + or -."""
+    loci = isomir.uns.get('loci')
+    if loci is None:
+        return []
+    if not isinstance(loci, pd.DataFrame) or [c for c in LOCI_COLUMNS if c not in loci.columns]:
+        return ["isomir: uns['loci'] must be a table with the columns {}".format(', '.join(LOCI_COLUMNS))]
+    errors = []
+    text = {c: loci[c].astype(object) for c in ('read', 'mirna', 'reference', 'strand')}
+    if any(not all(isinstance(v, str) and v for v in values) for values in text.values()):
+        errors.append("isomir: uns['loci'] must have a read, miRNA, reference and strand in every row")
+    unknown = sorted(set(loci['mirna'].astype(str)) - set(mirna_names))
+    if unknown:
+        errors.append("isomir: uns['loci'] names miRNAs that are not features: {}".format(unknown[:5]))
+    if not (pd.api.types.is_integer_dtype(loci['start']) and pd.api.types.is_integer_dtype(loci['end'])) or \
+            not ((loci['start'] >= 1) & (loci['start'] <= loci['end'])).all():
+        errors.append("isomir: uns['loci'] start and end must be integers, 1 <= start <= end")
+    if not loci['strand'].astype(str).isin(['+', '-']).all():
+        errors.append("isomir: uns['loci'] strand must be + or -")
+    if loci.duplicated(subset=list(LOCI_COLUMNS)).any():
+        errors.append("isomir: uns['loci'] has a row twice")
+    return errors
+
+
 def check(mdata):
     """The contract's rules that `mdata` breaks, as messages (empty: valid)."""
     errors = []
     mods = list(mdata.mod)
-    if tuple(mods[:2]) != MODALITIES:
-        return ['modalities must start with mirna, isomir; got {}'.format(mods)]
+    if tuple(mods[:len(MODALITIES)]) != MODALITIES or mods[len(MODALITIES):] not in ([], list(OPTIONAL_MODALITIES)):
+        return ['modalities must be {}, then {} if present; got {}'.format(', '.join(MODALITIES), ', '.join(OPTIONAL_MODALITIES), mods)]
     obs_names = pd.Index(mdata.obs_names)
     if obs_names.has_duplicates or any(not str(n) for n in obs_names):
         errors.append('obs_names must be unique and non-empty')
-    for name in MODALITIES:
+    for name in mods:
         mod = mdata.mod[name]
         if not pd.Index(mod.obs_names).equals(obs_names):
             errors.append('{}: obs_names differ from the shared obs'.format(name))
@@ -294,17 +491,14 @@ def check(mdata):
         missing = mod.var.drop(columns=allowed).isna().any()
         if missing.any():
             errors.append('{}: var has missing values in {}'.format(name, list(missing.index[missing])))
-        required = MIRNA_COLUMNS if name == 'mirna' else ISOMIR_COLUMNS
+        required = dict(VAR_COLUMNS, mirna=MIRNA_COLUMNS, isomir=ISOMIR_COLUMNS)[name]
         absent = [c for c in required if c not in mod.var.columns]
         if absent:
             errors.append('{}: var lacks {}'.format(name, absent))
     for column in mdata.obs.columns:
-        # the sample sheet's columns are text as written (stored as categoricals once written); only library sizes are numbers
-        if column not in LIBRARY_SIZES and not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
+        # the sample sheet's columns are text as written (stored as categoricals once written)
+        if not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
             errors.append('obs[{!r}] must hold the sample sheet as written: text, a gap an empty string'.format(column))
-    for column in LIBRARY_SIZES:
-        if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
-            errors.append('obs[{!r}] must be present and finite'.format(column))
     for column in RESERVED_OBS:
         if column in mdata.obs.columns and (mdata.obs[column].astype(str) == '').any():
             errors.append('obs[{!r}] is reserved and, when present, has a value for every sample'.format(column))
@@ -312,8 +506,9 @@ def check(mdata):
         return errors
 
     mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
-    if not sp.issparse(isomir.X):
-        errors.append('isomir: X must be sparse')
+    for name in [n for n in mods if n in ('isomir', 'ncrna', 'trf')]:
+        if not sp.issparse(mdata.mod[name].X):
+            errors.append('{}: X must be sparse'.format(name))
     if set(mirna.var['kind']) - {'mature', 'arm'}:
         errors.append("mirna: var['kind'] must be mature or arm")
     kinds, where = mirna.var['kind'].astype(str), mirna.var['counted_in'].astype(str)
@@ -361,6 +556,7 @@ def check(mdata):
             (placed['iso_snv'].astype('int64') != (placed['iso_snv_pos'].astype('int64') > 0)).any():
         errors.append('isomir: iso_add3p or iso_snv disagree with their details')
     errors += window_errors(mdata.uns.get('placement_window'), placed)
+    errors += loci_errors(isomir, mirna.var_names)
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
     per_read = var.groupby('read', sort=False)
@@ -394,11 +590,7 @@ def check(mdata):
         errors.append("uns['mirna_default_layer'] must name a layer, got {!r}".format(default))
     elif not np.array_equal(_dense(mirna.X), _dense(mirna.layers[default])):
         errors.append('mirna: X must equal its default layer {}'.format(default))
-    if not np.allclose(mdata.obs['libsize_mirna'].to_numpy(dtype=float), _dense(mirna.layers['all_forms']).sum(axis=1), rtol=1e-12, atol=1e-6):
-        errors.append("obs['libsize_mirna'] must be the sum of the isomiR counts")
-    sizes = [mdata.obs[c].to_numpy(dtype=float) for c in ('libsize_mirna', 'libsize_assigned', 'libsize_input')]
-    if not all((small <= large * (1 + 1e-9) + 1e-6).all() for small, large in zip(sizes, sizes[1:])):
-        errors.append('obs: library sizes must not grow from libsize_mirna to libsize_assigned to libsize_input')
+    errors += level_errors(mdata)
     none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
     if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():
         errors.append("mirna: a feature counted in no layer (counted_in none) has counts")
@@ -475,8 +667,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     b = sub.add_parser('build')
-    for name in ('gff', 'features', 'sample-info', 'class-summary', 'reference', 'route', 'output'):
+    for name in ('gff', 'features', 'sample-info', 'totals', 'ncrna-features', 'ncrna-counts', 'reference', 'route', 'output'):
         b.add_argument('--' + name, required=True)
+    b.add_argument('--trf', help="the route's tRNA fragments (trf.tsv); without it the object has no trf modality")
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -486,7 +679,8 @@ def main(argv=None):
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
-        mdata = build(args.gff, args.features, args.sample_info, args.class_summary, args.reference, args.route)
+        mdata = build(args.gff, args.features, args.sample_info, args.totals, args.ncrna_features, args.ncrna_counts, args.trf,
+                      args.reference, args.route)
         try:
             validate(mdata)
         except ContractError as error:

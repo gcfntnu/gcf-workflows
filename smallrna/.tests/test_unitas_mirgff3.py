@@ -1,10 +1,14 @@
 """UNITAS's miR tables as mirGFF3 and the miRNA features of its dump (#549), on a synthetic dump and synthetic tables:
 UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
+import os
+import shutil
 import sys
+import time
 
 import pytest
 
-from test_quant_methods import dry_run, rule_block
+from test_biocore_route import CLASS_FILES, classes_id, made_before, planned_files
+from test_quant_methods import ROOT, dry_run, rule_block, snakemake
 from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
                             SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
                             write_simplified)
@@ -269,7 +273,15 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--mirbase-hairpins data/ext/mirbase/mus_musculus/release-' in gff and '/fasta/hairpin.fa' in gff
     build = rule_block(output, 'unitas_mudata')
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
-    assert '--class-summary data/tmp/smallrna/quant/unitas/annotations.tsv' in build
+    for flag, name in (('--totals', 'totals'), ('--ncrna-features', 'features'), ('--ncrna-counts', 'counts'), ('--trf', 'trf')):
+        assert '{} data/tmp/smallrna/quant/unitas/ncrna/{}.tsv'.format(flag, name) in build
+    assert '--class-summary' not in build and 'annotations.tsv' not in build
+    # the classes, ncRNA features and tRNA fragments from UNITAS's annotation matrices and summaries (#555)
+    ncrna = rule_block(output, 'unitas_ncrna')
+    assert 'unitas_ncrna.py --dump data/ext/unitas/' in ncrna and '--organism mus_musculus' in ncrna and 'rna_classes.tsv' in ncrna
+    assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in ncrna
+    assert '--summaries data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.annotation_summary.txt' in ncrna
+    assert '--totals data/tmp/smallrna/quant/unitas/ncrna/totals.tsv' in ncrna
     assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
     assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
@@ -284,3 +296,54 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     for figure in ('bfq_level2_pca', 'bfq_level2_mirna_high'):
         assert H5MU in rule_block(output, figure).split('output:', 1)[0]
     assert 'rule unitas_mirna_anndata:' not in output and 'adata.h5ad' not in output
+
+
+def test_a_fresh_checkout_plans_no_unitas_ncrna_or_object(tmp_path):
+    """A checkout gives the repository's files the checkout time. The class map and its reader are ancient() inputs of
+    unitas_ncrna (an edit reruns it through params.classes_id), so a project whose files are all older plans nothing."""
+    returncode, output = dry_run(tmp_path, 'unitas', target=H5MU)
+    assert returncode == 0, output
+    returncode, output = snakemake(tmp_path, '-n', '--summary', H5MU)
+    assert returncode == 0, output
+    rows = [line.split('\t') for line in output.splitlines() if '\t' in line][1:]
+    assert any(row[2] == 'unitas_ncrna' for row in rows), output
+    for row in rows:  # output_file, date, rule, log-file(s), status, plan
+        for name in [row[0]] + [f for f in row[3].split(',') if f != '-']:
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).touch()
+    old = time.time() - 365 * 86400
+    for path in tmp_path.rglob('*'):
+        if '.snakemake' not in path.parts:
+            os.utime(path, (old, old))
+    returncode, output = snakemake(tmp_path, '-n', H5MU)
+    assert returncode == 0, output
+    assert 'rule unitas_ncrna:' not in output and 'rule unitas_mudata:' not in output, output
+
+
+@pytest.mark.parametrize('edited', CLASS_FILES)
+def test_an_edit_of_the_class_map_or_its_reader_reruns_unitas_ncrna(tmp_path, edited):
+    """In a copy of the repository, a project recorded as done plans unitas_ncrna again for its changed params.classes_id
+    (test_biocore_route.py's test of #634 for the UNITAS route); its own plan, as an upstream rerun would hide the reason."""
+    repo, project = tmp_path / 'repo', tmp_path / 'project'
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
+    dry_run(project, 'unitas')
+    (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+                                       f'include: {str(repo / "smallrna/smallrna.smk")!r}\n')
+    returncode, plan = dry_run(project, 'unitas', target=H5MU)
+    assert returncode == 0, plan
+    targets = planned_files(plan, 'unitas_ncrna')[1]
+    before = min((repo / name).stat().st_mtime for name in CLASS_FILES) - 86400
+    made_before(project, plan, repo, before)
+    returncode, output = snakemake(project, H5MU, '--touch', '--forcerun', 'unitas_ncrna')
+    assert returncode == 0, output
+    made_before(project, plan, repo, before)  # the recorded run removed the temporary files its consumers had read
+    returncode, output = dry_run(project, 'unitas', target=H5MU)
+    assert returncode == 0 and 'rule unitas_ncrna:' not in output, output
+    path = repo / edited
+    old = classes_id(repo)
+    path.write_bytes(path.read_bytes() + b'\n')
+    returncode, output = snakemake(project, '-n', *targets, '--allowed-rules', 'unitas_ncrna')
+    assert returncode == 0, output
+    reason = next(line for line in rule_block(output, 'unitas_ncrna').splitlines() if line.strip().startswith('reason:'))
+    assert reason.split(':', 1)[1].strip() == ("Params have changed since last execution: Union of exclusive params before and now "
+                                               "across all output: before: '{}' now: '{}'".format(old, classes_id(repo))), reason

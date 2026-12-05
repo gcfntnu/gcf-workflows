@@ -70,8 +70,9 @@ def assert_same_matrix(got, matrix, where):
     np.testing.assert_allclose(np.array(got['values'], dtype=float), dense(matrix), rtol=1e-12, atol=0, err_msg=str(where))
 
 
-def assert_conforms(adata, got, where):
-    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's."""
+def assert_conforms(adata, got, where, uns_tables=()):
+    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's; also the named tables of its
+    uns, which R must read with their columns."""
     assert_same_identities(adata, got, where)
     assert_same_columns(adata.obs, got['obs'], (where, 'obs'))
     assert_same_columns(adata.var, got['var'], (where, 'var'))
@@ -80,3 +81,6 @@ def assert_conforms(adata, got, where):
     assert sorted(got['layers'] or {}) == sorted(layers), where
     for layer in layers:
         assert_same_matrix(got['layers'][layer], adata.layers[layer], (where, layer))
+    for name in uns_tables:
+        assert name in (got.get('uns_tables') or {}), (where, 'uns', name)
+        assert_same_columns(adata.uns[name], got['uns_tables'][name], (where, 'uns', name))

@@ -215,6 +215,21 @@ def test_a_trna_with_an_absolute_count_alone_is_listed(tmp_path):
     assert [r['feature_id'] for r in table(out / 'features.tsv')] == ['tRNA|tRNA-Ala-AGC-1-1', 'tRNA|tRNA-Gly-GCC-1-1']
 
 
+def test_a_compartment_whose_only_trna_has_no_share_still_has_its_row(tmp_path):
+    """A read on a nuclear and a mitochondrial tRNA goes to the nuclear one, which alone has reads of its own; the
+    mitochondrial tRNA is listed for its fragments' absolute count, so its class and compartment get a row, zero
+    (#635 review), and the object's validator finds every listed feature's row."""
+    reads = [('R', {'S1': 1}, ['3p-tRF from tRNA-Gly-GCC-1-1 (40-60)']),
+             ('Q', {'S1': 2}, ['3p-tRF from tRNA-Gly-GCC-1-1 (41-61)', 'misc-tRF from mt-Ta-{}01.1 (6-25)'.format(G)])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('tRNA', 3)], 0)}, samples=('S1',))
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    out = tmp_path / 'out'
+    assert [(r['feature_id'], r['compartment']) for r in table(out / 'features.tsv')] == [
+        ('tRNA|{}01'.format(G), 'mitochondrial'), ('tRNA|tRNA-Gly-GCC-1-1', 'nuclear')]
+    assert [(r['class'], r['part'], float(r['count'])) for r in table(out / 'totals.tsv')][:3] == [
+        ('miRNA', '', 0), ('tRNA', 'nuclear', 3), ('tRNA', 'mitochondrial', 0)]
+
+
 def test_stops_on_a_label_without_position_after_the_same_label_with_one(tmp_path):
     reads = [('V', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (1-20)'.format(G)]), ('W', {'S1': 1}, ['snRNA|Rnu1-{}06.1'.format(G)])]
     write_project(tmp_path, reads=reads, summaries={'S1': ([('snRNA', 2)], 0)}, samples=('S1',))

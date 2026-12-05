@@ -323,19 +323,64 @@ rule unitas_mirgff3:
         '--gff {output.gff:q} --features {output.features:q} '
         '--tables {input.tables:q} --annotation-matrices {input.matrices:q} --mirbase-hairpins {input.mirbase_hairpins:q}'
 
+# UNITAS's reads per RNA class, ncRNA feature and tRNA fragment, re-assigned from each sample's annotation matrix by
+# the class precedence biocore 2.0 shares (#555, scripts/unitas_ncrna.py), in the MuData writer's input format v1.
+# Stops unless each sample's reads, miRNA, low-complexity and unannotated reads equal UNITAS's summary.
+# The class map and its reader are ancient() inputs, so a checkout's file times do not rerun every project; an edit of
+# either reassigns the reads through params.classes_id, the digest biocore.smk names them by (#633).
+def unitas_classes_id():
+    import hashlib
+    digest = hashlib.sha256()
+    for path in (src_gcf('rna_classes.tsv'), src_gcf('scripts/rna_classes.py')):
+        with open(path, 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    return digest.hexdigest()[:12]
+
+rule unitas_ncrna:
+    input:
+        matrices = expand(rules.unitas.output.full_annotation, sample=SAMPLES),
+        summaries = expand(rules.unitas.output.annotation, sample=SAMPLES),
+        db = rules.unitas_db.output.db,
+        classes = ancient(src_gcf('rna_classes.tsv')),
+        reader = ancient(src_gcf('scripts/rna_classes.py'))
+    output:
+        features = join(QUANT_INTERIM, 'unitas', 'ncrna', 'features.tsv'),
+        counts = join(QUANT_INTERIM, 'unitas', 'ncrna', 'counts.tsv'),
+        trf = join(QUANT_INTERIM, 'unitas', 'ncrna', 'trf.tsv'),
+        totals = join(QUANT_INTERIM, 'unitas', 'ncrna', 'totals.tsv')
+    params:
+        script = src_gcf('scripts/unitas_ncrna.py'),
+        organism = config['organism'],
+        classes_id = unitas_classes_id()
+    resources:
+        # memory follows the reference units and labels, not the reads: 146 MB at peak for 30 public samples (#555)
+        mem_mb = 2000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'unitas_ncrna.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --dump {input.db:q} --organism {params.organism} --classes {input.classes:q} '
+        '--annotation-matrices {input.matrices:q} --summaries {input.summaries:q} '
+        '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q}'
+
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
-# from the mirGFF3, over the sample sheet with library sizes; built only when it passes the contract's validator. It holds
-# what downstream analysis needs; provenance and QC are recorded elsewhere (#549).
+# from the mirGFF3, mod['classes'], mod['ncrna'] and mod['trf'] from unitas_ncrna, over the sample sheet with library
+# sizes; built only when it passes the contract's validator. It holds what downstream analysis needs; provenance and QC
+# are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: placement_window, obs as written'
+smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs'
 
 rule unitas_mudata:
     input:
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
-        classes = rules.unitas_annotations.output,
+        totals = rules.unitas_ncrna.output.totals,
+        ncrna_features = rules.unitas_ncrna.output.features,
+        ncrna_counts = rules.unitas_ncrna.output.counts,
+        trf = rules.unitas_ncrna.output.trf,
         reference = rules.unitas_reference.output
     output:
         join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
@@ -348,8 +393,8 @@ rule unitas_mudata:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
-        '--sample-info {input.sample_info:q} --class-summary {input.classes:q} --reference {input.reference:q} '
-        '--output {output:q}'
+        '--sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
+        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} --output {output:q}'
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560): miRNA counts
 # per feature (the default rule), the feature table, and the isomiRs with their placement. UNITAS's own tables

@@ -14,9 +14,10 @@ bulk small RNA (see [Relation to the single-cell contract](#relation-to-the-sing
 A writer exists for each route that can be `quant.method`.
 Today that is UNITAS; a route chosen later by the benchmark (#338) gets its own writer to this contract.
 
-Why MuData: mature miRNAs and isomiRs have different feature axes of different kinds.
-The miRNA axis is the reference's complete set; the isomiR axis is the sequences the route counted in the project.
-One file keeps them together with one sample table, and each isomiR names its parent miRNA.
+Why MuData: mature miRNAs, isomiRs, RNA classes, ncRNA genes and tRNA fragments have different feature axes of
+different kinds. The miRNA axis is the reference's complete set; the isomiR, ncRNA and tRNA-fragment axes are what the
+route counted in the project; the class axis is the route's classes. One file keeps them together with one sample table,
+and each isomiR names its parent miRNA, each tRNA fragment its parent ncRNA feature.
 Each modality is an ordinary AnnData, so a reader of one level reads that modality alone
 (`mudata.read_h5ad(path, 'mirna')`).
 In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) is the
@@ -28,20 +29,24 @@ Bioconductor's MuData package does not read the file under R 4.5, the R of the `
 MuData 1.18.0 (Bioconductor 3.24, R 4.6) has code for that encoding; reading the object with it is untested.
 Only the container library `mudata` is needed, not `muon`.
 
-The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the
-features and isomiRs, and the window the isomiRs were placed in. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
+The object holds what downstream analysis needs: counts, the sample design, the annotation of the
+features and isomiRs, the window the isomiRs were placed in, and the reads of every RNA class. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
 are recorded outside it; the route's mirGFF3 header keeps its tools and reference checksums.
 
 ## The object
 
-`quant/<route>/<route>.h5mu`, with the modalities `mirna`, then `isomir`, in that order.
-Later levels (e.g. `trf`, `isotrf`) are added after them.
+`quant/<route>/<route>.h5mu`, with the modalities `mirna`, `isomir`, `classes`, `ncrna`, in that order, then `trf`
+when the route counts tRNA fragments (UNITAS does, biocore 2.0 does not).
+Later levels (e.g. `isotrf`) are added after them.
 
 | Part | Content |
 | --- | --- |
-| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns, library sizes |
+| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
 | `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features |
-| `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields |
+| `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
+| `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
+| `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
+| `mod['trf']` | `X`: raw counts per tRNA feature and fragment type, sparse; `layers['absolute']`: each read in full; `var`: the feature and type |
 | `uns` | contract version, route, the miRNA database and release, the layer rules, the placement window |
 
 ## 1. Observations
@@ -60,15 +65,27 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
   they must have a value for every sample.
-- Library sizes, never growing from `libsize_mirna` to `libsize_assigned` to `libsize_input`, are the only numbers in
-  `obs`. DE and normalization name the column they use. mudata 0.4.1's reader may give them other numeric types in the
-  shared `obs` than the file holds; a modality's `obs` reads as written.
+- No library sizes: `obs` holds the sample sheet alone. `mod['classes']` holds every read the route classified, so a
+  library size is a sum of its rows, and the analysis chooses which classes count (#555). The DE module uses the miRNA
+  column sums. In Python:
 
-  | Column | Meaning (UNITAS) |
-  | --- | --- |
-  | `libsize_input` | reads the route classified: the sum of UNITAS's top-level classes, i.e. its input after the workflow's filters |
-  | `libsize_assigned` | `libsize_input` without UNITAS's `no annotation` and `low_complexity` classes |
-  | `libsize_mirna` | reads on the organism's miRNAs in every form: the sum of `mod['isomir'].X` and of `mod['mirna'].layers['all_forms']` |
+  ```python
+  classes = mudata.read_h5ad(path, 'classes')
+  x, cls = classes.X, classes.var['class']
+  total = x.sum(axis=1)                                       # every read the route classified
+  mirna = x[:, (cls == 'miRNA').to_numpy()].sum(axis=1)       # = mod['isomir'].X summed
+  annotated = x[:, ~cls.isin(['no annotation', 'low_complexity', 'contaminant']).to_numpy()].sum(axis=1)
+  ```
+
+  In R, with `read_h5mu_modality`:
+
+  ```r
+  classes <- read_h5mu_modality(path, 'classes')
+  x <- classes$X; cls <- classes$var$class
+  total <- rowSums(x)
+  mirna <- rowSums(x[, cls == 'miRNA', drop = FALSE])
+  annotated <- rowSums(x[, !cls %in% c('no annotation', 'low_complexity', 'contaminant'), drop = FALSE])
+  ```
 
 - Descriptors from the sample sheet (`uns['descriptors']`) have room here once configmaker provides them; not part of v0.
 
@@ -167,6 +184,12 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
   pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
   table are checked equal, read by read.
 
+- **`uns['loci']`**, when the route records where its reads lie (biocore 2.0, #628): a table with at least `read`,
+  `mirna` (a feature of `mod['mirna']`), `reference`, `start` and `end` (integers, 1-based and inclusive) and `strand`
+  (`+` or `-`), one row per read, miRNA and locus: a read and miRNA can have several loci (a mature of two hairpins).
+  It sits in the modality, not in the file-level `uns`, because the tested R reader reads a modality, with its tables, as
+  a whole (`test_smallrna_mudata_r.py` checks the table's columns and types in R).
+
 - **The route's own rows** (UNITAS's miR table) are not in the object: they are not the assignment in `X` (above),
   and UNITAS's own tables stay the route's raw output in `quant/unitas/`. (They were `obsm['route_rows']` until #549's
   readers work: Bioconductor's MuData cannot read a sparse `obsm`, which the validator therefore refuses in every
@@ -208,7 +231,57 @@ inside, or overlaps, another one annotated there, or that the GFF3 annotates on 
 every line, and `mirtop export --format isomir` (with the release's `hairpin.fa` and GFF3, which the
 `## MIRTOP_REFERENCE:` line names by checksum) keeps every line, which `isomiRs::IsomirDataSeqFromMirtop` reads.
 
-## 4. Consistency between levels
+## 4. The `classes` modality
+
+- **Features:** the route's classes, each sample's reads all in exactly one row: `<class>`, or `<class>|<part>` for a
+  class divided into parts. The rows are the same in every sample, zeros included, in the route's order.
+  - A class of ncRNA features has a row per compartment (`tRNA|nuclear`, `tRNA|mitochondrial`).
+  - `miRNA` is one row; so are `spike-in` and `contaminant`, where the project adds such sequences.
+  - `no annotation` has the route's parts: UNITAS `piRNA cluster` (unannotated reads inside a piRNA cluster) and
+    `unannotated`; biocore 2.0 `no feature`, `unusable` and `unaligned`.
+  - `low_complexity` (UNITAS) is one row.
+
+  The classes and their precedence come from `rules/quant/rna_classes.tsv`, shared by the routes (#555, #526).
+- **`X`:** reads, float64 (fractional where a read is shared within a class level), unnormalized.
+- **`var`:** `class` and `part` (empty without parts), as text.
+
+## 5. The `ncrna` modality
+
+- **Features:** the ncRNA and mRNA features with reads in the project (a tRNA counted only as a fragment's `absolute`
+  included, with zeros): one per class and gene. The feature ID is `<class>|<gene_id>`, the unversioned Ensembl gene ID,
+  or `<class>|<name>` for a sequence without one (a GtRNAdb tRNA, `rRNA|45S rDNA`, a cDNA symbol). The miRNAs are not
+  here; they are `mod['mirna']`.
+- **`X`:** raw counts, sparse (CSR), float64. Each route chooses a read's class its own way, so the same read can count
+  for different classes in the two routes:
+  - UNITAS (`unitas_ncrna`): the classes of the highest level among the read's labels (#555).
+  - biocore 2.0: the class most of the read's loci vote for, structured classes outvoting host classes, ties going to
+    the higher level ([biocore-route.md](biocore-route.md), step 4).
+
+  Within the class, both share a read among features in proportion to their reads from reads on them alone, summed over
+  all samples (#554).
+- **`var`:**
+
+  | Column | Type | Content |
+  | --- | --- | --- |
+  | `class` | str | the class (`tRNA`, `rRNA`, `snoRNA`, `mRNA`, ...), as in `mod['classes']` |
+  | `compartment` | str | `nuclear` or `mitochondrial` |
+  | `gene_id` | str | the unversioned Ensembl gene ID; empty without one |
+  | `name` | str | the gene's name (symbol, GtRNAdb name) |
+
+## 6. The `trf` modality
+
+Only for a route that counts tRNA fragments (UNITAS).
+
+- **Features:** a tRNA feature of `mod['ncrna']` and a fragment type, `<feature>|<type>`, with reads in the project. The
+  types are the route's (UNITAS: `5p-tR-half`, `5p-tRF`, `3p-tR-half`, `3p-CCA-tRF`, `3p-tRF`, `tRF-1`, `tRF-leader`,
+  `misc-tRF`).
+- **`X`:** raw counts, sparse (CSR), float64: the tRNA feature's count divided by where its reads lie, so a feature's
+  fragments add up to its count in `mod['ncrna']`. Every tRNA feature has its fragments.
+- **`layers['absolute']`:** each read in full on every fragment it lies on (as UNITAS's tRF table counts), so it is
+  never below `X` and does not add up.
+- **`var`:** `ncrna` (the parent, a `var_name` of `mod['ncrna']`) and `fragment_type`.
+
+## 7. Consistency between levels
 
 The validator checks, for every miRNA and sample, that each `mirna` layer equals the sum of `mod['isomir'].X` over the
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
@@ -219,20 +292,34 @@ step checks that UNITAS's miR-table rows add up to that table for every name and
 reads in the annotation matrix equal its miR table's, read by read, and stops on a difference. The validator also
 checks that a read's share on each miRNA is the same in every sample (`weight`).
 
-## 5. Integrity
+The classes, for every sample:
+- the `miRNA` class equals the sum of `mod['isomir'].X`, and so of `mod['mirna'].layers['all_forms']`;
+- each class and compartment of the ncRNA features is a `mod['classes']` row, which their counts add up to (a row with a
+  compartment as its part and no features is zero);
+- with `mod['trf']`, every tRNA feature's fragments add up to its count in `mod['ncrna']` (a feature without
+  fragments: zero), and every fragment's parent is a tRNA feature.
+
+UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA, low-complexity and unannotated reads and
+its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only between the other classes.
+
+## 8. Integrity
 
 These stop the rule; nothing becomes zero or empty silently:
 
-- a counted sample without a sample sheet row or library sizes; a reference record without the miRNA database or release;
+- a counted sample without a sample sheet row or class rows; a reference record without the miRNA database or release;
 - a route name that is neither a mature nor a hairpin arm of the reference; a mature sequence in no hairpin;
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
-  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 4, `hits`
-  and `weight`, library sizes, the `uns` keys, placed rows inside the placement window, no sparse `obsm`;
+  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 7, `hits`
+  and `weight`, the `uns` keys, placed rows inside the placement window, no sparse `obsm`, and the
+  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
+- a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
+  should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples
+  different class rows, names a column twice or has a row with more or fewer fields than its header;
 - a mirGFF3 file whose header does not record the placement window.
 
-## 6. `uns`
+## 9. `uns`
 
 | Key | Content |
 | --- | --- |
@@ -248,8 +335,8 @@ MirGeneDB, so the reference is part of every object.
 
 ## Relation to the single-cell contract
 
-Kept: `X` holds the original, unnormalized counts; the feature axis is the complete universe, zero-count features
-included; identities are explicit and unique and do not come from file names; incomplete coverage is an error, never
+Kept: `X` holds the original, unnormalized counts; the miRNA axis is the complete universe, zero-count features
+included (the isomiR, ncRNA and tRNA-fragment axes are what the route counted, and the class axis its classes); identities are explicit and unique and do not come from file names; incomplete coverage is an error, never
 silent missing values.
 Different: observations are samples (bulk), not cells; there is no filtered/preprocessed pair; the levels are MuData
 modalities sharing `obs`.
@@ -258,8 +345,10 @@ modalities sharing `obs`.
 
 - `unitas_mirgff3` (`rules/quant/scripts/unitas_mirgff3.py`): UNITAS's species miR tables and its reference dump to
   `unitas.mirgff3.gff` and the feature table `unitas_mirna_features.tsv`.
-- `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet, UNITAS's class table and
-  `reference.tsv` to `unitas.h5mu`, written only when it passes the validator.
+- `unitas_ncrna` (`rules/quant/scripts/unitas_ncrna.py`, #555): UNITAS's annotation matrices and summaries and the
+  reference dump to the classes, ncRNA features and tRNA fragments (`quant/unitas/ncrna/`, the writer's input format v1).
+- `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet and `reference.tsv` to
+  `unitas.h5mu`, written only when it passes the validator.
 - Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1), and delivered as
   `bfq/exprs/unitas.h5mu`.
 - `unitas_export` (`smallrna_mudata.py export`): the delivered `mir_counts.tsv` (`mod['mirna'].X` of every feature
