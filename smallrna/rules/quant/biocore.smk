@@ -17,10 +17,6 @@ BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
 BIOCORE_FEATURECOUNTS = '-F SAF -s 1 -O -M -Q 0 -T 1'
 BIOCORE_CLASSES = src_gcf('rna_classes.tsv')
 BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human, mouse, rat)
-# With filter.spikein.quantifier: native, the route estimates the spike-ins itself: the same alignment, forward strand
-# only, to the project's spike-in sets (filter/spikein_bowtie.smk combines them), counted before anything else
-BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_BOWTIE2 + ' --norc'
-BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
 BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
 # The priority alignment (#624): to the extended genome's added sequences and windows around the arms
 # (scripts/biocore_priority.py), so a read with over 100 genome loci keeps its arm or added sequence. The same settings
@@ -31,12 +27,18 @@ BIOCORE_PRIORITY_BOWTIE2 = '-f --reorder -a -L 16 -i S,1,0.50'
 BIOCORE_PRIORITY_FLANK = 200
 BIOCORE_PRIORITY_DIR = join(BIOCORE_DIR, 'priority')
 BIOCORE_PRIORITY_INDEX = join(BIOCORE_PRIORITY_DIR, 'priority')
+# With filter.spikein.quantifier: native, the route estimates the spike-ins itself: the priority alignment's settings
+# (every alignment, so no candidate of a large panel is left out), forward strand only, to the project's spike-in sets
+# (filter/spikein_bowtie.smk combines them), counted before anything else
+BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_PRIORITY_BOWTIE2 + ' --norc'
+BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
 
 
 def biocore_references():
-    """The extended genome's FASTA and Bowtie 2 index prefix and #620's feature files."""
+    """The extended genome's FASTA, Bowtie 2 index prefix and index files, and #620's feature files."""
     index = join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME)
-    return {'fasta': join(REF_DIR, 'fasta', EXTENDED_GENOME + '.fa'), 'index': index, 'index_file': index + '.1.bt2',
+    return {'fasta': join(REF_DIR, 'fasta', EXTENDED_GENOME + '.fa'), 'index': index,
+            'index_files': [index + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES],
             'saf': EXTENDED_FEATURES + '.saf', 'features': EXTENDED_FEATURES + '.tsv'}
 
 
@@ -89,7 +91,7 @@ rule biocore_collapse:
 rule biocore_align:
     input:
         fasta = rules.biocore_collapse.output.fasta,
-        index = lambda wildcards: biocore_references()['index_file']
+        index = lambda wildcards: biocore_references()['index_files']
     output:
         temp(join(BIOCORE_DIR, '{sample}', 'aligned.sam'))
     params:

@@ -9,7 +9,9 @@ Output:
   and the genome around the arms: each arm widened by --flank bases on both sides, overlapping windows merged, clipped
   to the sequence; a window is named <sequence>@<start> (its first base on the genome, 1-based), so an alignment's
   genome position is start + position - 1 (biocore_assign.py);
-- --out-saf: the arms in window coordinates and the added sequences' features as they are.
+- --out-saf: every feature overlapping a window, clipped to it, in window coordinates (so a window's record carries the
+  features a genome record at that locus would: an arm's host gene, a tRNA it overlaps), and the added sequences'
+  features as they are.
 A read that overlaps an arm fits its window when it is at most --flank bases longer than the overlap.
 
 Stops: an arm or added sequence the FASTA lacks, a windowed sequence name with '@', an arm in no window.
@@ -18,6 +20,7 @@ Usage: biocore_priority.py --fasta genome.fa --features features.tsv --saf featu
                            --out-fasta priority.fa --out-saf priority.saf
 """
 import argparse
+import bisect
 import csv
 import os
 import sys
@@ -71,11 +74,12 @@ def main():
     with open(args.saf, newline='') as fh:
         saf = list(csv.DictReader(fh, delimiter='\t'))
     added = {r['Chr'] for r in saf if r['GeneID'] in added_ids}
-    arms = {}
+    on_sequence, arms = {}, {}
     for r in saf:
+        on_sequence.setdefault(r['Chr'], []).append(r)
         if r['GeneID'] in arm_ids:
             arms.setdefault(r['Chr'], []).append(r)
-    placed, found = [], set()
+    placed, found, n_arms = [], set(), 0
     tmp_fasta, tmp_saf = args.out_fasta + '.tmp', args.out_saf + '.tmp'
     with open(tmp_fasta, 'w') as out:
         for name, sequence in sequences(args.fasta):
@@ -91,11 +95,19 @@ def main():
                     out.write('>{}@{}\n{}\n'.format(name, start, sequence[start - 1:end]))
                 for r in arms[name]:
                     s, e = int(r['Start']), int(r['End'])
-                    window = next((w for w in spans if w[0] <= s and e <= w[1]), None)
-                    if window is None:
+                    if not any(w[0] <= s and e <= w[1] for w in spans):
                         fail('arm {} ({}:{}-{}) lies in no window'.format(r['GeneID'], name, s, e))
-                    placed.append([r['GeneID'], '{}@{}'.format(name, window[0]), str(s - window[0] + 1),
-                                   str(e - window[0] + 1), r['Strand']])
+                    n_arms += 1
+                # the windows are sorted and apart, so those a feature overlaps end the list up to its end
+                starts = [w[0] for w in spans]
+                for r in on_sequence[name]:
+                    s, e = int(r['Start']), int(r['End'])
+                    i = bisect.bisect_right(starts, e) - 1
+                    while i >= 0 and spans[i][1] >= s:
+                        w0, w1 = spans[i]
+                        placed.append([r['GeneID'], '{}@{}'.format(name, w0), str(max(s, w0) - w0 + 1),
+                                       str(min(e, w1) - w0 + 1), r['Strand']])
+                        i -= 1
     missing = sorted((added | set(arms)) - found)
     if missing:
         fail('{}: no sequence {}'.format(args.fasta, ', '.join(missing[:10])))
@@ -108,7 +120,8 @@ def main():
                 out.write('\t'.join(r[c] for c in SAF_COLUMNS) + '\n')
     os.replace(tmp_fasta, args.out_fasta)
     os.replace(tmp_saf, args.out_saf)
-    print('added sequences {}, arms {}, windows {}'.format(len(added), len(placed), len({r[1] for r in placed})))
+    print('added sequences {}, arms {}, windows {}, window features {}'.format(
+        len(added), n_arms, len({r[1] for r in placed}), len(placed)))
 
 
 if __name__ == '__main__':

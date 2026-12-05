@@ -20,7 +20,7 @@ still comes from UNITAS.
 | `biocore_priority_index` | project | Bowtie 2 (`smallrna_bowtie2`) | Indexes it |
 | `biocore_priority_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | The same settings but every alignment (`-a`, the reference being small), to the priority reference |
 | `biocore_spikein_index` | project | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: indexes the project's spike-in sets (`filter/spikein/spikein.fa`) |
-| `biocore_spikein_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: the same settings, forward strand only (`--norc`), to the spike-ins |
+| `biocore_spikein_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: the priority alignment's settings (every alignment), forward strand only (`--norc`), to the spike-ins |
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables |
@@ -36,8 +36,9 @@ Each sequence is assigned once, from its alignments.
 Bowtie 2 reports at most 100 of a read's alignments, an arbitrary choice when it has more equally good ones, so a
 repeat-derived read can lack its arm (e.g. the miR-548 family) or its added tRNA in the genome alignment.
 The priority alignment, which reports every alignment, adds them: its records that carry an arm or lie on an added
-sequence join the genome records, at their genome position, unless the genome alignment has that locus already.
-Its other records take no part, so every other class votes as in the genome alignment.
+sequence join the genome records, at their genome position and with every feature there (a host gene, a tRNA the arm
+overlaps), unless the genome alignment has that alignment already.
+Its other records take no part, so a read without an arm or added sequence is assigned from its genome alignment alone.
 A read overlapping an arm fits its window when it is at most 200 bases longer than the overlap.
 
 
@@ -74,7 +75,7 @@ A miRNA read is divided by mature accession.
 | `settings.tsv` | The settings that decide the counts, bound to `mir_counts.tsv` (#417) |
 | `<sample>/collapsed.tsv` | Each sequence and its reads |
 | `<sample>/assigned.tsv.gz` | Each sequence's status, form, number of genome alignments, candidates with their classes, a miRNA read's arms, and the records the priority alignment added |
-| `priority/` | The priority reference (`priority.fa`, `priority.saf`, the arms in window coordinates) and its index |
+| `priority/` | The priority reference (`priority.fa`, `priority.saf`: every feature overlapping a window, in window coordinates) and its index |
 
 The statuses: `unaligned` (no alignment), `unusable` (aligned, without a usable record), `no feature` (usable records,
 none on a feature).

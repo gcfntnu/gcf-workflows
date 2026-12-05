@@ -13,8 +13,8 @@ spike-ins, forward strand only (--spikein-sam).
 Bowtie 2 reports at most 100 alignments, an arbitrary choice among more equally good ones, so a repeat-derived read
 can lack its arm or added sequence in the genome alignment. The priority alignment, without a cap, adds them: its
 records that carry an arm or lie on an added sequence join the read's genome records, a window's record at its genome
-position, unless the genome alignment already has that locus. Its other records take no part, so the votes of other
-classes are those of the genome alignment.
+position with every feature there (biocore_priority.py), unless the genome alignment already has that alignment. Its
+other records take no part, so a read without an arm or added sequence is assigned from its genome alignment alone.
 
 Per read:
 0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
@@ -142,9 +142,10 @@ def groups(path):
 
 def with_priority(records, priority, features, added_references):
     """(the read's records with the priority alignment's, the number added): a priority record joins when it carries an
-    arm or lies on an added sequence and the genome records lack its locus (reference, position, strand); a window's
-    record (<sequence>@<start>, biocore_priority.py) is moved to its genome position first."""
-    loci = {(r.reference, r.position, r.flag & 16) for r in records if r.mapped}
+    arm or lies on an added sequence and the genome records lack that alignment (reference, position, strand, CIGAR); a
+    window's record (<sequence>@<start>, biocore_priority.py) is moved to its genome position first. A gapped genome
+    record at the same start does not hide an ungapped priority record; step 1 keeps the best-scoring."""
+    loci = {(r.reference, r.position, r.flag & 16, r.cigar) for r in records if r.mapped}
     joined = []
     for r in priority:
         if not r.mapped:
@@ -154,7 +155,7 @@ def with_priority(records, priority, features, added_references):
                 continue
             sequence, start = r.reference.rsplit('@', 1)
             r.reference, r.position = sequence, int(start) + r.position - 1
-        locus = (r.reference, r.position, r.flag & 16)
+        locus = (r.reference, r.position, r.flag & 16, r.cigar)
         if locus not in loci:
             loci.add(locus)
             joined.append(r)
@@ -271,9 +272,10 @@ def main():
         if next(counts, None) != ['sequence', 'reads']:
             fail('{}: header must be sequence, reads'.format(args.counts))
         out.write('\t'.join(COLUMNS) + '\n')
-        spikein = groups(args.spikein_sam) if args.spikein_sam and os.path.getsize(args.spikein_sam) else None
-        priority = groups(args.priority_sam) if os.path.getsize(args.priority_sam) else iter(())
-        for read, records in (groups(args.sam) if os.path.getsize(args.sam) else ()):
+        # an empty SAM has no reads, so a truncated one is out of step with the counts
+        spikein = groups(args.spikein_sam) if args.spikein_sam else None
+        priority = groups(args.priority_sam)
+        for read, records in groups(args.sam):
             row = next(counts, None)
             if row is None or row[0] != read:
                 fail('{}: read {} is not the next sequence of {} ({})'.format(args.sam, read, args.counts, row and row[0]))

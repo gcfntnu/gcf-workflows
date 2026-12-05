@@ -90,7 +90,7 @@ def main():
     for path in args.assigned:
         for row in rows(path):
             if row['status'] == 'assigned' and ',' not in row['candidates']:
-                alone[row['candidates']] += float(row['reads'])
+                alone[row['candidate_classes'], row['candidates']] += float(row['reads'])
 
     mir, isomir, forms, spike = collections.defaultdict(dict), collections.defaultdict(dict), {}, collections.defaultdict(dict)
     totals = collections.defaultdict(dict)
@@ -101,7 +101,7 @@ def main():
                 totals[row['status']][sample] = totals[row['status']].get(sample, 0.0) + reads
                 continue
             candidates, kinds = row['candidates'].split(','), row['candidate_classes'].split(',')
-            evidence = [alone.get(c, 0.0) for c in candidates]
+            evidence = [alone.get(key, 0.0) for key in zip(kinds, candidates)]  # by class too: a spike-in may share a name
             total = sum(evidence)
             for candidate, cls, weight in zip(candidates, kinds, evidence):
                 share = reads * (weight / total if total else 1 / len(candidates))

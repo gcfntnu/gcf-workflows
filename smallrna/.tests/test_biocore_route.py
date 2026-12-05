@@ -33,6 +33,8 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     index = re.search(r'-x (\S+)', align).group(1)
     assert re.fullmatch(r'data/ext/ensembl/{}/index/(genome\.extended-trna-rrna\.\w+)/bowtie2/\1'.format(genome), index)
     assert '-f --reorder -k 100 -L 16 -i S,1,0.50' in align
+    assert all(index + '.' + suffix in rule_block(output, 'biocore_align')
+               for suffix in ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2'))
     annotate = ' '.join(shell_words(output, 'biocore_featurecounts'))
     assert '-F SAF -s 1 -O -M -Q 0 -T 1' in annotate and '-R SAM' in annotate
     assert re.search(r'-a data/ext/ensembl/{}/anno/features\.extended-trna-rrna\.mirbase-23\.1\.\w+\.saf '.format(genome), annotate)
@@ -75,7 +77,7 @@ def test_biocore_estimates_native_spikeins_from_the_reads_with_them(tmp_path):
     assert '--fastq data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq ' in collapse[0]
     assert output.count('rule biocore_spikein_index:') == 1 and output.count('rule biocore_spikein_align:') == 4
     align = ' '.join(shell_words(output, 'biocore_spikein_align'))
-    assert '-f --reorder -k 100 -L 16 -i S,1,0.50 --norc' in align
+    assert '-f --reorder -a -L 16 -i S,1,0.50 --norc' in align
     assert '-x data/tmp/smallrna/quant/biocore/spikein/spikein ' in align
     words = shell_words(output, 'biocore_assign')
     assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/spikein\.sam', words[words.index('--spikein-sam') + 1])

@@ -102,6 +102,19 @@ def test_a_better_priority_record_makes_the_capped_genome_records_unusable():
         'assigned', 'templated', ['MIMAT1'])
 
 
+def test_a_gapped_genome_record_at_the_same_start_does_not_hide_an_ungapped_priority_record():
+    gapped = records(sam(READ, '9', 101, cigar='10M1D12M', md='10^A12', score=-8, found=('MIMAT1@MI1',)))
+    window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))
+    merged, joined = biocore_assign.with_priority(gapped, window, features(), added_references())
+    assert joined == 1
+    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[:3] == (
+        'assigned', 'templated', ['MIMAT1'])
+    # the same alignment is not added twice
+    same = records(sam(READ, '9', 101, found=('MIMAT1@MI1',)))
+    window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))  # with_priority moves a joined record in place
+    assert biocore_assign.with_priority(same, window, features(), added_references())[1] == 0
+
+
 def test_spikein_reads_count_first_by_their_usable_forward_records():
     arm = sam(READ, '9', 101, found=('MIMAT1@MI1',))
     assert assign(arm, spikein=[sam(READ, 'cal-2', 5), sam(READ, 'cal-1', 5)]) == (
@@ -273,6 +286,9 @@ def test_assign_reads_the_spikein_alignments_in_step(tmp_path):
     assert result.returncode != 0 and 'is not the next read' in result.stderr
     result = run_assign(tmp_path, genome[:1], [(READ, 7)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
     assert result.returncode != 0 and 'is not in' in result.stderr
+    # an empty (truncated) spike-in SAM is out of step too, not a sample without spike-ins
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[])
+    assert result.returncode != 0 and 'is not the next read' in result.stderr
 
 
 def test_assign_reads_the_priority_alignments_in_step(tmp_path):
@@ -287,6 +303,8 @@ def test_assign_reads_the_priority_alignments_in_step(tmp_path):
     assert result.returncode != 0 and 'is not the next read' in result.stderr
     result = run_assign(tmp_path, genome[:1], [(READ, 7)], priority=priority)
     assert result.returncode != 0 and 'is not in' in result.stderr
+    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], priority=[])
+    assert result.returncode != 0 and 'is not the next read' in result.stderr
 
 
 def write_genome(path, lengths):
@@ -315,7 +333,9 @@ def test_priority_reference_holds_the_added_sequences_and_merged_clipped_windows
     assert fasta['>tRNA-Gly-GCC-1'] == genome['tRNA-Gly-GCC-1']
     with open(tmp_path / 'priority.saf', newline='') as fh:
         saf = {r['GeneID']: (r['Chr'], r['Start'], r['End']) for r in csv.DictReader(fh, delimiter='\t')}
+    # every feature overlapping a window, clipped to it: the hairpin and the host gene at 9:1-5000 too
     assert saf == {'MIMAT1@MI1': ('9@51', '51', '72'), 'MIMAT2@MI1': ('9@51', '90', '111'), 'MIMAT1@MI2': ('11@451', '51', '72'),
+                   'GMIR1': ('9@51', '40', '120'), 'GHOST': ('9@51', '1', '161'),
                    'tRNA-Gly-GCC-1': ('tRNA-Gly-GCC-1', '1', '74'), 'RDNA_18S': ('rDNA_45S', '3658', '5526')}
     # an arm's window position comes back to the genome by with_priority's conversion
     window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))
@@ -333,7 +353,7 @@ def test_priority_reference_stops_without_a_sequence_it_needs(tmp_path):
 
 
 def test_assign_of_a_sample_without_reads_writes_the_header_only(tmp_path):
-    result = run_assign(tmp_path, [], [])
+    result = run_assign(tmp_path, [], [], spikein=[])
     assert result.returncode == 0, result.stderr
     assert read_assigned(tmp_path / 'assigned.tsv.gz') == []
 
@@ -396,6 +416,24 @@ def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_
     assert classes['unaligned'] == ['5', '0'] and classes['no feature'] == ['0', '3']
     assert [sum(float(v[i]) for v in classes.values()) for i in (0, 1)] == [49, 17]
     assert list(classes)[-3:] == ['no feature', 'unusable', 'unaligned'] and 'spike-in' not in classes
+
+
+def test_tables_keep_a_spikein_named_like_a_mature_accession_out_of_the_mirna_shares(tmp_path):
+    write_features(tmp_path)
+    (tmp_path / 'spikein.fa').write_text('>MIMAT1\nACGT\n')
+    # MIMAT1 has no miRNA reads alone, only the spike-in of that name: the shared sequence goes to MIMAT2
+    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 90, 'assigned', 'MIMAT1', 'spike-in'),
+                                           ('GGG', 1, 'assigned', 'MIMAT2', 'miRNA'),
+                                           ('CCC', 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [('TTT', 1, 'unaligned', '', '')])
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'spike.tsv')}
+    result = run('biocore_tables.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+                 '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'],
+                 '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
+                 '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
+    assert result.returncode == 0, result.stderr
+    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-5p': ['0', '0'], 'xx-let-7a-3p': ['5', '0']}
+    assert read_table(out['spike.tsv'])[1] == {'MIMAT1': ['90', '0']}
 
 
 def test_tables_count_spikeins_with_every_spikein_of_the_project(tmp_path):
