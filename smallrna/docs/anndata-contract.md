@@ -12,7 +12,7 @@ It follows the single-cell workflow's [AnnData contract](../../singlecell/docs/a
 bulk small RNA (see [Relation to the single-cell contract](#relation-to-the-single-cell-contract)).
 
 A writer exists for each route that can be `quant.method`.
-Today that is UNITAS; a route chosen later by the benchmark (#338) gets its own writer to this contract.
+Today those are UNITAS and biocore 2.0 (`unitas_mudata`, `biocore_mudata`); another route gets its own writer to this contract.
 
 Why MuData: mature miRNAs, isomiRs, RNA classes, ncRNA genes and tRNA fragments have different feature axes of
 different kinds. The miRNA axis is the reference's complete set; the isomiR, ncRNA and tRNA-fragment axes are what the
