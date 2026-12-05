@@ -1,0 +1,233 @@
+"""UNITAS reads per RNA class, ncRNA feature and tRNA fragment (#555; smallrna/rules/quant/scripts/unitas_ncrna.py):
+class precedence, the #554 sharing, the mitochondrial flank rule, the 45S rDNA unit, the outputs and the checks against
+UNITAS's summary. Synthetic UNITAS-style files only; the gene IDs are made up."""
+import csv
+import subprocess
+import sys
+
+import pytest
+
+import unitas_fixture
+from unitas_fixture import SCRIPTS
+
+import unitas_ncrna  # noqa: E402  (SCRIPTS is on sys.path through unitas_fixture)
+
+SCRIPT = SCRIPTS / 'unitas_ncrna.py'
+CLASSES = SCRIPTS.parent / 'rna_classes.tsv'
+G = 'ENSMUSG000000900'  # synthetic gene IDs: G + two digits
+NCRNA = ('>Mt_tRNA|mt-Ta-{0}01.1\nACGT\n>Mt_tRNA|tRF-1_mt-Tn\nACGT\n>Mt_tRNA|tRNA-leader_[2]_mt-Tv\nACGT\n'
+         '>Mt_tRNA|mt-Tv-{0}02.1\nACGT\n>tRNA|tRNA-Gly-GCC-1-1\nACGT\n>lncRNA|Lnc1-{0}04.1\nACGT\n').format(G)
+
+# (read, {sample: count}, labels). Expected shares are worked out in EXPECTED.
+READS = [
+    ('A', {'S1': 4, 'S2': 2}, ['snoRNA|ENSMUST00000090010.1-{}05.1 (1-20)'.format(G), 'lncRNA|Lnc1-{}04.1 (5-24)'.format(G)]),  # snoRNA wins
+    ('B', {'S1': 2}, ['snoRNA|ENSMUST00000090010.1-{}05.1 (3-22)'.format(G), 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),  # one level: 6 : 3
+    ('C', {'S2': 3}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)]),
+    ('D', {'S1': 3}, ['lncRNA|Lnc1-{}04.1 (1-20)'.format(G), 'lncRNA|Lnc1-{}04.1_(2) (1-20)'.format(G)]),  # two transcripts, one gene
+    ('E', {'S1': 2, 'S2': 4}, ['protein_coding|Gene1 (1-20)', 'protein_coding|Gene2 (1-20)', 'retained_intron|Gene2 (5-24)']),  # 1/2 each
+    ('F', {'S1': 1}, ['lncRNA|Rny1-ENSMUSG00000138036.1 (1-20)', 'lncRNA|Lnc2-{}07.1 (1-20)'.format(G)]),  # Y RNA: misc ncRNA
+    ('G', {'S1': 5}, ['tRF-1 from mt-Tn (1-20)', 'misc-tRF from mt-Ta-{}01.1 (6-25)'.format(G)]),  # mt flank gives way
+    ('H', {'S1': 2}, ['tRF-leader from mt-Tv (21-40)', 'Mt_rRNA|mt-Rnr2-{}03.1 (1-20)'.format(G)]),  # to mt rRNA as well
+    ('I', {'S1': 1}, ['tRF-1 from mt-Tv (1-20)']),  # an mt flank alone stays tRNA, with the dump's gene ID
+    ('J', {'S1': 2}, ['tRF-1 from tRNA-Gly-GCC-1-1 (1-20)', 'lncRNA|Lnc1-{}04.1 (30-49)'.format(G)]),  # nuclear flank: tRNA
+    ('K', {'S1': 4}, ['rRNA|SSU:AB000001.1.1800 (100-119)', 'rRNA|45S_pre-rRNA-NR_000001.1 (4100-4119)',
+                      'rRNA|Rn18s-{}09.1 (100-119)'.format(G)]),  # one 45S rDNA unit
+    ('K5', {'S1': 1}, ['rRNA|n-R5s1-{}08.1 (1-20)'.format(G)]),  # 5S keeps its gene
+    ('L', {'S1': 6, 'S2': 2}, ['5p-tR-half from tRNA-Gly-GCC-1-1 (1-33)', '5p-tR-half from tRNA-Gly-GCC-1-2 (1-33)']),
+    ('M', {'S1': 5, 'S2': 1}, ['let-7z-5p']),
+    ('LC', {'S1': 2}, ['low_complexity']),
+    ('P', {'S1': 3}, ['piR-cluster:Mmus_0001_1:100..9000']),
+    ('N', {'S1': 4, 'S2': 1}, []),
+]
+SUMMARIES = {'S1': ([('miRNA', 5), ('low_complexity', 2), ('lncRNA', 33), ('no annotation', 7)], 3),
+             'S2': ([('miRNA', 1), ('snoRNA', 11), ('no annotation', 1)], 0)}
+EXPECTED = {
+    'S1': {'snoRNA|{}05'.format(G): 4 + 2 * 6 / 9, 'snRNA|{}06'.format(G): 2 * 3 / 9, 'lncRNA|{}04'.format(G): 3,
+           'mRNA|Gene1': 1, 'mRNA|Gene2': 1, 'misc ncRNA|ENSMUSG00000138036': 1, 'tRNA|{}01'.format(G): 5,
+           'rRNA|{}03'.format(G): 2, 'tRNA|{}02'.format(G): 1, 'tRNA|tRNA-Gly-GCC-1-1': 2 + 3, 'tRNA|tRNA-Gly-GCC-1-2': 3,
+           'rRNA|45S rDNA': 4, 'rRNA|{}08'.format(G): 1},
+    'S2': {'snoRNA|{}05'.format(G): 2, 'snRNA|{}06'.format(G): 3, 'mRNA|Gene1': 2, 'mRNA|Gene2': 2,
+           'tRNA|tRNA-Gly-GCC-1-1': 1, 'tRNA|tRNA-Gly-GCC-1-2': 1},
+}
+
+
+def write_project(base, reads=READS, summaries=SUMMARIES, samples=('S1', 'S2')):
+    dump = base / 'dump'
+    unitas_fixture.write_dump(dump)
+    (dump / 'ncRNA.fas').write_text(NCRNA)
+    for sample in samples:
+        folder = base / 'quant' / sample
+        folder.mkdir(parents=True)
+        lines = ['sequence\treads\tannotation(s)']
+        lines += ['\t'.join([read, repr(float(counts[sample]))] + labels) + '\t' for read, counts, labels in reads if sample in counts]
+        (folder / 'unitas.full_annotation_matrix.txt').write_text('\n'.join(lines) + '\n')
+        top, pirna = summaries[sample]
+        text = ''.join('{}\t{}\n'.format(name, count) + ('   mapped to piRNA producing loci\t{}\n'.format(pirna) if name == 'no annotation' else '')
+                       for name, count in top)
+        (folder / 'unitas.annotation_summary.txt').write_text(text)
+    return dump
+
+
+def args(base, samples=('S1', 'S2'), summaries=None):
+    out = base / 'out'
+    out.mkdir(exist_ok=True)
+    return (['--dump', str(base / 'dump'), '--organism', 'mus_musculus', '--classes', str(CLASSES),
+             '--annotation-matrices'] + [str(base / 'quant' / s / 'unitas.full_annotation_matrix.txt') for s in samples] +
+            ['--summaries'] + [str(base / 'quant' / s / 'unitas.annotation_summary.txt') for s in (summaries or samples)] +
+            ['--features', str(out / 'features.tsv'), '--counts', str(out / 'counts.tsv'), '--trf', str(out / 'trf.tsv'),
+             '--totals', str(out / 'totals.tsv')])
+
+
+def table(path):
+    with open(path, newline='') as fh:
+        return list(csv.DictReader(fh, delimiter='\t'))
+
+
+@pytest.fixture(scope='module')
+def project(tmp_path_factory):
+    base = tmp_path_factory.mktemp('ncrna')
+    write_project(base)
+    subprocess.run([sys.executable, str(SCRIPT)] + args(base), check=True)  # as the rule calls it
+    return base / 'out'
+
+
+def test_counts(project):
+    counts = {}
+    for row in table(project / 'counts.tsv'):
+        counts.setdefault(row['sample'], {})[row['feature_id']] = float(row['count'])
+    assert counts.keys() == EXPECTED.keys()
+    for sample, expected in EXPECTED.items():
+        assert counts[sample] == pytest.approx(expected, rel=1e-12)
+
+
+def test_features(project):
+    rows = table(project / 'features.tsv')
+    assert [r['feature_id'] for r in rows] == [
+        'tRNA|{}01'.format(G), 'tRNA|{}02'.format(G), 'tRNA|tRNA-Gly-GCC-1-1', 'tRNA|tRNA-Gly-GCC-1-2',
+        'rRNA|45S rDNA', 'rRNA|{}03'.format(G), 'rRNA|{}08'.format(G), 'misc ncRNA|ENSMUSG00000138036',
+        'snRNA|{}06'.format(G), 'snoRNA|{}05'.format(G), 'mRNA|Gene1', 'mRNA|Gene2', 'lncRNA|{}04'.format(G)]
+    by_id = {r['feature_id']: r for r in rows}
+    assert by_id['tRNA|{}02'.format(G)] == {'feature_id': 'tRNA|{}02'.format(G), 'class': 'tRNA', 'compartment': 'mitochondrial',
+                                           'gene_id': G + '02', 'name': 'mt-Tv'}
+    assert by_id['rRNA|{}03'.format(G)]['compartment'] == 'mitochondrial'
+    assert by_id['rRNA|45S rDNA'] == {'feature_id': 'rRNA|45S rDNA', 'class': 'rRNA', 'compartment': 'nuclear', 'gene_id': '',
+                                      'name': '45S rDNA'}
+    assert by_id['snoRNA|{}05'.format(G)]['name'] == ''  # a transcript ID is no gene name
+    assert by_id['lncRNA|{}04'.format(G)]['name'] == 'Lnc1'
+    assert by_id['misc ncRNA|ENSMUSG00000138036']['name'] == 'Rny1'
+    assert by_id['mRNA|Gene2']['gene_id'] == ''
+
+
+def test_trf(project):
+    rows = {(r['sample'], r['feature_id'], r['fragment_type']): (float(r['count']), float(r['absolute']))
+            for r in table(project / 'trf.tsv')}
+    assert rows == {('S1', 'tRNA|{}01'.format(G), 'misc-tRF'): (5, 5), ('S1', 'tRNA|{}02'.format(G), 'tRF-1'): (1, 1),
+                    ('S1', 'tRNA|tRNA-Gly-GCC-1-1', '5p-tR-half'): (3, 6), ('S1', 'tRNA|tRNA-Gly-GCC-1-1', 'tRF-1'): (2, 2),
+                    ('S1', 'tRNA|tRNA-Gly-GCC-1-2', '5p-tR-half'): (3, 6),
+                    ('S2', 'tRNA|tRNA-Gly-GCC-1-1', '5p-tR-half'): (1, 2), ('S2', 'tRNA|tRNA-Gly-GCC-1-2', '5p-tR-half'): (1, 2)}
+
+
+def test_totals(project):
+    rows = table(project / 'totals.tsv')
+    layout = [('miRNA', ''), ('tRNA', 'nuclear'), ('tRNA', 'mitochondrial'), ('rRNA', 'nuclear'), ('rRNA', 'mitochondrial'),
+              ('misc ncRNA', 'nuclear'), ('snRNA', 'nuclear'), ('snoRNA', 'nuclear'), ('mRNA', 'nuclear'), ('lncRNA', 'nuclear'),
+              ('no annotation', 'piRNA cluster'), ('no annotation', 'unannotated'), ('low_complexity', '')]
+    for sample in ('S1', 'S2'):
+        assert [(r['class'], r['part']) for r in rows if r['sample'] == sample] == layout
+    totals = {(r['sample'], r['class'], r['part']): float(r['count']) for r in rows}
+    assert totals[('S1', 'tRNA', 'nuclear')] == 8 and totals[('S1', 'tRNA', 'mitochondrial')] == 6
+    assert totals[('S1', 'snoRNA', 'nuclear')] == pytest.approx(4 + 12 / 9)
+    assert totals[('S1', 'no annotation', 'piRNA cluster')] == 3 and totals[('S1', 'no annotation', 'unannotated')] == 4
+    assert totals[('S2', 'lncRNA', 'nuclear')] == 0 and totals[('S2', 'miRNA', '')] == 1
+    for sample, (top, _) in SUMMARIES.items():
+        assert sum(c for (s, _, _), c in totals.items() if s == sample) == pytest.approx(sum(c for _, c in top))
+
+
+@pytest.mark.parametrize('value, text', [(3.0, '3.0'), (1e-05, '0.00001'), (1e16, '10000000000000000.0'), (2 / 3, '0.6666666666666666')])
+def test_plain(value, text):
+    assert unitas_ncrna.plain(value) == text
+
+
+def run(base, *extra, **kw):
+    with pytest.raises(SystemExit) as stop:
+        unitas_ncrna.main(args(base, **kw) + list(extra))
+    return str(stop.value)
+
+
+@pytest.mark.parametrize('labels, message', [
+    (['phasiRNA'], "label 'phasiRNA' is none of the forms"),
+    (['let-7z-5p', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)], 'labels of more than one kind'),
+    (['low_complexity', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)], 'labels of more than one kind'),
+    (['lncRNA|two words (1-20)'], "reference name 'two words' does not parse"),
+    (['novel_biotype|Gene3 (1-20)'], "'novel_biotype' has no row"),
+    (['tRF-1 from  (1-20)'], 'no tRNA name'),
+    (['tRNA|tRNA-Gly-GCC-1-1 (1-20)'], 'a tRNA record outside the tRNA fragment labels'),
+    (['mature_miRNA|Mir1-{}10.1 (1-20)'.format(G)], 'biotype mature_miRNA is miRNA'),
+    (['snRNA|Rnu1-{}06.1'.format(G)], 'none of the forms'),  # no position
+])
+def test_stops_on_a_label(tmp_path, labels, message):
+    write_project(tmp_path, reads=[('X', {'S1': 1}, labels)], summaries={'S1': ([('x', 1)], 0)}, samples=('S1',))
+    assert message in run(tmp_path, samples=('S1',))
+
+
+def test_stops_on_a_summary_that_differs(tmp_path):
+    summaries = dict(SUMMARIES, S2=([('miRNA', 2), ('snoRNA', 10), ('no annotation', 1)], 0))
+    write_project(tmp_path, summaries=summaries)
+    assert "S2: miRNA 1.0 in the annotation matrix, 2.0 in" in run(tmp_path)
+
+
+def test_stops_on_a_piRNA_part_that_differs(tmp_path):
+    write_project(tmp_path, summaries=dict(SUMMARIES, S1=(SUMMARIES['S1'][0], 2)))
+    assert 'S1: no annotation, piRNA cluster 3.0 in the annotation matrix, 2.0 in' in run(tmp_path)
+
+
+def test_stops_on_summaries_of_other_samples(tmp_path):
+    write_project(tmp_path)
+    assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
+
+
+def test_spikein_and_contaminant(tmp_path):
+    """The project's added references take the read in full, whatever else it matches; both on one read split evenly."""
+    reads = [('SP1', {'S1': 2}, ['Spikein|ERCC-00002 (1-20)']),
+             ('SP2', {'S1': 1}, ['Spikein|ERCC-00002 (5-24)', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
+             ('CT', {'S1': 2}, ['Contaminant|UniVec-0001 (1-20)', 'Spikein|ERCC-00003 (1-20)']),
+             ('C', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('Spikein', 4), ('Contaminant', 1), ('snRNA', 1)], 0)}, samples=('S1',))
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    rows = table(tmp_path / 'out' / 'totals.tsv')
+    assert [(r['class'], r['part'], float(r['count'])) for r in rows] == [
+        ('miRNA', '', 0), ('snRNA', 'nuclear', 1), ('spike-in', '', 4), ('contaminant', '', 1),
+        ('no annotation', 'piRNA cluster', 0), ('no annotation', 'unannotated', 0), ('low_complexity', '', 0)]
+    assert [r['feature_id'] for r in table(tmp_path / 'out' / 'counts.tsv')] == ['snRNA|{}06'.format(G)]
+
+
+def test_a_trna_with_an_absolute_count_alone_is_listed(tmp_path):
+    """A tRNA that shares reads only with a tRNA that has reads of its own gets no share, but its fragments' absolute
+    count names it in trf.tsv, so features.tsv lists it (#625 review)."""
+    reads = [('R', {'S1': 1}, ['3p-tRF from tRNA-Gly-GCC-1-1 (40-60)']),
+             ('Q', {'S1': 2}, ['3p-tRF from tRNA-Gly-GCC-1-1 (41-61)', '3p-tRF from tRNA-Ala-AGC-1-1 (41-61)'])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('tRNA', 3)], 0)}, samples=('S1',))
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    out = tmp_path / 'out'
+    assert [(r['feature_id'], float(r['count'])) for r in table(out / 'counts.tsv')] == [('tRNA|tRNA-Gly-GCC-1-1', 3)]
+    assert {(r['feature_id'], float(r['count']), float(r['absolute'])) for r in table(out / 'trf.tsv')} == {
+        ('tRNA|tRNA-Ala-AGC-1-1', 0, 2), ('tRNA|tRNA-Gly-GCC-1-1', 3, 3)}
+    assert [r['feature_id'] for r in table(out / 'features.tsv')] == ['tRNA|tRNA-Ala-AGC-1-1', 'tRNA|tRNA-Gly-GCC-1-1']
+
+
+def test_stops_on_a_label_without_position_after_the_same_label_with_one(tmp_path):
+    reads = [('V', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (1-20)'.format(G)]), ('W', {'S1': 1}, ['snRNA|Rnu1-{}06.1'.format(G)])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('snRNA', 2)], 0)}, samples=('S1',))
+    assert 'none of the forms' in run(tmp_path, samples=('S1',))
+
+
+def test_keeps_earlier_outputs_when_a_sample_fails(tmp_path):
+    """The four files are moved into place only when every sample has passed its checks."""
+    write_project(tmp_path, summaries=dict(SUMMARIES, S2=([('miRNA', 2), ('snoRNA', 10), ('no annotation', 1)], 0)))
+    out = tmp_path / 'out'
+    out.mkdir()
+    for name in ('features', 'counts', 'trf', 'totals'):
+        (out / (name + '.tsv')).write_text('earlier\n')
+    assert 'S2: miRNA' in run(tmp_path)
+    assert sorted(p.name for p in out.iterdir()) == ['counts.tsv', 'features.tsv', 'totals.tsv', 'trf.tsv']
+    assert {p.read_text() for p in out.iterdir()} == {'earlier\n'}
