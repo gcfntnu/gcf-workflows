@@ -149,7 +149,7 @@ Dependencies that genuinely exist:
 | Area | Now | Direction |
 | --- | --- | --- |
 | Metadata model | single-cell contract; small RNA has reserved columns; bulk has none | shared core (#604) |
-| Types | small RNA's and single-cell's objects keep the sheet as written (#549, #604); rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610) |
+| Types | small RNA's and single-cell's objects keep the sheet as written (#549, #604); rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610; microbiome #616) |
 | Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
 | Readers | Python; R for small RNA's object (`common/scripts/read_h5mu.R`, tested against mudata in CI), other objects untested in R | tested readers in both (#604, gcf-docker#69) |
 | Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
