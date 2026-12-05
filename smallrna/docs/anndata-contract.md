@@ -18,11 +18,14 @@ Why MuData: mature miRNAs and isomiRs have different feature axes of different k
 The miRNA axis is the reference's complete set; the isomiR axis is the sequences the route counted in the project.
 One file keeps them together with one sample table, and each isomiR names its parent miRNA.
 Each modality is an ordinary AnnData, so a reader of one level reads that modality alone
-(`mudata.read_h5ad(path, 'mirna')`); Bioconductor's MuData package reads the file into a MultiAssayExperiment.
-In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) reads one
-modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
+(`mudata.read_h5ad(path, 'mirna')`).
+In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) is the
+tested reader: it reads one modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
 each modality's obs, var, X and layers as mudata does. anndataR's SingleCellExperiment conversion of the result makes
 column names syntactic (`Project ID` becomes `Project.ID`); the values stay as written.
+Bioconductor's MuData package does not read the file yet: its release for R 4.5 (1.14) stops at the
+`nullable-string-array` encoding in which anndata 0.13 stores text sample columns. Upstream MuData reads that encoding
+from 1.17 (in development).
 Only the container library `mudata` is needed, not `muon`.
 
 The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the
