@@ -20,16 +20,15 @@ delivery still comes from UNITAS.
 | `biocore_priority_reference` | project | [biocore_priority.py](../rules/quant/scripts/biocore_priority.py) (`default`) | The priority reference: the extended genome's added sequences, and the arms with 200 bases on each side (overlapping windows merged) |
 | `biocore_priority_index` | project | Bowtie 2 (`smallrna_bowtie2`) | Indexes it |
 | `biocore_priority_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | The same settings but every alignment (`-a`, the reference being small), to the priority reference |
-| `biocore_spikein_index` | project | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: indexes the project's spike-in sets (`filter/spikein/spikein.fa`) |
-| `biocore_spikein_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: the priority alignment's settings (every alignment), forward strand only (`--norc`), to the spike-ins |
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
 | `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
 
 The reads are the filtered reads every step reads.
-With `filter.spikein.quantifier: bowtie` the spike-ins are removed before the route; with `native` the route reads the
-reads with the spike-ins still in and estimates them itself (spike-ins first, below).
+The extended genome has no spike-in sequences, so with spike-in sets listed the spike-in filter counts the spike-in
+reads and removes them before the route (`filter.spikein.quantifier: bowtie`, the default); their counts are the
+filter's (`exprs/spikein_counts.tsv`). With `native` the route stops: it does not estimate spike-ins itself.
 The route does not quantify contaminants: `filter.contaminants.quantifier: unitas` stops it.
 
 ## Counting
@@ -44,8 +43,6 @@ Its other records take no part, so a read without an arm or added sequence is as
 A read overlapping an arm fits its window when it is at most 200 bases longer than the overlap.
 
 
-0. **Spike-ins first** (native spike-ins only). A read with a usable record (step 1's test) on a spike-in is a
-   spike-in read, whatever its genome alignments. Its candidates are those spike-ins, class `spike-in`.
 1. **Usable records.** These are the best-scoring alignments without indels or clipping that are templated (no
    mismatch) or have tails (at most 2 mismatches, all in the read's last 3 bases).
    If none is, the tRNA rule applies: a best-scoring record on a tRNA feature with at most 1 mismatch, after setting
@@ -89,8 +86,7 @@ Matures of one sequence are features of their own, each with its share of the re
 | --- | --- |
 | `mir_counts.tsv` | Reads per mature miRNA (miRBase name; `<name>_<accession>` where a name has several accessions, as for UNITAS), samples as columns |
 | `isomir_counts.tsv` | Reads per mature miRNA and read sequence, with the read's form |
-| `class_counts.tsv` | Reads per class of the class map, then `spike-in` (native spike-ins), `no feature`, `unusable` and `unaligned`; each sample's column sums to the reads the route read |
-| `spikein_counts.tsv` | With native spike-ins: reads per spike-in, every spike-in of the project's sets, zeros included |
+| `class_counts.tsv` | Reads per class of the class map, then `no feature`, `unusable` and `unaligned`; each sample's column sums to the reads the route read |
 | `biocore.mirgff3.gff` | The miRNA reads as mirGFF3: one line per read and mature, with its shares (`weight`), placement and variant fields; `route_name` is the mature accession |
 | `biocore_mirna_features.tsv` | Every mature of the route's features, with the miRBase hairpins that hold its sequence and their accessions, arm and matures of the same sequence (the `mirna` modality's features) |
 | `reference.tsv` | The miRNA reference: database, release, checksums of the release's mature and hairpin files |
