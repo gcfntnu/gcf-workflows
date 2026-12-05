@@ -8,7 +8,8 @@ recorded elsewhere, not in the object.
 
     smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
         --sample-info sample_info.tsv --totals ncrna/totals.tsv --ncrna-features ncrna/features.tsv \\
-        --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] --reference reference.tsv --output unitas.h5mu
+        --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] [--loci isomir_loci.tsv] --reference reference.tsv \
+        --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv
@@ -117,6 +118,16 @@ def read_v1(path, columns):
     if absent:
         fail('{}: no columns {}'.format(path, absent))
     return table
+
+
+def read_loci(path):
+    """mod['isomir'].uns['loci'] from a route's table of LOCI_COLUMNS (biocore_mirgff3.py), read as format v1, start and
+    end as integers (so an empty table has them too)."""
+    table = read_v1(path, LOCI_COLUMNS)[list(LOCI_COLUMNS)].reset_index(drop=True)
+    try:
+        return table.astype({'start': 'int64', 'end': 'int64'})
+    except ValueError:
+        fail('{}: start and end must be integers'.format(path))
 
 
 def counts_of(table, column, path):
@@ -293,8 +304,8 @@ def layer_sums(isomir, mirna_names):
     return out
 
 
-def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route):
-    """The object; `trf` is None for a route without tRNA fragments."""
+def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None):
+    """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci."""
     import anndata as ad
     import mudata
 
@@ -314,6 +325,8 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
                            shape=(len(samples), len(rows)), dtype='float64')
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
+    if loci is not None:
+        isomir.uns['loci'] = read_loci(loci)
     layers = layer_sums(isomir, mvar.index)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
     mods = {'mirna': mirna, 'isomir': isomir, 'classes': ad.AnnData(X=cx, obs=obs.copy(), var=cvar),
@@ -670,6 +683,7 @@ def main(argv=None):
     for name in ('gff', 'features', 'sample-info', 'totals', 'ncrna-features', 'ncrna-counts', 'reference', 'route', 'output'):
         b.add_argument('--' + name, required=True)
     b.add_argument('--trf', help="the route's tRNA fragments (trf.tsv); without it the object has no trf modality")
+    b.add_argument('--loci', help="where the route's isomiRs lie (LOCI_COLUMNS); without it the object has no uns['loci']")
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -680,7 +694,7 @@ def main(argv=None):
     import mudata
     if args.command == 'build':
         mdata = build(args.gff, args.features, args.sample_info, args.totals, args.ncrna_features, args.ncrna_counts, args.trf,
-                      args.reference, args.route)
+                      args.reference, args.route, args.loci)
         try:
             validate(mdata)
         except ContractError as error:

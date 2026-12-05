@@ -491,11 +491,27 @@ def write_mirbase(path, hairpins=HAIRPINS):
     (path / 'hairpin.fa').write_text(''.join('>{} {} Xx yy {} stem-loop\n{}\n'.format(h, mi, h, seq) for h, (mi, seq) in hairpins.items()))
 
 
+def write_project_loci(tmp_path, extra=()):
+    """The project's loci table (biocore_tables.py) for a.tsv.gz and b.tsv.gz: a locus per assigned read and candidate
+    on 19 from 101, then the extra rows."""
+    rows = []
+    for name in ('a.tsv.gz', 'b.tsv.gz'):
+        for r in biocore_tables.rows(tmp_path / name):
+            if r['status'] == 'assigned':
+                rows += [(r['sequence'], k, c, '19', '101', str(100 + len(r['sequence'])), '+')
+                         for c, k in zip(r['candidates'].split(','), r['candidate_classes'].split(','))]
+    with gzip.open(tmp_path / 'loci.tsv.gz', 'wt') as out:
+        out.write(''.join('\t'.join(row) + '\n' for row in [biocore_tables.LOCI_COLUMNS] + list(dict.fromkeys(rows)) + list(extra)))
+
+
 def run_mirgff3(tmp_path):
+    if not (tmp_path / 'loci.tsv.gz').exists():
+        write_project_loci(tmp_path)
     return run('biocore_mirgff3.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
                '--features', tmp_path / 'features.tsv', '--mature', tmp_path / 'mature.fa', '--hairpins', tmp_path / 'hairpin.fa',
-               '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--gff', tmp_path / 'out.gff',
-               '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv')
+               '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--loci', tmp_path / 'loci.tsv.gz',
+               '--gff', tmp_path / 'out.gff', '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv',
+               '--isomir-loci', tmp_path / 'isomir_loci.tsv')
 
 
 def test_mirgff3_places_the_mirna_reads_with_the_tables_shares_and_lists_every_mature(tmp_path):
@@ -606,3 +622,44 @@ def test_mirgff3_stops_on_an_empty_mature_sequence(tmp_path):
     write_assigned(tmp_path / 'b.tsv.gz', [])
     result = run_mirgff3(tmp_path)
     assert result.returncode != 0 and 'xx-let-7a-3p has no sequence' in result.stderr
+
+
+def test_mirgff3_writes_the_loci_of_its_reads_and_matures_for_the_object(tmp_path):
+    # #628: the object's uns['loci'] (smallrna_mudata.LOCI_COLUMNS): the miRNA loci of each read and mature with a mirGFF3
+    # line, by feature ID; a zero share, another class and another read's loci are left out; a mature of two hairpins
+    # has a row per locus
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    shared = 'GGGTCACACCCACCACTGGG'
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (shared, 3, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
+                                           ('GTG', 2, 'assigned', 'GMIR1', 'hairpin')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    write_project_loci(tmp_path, extra=[(MATURE_5P, 'miRNA', 'MIMAT1', '7', '501', '522', '-'),
+                                        ('AAAA', 'miRNA', 'MIMAT1', '3', '1', '4', '+')])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    loci = read_tsv(tmp_path / 'isomir_loci.tsv')
+    assert loci[0] == ('read', 'mirna', 'reference', 'start', 'end', 'strand')
+    assert loci[1:] == [(MATURE_5P, 'xx-let-7a-5p', '19', '101', '122', '+'), (shared, 'xx-let-7a-5p', '19', '101', '120', '+'),
+                        (MATURE_5P, 'xx-let-7a-5p', '7', '501', '522', '-')]
+    _, _, rows = mirgff3.read(tmp_path / 'out.gff')
+    assert {(r['read'], r['mirna']) for r in rows} == {row[:2] for row in loci[1:]}
+    # a mirGFF3 read and mature without a locus stops
+    write_project_loci(tmp_path, extra=())
+    with gzip.open(tmp_path / 'loci.tsv.gz', 'rt') as fh:
+        kept = [line for line in fh if not line.startswith(shared)]
+    with gzip.open(tmp_path / 'loci.tsv.gz', 'wt') as out:
+        out.write(''.join(kept))
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and "1 mirGFF3 reads and matures have no locus, e.g. ('{}', 'xx-let-7a-5p')".format(shared) in result.stderr
+
+
+
+def test_the_isomir_loci_have_the_writers_columns():
+    # biocore_mirgff3.py runs in the default image, without the writer's pandas: it keeps its own copy of the columns
+    import ast
+    import biocore_mirgff3
+    tree = ast.parse((SCRIPTS / 'smallrna_mudata.py').read_text())
+    value = next(node.value for node in tree.body if isinstance(node, ast.Assign) and getattr(node.targets[0], 'id', '') == 'LOCI_COLUMNS')
+    assert ast.literal_eval(value) == biocore_mirgff3.LOCI_COLUMNS

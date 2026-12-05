@@ -294,11 +294,14 @@ rule biocore_mirgff3:
         assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
         mature = rules.mirbase_mature_fasta.output.fasta,
-        hairpins = rules.mirbase_hairpin_fasta.output.fasta
+        hairpins = rules.mirbase_hairpin_fasta.output.fasta,
+        loci = rules.biocore_tables.output.loci
     output:
         gff = join(BIOCORE_DIR, 'biocore.mirgff3.gff'),
         features = join(BIOCORE_DIR, 'biocore_mirna_features.tsv'),
-        reference = join(BIOCORE_DIR, 'reference.tsv')
+        reference = join(BIOCORE_DIR, 'reference.tsv'),
+        # where the mirGFF3's reads lie, for the object's isomir modality (uns['loci'])
+        isomir_loci = join(BIOCORE_DIR, 'isomir_loci.tsv')
     params:
         script = src_gcf('scripts/biocore_mirgff3.py'),
         samples = SAMPLES,
@@ -314,10 +317,58 @@ rule biocore_mirgff3:
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
         '--mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
-        '--gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q}'
+        '--loci {input.loci:q} --gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q} '
+        '--isomir-loci {output.isomir_loci:q}'
 
 
+# The route's MuData object (#628, #549; smallrna/docs/anndata-contract.md), built and validated by the writer: the
+# mirGFF3 and miRNA features, the classes in format v1, and where the isomiRs lie; biocore has no tRNA fragment table.
+rule biocore_mudata:
+    input:
+        gff = rules.biocore_mirgff3.output.gff,
+        features = rules.biocore_mirgff3.output.features,
+        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        totals = rules.biocore_tables.output.totals,
+        ncrna_features = rules.biocore_tables.output.ncrna_features,
+        ncrna_counts = rules.biocore_tables.output.ncrna_counts,
+        loci = rules.biocore_mirgff3.output.isomir_loci,
+        reference = rules.biocore_mirgff3.output.reference
+    output:
+        join(BIOCORE_DIR, 'biocore.h5mu')
+    params:
+        script = src_gcf('scripts/smallrna_mudata.py'),
+        # the object's contract revision (unitas.smk): a change rebuilds an object written under an earlier draft
+        contract_revision = smallrna_mudata_revision
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
+        '--sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} --output {output:q}'
+
+
+# The tables exported from the object, as for UNITAS (unitas_export, #560): miRNA counts per feature (the default rule),
+# the feature table, and the isomiRs with their placement; delivery by quant.method is #628 step 3.
+rule biocore_export:
+    input:
+        rules.biocore_mudata.output
+    output:
+        mir_counts = join(BIOCORE_DIR, 'export', 'mir_counts.tsv'),
+        mir_features = join(BIOCORE_DIR, 'export', 'mir_features.tsv'),
+        isomir_counts = join(BIOCORE_DIR, 'export', 'isomir_counts.tsv'),
+        isomir_anno = join(BIOCORE_DIR, 'export', 'isomir_counts_anno.tsv')
+    params:
+        script = src_gcf('scripts/smallrna_mudata.py')
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
+        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q}'
+
+
+# The route's outputs and its object, as unitas_all (the exported tables are reached through delivery, #628 step 3)
 rule biocore_all:
     input:
         rules.biocore_tables.output,
-        rules.biocore_mirgff3.output
+        rules.biocore_mirgff3.output,
+        rules.biocore_mudata.output

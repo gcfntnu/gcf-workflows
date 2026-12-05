@@ -296,6 +296,36 @@ def test_the_isomir_modality_can_hold_where_its_reads_lie(fresh, tmp_path):
     assert smallrna_mudata.check(fresh) == []
 
 
+def test_build_reads_the_loci_of_a_route_that_records_them(tmp_path):
+    """#628: `build --loci` reads the route's table (LOCI_COLUMNS) as format v1 into mod['isomir'].uns['loci'], start and
+    end as integers, an empty table too; the object is validated with it."""
+    files = inputs(tmp_path, route='biocore')
+    loci = loci_of(build_object(files, route='biocore'))
+    loci = pd.concat([loci, loci.iloc[[0]].assign(reference='7', start=501, end=522)], ignore_index=True)
+    path = tmp_path / 'isomir_loci.tsv'
+    loci.to_csv(path, sep='\t', index=False)
+    result = build_cli(files, tmp_path / 'biocore.h5mu', route='biocore', loci=path)
+    assert result.returncode == 0, result.stderr
+    back = mudata.read_h5mu(tmp_path / 'biocore.h5mu').mod['isomir'].uns['loci']
+    assert list(back.columns) == list(smallrna_mudata.LOCI_COLUMNS) and back['start'].dtype == np.int64
+    assert back.astype(str).values.tolist() == loci.astype(str).values.tolist()
+    path.write_text('\t'.join(smallrna_mudata.LOCI_COLUMNS) + '\n')
+    result = build_cli(files, tmp_path / 'empty.h5mu', route='biocore', loci=path)
+    assert result.returncode == 0, result.stderr
+    assert mudata.read_h5mu(tmp_path / 'empty.h5mu').mod['isomir'].uns['loci']['end'].dtype == np.int64
+    # format v1's stops, integers, and the contract's rules
+    for text, message in (('read\tread\tmirna\treference\tstart\tend\tstrand\n', "columns named twice: ['read']"),
+                          ('read\tmirna\treference\tstart\tend\tstrand\nAAA\tmiR-1\t19\t1\t22\n', 'line 2 has 5 fields'),
+                          ('read\tmirna\treference\tstart\tend\tstrand\nAAA\tmiR-1\t19\tone\t22\t+\n', 'start and end must be integers'),
+                          ('read\tmirna\treference\tstart\tend\tstrand\nAAA\tmiR-0000\t19\t1\t22\t+\n', 'names miRNAs that are not features')):
+        path.write_text(text)
+        result = build_cli(files, tmp_path / 'broken.h5mu', route='biocore', loci=path)
+        assert result.returncode != 0 and message in result.stderr, result.stderr
+    # without --loci, no table
+    result = build_cli(files, tmp_path / 'none.h5mu', route='biocore')
+    assert result.returncode == 0 and 'loci' not in mudata.read_h5mu(tmp_path / 'none.h5mu').mod['isomir'].uns
+
+
 def broken_loci(column, value, row=0):
     def change(m):
         loci = loci_of(m)

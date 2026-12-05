@@ -17,7 +17,10 @@ feature table (#620) and the miRBase release's mature and hairpin sequences of t
   matures of the same sequence. The route counts every mature apart, matures of one sequence too (their reads shared
   by the #554 rule), so every feature has reads in every layer (`route_reads` True);
 - --reference, the miRNA reference of the object (field, value, source, as the UNITAS route's reference.tsv):
-  mirna_database, mirna_release, and the checksums of the mature and hairpin files.
+  mirna_database, mirna_release, and the checksums of the mature and hairpin files;
+- --isomir-loci, where the mirGFF3's reads lie (the isomir modality's uns['loci'], smallrna_mudata.LOCI_COLUMNS; plain
+  TSV): from the project's loci table (--loci, biocore_tables.py), the miRNA rows of each read and mature with a
+  mirGFF3 line, the accession given as the feature ID. A read and mature have a row per locus (a mature of two hairpins).
 
 A miRNA read is one with a usable alignment that overlaps an arm (biocore_assign.py, step 2), wherever on the arm. A
 read outside mirgff3's window is counted on the mature without variant fields (placement `beyond_limits`), in the
@@ -28,15 +31,18 @@ a templated extension past the end is an addition, and a read starting before th
 
 Stops: an empty sequence in --mature or --hairpins, a mature without a sequence in --mature or with another name
 there, a hairpin missing from --hairpins or with another accession there, a mature on none of its hairpins, a read's
-accession the feature table lacks, and a sample whose mirGFF3 reads differ from its miRNA reads in the assignment.
+accession the feature table lacks, a sample whose mirGFF3 reads differ from its miRNA reads in the assignment, and a
+mirGFF3 read and mature without a locus in --loci.
 
 Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv
                           --mature mature.fa --hairpins hairpin.fa --release 23.1 --tool LABEL [--tool LABEL ...]
-                          --gff biocore.mirgff3.gff --mirna-features biocore_mirna_features.tsv --reference reference.tsv
+                          --loci loci.tsv.gz --gff biocore.mirgff3.gff --mirna-features biocore_mirna_features.tsv
+                          --reference reference.tsv --isomir-loci isomir_loci.tsv
 """
 import argparse
 import collections
 import csv
+import gzip
 import hashlib
 import math
 import os
@@ -47,6 +53,8 @@ import mirgff3
 import unitas_mirgff3
 
 ARM_BIOTYPE = 'mature_miRNA'
+# smallrna_mudata.LOCI_COLUMNS, the columns of the isomir modality's uns['loci']
+LOCI_COLUMNS = ('read', 'mirna', 'reference', 'start', 'end', 'strand')
 MIRNA = 'miRNA'
 DATABASE = 'mirbase'
 
@@ -128,6 +136,24 @@ def counted(paths, alone, ids, totals):
                     yield row['sequence'], ids[accession], {j: reads}, accession, len(parts)
 
 
+def isomir_loci(path, ids, pairs):
+    """[LOCI_COLUMNS row] of the mirGFF3's (read, feature ID) pairs from the project's loci table (biocore_tables.py),
+    in its order; stops when a pair has no locus."""
+    out, found = [], set()
+    with gzip.open(path, 'rt', newline='') as fh:
+        for row in csv.DictReader(fh, delimiter='\t'):
+            if row['class'] != MIRNA:
+                continue
+            key = (row['sequence'], ids.get(row['candidate']))
+            if key in pairs:
+                out.append(key + (row['reference'], row['start'], row['end'], row['strand']))
+                found.add(key)
+    missing = sorted(pairs - found)
+    if missing:
+        fail('{}: {} mirGFF3 reads and matures have no locus, e.g. {}'.format(path, len(missing), missing[0]))
+    return out
+
+
 def sha256(path):
     digest = hashlib.sha256()
     with open(path, 'rb') as fh:
@@ -141,7 +167,8 @@ def main(argv=None):
     parser.add_argument('--assigned', nargs='+', required=True)
     parser.add_argument('--samples', nargs='+', required=True)
     parser.add_argument('--tool', action='append', required=True)
-    for option in ('--features', '--mature', '--hairpins', '--release', '--gff', '--mirna-features', '--reference'):
+    for option in ('--features', '--mature', '--hairpins', '--release', '--loci', '--gff', '--mirna-features', '--reference',
+                   '--isomir-loci'):
         parser.add_argument(option, required=True)
     args = parser.parse_args(argv)
     if len(args.samples) != len(args.assigned) or len(set(args.samples)) != len(args.samples):
@@ -161,6 +188,7 @@ def main(argv=None):
     for sample, a, b in zip(args.samples, totals, written):
         if not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6):
             fail('sample {}: {!r} miRNA reads in the assignment, {!r} in the mirGFF3'.format(sample, a, b))
+    loci = isomir_loci(args.loci, ids, {(row['read'], row['mirna']) for row in rows})
     header = ['REFERENCE: {} sha256 {}; {} sha256 {}'.format(os.path.basename(args.mature), sha256(args.mature),
                                                             os.path.basename(args.hairpins), sha256(args.hairpins)),
               mirgff3.window_header()]
@@ -178,7 +206,11 @@ def main(argv=None):
                     ('mature_sha256', sha256(args.mature), os.path.basename(args.mature)),
                     ('hairpin_sha256', sha256(args.hairpins), os.path.basename(args.hairpins))):
             out.write('\t'.join(row) + '\n')
-    for path in (args.gff, args.mirna_features, args.reference):
+    with open(args.isomir_loci + '.tmp', 'w', newline='') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(LOCI_COLUMNS)
+        writer.writerows(loci)
+    for path in (args.gff, args.mirna_features, args.reference, args.isomir_loci):
         os.replace(path + '.tmp', path)
 
 
