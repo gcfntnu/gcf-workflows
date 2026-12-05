@@ -238,6 +238,8 @@ def test_three_levels_default_and_explicit_contrasts_and_treat(tmp_path):
     ({'formula': '~ factor(Sample_Group) + batch'}, "the term 'factor(Sample_Group)' transforms the condition"),
     ({'formula': '~ I(Sample_Group)'}, "the term 'I(Sample_Group)' transforms the condition"),
     ({'formula': '~ Sample_Group + offset(batch)'}, 'offset() is not supported'),
+    ({'formula': '~ Sample_Group + stats::offset(batch)'}, 'offset() is not supported'),
+    ({'formula': "~ Sample_Group + I((batch == 'b1') | (subject == 'p1'))"}, None),
     ({'formula': '~ Sample_Group + (1 | subject)'}, 'random-effect terms are not supported; use --block'),
     ({'formula': '~ Sample_Group + (1 || subject)'}, 'random-effect terms are not supported; use --block'),
     ({'formula': '~ .'}, "'.' is not supported: name the variables"),
@@ -474,3 +476,37 @@ def test_a_counted_sample_missing_from_the_sheet_stops(tmp_path):
     (data / 'sample_info.tsv').write_text('\n'.join(lines[:-1]) + '\n')
     code, err = engine(data, ref_level='control')
     assert code == 1 and 'mir_counts.tsv not in' in err and 'sample_info.tsv: S12' in err
+
+
+@needs_r
+def test_a_condition_named_like_an_interaction_must_be_quoted(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    groups = [d[1] for d in paired()]
+    set_column(data, 'treatment:visit', groups)
+    set_column(data, 'treatment', groups)
+    set_column(data, 'visit', ['v1', 'v2', 'v3'] * 4)
+    code, err = engine(data, condition='treatment:visit', ref_level='control', formula='~ treatment:visit')
+    assert code == 1 and "the formula must contain the condition 'treatment:visit' as a term of its own" in err
+    code, err = engine(data, out='quoted', condition='treatment:visit', ref_level='control', formula='~ `treatment:visit`')
+    assert code == 0, err
+
+
+@needs_r
+def test_a_value_that_is_not_finite_in_the_design_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'age', AGES[:2] + ['0'] + AGES[3:])
+    code, err = engine(data, ref_level='control', formula='~ Sample_Group + log(as.numeric(age))')
+    assert code == 1 and 'the design has a value that is not finite for S03' in err
+
+
+@needs_r
+def test_subset_types_come_from_the_whole_sheet(tmp_path):
+    """'other' (an uncounted sample's value) keeps batch text, so batch != '01' removes the '01' samples; inferred from
+    the counted samples alone, '01' and '1' would both become the number 1 and nothing would be removed."""
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'batch', ['01', '01', '1', '1'] * 2 + ['01', '01', 'other', 'other'])
+    drop_count_columns(data, {'S11', 'S12'})
+    code, err = engine(data, ref_level='control', subset="batch != '01'")
+    assert code == 0, err
+    record = outputs(data)[1]
+    assert record['samples']['removed_by_subset'] == ['S01', 'S02', 'S05', 'S06', 'S09', 'S10']

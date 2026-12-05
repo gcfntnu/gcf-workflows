@@ -129,6 +129,7 @@ if (length(not_in_sheet)) fail('samples of ', args$counts, ' not in ', args$samp
 sheet_ids <- sheet$Sample_ID
 not_in_input <- setdiff(sheet_ids, colnames(counts))
 levels_all <- unique(sheet[[args$condition]])
+full_sheet <- sheet
 sheet <- sheet[sheet$Sample_ID %in% colnames(counts), , drop = FALSE]
 unknown <- setdiff(rownames(counts), features$mirna_id)
 if (length(unknown)) fail(args$counts, ': features not in ', args$features, ': ', paste(head(unknown, 5), collapse = ', '))
@@ -142,11 +143,15 @@ if (!is.null(args$formula)) {
   if (length(formula) != 2) fail('--formula=', args$formula, ': a formula has no left-hand side here, such as ~ batch + treatment')
   # forms this engine cannot represent faithfully stop rather than being changed
   if ('.' %in% all.vars(formula)) fail('--formula=', args$formula, ": '.' is not supported: name the variables")
-  if (any(c('|', '||') %in% all.names(formula))) fail('--formula=', args$formula, ': random-effect terms are not supported; use --block')
-  if (!is.null(attr(terms(formula), 'offset'))) fail('--formula=', args$formula, ': offset() is not supported')
   labels <- attr(terms(formula), 'term.labels')
+  terms_parsed <- lapply(labels, str2lang)
+  # a term's function, namespace dropped: stats::offset(x) is offset, (1 | subject) is |, treatment:visit is :
+  head_of <- function(e) if (!is.call(e)) '' else if (is.call(e[[1]]) && as.character(e[[1]][[1]]) %in% c('::', ':::')) as.character(e[[1]][[3]]) else as.character(e[[1]])[1]
+  heads <- vapply(terms_parsed, head_of, '')
+  if (any(heads %in% c('|', '||'))) fail('--formula=', args$formula, ': random-effect terms are not supported; use --block')
+  if (!is.null(attr(terms(formula), 'offset')) || 'offset' %in% heads) fail('--formula=', args$formula, ': offset() is not supported')
   term_vars <- lapply(labels, function(label) all.vars(as.formula(paste('~', label))))
-  plain <- labels %in% c(args$condition, sprintf('`%s`', args$condition))
+  plain <- vapply(terms_parsed, function(e) is.name(e) && identical(as.character(e), args$condition), TRUE)
   for (i in seq_along(labels)) {
     if (args$condition %in% term_vars[[i]] && length(term_vars[[i]]) > 1)
       fail(sprintf("--formula=%s: the term '%s' combines the condition with another variable, so a contrast between its levels would be ambiguous", args$formula, labels[i]))
@@ -163,8 +168,10 @@ if (!is.null(args$block) && args$block == args$condition) fail('--block cannot b
 if (args$condition %in% covariates) fail('--covariates cannot hold the condition')
 
 # --subset sees the sheet with R's inferred column types (trusted R code); IDs, levels and blocks stay text
-typed <- sheet
-typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
+# (types are inferred over the whole sheet, so leaving out uncounted samples does not change them)
+typed <- full_sheet
+typed[] <- lapply(full_sheet, function(x) type.convert(x, as.is = TRUE))
+typed <- typed[full_sheet$Sample_ID %in% sheet$Sample_ID, , drop = FALSE]
 typed$Sample_ID <- sheet$Sample_ID
 typed[[args$condition]] <- sheet[[args$condition]]
 if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
@@ -237,6 +244,8 @@ if (any(incomplete))
 if (length(design_warnings)) fail('the design: ', paste(unique(design_warnings), collapse = '; '))
 design <- tryCatch(model.matrix(attr(frame, 'terms'), data = frame), error = function(e) fail('the design: ', conditionMessage(e)))
 if (nrow(design) != length(ids)) fail(sprintf('the design has %d rows for %d samples', nrow(design), length(ids)))
+not_finite <- !apply(is.finite(design), 1, all)
+if (any(not_finite)) fail('the design has a value that is not finite for ', paste(ids[not_finite], collapse = ', '))
 # The condition's columns are found by their term, not by name, and every coefficient gets an internal name: a level
 # such as batchb2 can then share its name with a covariate's column without either being tested in the other's place.
 condition_columns <- which(attr(design, 'assign') == 1)
