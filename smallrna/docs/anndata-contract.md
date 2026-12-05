@@ -187,6 +187,8 @@ Later levels (e.g. `isotrf`) are added after them.
 - **`uns['loci']`**, when the route records where its reads lie (biocore 2.0, #628): a table with at least `read`,
   `mirna` (a feature of `mod['mirna']`), `reference`, `start` and `end` (integers, 1-based and inclusive) and `strand`
   (`+` or `-`), one row per read, miRNA and locus: a read and miRNA can have several loci (a mature of two hairpins).
+  Each (read, miRNA) is an isomiR of the modality.
+  `smallrna_mudata.py build --loci` reads it from the route's table of these columns (format v1's reader).
   It sits in the modality, not in the file-level `uns`, because the tested R reader reads a modality, with its tables, as
   a whole (`test_smallrna_mudata_r.py` checks the table's columns and types in R).
 

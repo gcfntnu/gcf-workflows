@@ -30,7 +30,7 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     assert returncode == 0, output
     for rule in ('biocore_collapse', 'biocore_align', 'biocore_priority_align', 'biocore_featurecounts', 'biocore_assign'):
         assert output.count('rule {}:'.format(rule)) == 4, rule
-    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables', 'biocore_mirgff3'):
+    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables', 'biocore_mirgff3', 'biocore_mudata'):
         assert output.count('rule {}:'.format(rule)) == 1, rule
     assert 'rule unitas' not in output
     # the isomiRs as mirGFF3 (#628): every sample's assignment, placed on the release's hairpins
@@ -39,6 +39,20 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     release = 'data/ext/mirbase/{}/release-23.1/fasta/'.format(genome.split('/')[1])
     assert words[words.index('--mature') + 1] == release + 'mature.fa' and words[words.index('--hairpins') + 1] == release + 'hairpin.fa'
     assert words[words.index('--release') + 1] == '23.1'
+    # with the project's loci table, from which it writes the isomiRs' loci for the object
+    assert words[words.index('--loci') + 1] == 'data/tmp/smallrna/quant/biocore/loci.tsv.gz'
+    assert words[words.index('--isomir-loci') + 1] == 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv'
+    # the object (#628): the writer on the route's mirGFF3, classes in format v1 and loci, without tRNA fragments
+    words = shell_words(output, 'biocore_mudata')
+    assert words[2:5] == ['build', '--route', 'biocore'] and words[1].endswith('smallrna/rules/quant/scripts/smallrna_mudata.py')
+    assert {words[i]: words[i + 1] for i in range(3, len(words) - 1, 2)} == {
+        '--route': 'biocore', '--gff': 'data/tmp/smallrna/quant/biocore/biocore.mirgff3.gff',
+        '--features': 'data/tmp/smallrna/quant/biocore/biocore_mirna_features.tsv', '--sample-info': 'data/tmp/sample_info.tsv',
+        '--totals': 'data/tmp/smallrna/quant/biocore/ncrna/totals.tsv',
+        '--ncrna-features': 'data/tmp/smallrna/quant/biocore/ncrna/features.tsv',
+        '--ncrna-counts': 'data/tmp/smallrna/quant/biocore/ncrna/counts.tsv',
+        '--loci': 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv', '--reference': 'data/tmp/smallrna/quant/biocore/reference.tsv',
+        '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
     # the loci per sample, once per sequence in the project's table; the classes in the writer's format v1
     words = shell_words(output, 'biocore_assign')
     assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/loci\.tsv\.gz', words[words.index('--loci') + 1])
@@ -69,6 +83,16 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     assert words[words.index('--mt-sequence') + 1] == 'MT'
     # the class map and its reader are inputs: an edit of either reassigns the reads
     assert re.search(r'input: .*rna_classes\.tsv, .*scripts/rna_classes\.py', rule_block(output, 'biocore_assign'))
+
+
+def test_biocore_exports_the_tables_of_its_object(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', printshell=True, target='data/tmp/smallrna/quant/biocore/export/mir_counts.tsv')
+    assert returncode == 0, output
+    words = shell_words(output, 'biocore_export')
+    assert words[2:4] == ['export', 'data/tmp/smallrna/quant/biocore/biocore.h5mu']
+    assert [words[words.index(o) + 1] for o in ('--mir-counts', '--mir-features', '--isomir-counts', '--isomir-anno')] == [
+        'data/tmp/smallrna/quant/biocore/export/' + f for f in ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv',
+                                                                'isomir_counts_anno.tsv')]
 
 
 @pytest.mark.parametrize('update, reads', [(None, 'data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq'),
