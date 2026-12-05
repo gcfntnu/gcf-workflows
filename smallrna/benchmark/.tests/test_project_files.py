@@ -1,0 +1,126 @@
+"""project_files.py finds a project's files by the production workflow's filter layout (#617); these tests hold the two
+together. Each dry-runs production's quant_all on smallrna's test project, leaves what that plan would leave under the
+filter folder (every planned output, the cutadapt and fastp JSON reports holding the command line as the tools record
+it), and asks project_files.py's own functions for the reads, the minimum length and the end cuts: the oracle's reads
+are the ones UNITAS reads, the other routes' reads are planned or a production target, and the reports give the
+configured settings. A change on either side (a folder, a report, an option moved to another pass) fails them."""
+import importlib.util
+import json
+from pathlib import Path
+import re
+import shlex
+import sys
+
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'smallrna/.tests'))
+from test_quant_methods import dry_run, snakemake  # noqa: E402  (production's smallrna.smk, not the benchmark's)
+
+_spec = importlib.util.spec_from_file_location('project_files', ROOT / 'smallrna/benchmark/project_files.py')
+project_files = importlib.util.module_from_spec(_spec)
+_spec.loader.exec_module(project_files)
+
+FILTER = project_files.FILTER_DIR
+V3 = 'Bioo Scientific NEXTflex Small RNA-Seq Kit v3'
+# The kit's cutadapt settings with a minimum length and random ends of the test's own, so that the reports must carry them
+CUTADAPT = dict(yaml.safe_load((ROOT / 'libprep.config').read_text())[V3 + ' SE']['filter']['trim']['cutadapt'],
+                minimum_length=17, random_ends=3)
+
+
+def cutadapt(spikeins=None):
+    def update(settings):
+        settings['libprepkit'] = V3
+        settings.setdefault('filter', {})['trim'] = {'quantifier': 'cutadapt', 'cutadapt': CUTADAPT}
+        if spikeins:
+            settings['filter']['spikein'] = {'ref': 'ERCC92', 'quantifier': spikeins}
+    return update
+
+
+def fastp(settings):
+    settings.setdefault('filter', {})['trim'] = {'quantifier': 'fastp', 'fastp': {'args': '-f 3 -t 2 -l 18 -q 15 -u 40 -n 5 -e 0'}}
+
+
+def skip(settings):
+    settings.setdefault('filter', {})['trim'] = {'quantifier': 'skip'}
+
+
+# (project settings, minimum length, (front, tail) end cuts); None: project_files stops, as for a skip project
+CASES = {'cutadapt': (cutadapt(), 17, (3, 3)),
+         'fastp': (fastp, 18, (3, 2)),
+         'bowtie-spikeins': (cutadapt('bowtie'), 17, (3, 3)),
+         'native-spikeins': (cutadapt('native'), 17, (3, 3)),
+         'skip': (skip, None, None)}
+
+
+def plan(output):
+    """The jobs of a dry run with -p: each job's rule, inputs, outputs and shell command."""
+    jobs = []
+    for block in output.split('\nrule ')[1:]:
+        fields = dict(re.findall(r'^    (input|output): (.*)$', block, flags=re.M))
+        shell = re.search(r'^Shell command: (.*)$', block, flags=re.M)
+        jobs.append({'rule': block.split(':', 1)[0], 'shell': shell.group(1) if shell else '',
+                     **{key: [name for name in fields.get(key, '').split(', ') if name] for key in ('input', 'output')}})
+    return jobs
+
+
+def leave_run(project, jobs):
+    """What `snakemake quant_all --notemp` leaves under the filter folder for a plan: every planned output, each JSON report
+    of a cutadapt or fastp job holding its command line as the tool records it (cutadapt its arguments, fastp its
+    command)."""
+    for job in jobs:
+        args = shlex.split(job['shell'])
+        args = args[:args.index('>')] if '>' in args else args
+        for name in job['output']:
+            if not name.startswith(FILTER + '/'):
+                continue
+            path = project / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            if name.endswith('.json') and args[:1] == ['cutadapt']:
+                path.write_text(json.dumps({'command_line_arguments': args[1:]}))
+            elif name.endswith('.json') and args[:1] == ['fastp']:
+                path.write_text(json.dumps({'command': shlex.join(args)}))
+            else:
+                path.touch()
+
+
+def relative(project, path):
+    return str(Path(path).relative_to(project))
+
+
+@pytest.mark.parametrize('case', CASES)
+def test_project_files_finds_what_production_plans(tmp_path, case):
+    update, min_length, cuts = CASES[case]
+    returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True)
+    assert returncode == 0, output
+    jobs = plan(output)
+    leave_run(tmp_path, jobs)
+    samples = [str(name) for name in yaml.safe_load((tmp_path / 'config.yaml').read_text())['samples']]
+    unitas_reads = {name for job in jobs if job['rule'] == 'unitas' for name in job['input'] if name.endswith('_R1.fastq')}
+    assert len(unitas_reads) == len(samples), output
+
+    # The oracle's reads (filtered_fastq) are the ones the project's UNITAS reads, whatever the filter and spike-in settings
+    assert {relative(tmp_path, project_files.filtered_fastq(tmp_path, sample)) for sample in samples} == unitas_reads
+
+    # The other routes read the spike-in prefilter's reads whenever sets are listed, otherwise the trimming route's. With
+    # native spike-ins the project's run leaves no prefilter reads: project_files names the production target that makes them.
+    if case == 'native-spikeins':
+        for sample in samples:
+            with pytest.raises(ValueError, match='no spike-in prefilter reads') as stop:
+                project_files.route_reads(tmp_path, sample)
+            target = re.search(r'`snakemake --notemp (\S+)`', str(stop.value)).group(1)
+            returncode, output = snakemake(tmp_path, '-n', target)
+            assert returncode == 0, output
+            assert target in {name for job in plan(output) for name in job['output']}, output
+    else:
+        assert {relative(tmp_path, project_files.route_reads(tmp_path, sample)) for sample in samples} == unitas_reads
+
+    # The minimum length and end cuts, from the filter pass's report
+    if min_length is None:
+        with pytest.raises(ValueError, match='filter.trim.quantifier: skip'):
+            project_files.minimum_length(tmp_path, samples)
+        return
+    assert project_files.minimum_length(tmp_path, samples) == min_length
+    for sample in samples:
+        assert project_files.end_cuts(tmp_path, project_files.trim_route(tmp_path, sample), sample) == cuts
