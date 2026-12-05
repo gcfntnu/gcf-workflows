@@ -16,11 +16,8 @@ Writes, one column per sample (--samples, in the order of --assigned):
 - --loci-table (with --loci, the samples' loci files of biocore_assign.py): the loci behind each sequence's
   candidates, once per sequence (its alignments, and so its loci, are the same in every sample);
 - --class-counts: reads per class (the class map's, --classes, in its order; `hairpin` for reads on an Ensembl
-  miRNA gene but on no arm), then `spike-in` when the route estimates them, then the reads without a feature
-  (`no feature`), without a usable alignment (`unusable`) and without an alignment (`unaligned`); each sample's
+  miRNA gene but on no arm), then the reads without a feature (`no feature`), without a usable alignment (`unusable`) and without an alignment (`unaligned`); each sample's
   column sums to its reads;
-- --spikein-counts (with --spikein-fasta, the project's spike-in sets): reads per spike-in, every spike-in of the
-  FASTA, zeros included;
 - the route's classes in the MuData writer's input format v1 (#555, as unitas_ncrna.py writes it; counts as plain
   decimals in their shortest exact form):
   - --ncrna-features: feature_id (`<class>|<gene_id or name>`), class, compartment (mitochondrial for a biotype Mt_*
@@ -29,7 +26,7 @@ Writes, one column per sample (--samples, in the order of --assigned):
     with reads (`hairpin` included);
   - --ncrna-counts: sample, feature_id, count; rows with reads;
   - --totals: sample, class, part, count; every sample has the same rows, zeros included: miRNA, each class and
-    compartment of the features, `spike-in` when the route estimates them, and `no annotation` with the parts
+    compartment of the features, and `no annotation` with the parts
     `no feature`, `unusable` and `unaligned`. A sample's rows add up to its reads.
 
 Counts are written with at most three decimals. Stops: a sample name given twice, as many names as files not given, a
@@ -38,7 +35,7 @@ mature accession the feature table lacks, a candidate class the class map lacks.
 Usage: biocore_tables.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv
                          --classes rna_classes.tsv --mir-counts mir_counts.tsv --isomir-counts isomir_counts.tsv
                          --class-counts class_counts.tsv --ncrna-features features.tsv --ncrna-counts counts.tsv
-                         --totals totals.tsv [--spikein-fasta spikein.fa --spikein-counts spikein_counts.tsv]
+                         --totals totals.tsv
                          [--loci S1/loci.tsv.gz ... --loci-table loci.tsv.gz]
 """
 import argparse
@@ -111,7 +108,7 @@ def alone_reads(paths):
 
 def shares(row, alone):
     """[(candidate, class, reads)] of an assigned row: each candidate's share of the row's reads, in proportion to its
-    reads alone (alone_reads(); by class too, as a spike-in may share a name), equal when none has any (#554)."""
+    reads alone (alone_reads(), by class and candidate), equal when none has any (#554)."""
     candidates, kinds = row['candidates'].split(','), row['candidate_classes'].split(',')
     evidence = [alone.get(key, 0.0) for key in zip(kinds, candidates)]
     total, reads = sum(evidence), float(row['reads'])
@@ -152,9 +149,9 @@ def write_v1(args, ids, counts, totals, reads_of, level_of):
         writer.writerow(['sample', 'feature_id', 'count'])
         for sample in args.samples:
             writer.writerows([sample, key, plain(counts[sample, key])] for key in keys if counts.get((sample, key)))
-    parts = {(c, p) for (_, c, p) in totals if c not in ('miRNA', 'spike-in', NO_ANNOTATION)}
+    parts = {(c, p) for (_, c, p) in totals if c not in ('miRNA', NO_ANNOTATION)}
     rows_ = [('miRNA', '')] + sorted(parts, key=lambda k: (level_of[k[0]], k[0], COMPARTMENTS.index(k[1])))
-    rows_ += [('spike-in', '')] * bool(args.spikein_fasta) + [(NO_ANNOTATION, status) for status in STATUSES]
+    rows_ += [(NO_ANNOTATION, status) for status in STATUSES]
     with open(args.totals + '.tmp', 'w', newline='') as out:
         writer = csv.writer(out, delimiter='\t', lineterminator='\n')
         writer.writerow(['sample', 'class', 'part', 'count'])
@@ -180,13 +177,9 @@ def main():
     for option in ('--features', '--classes', '--mir-counts', '--isomir-counts', '--class-counts', '--ncrna-features',
                    '--ncrna-counts', '--totals'):
         parser.add_argument(option, required=True)
-    parser.add_argument('--spikein-fasta')
-    parser.add_argument('--spikein-counts')
     parser.add_argument('--loci', nargs='+')
     parser.add_argument('--loci-table')
     args = parser.parse_args()
-    if bool(args.spikein_fasta) != bool(args.spikein_counts):
-        fail('give --spikein-fasta and --spikein-counts together')
     if bool(args.loci) != bool(args.loci_table) or (args.loci and len(args.loci) != len(args.assigned)):
         fail('give --loci-table with one --loci file per assignment file')
     if len(args.samples) != len(args.assigned) or len(set(args.samples)) != len(args.samples):
@@ -195,15 +188,10 @@ def main():
     info = ncrna_features(args.features)
     level_of = {cls: level for cls, level in rna_classes.load(args.classes).values()}
     classes = [cls for cls, level in sorted(set(rna_classes.load(args.classes).values()), key=lambda item: (item[1], item[0]))]
-    spikeins = []
-    if args.spikein_fasta:
-        with open(args.spikein_fasta) as fh:
-            spikeins = [line[1:].split()[0] for line in fh if line.startswith('>')]
-        classes.append('spike-in')
 
     alone = alone_reads(args.assigned)
 
-    mir, isomir, forms, spike = collections.defaultdict(dict), collections.defaultdict(dict), {}, collections.defaultdict(dict)
+    mir, isomir, forms = collections.defaultdict(dict), collections.defaultdict(dict), {}
     totals = collections.defaultdict(dict)
     v1_ids, v1_counts, v1_totals, reads_of = {}, collections.defaultdict(float), collections.defaultdict(float), {}
     for sample, path in zip(args.samples, args.assigned):
@@ -220,12 +208,12 @@ def main():
                     fail('{}: class {} of {} is not in the class map {}'.format(path, cls, candidate, args.classes))
                 if cls == 'miRNA' and candidate not in ids:
                     fail('{}: mature accession {} is not in the feature table {}'.format(path, candidate, args.features))
-                if cls not in ('miRNA', 'spike-in') and candidate not in info:
+                if cls != 'miRNA' and candidate not in info:
                     fail('{}: feature {} is not in the feature table {}'.format(path, candidate, args.features))
                 if not share:
                     continue  # a candidate without reads of its own beside one with some (#554): in no table
                 totals[cls][sample] = totals[cls].get(sample, 0.0) + share
-                if cls in ('miRNA', 'spike-in'):
+                if cls == 'miRNA':
                     v1_totals[sample, cls, ''] += share
                 else:
                     gene_id, name, compartment = info[candidate]
@@ -234,9 +222,7 @@ def main():
                         fail('features {} and {} have one v1 feature ID {}'.format(v1_ids[key][0], candidate, key))
                     v1_counts[sample, key] += share
                     v1_totals[sample, cls, compartment] += share
-                if cls == 'spike-in':
-                    spike[candidate][sample] = spike[candidate].get(sample, 0.0) + share
-                elif cls == 'miRNA':
+                if cls == 'miRNA':
                     name = ids[candidate]
                     mir[name][sample] = mir[name].get(sample, 0.0) + share
                     key = (name, row['sequence'])
@@ -249,12 +235,6 @@ def main():
     write(args.class_counts, ['class'], totals, classes + list(STATUSES), args.samples)
     write_v1(args, v1_ids, v1_counts, v1_totals, reads_of, level_of)
     outputs = [args.mir_counts, args.isomir_counts, args.class_counts, args.ncrna_features, args.ncrna_counts, args.totals]
-    if args.spikein_counts:
-        unknown = sorted(set(spike) - set(spikeins))
-        if unknown:
-            fail('spike-ins not in {}: {}'.format(args.spikein_fasta, ', '.join(unknown)))
-        write(args.spikein_counts, ['spikein'], spike, spikeins, args.samples)
-        outputs.append(args.spikein_counts)
     if args.loci_table:
         write_loci(args.loci, args.loci_table)
         outputs.append(args.loci_table)

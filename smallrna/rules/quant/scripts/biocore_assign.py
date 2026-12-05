@@ -6,9 +6,8 @@ Input: featureCounts' per-alignment SAM (--sam; -R SAM, -T 1, so a read's record
 collapsed FASTA), the sample's collapsed counts (--counts, sequence and reads, in the same order; a read is named by
 its sequence), the feature table and SAF of #620 (--features, --saf) and the class map (--classes,
 rna_classes.tsv via rna_classes.py, #623), and featureCounts' SAM of the same reads aligned to the priority reference
-(--priority-sam; biocore_priority.py: the added sequences and windows around the arms). With spike-ins the route
-estimates itself (filter.spikein.quantifier: native), Bowtie 2's SAM of the same reads against the project's
-spike-ins, forward strand only (--spikein-sam).
+(--priority-sam; biocore_priority.py: the added sequences and windows around the arms). The reads come after the
+spike-in filter (filter/spikein_bowtie.smk), which counts and removes the spike-in reads: the extended genome has none.
 
 Bowtie 2 reports at most 100 alignments, an arbitrary choice among more equally good ones, so a repeat-derived read
 can lack its arm or added sequence in the genome alignment. The priority alignment, without a cap, adds them: its
@@ -17,8 +16,6 @@ position with every feature there (biocore_priority.py), unless the genome align
 other records take no part, so a read without an arm or added sequence is assigned from its genome alignment alone.
 
 Per read:
-0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
-   spike-ins (class `spike-in`), whatever its genome alignments.
 1. Usable records: the read's best-scoring alignments (AS) without indels or clipping that are templated (no
    mismatch) or have at most TAIL_MAX mismatches, all in the read's last TAIL bases (tails). When none is, the tRNA
    rule: a record on a tRNA feature, best-scoring, without indels, whose mismatches, after setting aside those in the
@@ -48,13 +45,13 @@ project step shares a read with several candidates (biocore_tables.py).
 
 Loci (--loci, gzipped TSV): the records behind an assigned read's candidates, one row per candidate and record:
 sequence, class, candidate, reference, start, end (1-based, inclusive; the read's span, its tail included) and strand.
-A record on an added sequence or a spike-in has that sequence's coordinates, not the genome's.
+A record on an added sequence has that sequence's coordinates, not the genome's.
 
-Stops: a SAM record of a read that is not next in the counts, a priority or spike-in SAM out of step with it, a read whose records are not together, a count without
+Stops: a SAM record of a read that is not next in the counts, a priority SAM out of step with it, a read whose records are not together, a count without
 records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
 
 Usage: biocore_assign.py --sam FC.sam --priority-sam FC.priority.sam --counts collapsed.tsv --features features.tsv
-                         --saf features.saf --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam]
+                         --saf features.saf --classes rna_classes.tsv --mt-sequence MT
                          --output assigned.tsv.gz --loci loci.tsv.gz
 """
 import argparse
@@ -191,16 +188,12 @@ def overlap(start, end, record):
     return max(0, min(end, stop) - max(start, record.position) + 1)
 
 
-def assign(records, features, structured, mt_sequence, mt_spans, added_references, spikein=()):
-    """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 0-4): features is
-    {feature: Feature}, structured the level of the first host class (mRNA), spikein the read's spike-in records; loci
-    are (candidate, Record) for the records behind each candidate."""
+def assign(records, features, structured, mt_sequence, mt_spans, added_references):
+    """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 1-4): features is
+    {feature: Feature}, structured the level of the first host class (mRNA); loci are (candidate, Record) for the
+    records behind each candidate."""
     def is_trna(feature):
         return features[feature].cls == 'tRNA'
-    form, on_spikein = usable([r for r in spikein if not r.flag & 16], lambda feature: False)
-    if on_spikein:
-        names = sorted({r.reference for r in on_spikein})
-        return 'assigned', form, names, ['spike-in'] * len(names), [], [(r.reference, r) for r in on_spikein]
     if not any(r.mapped for r in records):
         return 'unaligned', '', [], [], [], []
     for r in records:
@@ -271,7 +264,6 @@ def main():
     for option in ('--sam', '--priority-sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output',
                    '--loci'):
         parser.add_argument(option, required=True)
-    parser.add_argument('--spikein-sam')
     args = parser.parse_args()
     features = read_features(args.features, args.classes)
     structured = rna_classes.level('mRNA', args.classes)
@@ -284,7 +276,6 @@ def main():
         out.write('\t'.join(COLUMNS) + '\n')
         loci_out.write('\t'.join(LOCI_COLUMNS) + '\n')
         # an empty SAM has no reads, so a truncated one is out of step with the counts
-        spikein = groups(args.spikein_sam) if args.spikein_sam else None
         priority = groups(args.priority_sam)
         for read, records in groups(args.sam):
             row = next(counts, None)
@@ -295,13 +286,8 @@ def main():
                 fail('{}: read {} is not the next read of {} ({})'.format(args.priority_sam, read, args.sam, name))
             mapped = sum(r.mapped for r in records)
             records, joined = with_priority(records, on_priority, features, added_references)
-            on_spikein = ()
-            if spikein is not None:
-                name, on_spikein = next(spikein, (None, ()))
-                if name != read:
-                    fail('{}: read {} is not the next read of {} ({})'.format(args.spikein_sam, read, args.sam, name))
             status, form, candidates, classes, arms, loci = assign(records, features, structured, args.mt_sequence, mt_spans,
-                                                                   added_references, on_spikein)
+                                                                   added_references)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms), str(joined))) + '\n')
             class_of = dict(zip(candidates, classes))
@@ -311,10 +297,9 @@ def main():
         rest = next(counts, None)
         if rest is not None:
             fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
-        for path, rest in ((args.priority_sam, priority), (args.spikein_sam, spikein)):
-            extra = next(rest, None) if rest is not None else None
-            if extra is not None:
-                fail('{}: read {} is not in {}'.format(path, extra[0], args.sam))
+        extra = next(priority, None)
+        if extra is not None:
+            fail('{}: read {} is not in {}'.format(args.priority_sam, extra[0], args.sam))
     os.replace(loci_tmp, args.loci)
     os.replace(tmp, args.output)
 

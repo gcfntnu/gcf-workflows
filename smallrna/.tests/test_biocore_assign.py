@@ -72,11 +72,11 @@ def records(*lines):
     return [biocore_assign.Record(line) for line in lines]
 
 
-def assign(*lines, spikein=()):
+def assign(*lines):
     saf = {f: [(start, end)] for f, (*_, reference, start, end) in FEATURES.items() if reference == 'MT'}
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
-    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, records(*spikein))
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added)
 
 
 def loci(result):
@@ -125,18 +125,6 @@ def test_a_gapped_genome_record_at_the_same_start_does_not_hide_an_ungapped_prio
     same = records(sam(READ, '9', 101, found=('MIMAT1@MI1',)))
     window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))  # with_priority moves a joined record in place
     assert biocore_assign.with_priority(same, window, features(), added_references())[1] == 0
-
-
-def test_spikein_reads_count_first_by_their_usable_forward_records():
-    arm = sam(READ, '9', 101, found=('MIMAT1@MI1',))
-    result = assign(arm, spikein=[sam(READ, 'cal-2', 5), sam(READ, 'cal-1', 5)])
-    assert result[:5] == ('assigned', 'templated', ['cal-1', 'cal-2'], ['spike-in', 'spike-in'], [])
-    assert loci(result) == [('cal-1', 'cal-1', 5), ('cal-2', 'cal-2', 5)]
-    assert assign(sam(READ, flag=4), spikein=[sam(READ, 'cal-1', 5, md='20A0C0', score=-12)])[:4] == (
-        'assigned', 'tails', ['cal-1'], ['spike-in'])
-    # a reverse-strand record, or one with a mismatch away from the 3' end, is no spike-in read
-    for other in (sam(READ, 'cal-1', 5, flag=16), sam(READ, 'cal-1', 5, md='5A16', score=-6), sam(READ, flag=4)):
-        assert assign(arm, spikein=[other])[2:4] == (['MIMAT1'], ['miRNA'])
 
 
 def test_featurecounts_tags_follow_the_aligners_own_and_a_negative_score_comes_back():
@@ -254,7 +242,7 @@ def run(script, *args):
     return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True)
 
 
-def run_assign(tmp_path, sam_lines, counts, spikein=None, priority=None):
+def run_assign(tmp_path, sam_lines, counts, priority=None):
     """The assignment script on synthetic SAMs; the priority SAM defaults to every read unaligned, in sam_lines' order."""
     write_features(tmp_path)
     (tmp_path / 'annotated.sam').write_text(''.join(line + '\n' for line in sam_lines))
@@ -263,9 +251,6 @@ def run_assign(tmp_path, sam_lines, counts, spikein=None, priority=None):
     (tmp_path / 'priority.sam').write_text(''.join(line + '\n' for line in priority))
     (tmp_path / 'collapsed.tsv').write_text('sequence\treads\n' + ''.join('{}\t{}\n'.format(*c) for c in counts))
     extra = ['--priority-sam', tmp_path / 'priority.sam']
-    if spikein is not None:
-        (tmp_path / 'spikein.sam').write_text(''.join(line + '\n' for line in spikein))
-        extra += ['--spikein-sam', tmp_path / 'spikein.sam']
     return run('biocore_assign.py', '--sam', tmp_path / 'annotated.sam', '--counts', tmp_path / 'collapsed.tsv',
                '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--classes', rna_classes.TSV,
                '--mt-sequence', 'MT', *extra, '--output', tmp_path / 'assigned.tsv.gz', '--loci', tmp_path / 'loci.tsv.gz')
@@ -300,22 +285,6 @@ def test_assign_stops_when_alignments_and_counts_are_out_of_step(tmp_path):
     assert result.returncode != 0 and 'has no records' in result.stderr
     result = run_assign(tmp_path, [sam(READ, found=('GNONE',))], [(READ, 7)])
     assert result.returncode != 0 and 'not in the feature table' in result.stderr
-
-
-def test_assign_reads_the_spikein_alignments_in_step(tmp_path):
-    other = 'ACGTACGTACGTACGTACGTAC'
-    genome = [sam(READ, found=('GHOST',)), sam(other, flag=4)]
-    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
-    assert result.returncode == 0, result.stderr
-    assert [(r['status'], r['candidate_classes']) for r in read_assigned(tmp_path / 'assigned.tsv.gz')] == [
-        ('assigned', 'mRNA'), ('assigned', 'spike-in')]
-    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[sam(other, 'cal-1', 3), sam(READ, flag=4)])
-    assert result.returncode != 0 and 'is not the next read' in result.stderr
-    result = run_assign(tmp_path, genome[:1], [(READ, 7)], spikein=[sam(READ, flag=4), sam(other, 'cal-1', 3)])
-    assert result.returncode != 0 and 'is not in' in result.stderr
-    # an empty (truncated) spike-in SAM is out of step too, not a sample without spike-ins
-    result = run_assign(tmp_path, genome, [(READ, 7), (other, 2)], spikein=[])
-    assert result.returncode != 0 and 'is not the next read' in result.stderr
 
 
 def test_assign_reads_the_priority_alignments_in_step(tmp_path):
@@ -380,7 +349,7 @@ def test_priority_reference_stops_without_a_sequence_it_needs(tmp_path):
 
 
 def test_assign_of_a_sample_without_reads_writes_the_header_only(tmp_path):
-    result = run_assign(tmp_path, [], [], spikein=[])
+    result = run_assign(tmp_path, [], [])
     assert result.returncode == 0, result.stderr
     assert read_assigned(tmp_path / 'assigned.tsv.gz') == []
 
@@ -454,44 +423,14 @@ def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_
     assert list(classes)[-3:] == ['no feature', 'unusable', 'unaligned'] and 'spike-in' not in classes
 
 
-def test_tables_keep_a_spikein_named_like_a_mature_accession_out_of_the_mirna_shares(tmp_path):
+def test_tables_stop_for_a_spikein_candidate(tmp_path):
+    # the route reads the reads after the spike-in filter, so the class map has no spike-in class (#526)
     write_features(tmp_path)
-    (tmp_path / 'spikein.fa').write_text('>MIMAT1\nACGT\n')
-    # MIMAT1 has no miRNA reads alone, only the spike-in of that name: the shared sequence goes to MIMAT2
-    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 90, 'assigned', 'MIMAT1', 'spike-in'),
-                                           ('GGG', 1, 'assigned', 'MIMAT2', 'miRNA'),
-                                           ('CCC', 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA')])
-    write_assigned(tmp_path / 'b.tsv.gz', [('TTT', 1, 'unaligned', '', '')])
-    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'spike.tsv')}
-    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 6, 'assigned', 'cal-1', 'spike-in')])
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv')}
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', '--samples', 'S1',
                  '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'],
-                 '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
-                 '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
-    assert result.returncode == 0, result.stderr
-    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-3p': ['5', '0']}  # MIMAT1's zero share: no row
-    assert read_table(out['spike.tsv'])[1] == {'MIMAT1': ['90', '0']}
-
-
-def test_tables_count_spikeins_with_every_spikein_of_the_project(tmp_path):
-    write_features(tmp_path)
-    (tmp_path / 'spikein.fa').write_text('>cal-1 calibrator\nACGT\n>cal-2\nTTTT\n>cal-3\nGGGG\n')
-    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 6, 'assigned', 'cal-1', 'spike-in'),
-                                           ('CCC', 4, 'assigned', 'cal-1,cal-2', 'spike-in,spike-in'),
-                                           ('GGG', 5, 'assigned', 'MIMAT1', 'miRNA')])
-    write_assigned(tmp_path / 'b.tsv.gz', [('TTT', 2, 'assigned', 'cal-2', 'spike-in')])
-    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'spike.tsv')}
-    args = ['--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv',
-            '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'],
-            '--class-counts', out['classes.tsv']]
-    result = run('biocore_tables.py', *v1_outputs(tmp_path), *args, '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
-    assert result.returncode == 0, result.stderr
-    header, spike = read_table(out['spike.tsv'])
-    # CCC splits by cal-1's and cal-2's reads alone over both samples, 6:2
-    assert header == ['spikein', 'S1', 'S2'] and spike == {'cal-1': ['9', '0'], 'cal-2': ['1', '2'], 'cal-3': ['0', '0']}
-    header, classes = read_table(out['classes.tsv'])
-    assert classes['spike-in'] == ['10', '2'] and list(classes)[-4:] == ['spike-in', 'no feature', 'unusable', 'unaligned']
-    # spike-in reads without the project's spike-ins stop
-    result = run('biocore_tables.py', *v1_outputs(tmp_path), *args)
+                 '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'])
     assert result.returncode != 0 and 'class spike-in' in result.stderr
 
 
