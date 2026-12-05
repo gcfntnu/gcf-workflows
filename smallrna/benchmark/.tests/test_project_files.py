@@ -1,10 +1,10 @@
 """project_files.py finds a project's files by the production workflow's filter layout (#617); these tests hold the two
 together. Each dry-runs production's quant_all on smallrna's test project, leaves what that plan would leave under the
 filter folder (every planned output, the cutadapt and fastp JSON reports holding the command line as the tools record
-it), and asks project_files.py's own functions for the reads, the minimum length and the end cuts: the oracle's reads
-are the ones UNITAS reads, the other routes' reads are planned or a production target, and the reports give the
-configured settings. A change on either side (a folder, a report, an option moved to another pass) fails them."""
-import importlib.util
+it at the path the command gives them), and asks project_files.py's own functions for the reads, the minimum length and
+the end cuts: each sample's oracle reads are the ones its UNITAS job reads, the other routes' reads are those or a
+production target that makes them, evaluate finds the reads after every filter pass, and the reports give the configured
+settings. A change on either side (a folder, a report, an option moved to another pass) fails them."""
 import json
 from pathlib import Path
 import re
@@ -17,10 +17,10 @@ import yaml
 ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(ROOT / 'smallrna/.tests'))
 from test_quant_methods import dry_run, snakemake  # noqa: E402  (production's smallrna.smk, not the benchmark's)
+sys.path.insert(0, str(ROOT / 'smallrna/benchmark'))
+import benchmark  # noqa: E402  (evaluate's reader of the filter passes' reads)
 
-_spec = importlib.util.spec_from_file_location('project_files', ROOT / 'smallrna/benchmark/project_files.py')
-project_files = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(project_files)
+project_files = benchmark.project_files
 
 FILTER = project_files.FILTER_DIR
 V3 = 'Bioo Scientific NEXTflex Small RNA-Seq Kit v3'
@@ -55,31 +55,33 @@ CASES = {'cutadapt': (cutadapt(), 17, (3, 3)),
 
 
 def plan(output):
-    """The jobs of a dry run with -p: each job's rule, inputs, outputs and shell command."""
+    """The jobs of a dry run with -p: each job's rule, inputs, outputs, wildcards and shell command."""
     jobs = []
     for block in output.split('\nrule ')[1:]:
-        fields = dict(re.findall(r'^    (input|output): (.*)$', block, flags=re.M))
+        fields = dict(re.findall(r'^    (input|output|wildcards): (.*)$', block, flags=re.M))
         shell = re.search(r'^Shell command: (.*)$', block, flags=re.M)
         jobs.append({'rule': block.split(':', 1)[0], 'shell': shell.group(1) if shell else '',
+                     'wildcards': dict(item.split('=', 1) for item in fields.get('wildcards', '').split(', ') if item),
                      **{key: [name for name in fields.get(key, '').split(', ') if name] for key in ('input', 'output')}})
     return jobs
 
 
 def leave_run(project, jobs):
-    """What `snakemake quant_all --notemp` leaves under the filter folder for a plan: every planned output, each JSON report
-    of a cutadapt or fastp job holding its command line as the tool records it (cutadapt its arguments, fastp its
-    command)."""
+    """What `snakemake quant_all --notemp` leaves under the filter folder for a plan: every planned output, the JSON report
+    of a cutadapt or fastp job, where its command writes it (--json), holding its command line as the tool records it
+    (cutadapt its arguments, fastp its command). A declared report the command writes elsewhere stays empty."""
     for job in jobs:
         args = shlex.split(job['shell'])
         args = args[:args.index('>')] if '>' in args else args
+        report = args[args.index('--json') + 1] if args[:1] in (['cutadapt'], ['fastp']) and '--json' in args else None
         for name in job['output']:
             if not name.startswith(FILTER + '/'):
                 continue
             path = project / name
             path.parent.mkdir(parents=True, exist_ok=True)
-            if name.endswith('.json') and args[:1] == ['cutadapt']:
+            if name == report and args[0] == 'cutadapt':
                 path.write_text(json.dumps({'command_line_arguments': args[1:]}))
-            elif name.endswith('.json') and args[:1] == ['fastp']:
+            elif name == report:
                 path.write_text(json.dumps({'command': shlex.join(args)}))
             else:
                 path.touch()
@@ -96,12 +98,20 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
     assert returncode == 0, output
     jobs = plan(output)
     leave_run(tmp_path, jobs)
+    planned = {name for job in jobs for name in job['output']}
     samples = [str(name) for name in yaml.safe_load((tmp_path / 'config.yaml').read_text())['samples']]
-    unitas_reads = {name for job in jobs if job['rule'] == 'unitas' for name in job['input'] if name.endswith('_R1.fastq')}
-    assert len(unitas_reads) == len(samples), output
+    unitas_reads = {job['wildcards']['sample']: [name for name in job['input'] if name.endswith('_R1.fastq')]
+                    for job in jobs if job['rule'] == 'unitas'}
+    assert sorted(unitas_reads) == sorted(samples), output
 
-    # The oracle's reads (filtered_fastq) are the ones the project's UNITAS reads, whatever the filter and spike-in settings
-    assert {relative(tmp_path, project_files.filtered_fastq(tmp_path, sample)) for sample in samples} == unitas_reads
+    # Each sample's oracle reads (filtered_fastq) are the ones its UNITAS job reads, whatever the filter and spike-in settings
+    for sample in samples:
+        assert [relative(tmp_path, project_files.filtered_fastq(tmp_path, sample))] == unitas_reads[sample]
+
+    # evaluate's reads after each filter pass (the filter losses) are planned outputs
+    for sample in samples:
+        stages = benchmark.filter_stages(tmp_path, sample)
+        assert {relative(tmp_path, path) for _, path, _ in stages} <= planned
 
     # The other routes read the spike-in prefilter's reads whenever sets are listed, otherwise the trimming route's. With
     # native spike-ins the project's run leaves no prefilter reads: project_files names the production target that makes them.
@@ -113,8 +123,12 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
             returncode, output = snakemake(tmp_path, '-n', target)
             assert returncode == 0, output
             assert target in {name for job in plan(output) for name in job['output']}, output
+            (tmp_path / target).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / target).touch()  # made: the routes read it
+            assert relative(tmp_path, project_files.route_reads(tmp_path, sample)) == target
     else:
-        assert {relative(tmp_path, project_files.route_reads(tmp_path, sample)) for sample in samples} == unitas_reads
+        for sample in samples:
+            assert [relative(tmp_path, project_files.route_reads(tmp_path, sample))] == unitas_reads[sample]
 
     # The minimum length and end cuts, from the filter pass's report
     if min_length is None:
