@@ -16,11 +16,11 @@ by name, because the methods name miRNAs differently:
   3' isomiRs that extend past the mature end) are not mature counts and are left out.
 - tiny-count reports miRBase GFF feature IDs, one row per locus: the accession, with `_1`, `_2` for further loci of
   the same mature miRNA (`MIMAT0000416_1`); the loci are summed per accession;
-- nf-core/smrnaseq's mirtop counting (`mirna.tsv`, smallrna/rules/quant/smrnaseq.smk) reports miRNAs by miRBase name,
+- nf-core/smrnaseq's mirtop counting (`mirna.tsv`, smallrna/benchmark/rules/smrnaseq.smk) reports miRNAs by miRBase name,
   isomiRs summed.
-- biocore_htseq (the genome counter of an earlier in-house pipeline, `htseq_counts.tsv`, smallrna/rules/quant/biocore_htseq.smk)
+- biocore_htseq (the genome counter of an earlier in-house pipeline, `htseq_counts.tsv`, smallrna/benchmark/rules/biocore_htseq.smk)
   reports miRNAs by miRBase name, isomiRs summed; a read counts in full for every name it overlaps.
-- biocore_miraligner (`mirna.tsv`, smallrna/rules/quant/biocore_miraligner.smk) reports miRNAs by miRBase name, its substitution-free
+- biocore_miraligner (`mirna.tsv`, smallrna/benchmark/rules/biocore_miraligner.smk) reports miRNAs by miRBase name, its substitution-free
   isomiRs summed; a sequence annotated to several mature miRNAs is divided between them.
 
 Adding a method means adding one function to ADAPTERS that reads its output directory, and its count table to TABLES:
@@ -35,7 +35,7 @@ have none):
   with the reads split by tail (`+N0-3'` none, `A-tailed_reads`, `AA-tailed_reads`, ...): each read is rebuilt as the
   sequence plus its tail. The name is taken without the modification UNITAS appends to a read with a substitution
   (`miR-548x-3p(1T->A)`), as mir_counts.tsv counts it, and placed as in the common table;
-- miRge3: mapped.csv, as rules/quant/scripts/mirge3_counts.py counts miR.Counts.csv: names folded by the project
+- miRge3: mapped.csv, as rules/scripts/mirge3_counts.py counts miR.Counts.csv: names folded by the project
   library's merge file, a merge group's reads on its first member, and only miRNAs with at least MIRGE3_MIN_EXACT exact
   reads in the project; a read under `exact miRNA` is labelled canonical, though miRge3's exact class holds reads
   matching its library's sequences, not only the miRBase mature (82% of them on the genome-wide synthetic set);
@@ -43,7 +43,7 @@ have none):
   locus on the minus strand (its annotation) gives the reverse complement of the read. A plain row counts the reads that
   match mirflowz's annotated mature exactly: the miRBase mature sequence of its accession, which the table does not give
   (on the Giraldez equimolar pools, every annotated mature that mirflowz's own rows cover equals miRBase's);
-- nf-core/smrnaseq: joined_samples_mirtop.tsv, the first row of each UID (rules/quant/scripts/smrnaseq_counts.py);
+- nf-core/smrnaseq: joined_samples_mirtop.tsv, the first row of each UID (rules/scripts/smrnaseq_counts.py);
   `Variant` NA is canonical;
 - biocore_miraligner: each sample's isomir.tsv (`<miRNA>_<sequence>_<mism;add;t5;t3>`, a sequence's reads already
   divided by its ambiguity), the rows without a substitution, as its mature table counts them; canonical when it has no
@@ -290,8 +290,8 @@ def common_table(methods, quant_dir, name_to_id, prefix, mirflowz_gff=None, unit
 ISOMIR_COLUMNS = ('method', 'sample', 'mature_name', 'mature_id', 'sequence', 'label', 'count')
 CANONICAL, ISOMIR = 'canonical', 'isomiR'
 UNITAS_MODIFICATION = re.compile(r'(.*)\(.*\)\s*$')
-MIRGE3_DATABASES = {'mirbase': 'miRBase', 'mirgenedb': 'MirGeneDB'}  # the merge files' names (rules/quant/mirge3.smk)
-MIRGE3_MIN_EXACT = 2  # MIN_PROJECT_EXACT of rules/quant/scripts/mirge3_counts.py
+MIRGE3_DATABASES = {'mirbase': 'miRBase', 'mirgenedb': 'MirGeneDB'}  # the merge files' names (rules/mirge3.smk)
+MIRGE3_MIN_EXACT = 2  # MIN_PROJECT_EXACT of rules/scripts/mirge3_counts.py
 MIRGE3_ANNOTATION = {'Sequence', 'annotFlag', 'exact miRNA', 'hairpin miRNA', 'mature tRNA', 'primary tRNA', 'snoRNA', 'rRNA',
                      'ncrna others', 'mRNA', 'isomiR miRNA', 'spike-in'}  # mapped.csv's columns other than the samples
 MIRTOP_ANNOTATION = ('UID', 'Read', 'miRNA', 'Variant', 'iso_5p', 'iso_3p', 'iso_add3p', 'iso_snp', 'iso_5p_nt', 'iso_3p_nt',

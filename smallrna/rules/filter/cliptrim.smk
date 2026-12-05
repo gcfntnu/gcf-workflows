@@ -111,7 +111,7 @@ def filtered_fastq_pattern():
 
 
 def native_spikein_fastq_pattern():
-    """The reads of the quantifiers with spike-in support (UNITAS, miRge3): with filter.spikein.quantifier: native the
+    """The reads of the quantifiers with spike-in support (UNITAS): with filter.spikein.quantifier: native the
     trimmed reads, spike-ins included, which they estimate themselves; otherwise the filtered reads."""
     if SPIKEIN_NATIVE:
         return trimmed_fastq_pattern()
@@ -120,12 +120,3 @@ def native_spikein_fastq_pattern():
 
 def get_filtered_fastq(wildcards):
     return {'R1': filtered_fastq_pattern()}
-
-
-def filtered_min_length():
-    """The final minimum length of the filtered reads (None: only empty reads removed), for quantifiers that apply one
-    of their own: fastp's -l with filter.trim.quantifier: fastp, else the kit's cutadapt minimum_length (with skip, the
-    kit's length policy for reads trimmed before the workflow)."""
-    if config['filter']['trim']['quantifier'] == 'fastp':
-        return final_length_required(config['filter']['trim']['fastp'])
-    return cutadapt_settings(config)['minimum_length']

@@ -1,0 +1,150 @@
+"""What a smallrna project's own run left for the benchmark (#598): the reads after each filter pass, the filter
+reports and the project's spike-in settings, found by their place in the project's directory.
+
+The benchmark meets the production workflow only through these files: `benchmark.py evaluate` reads them for the
+oracle and the filter losses, and the benchmark workflow (benchmark.smk) runs its routes on the reads the project's
+own routes read. The filter's reads are temporary in the workflow, so the project runs `snakemake quant_all --notemp`.
+
+Every function takes `fail(message)`, which must not return: by default it raises ValueError (the benchmark workflow),
+benchmark.py passes its own, which exits with the message.
+"""
+import json
+from pathlib import Path
+import re
+import shlex
+
+import yaml
+
+# The filter's folder in a project (the workflow's interim directory, data/tmp, and its name, smallrna).
+FILTER_DIR = 'data/tmp/smallrna/filter'
+WORKFLOW_CONFIG = Path(__file__).resolve().parents[1] / 'smallrna.config'
+
+# The reads the oracle counts (rules/filter/cliptrim.smk): with Bowtie spike-ins (filter.spikein.ref lists sets, a
+# project setting the workflow defaults to none, and filter.spikein.quantifier is bowtie) the prefilter's reads,
+# which every method reads; otherwise the trimming route's (cutadapt, the kit default; fastp; fastq with
+# filter.trim.quantifier: skip). With native spike-ins UNITAS and miRge3 read the trimmed reads, and the prefilter
+# runs only for the other methods, so the trimmed reads are the ones every selection leaves. The prefilter reads the
+# trimming route's reads, so with --notemp both remain.
+SPIKEIN_STAGE = 'spikein/bowtie'
+TRIM_STAGES = ('cutadapt', 'fastp', 'fastq')
+
+# The passes of each trimming route (rules/filter/cutadapt.smk, cliptrim.smk), by the folder of the reads after them.
+# The reads after the adapter pass still carry the kit's random ends, which the next pass cuts (cutadapt -u, fastp
+# -f/-t, as its JSON report records); with filter.trim.quantifier: skip the workflow trims nothing (`input`).
+ROUTE_PASSES = {'cutadapt': [('adapter', 'cutadapt_trimmed'), ('filter', 'cutadapt_filtered'), ('artefacts', 'cutadapt')],
+                'fastp': [('adapter', 'fastp_trimmed'), ('filter', 'fastp')], 'fastq': [('input', 'fastq')]}
+END_OPTIONS = {'cutadapt': {'-u': 'cut', '--cut': 'cut'},
+               'fastp': {'-f': 'front', '--trim_front1': 'front', '-t': 'tail', '--trim_tail1': 'tail'}}
+# The option of the filter pass that sets the final minimum read length, per trimming route.
+LENGTH_OPTIONS = {'cutadapt': ('-m', '--minimum-length'), 'fastp': ('-l', '--length_required')}
+# filter.spikein.ref entries that are the project's own FASTA files (rules/quant/spikein.smk), not gcfdb's sets.
+CUSTOM_SPIKEIN = re.compile(r'\.(fa|fasta)$')
+
+
+def _raise(message):
+    raise ValueError(message)
+
+
+def spikein_settings(project):
+    """(sets, quantifier): the spike-in sets filter.spikein.ref lists, in order, and filter.spikein.quantifier, from the
+    project's config.yaml with the workflow's default for the quantifier."""
+    config = yaml.safe_load((Path(project) / 'config.yaml').read_text()) or {}
+    spikein = (config.get('filter') or {}).get('spikein') or {}
+    default = yaml.safe_load(WORKFLOW_CONFIG.read_text())['filter']['spikein']['quantifier']
+    return [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()], spikein.get('quantifier', default)
+
+
+def bowtie_spikeins(project):
+    """Whether the project removes spike-ins with the Bowtie prefilter: filter.spikein.ref lists sets (as
+    rules/quant/spikein.smk reads it) and filter.spikein.quantifier, from the project or the workflow default, is bowtie."""
+    sets, quantifier = spikein_settings(project)
+    return bool(sets) and quantifier == 'bowtie'
+
+
+def trim_route(project, sample, fail=_raise):
+    """The one trimming route that left reads for a sample; reads of two routes mean an earlier run with other
+    settings, so it fails."""
+    filtered = Path(project) / FILTER_DIR
+    name = '{}_R1.fastq'.format(sample)
+    found = [stage for stage in TRIM_STAGES if (filtered / stage / name).is_file()]
+    if not found:
+        fail('no filtered reads for {} under {}; run `snakemake quant_all --notemp`'.format(sample, filtered / '|'.join(TRIM_STAGES)))
+    if len(found) > 1:
+        fail('filtered reads for {} from more than one trimming route: {}; remove those of the earlier run'.format(
+            sample, ', '.join(str(filtered / stage / name) for stage in found)))
+    return found[0]
+
+
+def filtered_fastq(project, sample, fail=_raise):
+    """The reads of a sample the oracle counts (temporary in the workflow: run quant_all with --notemp): the spike-in
+    prefilter's with Bowtie spike-ins, otherwise those of the trimming route (trim_route)."""
+    filtered = Path(project) / FILTER_DIR
+    name = '{}_R1.fastq'.format(sample)
+    if bowtie_spikeins(project):
+        if not (filtered / SPIKEIN_STAGE / name).is_file():
+            fail('no filtered reads for {} under {}; run `snakemake quant_all --notemp`'.format(sample, filtered / SPIKEIN_STAGE))
+        return filtered / SPIKEIN_STAGE / name
+    return filtered / trim_route(project, sample, fail) / name
+
+
+def route_reads(project, sample, fail=_raise):
+    """The reads the benchmark's routes read, as every route but UNITAS and miRge3 did in the workflow
+    (rules/filter/cliptrim.smk, filtered_fastq_pattern): the spike-in prefilter's whenever filter.spikein.ref lists sets,
+    with either quantifier, otherwise the trimming route's. With native spike-ins the project's own routes do not read
+    the prefilter's reads, so its run leaves them only when asked for."""
+    filtered = Path(project) / FILTER_DIR
+    name = '{}_R1.fastq'.format(sample)
+    sets, quantifier = spikein_settings(project)
+    if not sets:
+        return filtered / trim_route(project, sample, fail) / name
+    path = filtered / SPIKEIN_STAGE / name
+    if not path.is_file():
+        how = '`snakemake quant_all --notemp`' if quantifier == 'bowtie' else \
+            '`snakemake --notemp {}` (with native spike-ins the project\'s own routes do not read them)'.format(path.relative_to(project))
+        fail('no spike-in prefilter reads for {}: {}; run {} in the project'.format(sample, path, how))
+    return path
+
+
+def end_cuts(project, route, sample, fail=_raise):
+    """(front, tail): the bases the pass after the adapter pass cuts from each end of a read, from its JSON report."""
+    report = Path(project) / FILTER_DIR / '{}_stages'.format(route) / '{}.filter.json'.format(sample)
+    if not report.is_file():
+        fail('no {} filter report for {}: {}; run `snakemake quant_all --notemp`'.format(route, sample, report))
+    data = json.loads(report.read_text())
+    args = data['command_line_arguments'] if route == 'cutadapt' else shlex.split(data['command'])
+    options, cuts = END_OPTIONS[route], {'front': 0, 'tail': 0}
+    for i, arg in enumerate(args):
+        name, _, value = arg.partition('=')
+        if name in options:
+            value = int(value or args[i + 1])
+            kind = options[name] if options[name] != 'cut' else 'front' if value >= 0 else 'tail'
+            cuts[kind] += abs(value)
+    return cuts['front'], cuts['tail']
+
+
+def minimum_length(project, samples, fail=_raise):
+    """The final minimum read length the project's filter applied (None when it set none: only empty reads go), from
+    the filter pass's JSON report, the same for every sample. Three routes apply it again themselves (miRge3, mirflowz,
+    TEsmall), as the workflow passed them its setting. With filter.trim.quantifier: skip no pass records it, so it
+    fails."""
+    found = {}
+    for sample in samples:
+        route = trim_route(project, sample, fail)
+        if route not in LENGTH_OPTIONS:
+            fail('{}\'s reads were not trimmed by the workflow (filter.trim.quantifier: skip), so no filter report records '
+                 'their minimum length, which miRge3, mirflowz and TEsmall apply; the benchmark routes need a trimming route'.format(sample))
+        report = Path(project) / FILTER_DIR / '{}_stages'.format(route) / '{}.filter.json'.format(sample)
+        if not report.is_file():
+            fail('no {} filter report for {}: {}; run `snakemake quant_all --notemp`'.format(route, sample, report))
+        data = json.loads(report.read_text())
+        args = data['command_line_arguments'] if route == 'cutadapt' else shlex.split(data['command'])
+        length = None
+        for i, arg in enumerate(args):
+            name, _, value = arg.partition('=')
+            if name in LENGTH_OPTIONS[route]:
+                length = int(value or args[i + 1])
+        found[sample] = length
+    if len(set(found.values())) > 1:
+        fail('the samples\' filter reports record different minimum lengths: {}'.format(
+            ', '.join('{} {}'.format(s, n) for s, n in sorted(found.items()))))
+    return next(iter(found.values())) if found else None

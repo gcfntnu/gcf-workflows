@@ -373,7 +373,7 @@ rule unitas_export:
 # (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on
 # every miRNA of the read, and mirtop's UIDs; reads with bases other than ACGT and hairpin arms without a mature are
 # left out and counted in its header. Delivered for mirtop and isomiRs (`mirtop export --format isomir`). Runs in the
-# mirtop image of the smrnaseq route (its make_id gives the UIDs).
+# mirtop image (its make_id gives the UIDs).
 if UNITAS_MIRNA_DB == 'mirbase':
     rule unitas_mirtop:
         input:
@@ -388,7 +388,7 @@ if UNITAS_MIRNA_DB == 'mirbase':
             script = src_gcf('scripts/unitas_mirtop.py'),
             organism = config['organism']
         container:
-            'docker://' + config['docker']['smrnaseq_mirtop']
+            'docker://' + config['docker']['mirtop']
         shell:
             'python {params.script:q} --gff {input.gff:q} --features {input.features:q} --dump {input.db:q} '
             '--organism {params.organism} --mirbase-hairpins {input.hairpins:q} --mirbase-gff {input.mirbase_gff:q} '

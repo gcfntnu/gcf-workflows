@@ -3,7 +3,7 @@
 
     spikein_bowtie.py dna PROJECT.fa > custom1.fa
         A project's spike-in FASTA with its sequences in upper-case DNA (U to T), headers unchanged: the copy every
-        route (bowtie, UNITAS, miRge3) uses, so an RNA-letter FASTA gives the same spike-ins everywhere.
+        route (bowtie, UNITAS) uses, so an RNA-letter FASTA gives the same spike-ins everywhere.
     spikein_bowtie.py fasta SET.fa [SET.fa ...] > spikein.fa
         The configured sets as one bowtie reference: names cut at the first whitespace, sequences in upper case DNA
         (U to T). Fails on a name used twice, within or across sets.

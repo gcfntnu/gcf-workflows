@@ -1,6 +1,6 @@
 """Runtime and memory of each quantification method (#386), from the Snakemake benchmark files its rules write under
-`data/tmp/smallrna/quant/benchmarks/` (QUANT_BENCHMARKS in rules/quant.smk): `<rule>/<sample>.tsv` for a rule run per
-sample, `<rule>.tsv` for one run per project.
+`data/tmp/smallrna/quant/benchmarks/` (QUANT_BENCHMARKS, in the smallrna workflow's rules/quant.smk and the benchmark
+workflow's rules/project.smk): `<rule>/<sample>.tsv` for a rule run per sample, `<rule>.tsv` for one run per project.
 
 Per job Snakemake records the wall time (`s`), the CPU time (`cpu_time`) and the peak memory (`max_rss`, MB) of the
 job's process tree, containers included. The wall time is exact, I/O waits included (e.g. a reference read over a

@@ -1,20 +1,22 @@
 #!/usr/bin/env python
 """Benchmark small-RNA quantification methods on datasets with a known truth, and compare them on biological samples.
 
-The benchmark runs the workflow's own `quant_all` routes, and de.smk for differential expression; it never calls the
-tools itself. Steps:
+The benchmark runs the workflow's own route, UNITAS, in the project (`quant_all`), the routes compared with it in the
+benchmark workflow (benchmark.smk, #598) on the reads that run filtered, and de.smk for differential expression; it
+never calls the tools itself. Steps:
 
 0. `fill` (public pool and biological datasets, and the genome-wide synthetic dataset's miRBase files) downloads a
    dataset's runs, composition table and miRBase files into `EXT_DIR/<data>/`, checked against the declared checksums
    (fill.py). It is the only step that writes to EXT_DIR.
-1. `prepare` builds a smallrna project from a dataset declaration (`datasets/<name>.yaml`): configuration, sample
-   table, reads (generated for synthetic datasets; linked, or the first `--reads` copied, for pool and biological
+1. `prepare` builds a smallrna project from a dataset declaration (`datasets/<name>.yaml`): configuration (the
+   project's config.yaml with UNITAS, and benchmark/config.yaml with the other declared routes), sample table, reads (generated for synthetic datasets; linked, or the first `--reads` copied, for pool and biological
    datasets) and the truth (`truth.tsv` per read for synthetic data; `pool.tsv` with truth groups for pools, pool.py;
    none for biological samples and tissue mixtures), kept in `<project>/benchmark/`. A biological sample's runs (e.g. the lanes of one
    library) are merged by the workflow; with `--lanes` each run is its own sample, for the lane-replicate metric.
-2. Run `snakemake quant_all` in the project as for any project on that machine (containers, cores, resources); for a
-   pool or biological dataset, with `--notemp`, since the oracle count and the first-base check read the workflow's
-   filtered reads (and the filtering table its cutadapt reports).
+2. Run `snakemake quant_all --notemp` in the project as for any project on that machine (containers, cores,
+   resources), then the benchmark workflow there with the same settings (RUN_STEPS): its routes read the reads the
+   project's run filtered, which --notemp keeps, as do the oracle count and the first-base check (and the filtering
+   table its cutadapt reports).
 3. `evaluate` turns each method's output into one common table (adapters.py), computes the same metrics for every
    method (metrics.py, pool.py; biological.py compares methods with each other; mixture.py scores each method on
    tissue mixtures against its own counts of the pure samples, #451) and writes
@@ -75,6 +77,7 @@ import metrics  # noqa: E402
 import mirgenedb  # noqa: E402
 import mixture  # noqa: E402
 import pool  # noqa: E402
+import project_files  # noqa: E402
 import resources  # noqa: E402
 import summary as summarizer  # noqa: E402
 import uncertainty  # noqa: E402
@@ -390,23 +393,50 @@ def reference_dir(spec, ext_dir):
     return Path(ext_dir) / spec['reference']['dir'] if spec.get('reference') else None
 
 
+# The production workflow's routes, run in the project by `quant_all`, whose run filters the reads; the declared
+# routes besides them run in the benchmark workflow (benchmark.smk, #598) on those reads. The project selects them
+# also when the dataset evaluates none of them, since `quant_all` needs a route.
+PRODUCTION_ROUTES = ('unitas',)
+BENCHMARK_SMK = Path(__file__).resolve().with_name('benchmark.smk')
+BENCHMARK_CONFIG = Path(__file__).resolve().with_name('benchmark.config')
+
+
+def run_steps(project, methods):
+    """How to run a prepared project: the production workflow, keeping the filtered reads the benchmark's routes, the
+    oracle and the first-base check read, then the benchmark workflow when the project has routes for it."""
+    steps = 'run `snakemake quant_all --notemp` in {}'.format(project)
+    if set(methods) - set(PRODUCTION_ROUTES):
+        steps += ', then `snakemake -s {} -d {} benchmark_all` with the same container settings'.format(BENCHMARK_SMK, project)
+    return steps
+
+
+def rerun(method):
+    """The run that writes a route's count table and records."""
+    return 'run `snakemake quant_all` there' if method in PRODUCTION_ROUTES else 'run the benchmark workflow there (`benchmark_all`)'
+
+
 def write_project(project, spec, ext_dir, samples, read_length, methods, mirflowz_reference=None, r1=None):
-    """smallrna project: config.yaml, PEP sample table and a Snakefile including the worktree's workflow. `r1` gives a
-    sample's read files (comma-separated, merged by the workflow); by default `<name>/<sample>_R1.fastq.gz`."""
+    """smallrna project: config.yaml, PEP sample table and a Snakefile including the worktree's workflow, with the
+    production routes as quant.method, and benchmark/config.yaml with the other routes of `methods`, for the benchmark
+    workflow (#598). `r1` gives a sample's read files (comma-separated, merged by the workflow); by default
+    `<name>/<sample>_R1.fastq.gz`."""
     r1 = r1 or {s: '{}/{}_R1.fastq.gz'.format(spec['name'], s) for s in samples}
+    routes = [m for m in methods if m not in PRODUCTION_ROUTES]
     config = {'workflow': 'smallrna', 'project_id': ['BENCH-0000-001'], 'organism': spec['organism'],
               'libprepkit': spec['libprepkit'], 'read_geometry': [read_length], 'machine': '', 'ext_dir': str(ext_dir),
               'fastq_dir': 'data/raw/fastq',
-              'quant': {'method': ','.join(methods), 'batch': {'method': 'skip'}},
+              'quant': {'method': ','.join(PRODUCTION_ROUTES), 'batch': {'method': 'skip'}},
               'samples': {s: {'R1': r1[s], 'R2': '', 'paired_end': 0, 'Sample_ID': s} for s in samples}}
+    overlay = {'benchmark': {'routes': ','.join(routes)}}
     if {'mirflowz', 'tesmall', 'tinyrna', 'biocore_htseq'} & set(methods) and mirflowz_reference:  # the routes on the mirflowz reference
         ref = mirflowz_reference
-        config['db'] = {'mirflowz': {'custom': {'name': spec['reference']['name'], 'genome': str(ref / 'genome.fa.gz'),
-                                                'gtf': str(ref / 'genes.gtf.gz'), 'mirna_gff': str(ref / 'mirna.gff3')}}}
+        overlay['db'] = {'mirflowz': {'custom': {'name': spec['reference']['name'], 'genome': str(ref / 'genome.fa.gz'),
+                                                 'gtf': str(ref / 'genes.gtf.gz'), 'mirna_gff': str(ref / 'mirna.gff3')}}}
     config.update(copy.deepcopy(spec.get('config') or {}))  # a variant below must not reach the saved declaration
     for key, value in (spec.get('variant') or {}).items():  # a settings variant (#417); the workflow fills in the other settings
         _, route, setting = key.split('.')
-        config['quant'].setdefault(route, {})[setting] = value
+        target = config if route in PRODUCTION_ROUTES else overlay
+        target.setdefault('quant', {}).setdefault(route, {})[setting] = value
     if 'mirbase' in spec:  # every method uses the declaration's release (#407), also when another is selected (#431)
         release = str(spec['mirbase']['release'])
         db = config.setdefault('db', {})
@@ -423,6 +453,8 @@ def write_project(project, spec, ext_dir, samples, read_length, methods, mirflow
     (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\ninclude: {!r}\n'.format(str(workflow)))
     bench = project / 'benchmark'
     bench.mkdir()
+    if routes:  # the benchmark workflow's configuration: its routes and their settings; the project's config.yaml gives the rest
+        (bench / 'config.yaml').write_text(yaml.safe_dump(overlay, sort_keys=False))
     saved = {k: v for k, v in spec.items() if k != 'mirbase_releases'}  # the project uses one release
     saved['methods'] = list(methods)
     left_out = [m for m in spec['methods'] if m not in methods]  # declared, not selected (#448): `not run` in routes.tsv
@@ -448,9 +480,12 @@ def check_variant(spec):
 
 
 def settings_variant(assignments, methods):
-    """{quant.ROUTE.SETTING: value} of `prepare --set` (#417): each a setting smallrna.config has for a route the project
-    runs, set once, to a value (read as YAML) other than its default."""
-    defaults = (yaml.safe_load((Path(__file__).resolve().parents[1] / 'smallrna.config').read_text()) or {}).get('quant') or {}
+    """{quant.ROUTE.SETTING: value} of `prepare --set` (#417): each a setting a route the project runs has in its
+    workflow's defaults (smallrna.config for the workflow's own routes, benchmark.config for the benchmark's, #598), set
+    once, to a value (read as YAML) other than its default."""
+    defaults = {}
+    for path in (Path(__file__).resolve().parents[1] / 'smallrna.config', BENCHMARK_CONFIG):
+        defaults.update((yaml.safe_load(path.read_text()) or {}).get('quant') or {})
     variant = {}
     for assignment in assignments:
         key, equals, text = assignment.partition('=')
@@ -460,7 +495,7 @@ def settings_variant(assignments, methods):
         if parts[1] not in methods:
             fail('--set {}: {} is not one of the project\'s routes ({})'.format(assignment, parts[1], ', '.join(methods)))
         if parts[2] not in (defaults.get(parts[1]) or {}):
-            fail('--set {}: smallrna.config has no setting {} for {}'.format(assignment, parts[2], parts[1]))
+            fail('--set {}: {} has no setting {} in smallrna.config or benchmark.config'.format(assignment, parts[1], parts[2]))
         value = yaml.safe_load(text)
         if key in variant or value == defaults[parts[1]][parts[2]]:
             fail('--set {}: {}'.format(assignment, 'set twice' if key in variant else 'that is the default'))
@@ -630,12 +665,12 @@ def check_lookalikes(syn, path):
         fail('{}: modification must be a share between 0 and 1, weight_sd a number of at least 0, nuisance and group numbers'.format(where))
 
 
-# Files and folders the benchmark itself writes in a project's benchmark folder (prepare, evaluate and its writers,
-# de, depth, imbalance): a declared input list (knockout.expected, synthetic.edited.sites) must not take one of these
-# names, or a later step would overwrite it (#577 review). test_synthetic_genome checks that an evaluation writes no
-# other name there.
-WRITTEN = {'dataset.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv', 'edited_sites.tsv',
-           'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
+# Files and folders the benchmark itself writes in a project's benchmark folder (prepare, with the benchmark workflow's
+# config.yaml; evaluate and its writers; de, depth, imbalance): a declared input list (knockout.expected,
+# synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review).
+# test_synthetic_genome checks that an evaluation writes no other name there.
+WRITTEN = {'dataset.yaml', 'config.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv',
+           'edited_sites.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
            'common.tsv', 'unitas_names.tsv', 'isomirs.tsv', 'per_mirna.tsv', 'per_sequence.tsv', 'filter_stages.tsv', 'other_rna.tsv',
            'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
 
@@ -837,9 +872,9 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     for name, (columns, rows) in tables.items():   # lookalikes.tsv (#550)
         synthetic_genome.write_table(bench / name, columns, rows)
     mixed = [s for s in samples if s[1] == 'mixed']
-    return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; run `snakemake quant_all` '
-            'there, then `benchmark.py evaluate --project {}`'.format(args.project, len(mixed), round(sum(s[5] for s in mixed) / len(mixed)),
-                                                                     len(samples) - len(mixed), sum(1 for m in mirnas if float(m[4]) > 0), args.project))
+    return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; {}, then `benchmark.py evaluate '
+            '--project {}`'.format(args.project, len(mixed), round(sum(s[5] for s in mixed) / len(mixed)), len(samples) - len(mixed),
+                                   sum(1 for m in mirnas if float(m[4]) > 0), run_steps(args.project, methods), args.project))
 
 
 def prepare_synthetic(spec, project, ext_dir, methods, args):
@@ -854,8 +889,8 @@ def prepare_synthetic(spec, project, ext_dir, methods, args):
     read_length = max(len(row[4]) for row in truth) + 2 * int(spec.get('umi', 0)) + len(spec['adapter'])
     bench = write_project(project, spec, ext_dir, samples, read_length, methods, ref)
     synthetic.write_truth(bench / 'truth.tsv', truth)
-    return '{}: {} samples, {} reads each; run `snakemake quant_all` there, then `benchmark.py evaluate --project {}`'.format(
-        args.project, len(samples), sum(row[5] for row in truth if row[0] == samples[0]), args.project)
+    return '{}: {} samples, {} reads each; {}, then `benchmark.py evaluate --project {}`'.format(
+        args.project, len(samples), sum(row[5] for row in truth if row[0] == samples[0]), run_steps(args.project, methods), args.project)
 
 
 def pool_paths(spec, ext_dir):
@@ -944,9 +979,9 @@ def prepare_pool(spec, project, ext_dir, methods, args):
     write_tsv(bench / 'samples.tsv', ['sample', 'group', 'lab', 'reads'],
               [[r['run'], r['group'], r.get('lab', ''), '' if counts[r['run']] is None else counts[r['run']]] for r in spec['runs']])
     groups = {g: sum(1 for r in rows if r[2] == g) for g in pool.GROUPS}
-    return ('{}: {} runs{}; pool {}; run `snakemake quant_all --notemp` there (the oracle reads the filtered reads), '
-          'then `benchmark.py evaluate --project {}`'.format(args.project, len(samples), capped(args),
-                                                             ', '.join('{} {}'.format(n, g) for g, n in groups.items()), args.project))
+    return ('{}: {} runs{}; pool {}; {} (the oracle reads the filtered reads), then `benchmark.py evaluate --project {}`'.format(
+        args.project, len(samples), capped(args), ', '.join('{} {}'.format(n, g) for g, n in groups.items()), run_steps(args.project, methods),
+        args.project))
 
 
 def biological_paths(spec, ext_dir):
@@ -1011,9 +1046,8 @@ def prepare_biological(spec, project, ext_dir, methods, args):
         row.extend([','.join(run_ids), '' if count is None else count])
     bench = write_project(project, spec, ext_dir, list(r1), read_length, methods, r1=r1)
     write_tsv(bench / 'samples.tsv', ['sample', 'library', 'group', 'lane', 'runs', 'reads'], rows)
-    return ('{}: {} {}{}; run `snakemake quant_all --notemp` there (the first-base check reads the filtered reads), then '
-          '`benchmark.py evaluate --project {}`'.format(args.project, len(r1), 'lane samples' if args.lanes else 'samples',
-                                                        capped(args), args.project))
+    return ('{}: {} {}{}; {} (the first-base check reads the filtered reads), then `benchmark.py evaluate --project {}`'.format(
+        args.project, len(r1), 'lane samples' if args.lanes else 'samples', capped(args), run_steps(args.project, methods), args.project))
 
 
 def bootstrap(args, point, compute, draw, rows, keys, units, shown=None):
@@ -1201,7 +1235,7 @@ def check_methods(project, spec, config):
         try:
             found = adapters.table_samples(method, quant)
         except FileNotFoundError as e:
-            stopped[method] = 'count table missing ({}); run `snakemake quant_all` there'.format(Path(e.filename).relative_to(quant))
+            stopped[method] = 'count table missing ({}); {}'.format(Path(e.filename).relative_to(quant), rerun(method))
             continue
         if len(set(found)) != len(found) or set(found) != samples:
             missing, extra = sorted(samples - set(found)), sorted(set(found) - samples)
@@ -1214,13 +1248,13 @@ def check_methods(project, spec, config):
                 recorded = (adapters.method_record(method, quant, ('table_sha256',))['table_sha256']
                             if method in adapters.TABLE_BOUND_RECORDS else None)
             except FileNotFoundError as e:
-                stopped[method] = 'reference record missing ({}); run `snakemake quant_all` there'.format(Path(e.filename).relative_to(quant))
+                stopped[method] = 'reference record missing ({}); {}'.format(Path(e.filename).relative_to(quant), rerun(method))
                 continue
             except ValueError as e:
-                stopped[method] = '{}; run `snakemake quant_all` there'.format(e)
+                stopped[method] = '{}; {}'.format(e, rerun(method))
                 continue
             if recorded is not None and recorded != adapters.table_sha256(method, quant):
-                problems.append('reference record was written for another count table; run `snakemake quant_all` there')
+                problems.append('reference record was written for another count table; ' + rerun(method))
             expected = str(spec['mirbase']['release'])
             if database != 'mirbase' or release != expected:
                 problems.append('annotated with {} {}, but the dataset declares miRBase {}'.format(database, release, expected))
@@ -1228,7 +1262,7 @@ def check_methods(project, spec, config):
         if settings.is_file():
             try:
                 if adapters.method_record(method, quant, ('table_sha256',), 'settings.tsv')['table_sha256'] != adapters.table_sha256(method, quant):
-                    problems.append('settings record was written for another count table; run `snakemake quant_all` there')
+                    problems.append('settings record was written for another count table; ' + rerun(method))
             except ValueError as e:
                 problems.append(str(e))
         if problems:
@@ -1447,76 +1481,22 @@ def mirflowz_annotation(project):
     return path
 
 
-# The reads the oracle counts (rules/filter/cliptrim.smk): with Bowtie spike-ins (filter.spikein.ref lists sets, a
-# project setting the workflow defaults to none, and filter.spikein.quantifier is bowtie) the prefilter's reads,
-# which every method reads; otherwise the trimming route's (cutadapt, the kit default; fastp; fastq with
-# filter.trim.quantifier: skip). With native spike-ins UNITAS and miRge3 read the trimmed reads, and the prefilter
-# runs only for the other methods, so the trimmed reads are the ones every selection leaves. The prefilter reads the
-# trimming route's reads, so with --notemp both remain.
-SPIKEIN_STAGE = 'spikein/bowtie'
-TRIM_STAGES = ('cutadapt', 'fastp', 'fastq')
-WORKFLOW_CONFIG = Path(__file__).resolve().parents[1] / 'smallrna.config'
-
-
-def bowtie_spikeins(project):
-    """Whether the project removes spike-ins with the Bowtie prefilter: filter.spikein.ref lists sets (as
-    rules/quant/spikein.smk reads it) and filter.spikein.quantifier, from the project or the workflow default, is bowtie."""
-    config = yaml.safe_load((project / 'config.yaml').read_text()) or {}
-    spikein = (config.get('filter') or {}).get('spikein') or {}
-    default = yaml.safe_load(WORKFLOW_CONFIG.read_text())['filter']['spikein']['quantifier']
-    return any(name.strip() for name in str(spikein.get('ref') or '').split(',')) and spikein.get('quantifier', default) == 'bowtie'
+# The project's filter outputs (project_files.py, shared with the benchmark workflow), failing with this command's fail.
+SPIKEIN_STAGE, TRIM_STAGES = project_files.SPIKEIN_STAGE, project_files.TRIM_STAGES
+ROUTE_PASSES, END_OPTIONS = project_files.ROUTE_PASSES, project_files.END_OPTIONS
+bowtie_spikeins = project_files.bowtie_spikeins
 
 
 def trim_route(project, sample):
-    """The one trimming route that left reads for a sample; reads of two routes mean an earlier run with other
-    settings, so it fails."""
-    filtered = project / 'data/tmp/smallrna/filter'
-    name = '{}_R1.fastq'.format(sample)
-    found = [stage for stage in TRIM_STAGES if (filtered / stage / name).is_file()]
-    if not found:
-        fail('no filtered reads for {} under {}; run `snakemake quant_all --notemp`'.format(sample, filtered / '|'.join(TRIM_STAGES)))
-    if len(found) > 1:
-        fail('filtered reads for {} from more than one trimming route: {}; remove those of the earlier run'.format(
-            sample, ', '.join(str(filtered / stage / name) for stage in found)))
-    return found[0]
+    return project_files.trim_route(project, sample, fail)
 
 
 def filtered_fastq(project, sample):
-    """The reads of a sample the oracle counts (temporary in the workflow: run quant_all with --notemp): the spike-in
-    prefilter's with Bowtie spike-ins, otherwise those of the trimming route (trim_route)."""
-    filtered = project / 'data/tmp/smallrna/filter'
-    name = '{}_R1.fastq'.format(sample)
-    if bowtie_spikeins(project):
-        if not (filtered / SPIKEIN_STAGE / name).is_file():
-            fail('no filtered reads for {} under {}; run `snakemake quant_all --notemp`'.format(sample, filtered / SPIKEIN_STAGE))
-        return filtered / SPIKEIN_STAGE / name
-    return filtered / trim_route(project, sample) / name
-
-
-# The passes of each trimming route (rules/filter/cutadapt.smk, cliptrim.smk), by the folder of the reads after them.
-# The reads after the adapter pass still carry the kit's random ends, which the next pass cuts (cutadapt -u, fastp
-# -f/-t, as its JSON report records); with filter.trim.quantifier: skip the workflow trims nothing (`input`).
-ROUTE_PASSES = {'cutadapt': [('adapter', 'cutadapt_trimmed'), ('filter', 'cutadapt_filtered'), ('artefacts', 'cutadapt')],
-                'fastp': [('adapter', 'fastp_trimmed'), ('filter', 'fastp')], 'fastq': [('input', 'fastq')]}
-END_OPTIONS = {'cutadapt': {'-u': 'cut', '--cut': 'cut'},
-               'fastp': {'-f': 'front', '--trim_front1': 'front', '-t': 'tail', '--trim_tail1': 'tail'}}
+    return project_files.filtered_fastq(project, sample, fail)
 
 
 def end_cuts(project, route, sample):
-    """(front, tail): the bases the pass after the adapter pass cuts from each end of a read, from its JSON report."""
-    report = project / 'data/tmp/smallrna/filter' / '{}_stages'.format(route) / '{}.filter.json'.format(sample)
-    if not report.is_file():
-        fail('no {} filter report for {}: {}; run `snakemake quant_all --notemp`'.format(route, sample, report))
-    data = json.loads(report.read_text())
-    args = data['command_line_arguments'] if route == 'cutadapt' else shlex.split(data['command'])
-    options, cuts = END_OPTIONS[route], {'front': 0, 'tail': 0}
-    for i, arg in enumerate(args):
-        name, _, value = arg.partition('=')
-        if name in options:
-            value = int(value or args[i + 1])
-            kind = options[name] if options[name] != 'cut' else 'front' if value >= 0 else 'tail'
-            cuts[kind] += abs(value)
-    return cuts['front'], cuts['tail']
+    return project_files.end_cuts(project, route, sample, fail)
 
 
 def filter_stages(project, sample):

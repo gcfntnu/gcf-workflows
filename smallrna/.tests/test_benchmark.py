@@ -259,9 +259,13 @@ def test_prepare_then_evaluate(tmp_path, ref):
     result = subprocess.run(cmd + ['prepare', '--dataset', str(dataset), '--project', str(project), '--ext-dir', str(tmp_path / 'ext')],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    config = yaml.safe_load((project / 'config.yaml').read_text())
-    assert config['quant']['method'] == 'unitas,mirge3,mirflowz' and sorted(config['samples']) == ['S01', 'S02']
-    assert config['db']['mirflowz']['custom']['genome'] == str(ref / 'genome.fa.gz')
+    config = yaml.safe_load((project / 'config.yaml').read_text())  # the workflow's own route; the others in the benchmark's (#598)
+    assert config['quant']['method'] == 'unitas' and sorted(config['samples']) == ['S01', 'S02'] and 'db' not in config
+    overlay = yaml.safe_load((project / 'benchmark/config.yaml').read_text())
+    assert overlay == {'benchmark': {'routes': 'mirge3,mirflowz'}, 'db': {'mirflowz': {'custom': {
+        'name': 'mmu-test', 'genome': str(ref / 'genome.fa.gz'), 'gtf': str(ref / 'genes.gtf.gz'), 'mirna_gff': str(ref / 'mirna.gff3')}}}}
+    assert 'run `snakemake quant_all --notemp` in {}, then `snakemake -s {} -d {} benchmark_all`'.format(
+        project, BENCH / 'benchmark.smk', project) in result.stdout
     assert (project / 'data/raw/fastq/syn/S02_R1.fastq.gz').is_file()
     assert (project / 'pep/sample_table.csv').read_text().splitlines()[1] == 'S01,syn/S01_R1.fastq.gz,0'
 
@@ -290,27 +294,24 @@ def test_prepare_then_evaluate(tmp_path, ref):
 
 @pytest.mark.parametrize('method', ['tesmall', 'tinyrna', 'biocore_htseq'])
 def test_tesmall_or_tinyrna_only_project_keeps_the_reduced_reference(tmp_path, ref, method):
-    """TEsmall, tiny-count and biocore_htseq use the mirflowz reference, so a project with any of them alone still gets the
-    reduced reference, and its dry run builds the TEsmall genome (shared by all three) from it."""
+    """TEsmall, tiny-count and biocore_htseq use the mirflowz reference, so a project whose benchmark runs any of them alone
+    still gets the reduced reference, and the benchmark's dry run builds the TEsmall genome (shared by all three) from it."""
     for name in ('genome.fa.gz', 'genes.gtf.gz'):
         (ref / name).touch()  # the reduced reference's genome and annotation (reduce_reference.py)
     dataset = write(tmp_path / 'ds.yaml', yaml.safe_dump({
         'name': 'syn', 'kind': 'synthetic', 'organism': 'mus_musculus', 'libprepkit': 'Bioo Scientific NEXTflex Small RNA-Seq Kit v4',
-        'adapter': 'TGGAATTCTCGGGTGCCAAGG', 'methods': [method],
+        'adapter': 'TGGAATTCTCGGGTGCCAAGG', 'methods': ['unitas', method],
         'reference': {'name': 'mmu-test', 'dir': 'benchmark/references/mmu-test'},
         'synthetic': {'seed': 1, 'samples': 1, 'mirnas': {'mmu-miR-192-5p': 4}}}))
     project = tmp_path / 'project'
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'prepare', '--dataset', str(dataset), '--project', str(project),
                              '--ext-dir', str(tmp_path / 'ext')], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
-    config = yaml.safe_load((project / 'config.yaml').read_text())
-    assert config['quant']['method'] == method and config['db']['mirflowz']['custom']['genome'] == str(ref / 'genome.fa.gz')
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    env.update(TMPDIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / '.cache'))
-    result = subprocess.run([str(Path(sys.executable).with_name('snakemake')), '-n', '--cores', '1', 'quant_all'], cwd=project, env=env,
-                            capture_output=True, text=True, timeout=120)
-    output = result.stdout + result.stderr
-    assert result.returncode == 0, output
+    overlay = yaml.safe_load((project / 'benchmark/config.yaml').read_text())
+    assert overlay['benchmark']['routes'] == method and overlay['db']['mirflowz']['custom']['genome'] == str(ref / 'genome.fa.gz')
+    project_run(project, ['S01'])
+    returncode, output = benchmark_dry_run(project)
+    assert returncode == 0, output
     genome = output.split('rule tesmall_genome:', 1)[1].split('\nrule ', 1)[0]
     assert 'input: {}'.format(ref / 'genome.fa.gz') in genome and 'tesmall/custom-mmu-test/mus_musculus/genome/genome.fa' in genome
     if method in ('tinyrna', 'biocore_htseq'):
@@ -717,6 +718,24 @@ def fastq(seqs):
     return ''.join('@r{}\n{}\n+\n{}\n'.format(i, s, 'I' * len(s)) for i, s in enumerate(seqs))
 
 
+def project_run(project, samples, min_length=16):
+    """The files of a project's own run that the benchmark workflow reads (#598): the cutadapt route's reads and its
+    filter pass's report, with the final minimum length."""
+    for sample in samples:
+        write(project / 'data/tmp/smallrna/filter/cutadapt/{}_R1.fastq'.format(sample), '')
+        write(project / 'data/tmp/smallrna/filter/cutadapt_stages/{}.filter.json'.format(sample),
+              json.dumps({'command_line_arguments': ['-m', str(min_length), '--max-n', '5']}))
+
+
+def benchmark_dry_run(project, flags=(), target='benchmark_all'):
+    """The benchmark workflow's dry run in a project (benchmark.smk, #598): (return code, output)."""
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
+    env.update(TMPDIR=str(project), XDG_CACHE_HOME=str(project / '.cache'))
+    result = subprocess.run([str(Path(sys.executable).with_name('snakemake')), '-s', str(BENCH / 'benchmark.smk'), '-n', '--cores', '1',
+                             *flags, target], cwd=project, env=env, capture_output=True, text=True, timeout=180)
+    return result.returncode, result.stdout + result.stderr
+
+
 def write_stages(project, sample, adapter, filtered, final, cuts=(0, 0)):
     """The cutadapt route's reads after each pass and the filter pass's report (quant_all --notemp)."""
     stages = project / 'data/tmp/smallrna/filter'
@@ -812,8 +831,9 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
                                    '--methods', 'unitas,mirge3', '--reads', '6'], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     config = yaml.safe_load((project / 'config.yaml').read_text())
-    assert config['quant']['method'] == 'unitas,mirge3' and config['read_geometry'] == [32]
+    assert config['quant']['method'] == 'unitas' and config['read_geometry'] == [32]
     assert config['db'] == {'mirbase': {'release': '23.1'}}  # the declaration's release, for every method
+    assert yaml.safe_load((project / 'benchmark/config.yaml').read_text()) == {'benchmark': {'routes': 'mirge3'}}
     with gzip.open(project / 'data/raw/fastq/p/SRRA_R1.fastq.gz', 'rt') as fh:
         assert len(fh.read().splitlines()) == 24  # first 6 reads
     assert '3 exact' in result.stdout
@@ -865,7 +885,8 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
     assert result.returncode == 0, result.stderr
     assert 'SRRA\thsa-miR-1-3p\texact\t\t\t7\t8\t8' in (project / 'benchmark/per_sequence.tsv').read_text().splitlines()
 
-    # Native spike-ins with UNITAS and miRge3 only: the workflow runs no prefilter, and the oracle reads the trimmed reads.
+    # Native spike-ins with UNITAS only in the project: the workflow runs no prefilter, and the oracle reads the trimmed reads,
+    # which miRge3 reads in the benchmark.
     config['filter'] = {'spikein': {'ref': 'ERCC92', 'quantifier': 'native'}}
     (project / 'config.yaml').write_text(yaml.safe_dump(config))
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
@@ -876,8 +897,13 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
         assert result.returncode == 0, result.stdout + result.stderr
         return result
     dry = dry_run()
-    assert 'rule mirge3_quant:' in dry.stdout and 'rule smallrna_cutadapt_artefacts:' in dry.stdout  # a real plan
+    assert 'rule unitas:' in dry.stdout and 'rule smallrna_cutadapt_artefacts:' in dry.stdout  # a real plan
     assert 'rule spikein_bowtie:' not in dry.stdout and 'data/tmp/smallrna/filter/cutadapt/SRRA_R1.fastq' in dry.stdout
+    write(ext / 'spikein/fasta/ERCC92.fa', '>ERCC-00002\nACGT\n')  # gcfdb's set, which the project's run read
+    returncode, output = benchmark_dry_run(project, ['-p', '--forceall'])
+    assert returncode == 0, output
+    mirge3 = output.split('rule mirge3_quant:', 1)[1].split('\nrule ', 1)[0]
+    assert 'data/tmp/smallrna/filter/cutadapt/SRRA_R1.fastq' in mirge3 and '--spikeIn' in mirge3
     config['filter']['spikein'].pop('quantifier')  # bowtie, the default: the prefilter runs
     (project / 'config.yaml').write_text(yaml.safe_dump(config))
     assert 'rule spikein_bowtie:' in dry_run().stdout
@@ -4004,7 +4030,7 @@ def test_routes_not_evaluated_get_a_state_in_the_report_and_the_summary(tmp_path
     bench = project / 'benchmark'
     routes = (bench / 'routes.tsv').read_text().splitlines()
     assert routes == ['route\tstate\treason', 'unitas\tevaluated\t',
-                      'mirge3\tstopped\tcount table missing (mirge3/miR.Counts.csv); run `snakemake quant_all` there',
+                      'mirge3\tstopped\tcount table missing (mirge3/miR.Counts.csv); run the benchmark workflow there (`benchmark_all`)',
                       'tinyrna\tnot run\tnot selected at prepare']
     assert 'benchmark.py: mirge3 stopped, scored without it: count table missing' in result.stderr
     report = (bench / 'report.md').read_text()
@@ -4206,14 +4232,14 @@ def test_the_gse_declarations_name_each_run_s_sra_file():
 # Settings variants (#417)
 
 def test_prepare_set_takes_route_settings_of_the_workflow():
-    """`prepare --set`: a setting smallrna.config has for a route the project runs, read as YAML, not its default."""
+    """`prepare --set`: a setting of a route the project runs in its workflow's defaults, read as YAML, not its default."""
     variant = benchmark.settings_variant(['quant.tinyrna.mismatch=1', 'quant.tinyrna.normalize_by_genomic_hits=false'], ['tinyrna', 'unitas'])
     assert variant == {'quant.tinyrna.mismatch': 1, 'quant.tinyrna.normalize_by_genomic_hits': False}
     assert benchmark.settings_variant(['quant.tesmall.order=structural_RNA,miRNA,hairpin,exon,TE,intron,piRNA_cluster'], ['tesmall'])
     for assignments, message in ((['quant.tinyrna.mismatch'], 'expected quant.ROUTE.SETTING=VALUE'),
                                  (['db.mirbase.release=22'], 'expected quant.ROUTE.SETTING=VALUE'),
                                  (['quant.tesmall.mismatch=1'], 'tesmall is not one of the project\'s routes'),
-                                 (['quant.tinyrna.mismatches=1'], 'smallrna.config has no setting mismatches for tinyrna'),
+                                 (['quant.tinyrna.mismatches=1'], 'tinyrna has no setting mismatches in smallrna.config or benchmark.config'),
                                  (['quant.tinyrna.mismatch=0'], 'that is the default'),
                                  (['quant.tinyrna.mismatch=1', 'quant.tinyrna.mismatch=2'], 'set twice')):
         with pytest.raises(SystemExit, match=re.escape(message)):
@@ -4234,10 +4260,11 @@ def test_a_settings_variant_is_compared_with_the_defaults_in_the_summary(tmp_pat
     compares its route with the project of the same dataset run with the defaults, and names the routes it passes."""
     import summary
     default = knockout_project(tmp_path / 'd', name='defaults')
-    # any setting smallrna.config has for a route serves here; miRge3's database is its only one
+    # any setting a route has in benchmark.config serves here; miRge3's database is its only one
     variant = knockout_project(tmp_path / 'v', name='other-db', prepare=['--set', 'quant.mirge3.db=mirgenedb'])
     assert yaml.safe_load((variant / 'benchmark/dataset.yaml').read_text())['variant'] == {'quant.mirge3.db': 'mirgenedb'}
-    assert yaml.safe_load((variant / 'config.yaml').read_text())['quant']['mirge3'] == {'db': 'mirgenedb'}
+    assert yaml.safe_load((variant / 'benchmark/config.yaml').read_text())['quant']['mirge3'] == {'db': 'mirgenedb'}
+    assert 'mirge3' not in yaml.safe_load((variant / 'config.yaml').read_text())['quant']  # a benchmark route's setting (#598)
     quant = variant / 'data/tmp/smallrna/quant'   # with the setting, miRge3 keeps half of miR-21-5p's reads in the knockout
     write(quant / 'mirge3/miR.Counts.csv', 'miRNA,P1,P2,K1,K2\nhsa-miR-16-5p,600,600,3,3\nhsa-miR-21-5p,40,40,20,20\n')
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(tmp_path / 'v/ext', 'homo_sapiens', 'Human', {}))
@@ -4976,7 +5003,7 @@ def test_each_routes_counting_settings_are_reported_with_its_results(tmp_path):
     result = evaluate_cmd(project)
     assert result.returncode == 0, result.stderr
     states = (bench / 'routes.tsv').read_text()
-    assert 'mirge3\tstopped\tsettings record was written for another count table; run `snakemake quant_all` there' in states
+    assert 'mirge3\tstopped\tsettings record was written for another count table; run the benchmark workflow there (`benchmark_all`)' in states
 
 
 def test_the_summary_groups_the_seeds_of_one_synthetic_declaration(tmp_path):
