@@ -1,0 +1,369 @@
+"""Differential expression (#564): the analysis entry smallrna/analysis/de.smk (dry runs on the fixture) and its engine
+smallrna/analysis/scripts/de.R on synthetic counts (with DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite, as in
+the sartools image the entry runs)."""
+import csv
+import hashlib
+import json
+import os
+from pathlib import Path
+import shutil
+import subprocess
+import sys
+
+import numpy as np
+import pytest
+import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+ENTRY = ROOT / 'smallrna' / 'analysis' / 'de.smk'
+ENGINE = ROOT / 'smallrna' / 'analysis' / 'scripts' / 'de.R'
+IO = ('name', 'counts', 'features', 'samples', 'results', 'volcano', 'record')
+
+
+# --- the entry --------------------------------------------------------------------------------------------------------
+
+def project(tmp_path, models=None, update=None):
+    """The fixture as a project directory whose Snakefile includes the workflow, with `models` as its models file."""
+    shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
+    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+                                      f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
+    settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
+    if models is not None:
+        (tmp_path / 'models.yaml').write_text(models)
+        settings['models_file'] = 'models.yaml'
+    if update:
+        update(settings)
+    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(settings))
+    return tmp_path
+
+
+def snakemake(work, *args, entry=True):
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
+    env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / '.cache'))
+    command = [str(Path(sys.executable).with_name('snakemake')), '--cores', '1', '-n', '-p'] + (['-s', str(ENTRY)] if entry else []) + list(args)
+    result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, timeout=180)
+    return result.returncode, result.stdout + result.stderr
+
+
+def engine_commands(output):
+    prefix = 'Shell command: Rscript '
+    return sorted(line.strip()[len(prefix):] for line in output.splitlines() if line.strip().startswith(prefix))
+
+
+def test_each_model_runs_the_engine_with_its_arguments_over_the_defaults(tmp_path):
+    models = ('groups:\n  ref_level: CTRL/G1/StrainX\n  covariates: [Sample_Biosource]\n'
+              'strain:\n  condition: Sample_Group\n  ref_level: "100/2/G1/A/StrainY"\n  lfc: 0.5\n  exclude: [SR01]\n')
+    code, output = snakemake(project(tmp_path, models), 'de_all')
+    assert code == 0, output
+    out = 'data/tmp/smallrna/analysis/de/unitas'
+    io = ("{engine} --name={m} --counts=data/tmp/smallrna/quant/unitas/export/mir_counts.tsv "
+          "--features=data/tmp/smallrna/quant/unitas/export/mir_features.tsv --samples=data/tmp/sample_info.tsv "
+          "--results={out}/{m}/results.tsv --volcano={out}/{m}/volcano.pdf --record={out}/{m}/record.json ")
+    assert engine_commands(output) == [
+        io.format(engine=ENGINE, m='groups', out=out) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --covariates=Sample_Biosource '
+        '--filter=filterByExpr --lfc=0 --method=limma-voom --normalization=tmmwsp --ref_level=CTRL/G1/StrainX '
+        f'> {out}/groups/de.log 2>&1',
+        io.format(engine=ENGINE, m='strain', out=out) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --exclude=SR01 '
+        '--filter=filterByExpr --lfc=0.5 --method=limma-voom --normalization=tmmwsp --ref_level=100/2/G1/A/StrainY '
+        f'> {out}/strain/de.log 2>&1']
+
+
+def test_production_neither_reads_models_nor_plans_an_analysis(tmp_path):
+    work = project(tmp_path, update=lambda s: s.update(models_file='missing.yaml', models=['not', 'a', 'mapping']))
+    code, output = snakemake(work, 'multiqc_report', entry=False)
+    assert code == 0, output
+    assert 'smallrna_de' not in output
+
+
+@pytest.mark.parametrize('models, update, message', [
+    ('a:\n  ref_level: x\n', lambda s: s.update(models={'a': {'ref_level': 'y'}}),
+     'model a defined both in models: of the configuration and in models.yaml (models_file): keep one'),
+    ('a:\n  ref_level: x\n  results: elsewhere.tsv\n', None, 'model a: results is set by the rule itself, not by a model'),
+    ('a:\n  ref_level: x\n', lambda s: s['quant'].update(method='mirge3'),
+     'de: quant.method mirge3 selects 0 routes with delivered miRNA tables (an <route>_export rule; none): the analysis needs exactly one'),
+])
+def test_a_model_error_stops_the_analysis_call(tmp_path, models, update, message):
+    code, output = snakemake(project(tmp_path, models, update), 'de_all')
+    assert code != 0
+    assert message in output
+
+
+def test_the_route_comes_from_the_parsed_selection(tmp_path):
+    code, output = snakemake(project(tmp_path, 'a:\n  ref_level: x\n', lambda s: s['quant'].update(method=' mirge3 , unitas')), 'de_all')
+    assert code == 0, output
+    assert '--counts=data/tmp/smallrna/quant/unitas/export/mir_counts.tsv' in output
+
+
+# --- the engine -------------------------------------------------------------------------------------------------------
+
+needs_r = pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite (the sartools image)')
+N, DIFFERENT = 120, 12
+
+
+def write_data(path, design, seed=1, shift=1.5):
+    """Synthetic miRNA tables: negative binomial counts, a fifth of the nonzero ones fractional (a shared read), the first
+    DIFFERENT features higher in `treated` (and `high`), a subject effect, and two arm features with zeros only.
+    `design`: (sample, condition, subject, batch) tuples."""
+    rng = np.random.default_rng(seed)
+    base = rng.lognormal(4, 1.2, N)
+    subjects = sorted({d[2] for d in design})
+    effect = {s: rng.normal(0, 0.4, N) for s in subjects}
+    path.mkdir(parents=True, exist_ok=True)
+    with open(path / 'sample_info.tsv', 'w') as fh:
+        fh.write('Sample_ID\tSample_Group\tsubject\tbatch\n' + ''.join('\t'.join(d) + '\n' for d in design))
+    names = [f'mir-{i}' for i in range(N)]
+    with open(path / 'mir_counts.tsv', 'w') as fh:
+        fh.write('mirna_id\t' + '\t'.join(d[0] for d in design) + '\n')
+        for j, name in enumerate(names):
+            row = []
+            for sample, condition, subject, _ in design:
+                mu = base[j] * np.exp(effect[subject][j]) * (2 ** shift if condition in ('treated', 'high') and j < DIFFERENT else 1)
+                k = int(rng.negative_binomial(10, 10 / (10 + mu)))
+                row.append(k + 0.5 if k and rng.random() < 0.2 else k)
+            fh.write(name + '\t' + '\t'.join(f'{v:g}' for v in row) + '\n')
+        for arm in ('arm-1-5p', 'arm-2-3p'):
+            fh.write(arm + '\t' + '\t'.join('0' for _ in design) + '\n')
+    with open(path / 'mir_features.tsv', 'w') as fh:
+        fh.write('mirna_id\tcounted_in\n' + ''.join(f'{n}\tall\n' for n in names) + 'arm-1-5p\tall_forms\narm-2-3p\tall_forms\n')
+    return path
+
+
+def paired(n=6):
+    return [(f'S{2 * i + j + 1:02d}', c, f'p{i + 1}', f'b{i % 2 + 1}') for i in range(n) for j, c in enumerate(('control', 'treated'))]
+
+
+def between():
+    """Three subjects per condition, two samples of each: the condition varies between subjects."""
+    return [(f'S{6 * g + 2 * i + r + 1:02d}', c, f'{c[0]}{i + 1}', f'b{r + 1}') for g, c in enumerate(('control', 'treated'))
+            for i in range(3) for r in range(2)]
+
+
+DEFAULTS = {'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp', 'filter': 'filterByExpr',
+            'alpha': '0.05', 'adjust': 'BH', 'lfc': '0'}
+
+
+def engine(data, out='out', raw=None, **model):
+    """Run de.R on `data` with the model over DEFAULTS (a value None drops the flag); `raw` replaces all arguments."""
+    flags = {**DEFAULTS, **model}
+    args = raw if raw is not None else (
+        [f'--name=m', f'--counts={data}/mir_counts.tsv', f'--features={data}/mir_features.tsv', f'--samples={data}/sample_info.tsv',
+         f'--results={data}/{out}/results.tsv', f'--volcano={data}/{out}/volcano.pdf', f'--record={data}/{out}/record.json']
+        + [f'--{k}={v}' for k, v in sorted(flags.items()) if v is not None])
+    result = subprocess.run([os.environ['DE_RSCRIPT'], str(ENGINE)] + args, cwd=data, capture_output=True, text=True, timeout=300)
+    return result.returncode, result.stderr
+
+
+def outputs(data, out='out'):
+    with open(data / out / 'results.tsv') as fh:
+        rows = list(csv.DictReader(fh, delimiter='\t'))
+    with open(data / out / 'record.json') as fh:
+        return rows, json.load(fh)
+
+
+@needs_r
+def test_pairs_get_a_fixed_subject_term_and_the_differences_are_found(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, ref_level='control', block='subject')
+    assert code == 0, err
+    rows, record = outputs(data)
+    assert record['design']['block_handling'] == 'fixed term'
+    assert record['design']['columns'][:2] == ['control', 'treated'] and 'subjectp2' in record['design']['columns']
+    assert {r['contrast'] for r in rows} == {'treated - control'}
+    assert not {r['mirna_id'] for r in rows} & {'arm-1-5p', 'arm-2-3p'}
+    assert record['features']['in_table'] == N + 2 and record['features']['countable'] == N
+    called = {r['mirna_id'] for r in rows if r['significant'] == 'TRUE'}
+    truth = {f'mir-{i}' for i in range(DIFFERENT)}
+    assert len(called & truth) >= DIFFERENT - 2 and len(called - truth) <= 1
+    with open(data / 'mir_counts.tsv') as fh:
+        table = list(csv.reader(fh, delimiter='\t'))
+    sums = [sum(float(row[i]) for row in table[1:]) for i in range(1, len(table[0]))]
+    assert record['library_size']['values'] == dict(zip(table[0][1:], sums))
+    assert record['versions']['limma'] and record['versions']['edgeR']
+    assert (data / 'out' / 'volcano.pdf').read_bytes()[:4] == b'%PDF'
+
+
+@needs_r
+def test_repeated_samples_of_subjects_use_the_correlation_within_blocks(tmp_path):
+    data = write_data(tmp_path / 'd', between())
+    code, err = engine(data, ref_level='control', block='subject')
+    assert code == 0, err
+    _, record = outputs(data)
+    assert record['design']['block_handling'] == 'duplicateCorrelation'
+    assert isinstance(record['design']['consensus_correlation'], float)
+    assert record['design']['columns'] == ['control', 'treated']
+
+
+@needs_r
+def test_a_design_that_mixes_pairs_and_single_blocks_stops(tmp_path):
+    design = paired()[:-1]  # p6 has a control only
+    code, err = engine(write_data(tmp_path / 'd', design), ref_level='control', block='subject')
+    assert code == 1
+    assert '--block=subject: 5 blocks hold several levels of' in err and '1 hold one' in err
+
+
+@needs_r
+def test_three_levels_default_and_explicit_contrasts_and_treat(tmp_path):
+    design = [(f'S{4 * g + i + 1:02d}', c, f'q{4 * g + i}', f'b{i % 2 + 1}') for g, c in enumerate(('control', 'low', 'high')) for i in range(4)]
+    data = write_data(tmp_path / 'd', design)
+    code, err = engine(data, ref_level='control', covariates='batch')
+    assert code == 0, err
+    rows, record = outputs(data)
+    assert record['contrasts'] == ['high - control', 'low - control']
+    assert 'batchb2' in record['design']['columns']
+    code, err = engine(data, out='explicit', ref_level='control', contrasts='(low + high)/2 - control,high - low', lfc='0.5', adjust='holm')
+    assert code == 0, err
+    rows, record = outputs(data, 'explicit')
+    assert record['contrasts'] == ['(low + high)/2 - control', 'high - low']
+    assert len(rows) == 2 * record['features']['tested']
+
+
+@needs_r
+@pytest.mark.parametrize('model, message', [
+    ({'level': 'control'}, 'unknown flag --level'),
+    ({'ref_level': 'Control'}, "--ref_level=Control is not a value of 'Sample_Group' (control, treated)"),
+    ({'exclude': 'S01,S03,S05,S07,S09,S11'}, '--ref_level=control has no samples after --subset and --exclude'),
+    ({'contrasts': 'treated - placebo'}, "--contrasts: placebo is not a level of 'Sample_Group'"),
+    ({'subset': "batch == 'b1'", 'contrasts': 'treated - control', 'exclude': 'S02'}, None),
+    ({'subset': 'batch'}, "--subset=batch: must give TRUE or FALSE for every sample"),
+    ({'alpha': 'Inf'}, '--alpha=Inf must be a finite number between 0 and 1'),
+    ({'lfc': '-1'}, '--lfc=-1 must be a finite number of at least 0'),
+    ({'method': 'deseq2'}, '--method=deseq2: this engine fits limma-voom'),
+    ({'filter': 'counts', 'min_count': '5'}, '--filter=counts needs --min_samples'),
+    ({'min_count': '5'}, '--min_count is used only with --filter=counts'),
+    ({'formula': '~ Sample_Group * batch'}, "the term 'Sample_Group:batch' combines the condition with another variable"),
+    ({'formula': '~ batch', 'covariates': 'batch'}, '--formula replaces --covariates: give one of them'),
+    ({'formula': '~ `Sample_Group` + batch'}, None),
+    ({'covariates': 'tissue'}, "--covariates: 'tissue' is not a sample-sheet column"),
+    ({'normalization': None}, 'missing --normalization'),
+])
+def test_the_engine_checks_its_arguments(tmp_path, model, message):
+    code, err = engine(write_data(tmp_path / 'd', paired()), **{'ref_level': 'control', **model})
+    if message is None:
+        assert code == 0, err
+    else:
+        assert code == 1, err
+        assert message in err
+
+
+@needs_r
+def test_contrasts_name_levels_that_are_r_names_while_other_levels_need_not_be(tmp_path):
+    design = [(f'S{4 * g + i + 1:02d}', c, f'q{4 * g + i}', f'b{i % 2 + 1}') for g, c in enumerate(('control', 'treated', 'CTRL/G1')) for i in range(4)]
+    data = write_data(tmp_path / 'd', design)
+    code, err = engine(data, ref_level='control', contrasts='treated - control')
+    assert code == 0, err
+    rows, record = outputs(data)
+    assert record['contrasts'] == ['treated - control'] and {r['contrast'] for r in rows} == {'treated - control'}
+    code, err = engine(data, out='default', ref_level='control')
+    assert code == 0, err
+    assert outputs(data, 'default')[1]['contrasts'] == ['CTRL/G1 - control', 'treated - control']
+    code, err = engine(data, out='bad', ref_level='control', contrasts='CTRL/G1 - control')
+    assert code == 1
+    assert "--contrasts: CTRL is not a level of 'Sample_Group'" in err and 'the levels CTRL/G1 are not R names' in err
+
+
+@needs_r
+def test_a_covariate_nested_in_the_condition_cannot_be_estimated(tmp_path):
+    code, err = engine(write_data(tmp_path / 'd', between()), ref_level='control', covariates='subject')
+    assert code == 1
+    assert 'the design cannot be estimated: ' in err and 'depend on other columns' in err
+
+
+@needs_r
+def test_a_used_sample_without_a_condition_value_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    sheet = (data / 'sample_info.tsv').read_text().replace('S03\tcontrol', 'S03\t')
+    (data / 'sample_info.tsv').write_text(sheet)
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and "'Sample_Group' has no value for S03: leave them out with --exclude or --subset" in err
+    code, err = engine(data, ref_level='control', exclude='S03')
+    assert code == 0, err
+
+
+@needs_r
+def test_flags_must_be_exact_given_once_and_not_empty(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, raw=['--ref_level', 'control'])
+    assert code == 1 and "'--ref_level' is not --<key>=<value>" in err
+    code, err = engine(data, raw=['--alpha=0.05', '--alpha=0.1'])
+    assert code == 1 and '--alpha is given twice' in err
+    code, err = engine(data, ref_level='control', exclude='')
+    assert code == 1 and '--exclude has an empty value: leave the flag out instead' in err
+
+
+def rename_level(data, old, new):
+    sheet = (data / 'sample_info.tsv').read_text().replace(f'\t{old}\t', f'\t{new}\t')
+    (data / 'sample_info.tsv').write_text(sheet)
+
+
+@needs_r
+@pytest.mark.parametrize('level', ['batchb2', '..column1', 'coef3'])
+def test_a_level_named_like_a_design_column_tests_the_same_coefficients(tmp_path, level):
+    """A condition level that shares its name with a covariate's column (batchb2), an internal coefficient name or a
+    former placeholder gives the same results as when it is called treated."""
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, out='treated', ref_level='control', covariates='batch')
+    assert code == 0, err
+    expected = [(r['mirna_id'], r['logFC'], r['P.Value']) for r in outputs(data, 'treated')[0]]
+    rename_level(data, 'treated', level)
+    for out, contrasts in (('default', None), ('explicit', f'{level} - control')):
+        code, err = engine(data, out=out, ref_level='control', covariates='batch', contrasts=contrasts)
+        assert code == 0, err
+        rows, record = outputs(data, out)
+        assert record['design']['columns'] == ['control', level, 'batchb2']
+        assert [(r['mirna_id'], r['logFC'], r['P.Value']) for r in rows] == expected
+
+
+@needs_r
+def test_a_contrast_must_be_a_difference_between_levels(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, ref_level='control', contrasts='treated')
+    assert code == 1 and '--contrasts: treated: not a difference between levels (its weights sum to 1)' in err
+    code, err = engine(data, ref_level='control', contrasts='treated - control,treated - control')
+    assert code == 1 and '--contrasts: treated - control is there twice' in err
+
+
+@needs_r
+def test_a_block_column_named_like_the_internal_condition_stays_a_fixed_term(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    sheet = (data / 'sample_info.tsv').read_text().replace('\tsubject\t', '\t.condition\t')
+    (data / 'sample_info.tsv').write_text(sheet)
+    code, err = engine(data, ref_level='control', block='.condition')
+    assert code == 0, err
+    _, record = outputs(data)
+    assert record['design']['block_handling'] == 'fixed term' and len(record['design']['columns']) == 7
+
+
+@needs_r
+def test_quoted_fields_are_read_as_pandas_writes_them(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    rename_level(data, 'control', '"say ""hi"""')  # pandas' to_csv quotes a field holding a quote and doubles it
+    code, err = engine(data, ref_level='say "hi"')
+    assert code == 0, err
+    assert outputs(data)[1]['contrasts'] == ['treated - say "hi"']
+
+
+@needs_r
+def test_sample_ids_stay_text_in_subset(tmp_path):
+    data = write_data(tmp_path / 'd', [(f'{i:02d}',) + d[1:] for i, d in enumerate(paired(), 1)])
+    code, err = engine(data, ref_level='control', subset="Sample_ID != '01' & Sample_ID != '02'")
+    assert code == 0, err
+    assert outputs(data)[1]['samples']['removed_by_subset'] == ['01', '02']
+
+
+@needs_r
+def test_a_count_column_or_feature_given_twice_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    lines = (data / 'mir_counts.tsv').read_text().splitlines()
+    (data / 'mir_counts.tsv').write_text('\n'.join([lines[0].replace('S02', 'S01')] + lines[1:]) + '\n')
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and 'mir_counts.tsv: S01 there twice' in err
+    (data / 'mir_counts.tsv').write_text('\n'.join(lines + [lines[1]]) + '\n')
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and 'mir_counts.tsv: mir-0 there twice' in err
+
+
+@needs_r
+def test_the_record_names_the_engine(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    assert engine(data, ref_level='control')[0] == 0
+    assert outputs(data)[1]['engine'] == {'path': str(ENGINE), 'md5': hashlib.md5(ENGINE.read_bytes()).hexdigest()}
