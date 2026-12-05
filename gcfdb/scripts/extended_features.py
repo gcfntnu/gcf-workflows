@@ -12,15 +12,16 @@ An arm on a sequence the genome names without `chr` (`chr1` for `1`, `chrM` for 
 Features (--out-features, TSV, one row per feature): feature, name, biotype (the GTF's gene_biotype; `mature_miRNA`
 for an arm), source (the row's `source` attribute, else --gtf-source; `miRBase <--release>` for an arm), added (1 for
 a gene on a sequence the genome (--genome) lacks: the extended genome's added sequences), mature_sequence (the added
-sequence of a genomic tRNA gene's mature tRNA), copy_of (the genome genes an added tRNA sequence copies, comma-separated:
+sequence of a genomic tRNA gene's mature tRNA: named by GtRNAdb's genes, and given to the Ensembl gene an added
+mitochondrial tRNA copies), copy_of (the genome genes an added tRNA sequence copies, comma-separated:
 its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession.
 
 Arms (--out-arms, TSV, one row per arm locus): feature, name, sequence, start, end, strand, mismatches (between the
-genome's sequence at the arm and miRBase's mature sequence, --mature), masked (1 when the arm overlaps a span of the
+genome's sequence at the arm and miRBase's mature sequence of the arm's accession, --mature), masked (1 when the arm overlaps a span of the
 rDNA mask, --mask, BED: those bases are N in the extended genome).
 
-Stops: an arm on a sequence the genome lacks, without a strand or Alias, of a hairpin the GFF3 lacks or with a name
-the mature FASTA lacks; an arm whose genome sequence differs from its mature sequence in length or in more than MAX_MISMATCHES
+Stops: an arm on a sequence the genome lacks or outside it, without a strand or Alias, of a hairpin the GFF3 lacks or
+with an accession the mature FASTA lacks; an arm whose genome sequence differs from its mature sequence in length or in more than MAX_MISMATCHES
 positions (a wrong assembly or wrong coordinates; paralogous loci that miRBase gives one mature sequence differ in a
 base or two, and are kept and recorded); a gene without gene_id, gene_biotype or strand, a gene_id given twice; a
 feature name with a comma or whitespace (featureCounts lists a read's features comma-separated). Outputs appear under
@@ -47,12 +48,13 @@ def fail(message):
 
 
 def read_mature(path):
-    """{name: sequence}, DNA letters, of miRBase's mature FASTA."""
+    """{accession: sequence}, DNA letters, of miRBase's mature FASTA (`>name accession ...`; miRBase 23.1 gives one
+    name to two rat accessions with different sequences)."""
     sequences, name = {}, None
     with open(path) as fh:
         for line in fh:
             if line.startswith('>'):
-                name = line[1:].split()[0]
+                name = line[1:].split()[1]
                 sequences[name] = []
             elif name is not None:
                 sequences[name].append(line.strip().upper().replace('U', 'T'))
@@ -90,8 +92,8 @@ def read_arms(path, mature):
         hairpin_accession, hairpin_name = hairpins[hairpin]
         if fields[6] not in ('+', '-'):
             fail('{}: no strand ({!r})'.format(where, fields[6]))
-        if name not in mature:
-            fail('{}: no mature sequence of that name in the mature FASTA'.format(where))
+        if accession not in mature:
+            fail('{}: no mature sequence of accession {} in the mature FASTA'.format(where, accession))
         arms.append({'feature': '{}@{}'.format(accession, hairpin_accession), 'name': name, 'accession': accession,
                      'hairpin': hairpin_name, 'hairpin_accession': hairpin_accession, 'sequence': fields[0],
                      'start': int(fields[3]), 'end': int(fields[4]), 'strand': fields[6]})
@@ -126,14 +128,14 @@ def check_arms(genome, arms, mature, mask):
         for alias in genome_names(name):
             for arm in by_name.pop(alias, []):
                 arm['sequence'] = name
-                if arm['end'] > len(sequence):
-                    problems.append('{} at {}:{}-{} lies beyond the end of {} ({} bases)'.format(
+                if not 1 <= arm['start'] <= arm['end'] <= len(sequence):
+                    problems.append('{} at {}:{}-{} lies outside {} ({} bases)'.format(
                         arm['name'], name, arm['start'], arm['end'], name, len(sequence)))
                     continue
                 found = sequence[arm['start'] - 1:arm['end']]
                 if arm['strand'] == '-':
                     found = found.translate(COMPLEMENT)[::-1]
-                expected = mature[arm['name']]
+                expected = mature[arm['accession']]
                 mismatches = sum(a != b for a, b in zip(found, expected)) if len(found) == len(expected) else None
                 if mismatches is None or mismatches > MAX_MISMATCHES:
                     problems.append('{} at {}:{}-{}{}: the genome reads {}, miRBase {}'.format(
@@ -205,6 +207,11 @@ def main():
     arms = read_arms(args.arms, mature)
     genome = check_arms(args.genome, arms, mature, read_mask(args.mask))
     genes = read_genes(args.gtf, genome, args.gtf_source)
+    by_id = {feature['feature']: feature for feature, _ in genes}
+    for feature, _ in genes:  # Ensembl's Mt_tRNA genes learn their added copy from it (GtRNAdb's genes name theirs)
+        for gene_id in filter(None, feature['copy_of'].split(',')):
+            if gene_id in by_id and not by_id[gene_id]['mature_sequence']:
+                by_id[gene_id]['mature_sequence'] = feature['feature']
     features, saf = [], []
     for feature, row in genes:
         features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', ''])

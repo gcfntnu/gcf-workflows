@@ -26,6 +26,8 @@ MATURE = {'hsa-miR-1-5p': GENOME['1'][19:41],                  # chr1:20-41 +
           'hsa-miR-1-3p': revcomp(GENOME['1'][59:81]),         # chr1:60-81 -
           'hsa-miR-2-5p': GENOME['2'][99:121],                 # chr2:100-121 +, also the paralog's arm
           'hsa-miR-3-5p': GENOME['MT'][9:31]}                  # chrM:10-31 +
+ACCESSIONS = {'hsa-miR-1-5p': 'MIMAT0000001', 'hsa-miR-1-3p': 'MIMAT0000002', 'hsa-miR-2-5p': 'MIMAT0000003',
+              'hsa-miR-3-5p': 'MIMAT0000004'}
 PARALOG = GENOME['1'][199:221]                                 # chr1:200-221 +, the paralog's arm in the genome
 MATURE['hsa-miR-2-5p'] = PARALOG[:-1] + ('A' if PARALOG[-1] != 'A' else 'C')  # the paralog differs in its last base
 GENOME['2'] = GENOME['2'][:99] + MATURE['hsa-miR-2-5p'] + GENOME['2'][121:]   # chr2's copy is exact
@@ -56,6 +58,7 @@ GTF = ('#!genome-build test\n'
        + gtf_row('1', 'transcript', 1, 150, '+', 'gene_id "G1"; transcript_id "T1"; gene_biotype "lncRNA";')
        + gtf_row('1', 'exon', 1, 150, '+', 'gene_id "G1"; transcript_id "T1"; gene_biotype "lncRNA";')
        + gtf_row('2', 'gene', 10, 80, '-', 'gene_id "G2"; gene_biotype "protein_coding";')
+       + gtf_row('MT', 'gene', 40, 112, '+', 'gene_id "G9"; gene_name "MT-TF"; gene_biotype "Mt_tRNA";')
        + gtf_row('1', 'gene', 250, 290, '-', 'gene_id "tRNA-Ala-AGC-1-1"; gene_name "tRNA-Ala-AGC-1-1"; gene_biotype "tRNA"; '
                  'compartment "nuclear"; source "GtRNAdb test"; mature_sequence "tRNA-Ala-AGC-1-1_CCA";')
        + gtf_row('rDNA_45S', 'gene', 1, 100, '+', 'gene_id "45S-18S"; gene_name "45S-18S"; gene_biotype "rRNA"; '
@@ -66,8 +69,8 @@ GTF = ('#!genome-build test\n'
                  'source "Ensembl 0"; ensembl_gene_id "G9";'))
 
 
-def fasta_text(records, width=60):
-    return ''.join('>{} description\n'.format(n) + ''.join(s[i:i + width] + '\n' for i in range(0, len(s), width))
+def fasta_text(records, width=60, accessions=None):
+    return ''.join('>{} {}\n'.format(n, (accessions or {}).get(n, 'description')) + ''.join(s[i:i + width] + '\n' for i in range(0, len(s), width))
                    for n, s in records.items())
 
 
@@ -83,11 +86,12 @@ class ExtendedFeaturesTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def run_script(self, arms=ARMS, gtf=GTF, mature=None, genome=None, mask='2\t5\t15\nMT\t25\t40\n'):
+    def run_script(self, arms=ARMS, gtf=GTF, mature=None, genome=None, mask='2\t5\t15\nMT\t25\t40\n', mature_after=''):
         t = self.tmp
         (t / 'arms.gff3').write_text(arms)
         (t / 'genes.gtf').write_text(gtf)
-        (t / 'mature.fa').write_text(fasta_text({n: s.replace('T', 'U') for n, s in (mature or MATURE).items()}, width=80))
+        (t / 'mature.fa').write_text(fasta_text({n: s.replace('T', 'U') for n, s in (mature or MATURE).items()}, width=80,
+                                                                accessions={n: a + ' Homo sapiens ' + n[4:] for n, a in ACCESSIONS.items()}) + mature_after)
         (t / 'genome.fa').write_text(fasta_text(genome or GENOME))
         (t / 'mask.bed').write_text(mask)
         return subprocess.run([sys.executable, str(SCRIPT), '--gtf', t / 'genes.gtf', '--arms', t / 'arms.gff3', '--mature',
@@ -104,13 +108,13 @@ class ExtendedFeaturesTest(unittest.TestCase):
         result = self.run_script()
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(read_tsv(self.tmp / 'out.saf'), [dict(zip(('GeneID', 'Chr', 'Start', 'End', 'Strand'), row)) for row in (
-            ('G1', '1', '1', '150', '+'), ('G2', '2', '10', '80', '-'), ('tRNA-Ala-AGC-1-1', '1', '250', '290', '-'),
+            ('G1', '1', '1', '150', '+'), ('G2', '2', '10', '80', '-'), ('G9', 'MT', '40', '112', '+'), ('tRNA-Ala-AGC-1-1', '1', '250', '290', '-'),
             ('45S-18S', 'rDNA_45S', '1', '100', '+'), ('tRNA-Ala-AGC-1-1_CCA', 'tRNA-Ala-AGC-1-1_CCA', '1', '75', '+'),
             ('MT-TF_CCA', 'MT-TF_CCA', '1', '73', '+'),
             ('MIMAT0000001@MI0000001', '1', '20', '41', '+'), ('MIMAT0000002@MI0000001', '1', '60', '81', '-'),
             ('MIMAT0000003@MI0000002', '2', '100', '121', '+'), ('MIMAT0000003@MI0000003', '1', '200', '221', '+'),
             ('MIMAT0000004@MI0000004', 'MT', '10', '31', '+'))])
-        self.assertIn('genes: 6 (3 on added sequences); arms: 5 loci of 5 features, 4 exact, 1 with 1-2 mismatches '
+        self.assertIn('genes: 7 (3 on added sequences); arms: 5 loci of 5 features, 4 exact, 1 with 1-2 mismatches '
                       '(hsa-miR-2-5p), 1 in masked spans', result.stdout)
 
     def test_features_name_their_biotype_source_added_sequence_and_mirbase_accessions(self):
@@ -123,6 +127,7 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assertEqual(rows['G2']['name'], 'G2')  # a gene without gene_name keeps its id
         self.assertEqual([rows[f]['added'] for f in ('tRNA-Ala-AGC-1-1', '45S-18S', 'tRNA-Ala-AGC-1-1_CCA')], ['0', '1', '1'])
         self.assertEqual(rows['tRNA-Ala-AGC-1-1']['mature_sequence'], 'tRNA-Ala-AGC-1-1_CCA')
+        self.assertEqual(rows['G9']['mature_sequence'], 'MT-TF_CCA')  # an Ensembl Mt_tRNA gene learns its copy from it
         # an added tRNA names the genome genes it copies: GtRNAdb's members, or the Ensembl gene of a mitochondrial one
         self.assertEqual([rows[f]['copy_of'] for f in ('tRNA-Ala-AGC-1-1_CCA', 'MT-TF_CCA')], ['tRNA-Ala-AGC-1-1,tRNA-Ala-AGC-1-2', 'G9'])
         self.assertEqual(rows['45S-18S']['source'], 'GenBank test')
@@ -170,9 +175,10 @@ class ExtendedFeaturesTest(unittest.TestCase):
         mature = dict(MATURE, **{'hsa-miR-1-5p': MATURE['hsa-miR-1-5p'] + 'A'})
         self.assert_stops(self.run_script(mature=mature), 'hsa-miR-1-5p at 1:20-41+: the genome reads')
 
-    def test_an_arm_beyond_the_end_of_its_sequence_stops(self):
+    def test_an_arm_outside_its_sequence_stops(self):
         arms = ARMS.replace('\tmiRNA\t10\t31\t', '\tmiRNA\t110\t131\t')
-        self.assert_stops(self.run_script(arms=arms), 'hsa-miR-3-5p at MT:110-131 lies beyond the end of MT (120 bases)')
+        self.assert_stops(self.run_script(arms=arms), 'hsa-miR-3-5p at MT:110-131 lies outside MT (120 bases)')
+        self.assert_stops(self.run_script(arms=ARMS.replace('\tmiRNA\t10\t31\t', '\tmiRNA\t-9\t12\t')), 'hsa-miR-3-5p at MT:-9-12 lies outside MT')
 
     def test_an_arm_without_strand_stops(self):
         arms = ARMS.replace('\t20\t41\t.\t+\t', '\t20\t41\t.\t.\t')
@@ -182,7 +188,13 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assert_stops(self.run_script(arms=ARMS.replace('Derives_from=MI0000004', 'Derives_from=MI0000009')),
                           '(hsa-miR-3-5p): its hairpin MI0000009 is not in the GFF3')
         mature = {n: s for n, s in MATURE.items() if n != 'hsa-miR-3-5p'}
-        self.assert_stops(self.run_script(mature=mature), '(hsa-miR-3-5p): no mature sequence of that name in the mature FASTA')
+        self.assert_stops(self.run_script(mature=mature), '(hsa-miR-3-5p): no mature sequence of accession MIMAT0000004 in the mature FASTA')
+
+    def test_arms_are_checked_against_their_accessions_sequence(self):
+        """miRBase 23.1 gives one name to two rat accessions with different sequences: the arm's accession decides."""
+        result = self.run_script(mature_after='>hsa-miR-1-5p MIMAT0000099 Homo sapiens miR-1-5p\nUUUUUUUUUUUUUUUUUUUUUU\n')
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('4 exact', result.stdout)
 
     def test_genes_need_an_id_a_biotype_and_a_strand_once(self):
         self.assert_stops(self.run_script(gtf=GTF.replace(' gene_biotype "protein_coding";', '')),
