@@ -368,7 +368,7 @@ modalities sharing `obs`.
 - `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet and `reference.tsv` to
   `unitas.h5mu`, written only when it passes the validator.
 - Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1), and delivered as
-  `bfq/exprs/unitas.h5mu`.
+  `bfq/exprs/unitas.h5mu` when UNITAS is the delivered route.
 - `unitas_export` (`smallrna_mudata.py export`): the tables for delivery, from a valid object (#560, #555), a row per
   feature and a column per sample:
   - `mir_counts.tsv` (`mod['mirna'].X` of every feature whose `counted_in` is not `none`), `mir_features.tsv`
@@ -382,4 +382,6 @@ modalities sharing `obs`.
   biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
   (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The
   report's PCA and highly-expressed figures read `mod['mirna']`.
+- Delivery (`bfq_level2_exprs`, #555) links the tables of the one route `quant.method` names into `bfq/exprs/`, with
+  its object and `quant/<route>/settings.tsv`; with both routes listed it stops, while `quant_all` runs both.
 - What UNITAS's counting leaves in the object, and what the placement limits: [UNITAS counting limitations](../README.md#unitas-counting-limitations) (#561).

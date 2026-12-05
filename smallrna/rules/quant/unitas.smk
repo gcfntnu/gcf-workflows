@@ -133,30 +133,6 @@ rule unitas_isomirtable:
     shell:
         'python {params.script} {input} --min-count {params.min_count} --output {output.counts}'
 
-# tRNA reads per isoacceptor, nuclear and mitochondrial, pre-tRNA fragments included: UNITAS's fractionated counts,
-# checked to add up to each sample's tRNA class (#558); mitochondrial tRNAs known by the dump's Mt_tRNA records (#627).
-rule unitas_trftable:
-    input:
-        db = rules.unitas_db.output.db,
-        tables = expand(rules.unitas.output.trftable_ext, sample=SAMPLES),
-        summaries = expand(rules.unitas.output.annotation, sample=SAMPLES)
-    params:
-        script = src_gcf('scripts/unitas_trftable.py')
-    output:
-        join(QUANT_INTERIM, 'unitas', 'trf_counts.tsv')
-    shell:
-        'python {params.script:q} --dump {input.db:q} --tables {input.tables:q} --summaries {input.summaries:q} --output {output:q}'
-        
-rule unitas_isotrftable:
-    input:
-        expand(rules.unitas.output.trftable_ext, sample=SAMPLES)
-    params:
-        script = src_gcf('scripts/unitas_isotrftable.py')
-    output:
-        join(QUANT_INTERIM, 'unitas', 'isotrf_counts.tsv')
-    shell:
-        'python {params.script} {input} > {output}'
-
 rule unitas_allhits:
     input:
         expand(rules.unitas.output.target_hits, sample=SAMPLES)
@@ -181,37 +157,6 @@ rule unitas_modifications:
     shell:
         'python {params.script} -o {params.outdir} {input}'
         
-# Read composition per sample from UNITAS's class summaries. Y RNA that Ensembl files under another class (human RNY5 and
-# a mouse Rny1 gene under lncRNA, rat's Y_RNA class) is moved to misc_RNA from the reads' targets (#423), so the three
-# species report Y RNA in one place; unitas_misc_rna.py applies the same rule to the families.
-rule unitas_annotations:
-    input:
-        annotation = expand(rules.unitas.output.annotation, sample=SAMPLES),
-        target_hits = expand(rules.unitas.output.target_hits, sample=SAMPLES)
-    params:
-        script = src_gcf('scripts/unitas_annotations.py')
-    output:
-        join(QUANT_INTERIM, 'unitas', 'annotations.tsv')
-    shell:
-        'python {params.script:q} {input.annotation:q} --hits-per-target {input.target_hits:q} > {output:q}'
-
-# misc_RNA reads by gene family (Y RNA, 7SK, 7SL, other) from the targets each sample's reads hit (#379), checked
-# against the misc_RNA class of annotations.tsv. A failed check stops this rule, quant_all (unitas_all), the rule that
-# delivers its outputs (bfq_level2_unitas_misc_rna) and so bfq_all and multiqc_report; annotations.tsv and the other
-# UNITAS tables do not depend on it.
-rule unitas_misc_rna:
-    input:
-        annotations = rules.unitas_annotations.output,
-        target_hits = expand(rules.unitas.output.target_hits, sample=SAMPLES)
-    output:
-        table = join(QUANT_INTERIM, 'unitas', 'misc_rna_families.tsv'),
-        mqc = join(QUANT_INTERIM, 'unitas', 'unitas_misc_rna_mqc.yaml')
-    params:
-        script = src_gcf('scripts/unitas_misc_rna.py')
-    shell:
-        'python {params.script:q} --annotations {input.annotations:q} --hits-per-target {input.target_hits:q} '
-        '--table {output.table:q} --mqc {output.mqc:q}'
-
 rule unitas_allfeatures:
     input:
         expand(rules.unitas.output.full_annotation, sample=SAMPLES)
@@ -459,12 +404,8 @@ rule unitas_all:
     input:
         rules.unitas_reference.output,
         rules.unitas_mirtable.output,
-        rules.unitas_trftable.output,
         rules.unitas_isomirtable.output,
-        rules.unitas_isotrftable.output,
         rules.unitas_modifications.output,
-        rules.unitas_annotations.output,
-        rules.unitas_misc_rna.output,
         rules.unitas_mudata.output,
         rules.unitas_mirtop.output if UNITAS_MIRNA_DB == 'mirbase' else []
 

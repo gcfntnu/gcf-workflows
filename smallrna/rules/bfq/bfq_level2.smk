@@ -1,81 +1,118 @@
 import shlex
 
-# The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).
-rule bfq_level2_pca:
-    input:
-        rules.unitas_mudata.output
-    output:
-        join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml')
-    params:
-        script = src_gcf('scripts/plotpca.py')
-    container:
-        'docker://' + config['docker']['scanpy']    
-    shell:
-        'python {params.script} '
-        '--recipe smallrna '
-        '--input {input} '
-        '--output {output} '
+# Delivery takes one quantification route (#555). quant.method may list both routes, so that quant_all runs them side
+# by side, but a delivery holds one route's tables: with more than one route listed (or one the workflow lacks) bfq_all
+# and multiqc_report stop when they are planned (the input of bfq_route), not at load, so quant_all still runs.
+BFQ_ROUTE = QUANT_SELECTED[0] if len(QUANT_SELECTED) == 1 and QUANT_SELECTED[0] in QUANT_METHODS else None
+# What a route delivers that the other does not, so what an earlier delivery of the other route leaves in bfq/
+BFQ_ROUTE_ONLY = {'unitas': [join(BFQ_INTERIM, 'exprs', name) for name in ('unitas.h5mu', 'trf_counts.tsv', 'trf_fragment_counts.tsv',
+                                                                           'trf_fragment_absolute.tsv', 'isomirs.mirtop.gff')]
+                            + [join(BFQ_INTERIM, 'logs', 'unitas')],
+                  'biocore': [join(BFQ_INTERIM, 'exprs', name) for name in ('biocore.h5mu', 'isomir_loci.tsv')]}
+# Delivered before #555 and retired: bfq_level2_exprs removes these links of an earlier delivery itself.
+BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 'exprs', 'isotrf_counts.tsv'),
+               join(BFQ_INTERIM, 'figs', 'unitas_misc_rna_mqc.yaml')]
+# The tables exported from the route's object (<route>_export outputs, #560, #555): every route's, then the route's own
+BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
+              'misc_rna_families')
+BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute'), 'biocore': ('isomir_loci',)}
 
-rule bfq_level2_mirna_high:
-    input:
-        exprs = rules.unitas_mudata.output
-    params:
-        script = src_gcf('scripts/plot_highly_expressed.py')
-    container:
-        'docker://' + config['docker']['scanpy']
-    output:
-        join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml')
-    shell:
-        'python {params.script} '
-        '{input.exprs} '
-        '--output {output} '
+if BFQ_ROUTE is None:
+    def bfq_one_route(wildcards):
+        quant_all(wildcards)  # a route the workflow lacks stops as it does for quant_all
+        raise ValueError('delivery takes the tables of one quantification route, but quant.method is {!r}: list only the route '
+                         'to deliver ({}); quant_all runs several routes side by side'.format(
+                             config['quant']['method'], ' or '.join(QUANT_METHODS)))
 
-# miRNA and isomiR tables exported from the MuData object, delivered with it (#549, #560); tRNA and class tables from UNITAS.
-rule bfq_level2_exprs:
-    input:
-        rules.unitas_export.output.mir_counts,
-        rules.unitas_export.output.mir_features,
-        rules.unitas_trftable.output,
-        rules.unitas_export.output.isomir_counts,
-        rules.unitas_export.output.isomir_anno,
-        rules.unitas_isotrftable.output,
-        rules.unitas_annotations.output,
-        rules.unitas_mudata.output
-    output:
-        join(BFQ_INTERIM, 'exprs', 'mir_counts.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'mir_features.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'trf_counts.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'isomir_counts.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'isomir_counts_anno.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'isotrf_counts.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'annotations.tsv'),
-        join(BFQ_INTERIM, 'exprs', 'unitas.h5mu')
-    run:
-        for src, dst in zip(input, output):
-            shell('ln -srf {src} {dst}')
-        
-rule bfq_level2_unitas_misc_rna:
-    input:
-        table = rules.unitas_misc_rna.output.table,
-        mqc = rules.unitas_misc_rna.output.mqc
-    output:
-        table = join(BFQ_INTERIM, 'exprs', 'misc_rna_families.tsv'),
-        mqc = join(BFQ_INTERIM, 'figs', 'unitas_misc_rna_mqc.yaml')
-    shell:
-        'ln -srf {input.table:q} {output.table:q} && ln -srf {input.mqc:q} {output.mqc:q}'
+    rule bfq_route:
+        input:
+            bfq_one_route
+        output:
+            join(BFQ_INTERIM, '.route')
+        shell:
+            'touch {output:q}'
+else:
+    BFQ_EXPORT = getattr(rules, BFQ_ROUTE + '_export').output
+    BFQ_MUDATA = getattr(rules, BFQ_ROUTE + '_mudata').output[0]
+    # name: what is delivered, as <route>_export names it; with the object and the route's counting settings (#417)
+    BFQ_DELIVERED = {name: getattr(BFQ_EXPORT, name) for name in BFQ_TABLES + BFQ_ROUTE_TABLES[BFQ_ROUTE]}
+    BFQ_DELIVERED.update(mudata=BFQ_MUDATA, settings=join(QUANT_INTERIM, BFQ_ROUTE, 'settings.tsv'))
 
-rule bfq_level2_unitas:
-    input:
-        expand(rules.unitas.output.html, sample=SAMPLES)
-    output:
-        outdir = directory(join(BFQ_INTERIM, 'logs', 'unitas'))
-    run:
-        for html_result in input:
-            sample_name = os.path.basename(os.path.dirname(html_result))
-            unitas_output_dir = os.path.abspath(os.path.dirname(html_result))
-            bfq_dir = os.path.join(output.outdir, sample_name)
-            os.makedirs(os.path.dirname(bfq_dir), exist_ok=True)
-            os.symlink(os.path.relpath(unitas_output_dir, os.path.dirname(bfq_dir)), bfq_dir)
+    def bfq_leftovers(wildcards):
+        """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, or a
+        retired table that is not a link the workflow made, before the job removes the retired links (#641 review)."""
+        left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
+        if left:
+            raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
+                             'delivered with it: {}; delete those, or select that route again'.format(BFQ_ROUTE, ', '.join(left)))
+        kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
+        if kept:
+            raise ValueError('{} no longer delivered (#555), but not a link the workflow made; move it out of bfq/'.format(
+                ', '.join(kept) + (' is' if len(kept) == 1 else ' are')))
+        return []
+
+    # The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).
+    rule bfq_level2_pca:
+        input:
+            BFQ_MUDATA
+        output:
+            join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml')
+        params:
+            script = src_gcf('scripts/plotpca.py')
+        container:
+            'docker://' + config['docker']['scanpy']
+        shell:
+            'python {params.script} '
+            '--recipe smallrna '
+            '--input {input} '
+            '--output {output} '
+
+    rule bfq_level2_mirna_high:
+        input:
+            exprs = BFQ_MUDATA
+        params:
+            script = src_gcf('scripts/plot_highly_expressed.py')
+        container:
+            'docker://' + config['docker']['scanpy']
+        output:
+            join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml')
+        shell:
+            'python {params.script} '
+            '{input.exprs} '
+            '--output {output} '
+
+    # The route's tables exported from its MuData object and the object itself (#549, #560, #555), and its settings
+    # (#417), linked into exprs/. The links of retired tables (BFQ_RETIRED) are removed; another route's files
+    # (BFQ_ROUTE_ONLY) and a retired file that is not a link stop the job when it is planned (bfq_leftovers).
+    rule bfq_level2_exprs:
+        input:
+            leftovers = bfq_leftovers,
+            **BFQ_DELIVERED
+        output:
+            **{name: join(BFQ_INTERIM, 'exprs', os.path.basename(path)) for name, path in BFQ_DELIVERED.items()}
+        params:
+            retired = BFQ_RETIRED
+        run:
+            for path in params.retired:
+                if os.path.islink(path):
+                    os.remove(path)
+                    print('bfq_level2_exprs: removed {}, which is no longer delivered (#555)'.format(path))
+            for name in BFQ_DELIVERED:
+                shell('ln -srf {} {}'.format(shlex.quote(getattr(input, name)), shlex.quote(getattr(output, name))))
+
+if BFQ_ROUTE == 'unitas':
+    rule bfq_level2_unitas:
+        input:
+            expand(rules.unitas.output.html, sample=SAMPLES)
+        output:
+            outdir = directory(join(BFQ_INTERIM, 'logs', 'unitas'))
+        run:
+            for html_result in input:
+                sample_name = os.path.basename(os.path.dirname(html_result))
+                unitas_output_dir = os.path.abspath(os.path.dirname(html_result))
+                bfq_dir = os.path.join(output.outdir, sample_name)
+                os.makedirs(os.path.dirname(bfq_dir), exist_ok=True)
+                os.symlink(os.path.relpath(unitas_output_dir, os.path.dirname(bfq_dir)), bfq_dir)
 
 rule bfq_level2_mirtrace:
     input:
@@ -112,19 +149,21 @@ rule bfq_level2_logs:
         for src, dst in zip(input, output):
             shell('ln -srf {src} {dst}')
 
-# The PCA section is always rewritten; with too few samples or miRNAs for two components it is a short note.
-BFQ_LEVEL2_ALL = [join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml'),
-                  join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml'),
-                  rules.bfq_level2_unitas_misc_rna.output,
-                  rules.bfq_level2_logs.output,
-                  rules.bfq_level2_exprs.output,
-                  rules.bfq_level2_unitas.output,
+BFQ_LEVEL2_ALL = [rules.bfq_level2_logs.output,
                   rules.bfq_level2_mirtrace.output,
                   rules.bfq_level2_aligned.output]
+if BFQ_ROUTE is None:
+    BFQ_LEVEL2_ALL.append(rules.bfq_route.output)
+else:
+    # The PCA section is always rewritten; with too few samples or miRNAs for two components it is a short note.
+    BFQ_LEVEL2_ALL += [join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml'), join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml'),
+                       rules.bfq_level2_exprs.output]
+if BFQ_ROUTE == 'unitas':
+    BFQ_LEVEL2_ALL.append(rules.bfq_level2_unitas.output)
 BFQ_ALL.extend(BFQ_LEVEL2_ALL)
 
-# The mirtop copy of the route's mirGFF3 (a miRBase dump only), for mirtop and isomiRs (#549)
-if UNITAS_MIRNA_DB == 'mirbase':
+# The mirtop copy of UNITAS's mirGFF3 (a miRBase dump only), for mirtop and isomiRs (#549)
+if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB == 'mirbase':
     rule bfq_level2_mirtop:
         input:
             rules.unitas_mirtop.output
@@ -134,7 +173,7 @@ if UNITAS_MIRNA_DB == 'mirbase':
             'ln -srf {input:q} {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
-else:
+elif BFQ_ROUTE == 'unitas':
     # A project switched to MirGeneDB after a miRBase run: delivery takes bfq/exprs, so the earlier run's mirtop copy
     # would be delivered with the MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
     MIRTOP_STALE = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
