@@ -7,6 +7,7 @@
 # the organisms smallrna runs (gcfdb/unitas.db stops the others at load); its names are defined only for these, so
 # the rules reach them through biocore_references().
 
+import hashlib
 import shlex
 
 BIOCORE_DIR = join(QUANT_INTERIM, 'biocore')
@@ -16,6 +17,22 @@ BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
 # read's records together for the assignment
 BIOCORE_FEATURECOUNTS = '-F SAF -s 1 -O -M -Q 0 -T 1'
 BIOCORE_CLASSES = src_gcf('rna_classes.tsv')
+BIOCORE_CLASSES_READER = src_gcf('scripts/rna_classes.py')
+
+
+def biocore_classes_id():
+    """A digest of the class map and its reader. Both are repository files, which a checkout gives the checkout time: as
+    plain inputs they would rerun every project's assignment, and with its temporary SAMs its alignments (#633, as #438).
+    The rules that read them take them as ancient() inputs and this digest as a parameter, so an edit of either still
+    reruns them."""
+    digest = hashlib.sha256()
+    for path in (BIOCORE_CLASSES, BIOCORE_CLASSES_READER):
+        with open(path, 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    return digest.hexdigest()[:12]
+
+
+BIOCORE_CLASSES_ID = biocore_classes_id()
 BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human, mouse, rat)
 BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
 # The priority alignment (#624): to the extended genome's added sequences and windows around the arms
@@ -247,9 +264,9 @@ rule biocore_assign:
         counts = rules.biocore_collapse.output.counts,
         features = lambda wildcards: biocore_references()['features'],
         saf = lambda wildcards: biocore_references()['saf'],
-        # the class map and its reader: an edit of either reassigns the reads
-        classes = BIOCORE_CLASSES,
-        reader = src_gcf('scripts/rna_classes.py'),
+        # the class map and its reader: an edit of either reassigns the reads (through params.classes_id)
+        classes = ancient(BIOCORE_CLASSES),
+        reader = ancient(BIOCORE_CLASSES_READER),
         spikein = rules.biocore_spikein_align.output if SPIKEIN_NATIVE else []
     output:
         assigned = join(BIOCORE_DIR, '{sample}', 'assigned.tsv.gz'),
@@ -257,6 +274,7 @@ rule biocore_assign:
         loci = temp(join(BIOCORE_DIR, '{sample}', 'loci.tsv.gz'))
     params:
         script = src_gcf('scripts/biocore_assign.py'),
+        classes_id = BIOCORE_CLASSES_ID,
         mt = BIOCORE_MT_SEQUENCE,
         spikein = lambda wildcards, input: '--spikein-sam ' + shlex.quote(str(input.spikein)) if SPIKEIN_NATIVE else ''
     resources:
@@ -287,13 +305,14 @@ rule biocore_tables:
         assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
         loci = expand(rules.biocore_assign.output.loci, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
-        classes = BIOCORE_CLASSES,
-        reader = src_gcf('scripts/rna_classes.py'),
+        classes = ancient(BIOCORE_CLASSES),
+        reader = ancient(BIOCORE_CLASSES_READER),
         spikein = rules.spikein_bowtie_fasta.output if SPIKEIN_NATIVE else []
     output:
         **BIOCORE_TABLES
     params:
         script = src_gcf('scripts/biocore_tables.py'),
+        classes_id = BIOCORE_CLASSES_ID,
         samples = SAMPLES,
         spikein = lambda wildcards, input, output: '--spikein-fasta {} --spikein-counts {}'.format(
             shlex.quote(str(input.spikein)), shlex.quote(output.spikein_counts)) if SPIKEIN_NATIVE else ''
