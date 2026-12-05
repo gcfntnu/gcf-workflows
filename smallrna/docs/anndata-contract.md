@@ -317,8 +317,8 @@ MirGeneDB, so the reference is part of every object.
 
 ## Relation to the single-cell contract
 
-Kept: `X` holds the original, unnormalized counts; the feature axis is the complete universe, zero-count features
-included; identities are explicit and unique and do not come from file names; incomplete coverage is an error, never
+Kept: `X` holds the original, unnormalized counts; the miRNA axis is the complete universe, zero-count features
+included (the isomiR, ncRNA and tRNA-fragment axes are what the route counted, and the class axis its classes); identities are explicit and unique and do not come from file names; incomplete coverage is an error, never
 silent missing values.
 Different: observations are samples (bulk), not cells; there is no filtered/preprocessed pair; the levels are MuData
 modalities sharing `obs`.
