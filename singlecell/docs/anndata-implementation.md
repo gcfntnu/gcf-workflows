@@ -114,8 +114,9 @@ padding. The raw velocity count layers are not normalized by canonical preproces
 
 In R, `anndataR::read_h5ad(path)` reads the filtered object (the `r-analysis` image of
 `docker.config`). `singlecell/.tests/test_anndata_r.py` checks, in CI, that it reads what
-anndata reads: identities, every `obs` and `var` column with its type and missing values,
-and `X` and the layers.
+anndata reads from an object the converter writes with the rule's arguments: identities,
+every `obs` and `var` column with its type and missing values, and `X` and the layers. The
+filtered object has no other slots, and the test fails if the converter starts writing one.
 
 ## 4. Annotation data flow
 

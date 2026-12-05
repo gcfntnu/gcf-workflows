@@ -65,9 +65,9 @@ def assert_same_columns(table, got, where):
 
 
 def assert_same_matrix(got, matrix, where):
-    """R keeps the storage (a sparse matrix stays sparse, so a large one is not densified), holds numbers, and the
-    values agree."""
-    assert got['sparse'] == sp.issparse(matrix) and got['type'] in {'double', 'integer'}, (where, got['sparse'], got['type'])
+    """R keeps the storage (a sparse matrix stays sparse, so a large one is not densified), holds doubles (as the
+    Matrix package does, integer counts included), and the values agree."""
+    assert got['sparse'] == sp.issparse(matrix) and got['type'] == 'double', (where, got['sparse'], got['type'])
     np.testing.assert_allclose(np.array(got['values'], dtype=float), dense(matrix), rtol=1e-12, atol=0, err_msg=str(where))
 
 
