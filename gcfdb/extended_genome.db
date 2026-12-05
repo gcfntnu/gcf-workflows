@@ -63,4 +63,5 @@ if ORG in RDNA_UNITS:
     rule extended_genome_all:
         input:
             rules.extended_genome.output,
-            join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME + '.1.bt2')
+            expand(join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME + '.{part}.bt2'),
+                   part=('1', '2', '3', '4', 'rev.1', 'rev.2'))

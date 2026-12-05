@@ -125,7 +125,7 @@ class ExtendedGenomeTest(unittest.TestCase):
                           tyr['mature_sequence']),
                          ('"tRNA"', '"nuclear"', '"GtRNAdb hg38"', '"Tyr"', '"GTA"', '"tRNA-Tyr-GTA-1-1_CCA"'))
         exons = [(r[3], r[4], attrs(r[8])['exon_number']) for r in self.gtf_rows('exon')
-                 if attrs(r[8])['gene_id'] == '"tRNA-Tyr-GTA-1-1"']
+                 if attrs(r[8])['transcript_id'] == '"tRNA-Tyr-GTA-1-1.t1"']
         self.assertEqual(exons, [('355', '391', '"1"'), ('301', '336', '"2"')])  # minus strand: in transcript order, as Ensembl
         merged = attrs(genes['tRNA-Ala-AGC-2-1_CCA'][8])
         self.assertEqual(merged['members'], '"tRNA-Ala-AGC-2-1,tRNA-Ala-AGC-7-1,tRNA-Ala-AGC-10-1"')
@@ -139,7 +139,7 @@ class ExtendedGenomeTest(unittest.TestCase):
                          ('rDNA_45S', '101', '200', '"rRNA"', '"GenBank KY000001.1:1-300"'))
         transcripts = [attrs(r[8]) for r in self.gtf_rows('transcript') if r[1] == 'gcfdb']
         self.assertEqual(len(transcripts), len(genes))
-        self.assertTrue(all(t['transcript_id'] == t['gene_id'] and t['transcript_biotype'] == t['gene_biotype']
+        self.assertTrue(all(t['transcript_id'] == t['gene_id'][:-1] + '.t1"' and t['transcript_biotype'] == t['gene_biotype']
                             for t in transcripts))
 
     def assert_stops(self, message):

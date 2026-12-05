@@ -12,7 +12,7 @@ lengths, then, 60 bases a line:
   minus strand) with CCA added, named after its gene_name with `_CCA` added.
 
 GTF (--out-gtf): the genome's GTF (--gtf) unchanged, then, in Ensembl's gene/transcript/exon layout with source
-`gcfdb`:
+`gcfdb` (one transcript per gene, `<gene_id>.t1`):
 - GtRNAdb's genomic tRNA genes (--trna-bed, BED12 on the genome's sequence names; Ensembl's GTF has no nuclear tRNA
   genes), biotype tRNA, introns as gaps between exons, `mature_sequence` naming the added sequence of their mature
   tRNA;
@@ -182,10 +182,11 @@ def check_on_genome(what, sequence, start, end, lengths):
 
 
 def gtf_rows(sequence, strand, exons, gene_id, biotype, extra):
-    """Gene, transcript and exon rows; `exons` [(start, end)] 1-based closed, in genome order."""
+    """Gene, transcript and exon rows; `exons` [(start, end)] 1-based closed, in genome order. The transcript is
+    `<gene_id>.t1`, as importers with one ID space for genes and transcripts need distinct IDs."""
     common = [('gene_id', gene_id), ('gene_name', gene_id), ('gene_biotype', biotype)] + extra
-    transcript = [('gene_id', gene_id), ('transcript_id', gene_id), ('gene_name', gene_id), ('gene_biotype', biotype),
-                  ('transcript_name', gene_id), ('transcript_biotype', biotype)] + extra
+    transcript = [('gene_id', gene_id), ('transcript_id', gene_id + '.t1'), ('gene_name', gene_id), ('gene_biotype', biotype),
+                  ('transcript_name', gene_id + '.t1'), ('transcript_biotype', biotype)] + extra
 
     def row(kind, start, end, pairs):
         return '\t'.join([sequence, 'gcfdb', kind, str(start), str(end), '.', strand, '.',
