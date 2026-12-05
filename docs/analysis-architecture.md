@@ -20,11 +20,14 @@ towards these principles when it is next reworked.
    - exposure (library sizes) that cannot be derived from the object itself;
    - the measurement semantics that analyses need.
 
-   Execution provenance and QC stay outside the object.
+   Standalone QC reports and workflow logs stay outside the object; observation-level QC decisions and the provenance
+   of a representation can be part of it.
 3. **One metadata model with explicit relationships.**
    - Biological sample, technical library, observation and feature are entities.
-   - Their relationships are explicit and may be one-to-one, many-to-one or one-to-many: several libraries per sample,
-     several samples per library, pseudobulk and other observations aggregated from many cells or libraries. No
+   - Their relationships are explicit, with their cardinality stated.
+     Samples and libraries may be many-to-many: several libraries per sample, several samples per library.
+     A single-cell observation (a barcode) belongs to one sample and one library, as the single-cell contract
+     requires; a derived observation, such as a pseudobulk, may come from many cells, libraries or samples, so no
      observation is assumed to have exactly one library.
    - The replicate unit is explicit.
    - The [single-cell metadata contract](../singlecell/docs/metadata-contract.md) is the starting point for a
@@ -149,9 +152,9 @@ Dependencies that genuinely exist:
 | Types | small RNA types sample columns by pandas inference | typed ingestion, values as written (#604, #549) |
 | Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
 | Readers | Python; R untested | tested readers in both (#604, gcf-docker#69) |
-| Bulk RNA-seq | count tables; SARTools differential expression | MuData (#605); recurring analyses (#548) |
-| Production boundary | an analysis entry includes the project's production Snakefile | production outputs protected (#548) |
-| Model specification | flat keys; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
+| Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
+| Production boundary | an analysis entry includes the project's production Snakefile, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first) | production outputs protected (#548) |
+| Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
 | Small-RNA differential expression | reads the delivered tables | reworked on the object (#564) |
 
 ## Validation
