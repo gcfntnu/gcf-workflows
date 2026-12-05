@@ -24,6 +24,9 @@ include:
 # The 45S rDNA unit and the genome's copies of it (#585); built by nothing in the workflow yet.
 include:
     join(GCFDB_DIR, 'rdna_genome.db')
+# The genome extended with the 45S unit and mature tRNAs, rDNA copies masked (#585); built by nothing in the workflow yet.
+include:
+    join(GCFDB_DIR, 'extended_genome.db')
 include:
     join(GCFDB_DIR, 'mirbase_names.db')
 include:

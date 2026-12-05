@@ -1,5 +1,6 @@
 """Unsupported small-RNA routes stop at workflow load instead of failing mid-run."""
 import os
+import re
 import shlex
 from pathlib import Path
 import shutil
@@ -330,6 +331,30 @@ def test_rdna_mask_is_planned_on_the_genome_only_when_asked(tmp_path, update, re
     returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule rdna' not in output
+
+
+@pytest.mark.parametrize('update, ref, gtrnadb_set, release', [
+    (human, 'release-116/homo_sapiens/GRCh38', 'hg38', '116'),
+    (lambda settings: None, 'release-116/mus_musculus/GRCm39', 'mm39', '116'),
+    (rat, 'release-113/rattus_norvegicus/mRatBN7.2', 'rn7', '113')], ids=['human', 'mouse', 'rat'])
+def test_extended_genome_is_planned_beside_the_genome_only_when_asked(tmp_path, update, ref, gtrnadb_set, release):
+    """The extended genome (#585), laid out as the Ensembl reference: FASTA under fasta/, GTF under anno/, built from
+    the genome, its GTF, the rDNA mask and unit and GtRNAdb's genes, and its Bowtie 2 index from the shared rule; the
+    delivery does not request it yet."""
+    returncode, output = dry_run(tmp_path, update, printshell=True, target='extended_genome_all')
+    assert returncode == 0, output
+    build = rule_block(output, 'extended_genome')
+    for path in ('{}/fasta/genome.fa '.format(ref), '{}/anno/genes.gtf '.format(ref), '/mask.bed ', '/unit.fa ', '/unit.gtf ',
+                 '{}/anno/gtrnadb-{}/mature_trnas.fa '.format(ref, gtrnadb_set), '{}/anno/gtrnadb-{}/trna_genes.bed '.format(ref, gtrnadb_set)):
+        assert path in build, path
+    assert re.search(r'--out-fasta \S*{0}/fasta/genome\.extended-([0-9a-f]{{12}})\.fa --out-gtf \S*{0}/anno/genes\.extended-\1\.gtf '
+                     .format(re.escape(ref)), build)
+    assert '--trna-source "GtRNAdb {}" --mt-source "Ensembl {}" '.format(gtrnadb_set, release) in build
+    assert re.search(r'bowtie2-build .*{0}/fasta/(genome\.extended-[0-9a-f]{{12}})\.fa \S*{0}/index/\1/bowtie2/\1\n'
+                     .format(re.escape(ref)), rule_block(output, 'bowtie2_index'))
+    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'rule extended_genome' not in output
 
 
 def test_rat_placement_stops_for_another_mirbase_release(tmp_path):
