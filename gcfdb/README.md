@@ -81,6 +81,13 @@ assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high
 gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
 `gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
 
+### rDNA unit and mask
+
+[`rdna_genome.db`](rdna_genome.db) cuts one annotated 45S rDNA unit per organism (human KY962518.1, mouse
+BK000964.3, rat the chr3 copy of mRatBN7.2) and finds the genome's copies of it as a mask, listing the Ensembl genes
+the mask covers, under the genome's reference directory (target `rdna_mask_all`;
+[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+
 ### Small-RNA quantifier references
 
 The smallrna quantification routes each use their own reference under `EXT_DIR`; the getter files' docstrings give
