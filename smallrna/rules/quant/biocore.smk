@@ -1,0 +1,307 @@
+#-*- mode:snakemake -*-
+# biocore 2.0 (quant.method: biocore; #624, plan in #526): every class from one alignment per sample. The filtered reads
+# collapsed and named by their sequence, Bowtie 2 end to end to the extended genome (#585), featureCounts against its
+# features (#620), each sequence assigned once (scripts/biocore_assign.py; a second alignment to the added sequences
+# and the arms finds the records the -k cap leaves out) and the project's tables written with
+# shared reads split by one rule (scripts/biocore_tables.py, #554). The extended genome exists for human, mouse and rat,
+# the organisms smallrna runs (gcfdb/unitas.db stops the others at load); its names are defined only for these, so
+# the rules reach them through biocore_references().
+
+import shlex
+
+BIOCORE_DIR = join(QUANT_INTERIM, 'biocore')
+# Bowtie 2 end to end, 16-nt seeds, up to 100 alignments per read; evaluated in #526 (E7, E8)
+BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
+# Every alignment annotated, on the read's strand, overlapping features and multi-mapping reads included; -T 1 keeps a
+# read's records together for the assignment
+BIOCORE_FEATURECOUNTS = '-F SAF -s 1 -O -M -Q 0 -T 1'
+BIOCORE_CLASSES = src_gcf('rna_classes.tsv')
+BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human, mouse, rat)
+BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
+# The priority alignment (#624): to the extended genome's added sequences and windows around the arms
+# (scripts/biocore_priority.py), so a read with over 100 genome loci keeps its arm or added sequence. The same settings
+# but every alignment (-a): a capped priority alignment loses arms in low-complexity clusters (mmu-miR-466i-5p), and the
+# reference is small enough (under 1 MB) that -a costs no more than -k 100. A read overlapping an arm fits its window
+# when it is at most BIOCORE_PRIORITY_FLANK bases longer than the overlap.
+BIOCORE_PRIORITY_BOWTIE2 = '-f --reorder -a -L 16 -i S,1,0.50'
+BIOCORE_PRIORITY_FLANK = 200
+BIOCORE_PRIORITY_DIR = join(BIOCORE_DIR, 'priority')
+BIOCORE_PRIORITY_INDEX = join(BIOCORE_PRIORITY_DIR, 'priority')
+# With filter.spikein.quantifier: native, the route estimates the spike-ins itself: the priority alignment's settings
+# (every alignment, so no candidate of a large panel is left out), forward strand only, to the project's spike-in sets
+# (filter/spikein_bowtie.smk combines them), counted before anything else
+BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_PRIORITY_BOWTIE2 + ' --norc'
+BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
+
+
+def biocore_references():
+    """The extended genome's FASTA, Bowtie 2 index prefix and index files, and #620's feature files."""
+    index = join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME)
+    return {'fasta': join(REF_DIR, 'fasta', EXTENDED_GENOME + '.fa'), 'index': index,
+            'index_files': [index + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES],
+            'saf': EXTENDED_FEATURES + '.saf', 'features': EXTENDED_FEATURES + '.tsv'}
+
+
+def biocore_reads(wildcards):
+    """The sample's reads: with native spike-ins the trimmed reads, spike-ins included, otherwise the filtered reads
+    (native_spikein_fastq_pattern). Stops when contaminants are left to UNITAS, which this route does not quantify."""
+    if config['filter']['contaminants']['quantifier'] == 'unitas':
+        raise ValueError('quant.method: biocore does not quantify contaminants; filter.contaminants.quantifier: unitas '
+                         'leaves them to UNITAS')
+    return native_spikein_fastq_pattern().format(sample=wildcards.sample)
+
+
+def biocore_settings():
+    """The settings that decide the route's counting, recorded with its table (quant_settings, #417)."""
+    references = biocore_references()
+    return [('aligner', 'Bowtie 2 end to end ' + BIOCORE_BOWTIE2, 'fixed'),
+            ('priority', 'Bowtie 2 end to end {}, to the added sequences and the arms with {} bases on each side; records with '
+                         'an arm or on an added sequence join'.format(BIOCORE_PRIORITY_BOWTIE2, BIOCORE_PRIORITY_FLANK), 'fixed'),
+            ('reference', os.path.basename(references['index']), 'db.ensembl'),
+            ('features', os.path.basename(EXTENDED_FEATURES), 'db.ensembl, db.mirbase'),
+            ('annotation', 'featureCounts ' + BIOCORE_FEATURECOUNTS, 'fixed'),
+            ('usable', 'best-scoring, no indels: templated, or at most 2 mismatches in the last 3 bases; else the tRNA '
+                       'rule (CCA end set aside, 1 mismatch)', 'fixed'),
+            ('assignment', 'miRNA arms first; added sequences win ties; class map precedence, majority-structured '
+                           'across loci; mitochondrial features by largest overlap', 'fixed'),
+            ('classes', os.path.basename(BIOCORE_CLASSES), 'fixed'),
+            ('spike-ins', 'estimated: Bowtie 2 ' + BIOCORE_SPIKEIN_BOWTIE2 + ', counted first' if SPIKEIN_NATIVE
+             else 'removed before quantification by bowtie' if SPIKEIN_ACTIVE else 'none', 'filter.spikein'),
+            ('sharing', 'pooled-proportional over the project\'s samples (#554)', 'fixed')]
+
+
+rule biocore_collapse:
+    input:
+        fastq = biocore_reads
+    output:
+        fasta = temp(join(BIOCORE_DIR, '{sample}', 'collapsed.fa')),
+        counts = join(BIOCORE_DIR, '{sample}', 'collapsed.tsv')
+    params:
+        script = src_gcf('scripts/biocore_collapse.py')
+    resources:
+        mem_mb = mem_from_reads(2000, 2)
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_collapse', '{sample}.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --fastq {input.fastq:q} --fasta {output.fasta:q} --counts {output.counts:q}'
+
+
+rule biocore_align:
+    input:
+        fasta = rules.biocore_collapse.output.fasta,
+        index = lambda wildcards: biocore_references()['index_files']
+    output:
+        temp(join(BIOCORE_DIR, '{sample}', 'aligned.sam'))
+    params:
+        index = lambda wildcards: biocore_references()['index'],
+        args = BIOCORE_BOWTIE2
+    threads:
+        8
+    resources:
+        mem_mb = 8000
+    log:
+        join(BIOCORE_DIR, 'logs', '{sample}.bowtie2.log')
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_align', '{sample}.tsv')
+    container:
+        'docker://' + config['docker']['smallrna_bowtie2']
+    shell:
+        # Bowtie 2 stops on an empty FASTA: a sample without reads gives an empty SAM
+        'if [ -s {input.fasta:q} ]; then bowtie2 -p {threads} {params.args} -x {params.index:q} -U {input.fasta:q} '
+        '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
+
+
+rule biocore_priority_reference:
+    input:
+        fasta = lambda wildcards: biocore_references()['fasta'],
+        features = lambda wildcards: biocore_references()['features'],
+        saf = lambda wildcards: biocore_references()['saf']
+    output:
+        fasta = join(BIOCORE_PRIORITY_DIR, 'priority.fa'),
+        saf = join(BIOCORE_PRIORITY_DIR, 'priority.saf')
+    params:
+        script = src_gcf('scripts/biocore_priority.py'),
+        flank = BIOCORE_PRIORITY_FLANK
+    resources:
+        mem_mb = 4000
+    log:
+        join(BIOCORE_DIR, 'logs', 'priority.log')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --fasta {input.fasta:q} --features {input.features:q} --saf {input.saf:q} '
+        '--flank {params.flank} --out-fasta {output.fasta:q} --out-saf {output.saf:q} > {log:q} 2>&1'
+
+
+rule biocore_priority_index:
+    input:
+        rules.biocore_priority_reference.output.fasta
+    output:
+        [BIOCORE_PRIORITY_INDEX + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES]
+    params:
+        index = BIOCORE_PRIORITY_INDEX
+    log:
+        join(BIOCORE_DIR, 'logs', 'priority.bowtie2-build.log')
+    container:
+        'docker://' + config['docker']['smallrna_bowtie2']
+    shell:
+        'bowtie2-build {input:q} {params.index:q} > {log:q} 2>&1'
+
+
+rule biocore_priority_align:
+    input:
+        fasta = rules.biocore_collapse.output.fasta,
+        index = rules.biocore_priority_index.output
+    output:
+        temp(join(BIOCORE_DIR, '{sample}', 'priority.sam'))
+    params:
+        index = BIOCORE_PRIORITY_INDEX,
+        args = BIOCORE_PRIORITY_BOWTIE2
+    threads:
+        4
+    resources:
+        mem_mb = 2000
+    log:
+        join(BIOCORE_DIR, 'logs', '{sample}.priority.bowtie2.log')
+    container:
+        'docker://' + config['docker']['smallrna_bowtie2']
+    shell:
+        'if [ -s {input.fasta:q} ]; then bowtie2 -p {threads} {params.args} -x {params.index:q} -U {input.fasta:q} '
+        '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
+
+
+if SPIKEIN_NATIVE:
+    rule biocore_spikein_index:
+        input:
+            rules.spikein_bowtie_fasta.output
+        output:
+            [BIOCORE_SPIKEIN_INDEX + '.' + suffix for suffix in BIOCORE_BT2_SUFFIXES]
+        params:
+            index = BIOCORE_SPIKEIN_INDEX
+        log:
+            join(BIOCORE_DIR, 'logs', 'spikein.bowtie2-build.log')
+        container:
+            'docker://' + config['docker']['smallrna_bowtie2']
+        shell:
+            'bowtie2-build {input:q} {params.index:q} > {log:q} 2>&1'
+
+    rule biocore_spikein_align:
+        input:
+            fasta = rules.biocore_collapse.output.fasta,
+            index = rules.biocore_spikein_index.output
+        output:
+            temp(join(BIOCORE_DIR, '{sample}', 'spikein.sam'))
+        params:
+            index = BIOCORE_SPIKEIN_INDEX,
+            args = BIOCORE_SPIKEIN_BOWTIE2
+        threads:
+            4
+        resources:
+            mem_mb = 2000
+        log:
+            join(BIOCORE_DIR, 'logs', '{sample}.spikein.bowtie2.log')
+        container:
+            'docker://' + config['docker']['smallrna_bowtie2']
+        shell:
+            'if [ -s {input.fasta:q} ]; then bowtie2 -p {threads} {params.args} -x {params.index:q} -U {input.fasta:q} '
+            '> {output:q} 2> {log:q}; else : > {output:q}; echo "no reads" > {log:q}; fi'
+
+
+rule biocore_featurecounts:
+    input:
+        sam = rules.biocore_align.output,
+        saf = lambda wildcards: biocore_references()['saf'],
+        priority = rules.biocore_priority_align.output,
+        priority_saf = rules.biocore_priority_reference.output.saf
+    output:
+        genome = temp(join(BIOCORE_DIR, '{sample}', 'annotated.sam')),
+        priority = temp(join(BIOCORE_DIR, '{sample}', 'annotated.priority.sam'))
+    params:
+        args = BIOCORE_FEATURECOUNTS,
+        workdir = join(BIOCORE_DIR, '{sample}', 'featurecounts')
+    resources:
+        mem_mb = 4000
+    log:
+        join(BIOCORE_DIR, 'logs', '{sample}.featurecounts.log')
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_featurecounts', '{sample}.tsv')
+    container:
+        'docker://' + config['docker']['smallrna_subread']
+    shell:
+        # featureCounts writes the annotated SAM as <input name>.featureCounts.sam under --Rpath
+        'if [ -s {input.sam:q} ]; then mkdir -p {params.workdir:q} && featureCounts {params.args} -a {input.saf:q} '
+        '-o {params.workdir:q}/counts.txt -R SAM --Rpath {params.workdir:q} {input.sam:q} > {log:q} 2>&1 && '
+        'featureCounts {params.args} -a {input.priority_saf:q} -o {params.workdir:q}/priority.txt -R SAM '
+        '--Rpath {params.workdir:q} {input.priority:q} >> {log:q} 2>&1 && '
+        'mv {params.workdir:q}/aligned.sam.featureCounts.sam {output.genome:q} && '
+        'mv {params.workdir:q}/priority.sam.featureCounts.sam {output.priority:q} && rm -r {params.workdir:q}; '
+        'else : > {output.genome:q}; : > {output.priority:q}; echo "no reads" > {log:q}; fi'
+
+
+rule biocore_assign:
+    input:
+        sam = rules.biocore_featurecounts.output.genome,
+        priority = rules.biocore_featurecounts.output.priority,
+        counts = rules.biocore_collapse.output.counts,
+        features = lambda wildcards: biocore_references()['features'],
+        saf = lambda wildcards: biocore_references()['saf'],
+        # the class map and its reader: an edit of either reassigns the reads
+        classes = BIOCORE_CLASSES,
+        reader = src_gcf('scripts/rna_classes.py'),
+        spikein = rules.biocore_spikein_align.output if SPIKEIN_NATIVE else []
+    output:
+        join(BIOCORE_DIR, '{sample}', 'assigned.tsv.gz')
+    params:
+        script = src_gcf('scripts/biocore_assign.py'),
+        mt = BIOCORE_MT_SEQUENCE,
+        spikein = lambda wildcards, input: '--spikein-sam ' + shlex.quote(str(input.spikein)) if SPIKEIN_NATIVE else ''
+    resources:
+        mem_mb = 2000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_assign', '{sample}.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --sam {input.sam:q} --priority-sam {input.priority:q} --counts {input.counts:q} '
+        '--features {input.features:q} '
+        '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} {params.spikein} --output {output:q}'
+
+
+# the spike-in table only when the route estimates them
+BIOCORE_TABLES = {'mir_counts': join(BIOCORE_DIR, 'mir_counts.tsv'), 'isomir_counts': join(BIOCORE_DIR, 'isomir_counts.tsv'),
+                  'class_counts': join(BIOCORE_DIR, 'class_counts.tsv')}
+if SPIKEIN_NATIVE:
+    BIOCORE_TABLES['spikein_counts'] = join(BIOCORE_DIR, 'spikein_counts.tsv')
+
+
+rule biocore_tables:
+    input:
+        assigned = expand(rules.biocore_assign.output, sample=SAMPLES),
+        features = lambda wildcards: biocore_references()['features'],
+        classes = BIOCORE_CLASSES,
+        reader = src_gcf('scripts/rna_classes.py'),
+        spikein = rules.spikein_bowtie_fasta.output if SPIKEIN_NATIVE else []
+    output:
+        **BIOCORE_TABLES
+    params:
+        script = src_gcf('scripts/biocore_tables.py'),
+        samples = SAMPLES,
+        spikein = lambda wildcards, input, output: '--spikein-fasta {} --spikein-counts {}'.format(
+            shlex.quote(str(input.spikein)), shlex.quote(output.spikein_counts)) if SPIKEIN_NATIVE else ''
+    resources:
+        mem_mb = 4000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_tables.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
+        '--classes {input.classes:q} --mir-counts {output.mir_counts:q} --isomir-counts {output.isomir_counts:q} '
+        '--class-counts {output.class_counts:q} {params.spikein}'
+
+
+rule biocore_all:
+    input:
+        rules.biocore_tables.output

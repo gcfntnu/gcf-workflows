@@ -1,0 +1,307 @@
+#!/usr/bin/env python
+"""biocore 2.0's assignment of a sample's reads (#624, plan in #526): each collapsed sequence once, from its Bowtie 2
+alignments to the extended genome (#585) as featureCounts annotated them with the route's features (#620).
+
+Input: featureCounts' per-alignment SAM (--sam; -R SAM, -T 1, so a read's records stay together, in the order of the
+collapsed FASTA), the sample's collapsed counts (--counts, sequence and reads, in the same order; a read is named by
+its sequence), the feature table and SAF of #620 (--features, --saf) and the class map (--classes,
+rna_classes.tsv via rna_classes.py, #623), and featureCounts' SAM of the same reads aligned to the priority reference
+(--priority-sam; biocore_priority.py: the added sequences and windows around the arms). With spike-ins the route
+estimates itself (filter.spikein.quantifier: native), Bowtie 2's SAM of the same reads against the project's
+spike-ins, forward strand only (--spikein-sam).
+
+Bowtie 2 reports at most 100 alignments, an arbitrary choice among more equally good ones, so a repeat-derived read
+can lack its arm or added sequence in the genome alignment. The priority alignment, without a cap, adds them: its
+records that carry an arm or lie on an added sequence join the read's genome records, a window's record at its genome
+position with every feature there (biocore_priority.py), unless the genome alignment already has that alignment. Its
+other records take no part, so a read without an arm or added sequence is assigned from its genome alignment alone.
+
+Per read:
+0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
+   spike-ins (class `spike-in`), whatever its genome alignments.
+1. Usable records: the read's best-scoring alignments (AS) without indels or clipping that are templated (no
+   mismatch) or have at most TAIL_MAX mismatches, all in the read's last TAIL bases (tails). When none is, the tRNA
+   rule: a record on a tRNA feature, best-scoring, without indels, whose mismatches, after setting aside those in the
+   last 3 bases of a read ending in CCA (the non-templated CCA), number at most TRNA_MAX (modified bases read as
+   mismatches). The read's form is the test that passed: templated, tails or trna.
+2. miRNA first: a read with a usable record on a mature arm (biotype mature_miRNA) is a miRNA read, its candidates
+   the mature accessions of those arms (miRBase reuses an accession across hairpins and loci; the rat placement has
+   two hairpins at one place), and nothing else.
+3. Otherwise, among the usable records with a feature, the extended genome's added sequences (the 45S unit, the mature
+   tRNAs) win: when one of these records lies on an added sequence, the genomic ones are set aside (#585: rRNA reads
+   tie with short genomic fragments that no mask reaches). Records without a feature take no part (an antisense
+   alignment to an added tRNA has none).
+4. Each remaining record is a locus. On the mitochondrial sequence (--mt-sequence), where genes abut, a record's
+   features are narrowed to those covering most of the read (an MT-RNR2 5' end read that touches MT-TV stays rRNA);
+   nuclear records keep every feature. A locus's classes are those of its features on the lowest level of the class
+   map; each locus votes for them. Structured classes (levels above mRNA's) outvote host classes whatever their number;
+   the class with the most votes wins, ties go to the lower level and then share. The candidates are the winning
+   classes' features at the loci that voted for them.
+Reads on an Ensembl miRNA gene but on no arm are class `hairpin` (the class map), apart from the miRNA total.
+
+Output (--output, gzipped TSV, one row per sequence of the sample): sequence, reads, status (assigned, no feature: a
+usable record but none with a feature, unusable: aligned without a usable record, unaligned), form, records (the
+read's alignments; Bowtie 2 reports at most 100), candidates and candidate_classes (comma-separated, in step: mature
+accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm features, for its hairpins),
+priority_records (the records the priority alignment added). The
+project step shares a read with several candidates (biocore_tables.py).
+
+Stops: a SAM record of a read that is not next in the counts, a priority or spike-in SAM out of step with it, a read whose records are not together, a count without
+records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
+
+Usage: biocore_assign.py --sam FC.sam --priority-sam FC.priority.sam --counts collapsed.tsv --features features.tsv
+                         --saf features.saf --classes rna_classes.tsv --mt-sequence MT [--spikein-sam spikein.sam]
+                         --output assigned.tsv.gz
+"""
+import argparse
+import collections
+import csv
+import gzip
+import os
+import re
+import sys
+
+import rna_classes
+
+TAIL, TAIL_MAX = 3, 2
+TRNA_MAX = 1
+ARM_BIOTYPE = 'mature_miRNA'
+COLUMNS = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms', 'priority_records')
+MD_PART = re.compile(r'(\d+)|([A-Z])|(\^[A-Z]+)')
+ALL_MATCH = re.compile(r'\d+M')
+Feature = collections.namedtuple('Feature', 'biotype cls level accession added')
+
+
+def fail(message):
+    sys.exit('biocore_assign.py: ' + message)
+
+
+class Record:
+    """One alignment of featureCounts' SAM: the aligner's fields, its AS and MD, and featureCounts' features (XT)."""
+    __slots__ = ('read', 'flag', 'reference', 'position', 'cigar', 'score', 'md', 'features')
+
+    def __init__(self, line):
+        fields = line.rstrip('\n').split('\t')
+        if len(fields) < 11:
+            fail('not a SAM record: {!r}'.format(line[:200]))
+        self.read, self.flag, self.reference, self.position, self.cigar = (fields[0], int(fields[1]), fields[2],
+                                                                           int(fields[3]), fields[5])
+        tags = fields[11:]
+        # featureCounts appends XS:Z (status), XN:i and XT:Z after the aligner's tags; Bowtie 2 has XS:i and XN:i of its own
+        cut = next((i for i, tag in enumerate(tags) if tag.startswith('XS:Z:')), len(tags))
+        self.features = next((tag[5:].split(',') for tag in tags[cut:] if tag.startswith('XT:Z:')), [])
+        self.score = self.md = None
+        for tag in tags[:cut]:
+            if tag.startswith('AS:i:'):
+                value = int(tag[5:])
+                self.score = value - 2 ** 32 if value >= 2 ** 31 else value  # featureCounts writes it unsigned
+            elif tag.startswith('MD:Z:'):
+                self.md = tag[5:]
+
+    @property
+    def mapped(self):
+        return not self.flag & 4
+
+    def mismatches_from_3p(self):
+        """Distances of the mismatches from the read's 3' end (0 = last base), or None for indels or clipping."""
+        if not ALL_MATCH.fullmatch(self.cigar) or self.md is None:
+            return None
+        offsets, i = [], 0
+        for number, base, deletion in MD_PART.findall(self.md):
+            if number:
+                i += int(number)
+            elif base:
+                offsets.append(i)
+                i += 1
+            else:
+                return None
+        length = len(self.read)
+        return [o if self.flag & 16 else length - 1 - o for o in offsets]
+
+
+def groups(path):
+    """(read, [Record]) per read, in file order; a read whose records are not together stops."""
+    seen, current, records = set(), None, []
+    opener = gzip.open if path.endswith('.gz') else open
+    with opener(path, 'rt') as fh:
+        for line in fh:
+            if line.startswith('@'):
+                continue
+            record = Record(line)
+            if record.read != current:
+                if current is not None:
+                    yield current, records
+                if record.read in seen:
+                    fail('{}: the records of read {} are not together (featureCounts must run with -T 1)'.format(path, record.read))
+                seen.add(record.read)
+                current, records = record.read, []
+            records.append(record)
+    if current is not None:
+        yield current, records
+
+
+def with_priority(records, priority, features, added_references):
+    """(the read's records with the priority alignment's, the number added): a priority record joins when it carries an
+    arm or lies on an added sequence and the genome records lack that alignment (reference, position, strand, CIGAR); a
+    window's record (<sequence>@<start>, biocore_priority.py) is moved to its genome position first. A gapped genome
+    record at the same start does not hide an ungapped priority record; step 1 keeps the best-scoring."""
+    loci = {(r.reference, r.position, r.flag & 16, r.cigar) for r in records if r.mapped}
+    joined = []
+    for r in priority:
+        if not r.mapped:
+            continue
+        if r.reference not in added_references:
+            if not any(f in features and features[f].biotype == ARM_BIOTYPE for f in r.features):
+                continue
+            sequence, start = r.reference.rsplit('@', 1)
+            r.reference, r.position = sequence, int(start) + r.position - 1
+        locus = (r.reference, r.position, r.flag & 16, r.cigar)
+        if locus not in loci:
+            loci.add(locus)
+            joined.append(r)
+    return records + joined, len(joined)
+
+
+def usable(records, is_trna):
+    """(form, [Record]): the read's usable records and the test they passed (module text, step 1)."""
+    mapped = [r for r in records if r.mapped and r.score is not None]
+    if not mapped:
+        return None, []
+    best = max(r.score for r in mapped)
+    top = [(r, r.mismatches_from_3p()) for r in mapped if r.score == best]
+    templated = [r for r, d in top if d == []]
+    if templated:
+        return 'templated', templated
+    tails = [r for r, d in top if d and len(d) <= TAIL_MAX and all(x < TAIL for x in d)]
+    if tails:
+        return 'tails', tails
+    cca = records[0].read.endswith('CCA')
+    trna = [r for r, d in top if d is not None and any(is_trna(f) for f in r.features)
+            and len([x for x in d if not (cca and x < 3)]) <= TRNA_MAX]
+    return ('trna', trna) if trna else (None, [])
+
+
+def overlap(start, end, record):
+    stop = record.position + len(record.read) - 1
+    return max(0, min(end, stop) - max(start, record.position) + 1)
+
+
+def assign(records, features, structured, mt_sequence, mt_spans, added_references, spikein=()):
+    """(status, form, candidates, candidate classes, arms) of one read (module text, steps 0-4): features is
+    {feature: Feature}, structured the level of the first host class (mRNA), spikein the read's spike-in records."""
+    def is_trna(feature):
+        return features[feature].cls == 'tRNA'
+    form, on_spikein = usable([r for r in spikein if not r.flag & 16], lambda feature: False)
+    if on_spikein:
+        names = sorted({r.reference for r in on_spikein})
+        return 'assigned', form, names, ['spike-in'] * len(names), []
+    if not any(r.mapped for r in records):
+        return 'unaligned', '', [], [], []
+    for r in records:
+        missing = [f for f in r.features if f not in features]
+        if missing:
+            fail('read {}: features not in the feature table: {}'.format(r.read, ', '.join(missing)))
+    form, kept = usable(records, is_trna)
+    if not kept:
+        return 'unusable', '', [], [], []
+    kept = [r for r in kept if r.features]
+    if not kept:
+        return 'no feature', form, [], [], []
+    arms = sorted({f for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE})
+    if arms:
+        accessions = sorted({features[f].accession for f in arms})
+        return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms
+    if any(r.reference in added_references for r in kept):
+        kept = [r for r in kept if r.reference in added_references]
+    votes, voters, level_of = {}, {}, {}
+    for r in kept:
+        on_locus = r.features
+        if r.reference == mt_sequence and len(on_locus) > 1:
+            cover = {f: max(overlap(s, e, r) for s, e in mt_spans[f]) for f in on_locus}
+            most = max(cover.values())
+            on_locus = [f for f in on_locus if cover[f] == most]
+        top = min(features[f].level for f in on_locus)
+        for cls in {features[f].cls for f in on_locus if features[f].level == top}:
+            votes[cls] = votes.get(cls, 0) + 1
+            level_of[cls] = top
+            voters.setdefault(cls, set()).update(f for f in on_locus if features[f].cls == cls)
+    if any(level_of[c] < structured for c in votes):
+        votes = {c: v for c, v in votes.items() if level_of[c] < structured}
+    most = max(votes.values())
+    tied = [c for c, v in votes.items() if v == most]
+    lowest = min(level_of[c] for c in tied)
+    winners = sorted(c for c in tied if level_of[c] == lowest)
+    candidates = sorted((f, c) for c in winners for f in voters[c])
+    return 'assigned', form, [f for f, _ in candidates], [c for _, c in candidates], []
+
+
+def read_features(path, classes):
+    """{feature: Feature} of #620's feature table, each feature's class and level from the class map."""
+    out = {}
+    with open(path, newline='') as fh:
+        for row in csv.DictReader(fh, delimiter='\t'):
+            cls, level = rna_classes.classify(row['biotype'], row['feature'], classes)
+            out[row['feature']] = Feature(row['biotype'], cls, level, row['mirbase_accession'], row['added'] == '1')
+    return out
+
+
+def read_saf(path, features, mt_sequence):
+    """({mitochondrial feature: [(start, end)]}, the references of the added features)."""
+    mt_spans, references = {}, set()
+    with open(path, newline='') as fh:
+        for row in csv.DictReader(fh, delimiter='\t'):
+            if row['Chr'] == mt_sequence:
+                mt_spans.setdefault(row['GeneID'], []).append((int(row['Start']), int(row['End'])))
+            if row['GeneID'] in features and features[row['GeneID']].added:
+                references.add(row['Chr'])
+    return mt_spans, references
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__.split('\n')[0])
+    for option in ('--sam', '--priority-sam', '--counts', '--features', '--saf', '--classes', '--mt-sequence', '--output'):
+        parser.add_argument(option, required=True)
+    parser.add_argument('--spikein-sam')
+    args = parser.parse_args()
+    features = read_features(args.features, args.classes)
+    structured = rna_classes.level('mRNA', args.classes)
+    mt_spans, added_references = read_saf(args.saf, features, args.mt_sequence)
+    tmp = args.output + '.tmp'
+    with open(args.counts, newline='') as counts_fh, gzip.open(tmp, 'wt') as out:
+        counts = csv.reader(counts_fh, delimiter='\t')
+        if next(counts, None) != ['sequence', 'reads']:
+            fail('{}: header must be sequence, reads'.format(args.counts))
+        out.write('\t'.join(COLUMNS) + '\n')
+        # an empty SAM has no reads, so a truncated one is out of step with the counts
+        spikein = groups(args.spikein_sam) if args.spikein_sam else None
+        priority = groups(args.priority_sam)
+        for read, records in groups(args.sam):
+            row = next(counts, None)
+            if row is None or row[0] != read:
+                fail('{}: read {} is not the next sequence of {} ({})'.format(args.sam, read, args.counts, row and row[0]))
+            name, on_priority = next(priority, (None, ()))
+            if name != read:
+                fail('{}: read {} is not the next read of {} ({})'.format(args.priority_sam, read, args.sam, name))
+            mapped = sum(r.mapped for r in records)
+            records, joined = with_priority(records, on_priority, features, added_references)
+            on_spikein = ()
+            if spikein is not None:
+                name, on_spikein = next(spikein, (None, ()))
+                if name != read:
+                    fail('{}: read {} is not the next read of {} ({})'.format(args.spikein_sam, read, args.sam, name))
+            status, form, candidates, classes, arms = assign(records, features, structured, args.mt_sequence, mt_spans,
+                                                             added_references, on_spikein)
+            out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
+                                 ','.join(arms), str(joined))) + '\n')
+        rest = next(counts, None)
+        if rest is not None:
+            fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
+        for path, rest in ((args.priority_sam, priority), (args.spikein_sam, spikein)):
+            extra = next(rest, None) if rest is not None else None
+            if extra is not None:
+                fail('{}: read {} is not in {}'.format(path, extra[0], args.sam))
+    os.replace(tmp, args.output)
+
+
+if __name__ == '__main__':
+    main()

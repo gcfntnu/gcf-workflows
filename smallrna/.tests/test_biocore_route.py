@@ -1,0 +1,113 @@
+"""quant.method: biocore (#624) in dry runs: its steps per sample and per project, the extended genome and features they
+read for each organism, the reads they start from, the settings it records, and the settings it does not support."""
+import re
+import shlex
+
+import pytest
+
+from test_quant_methods import dry_run, rat, rule_block, settings_of
+
+
+def spikein(**settings):
+    return lambda config: config.setdefault('filter', {}).setdefault('spikein', {}).update(settings)
+
+
+def shell_words(output, rule):
+    """The words of the first planned job of a rule, from a dry run printed with -p."""
+    line = next(line for line in rule_block(output, rule).splitlines() if line.startswith('Shell command:'))
+    return shlex.split(line.split('Shell command:', 1)[1])
+
+
+@pytest.mark.parametrize('update, genome', [(None, 'release-116/mus_musculus/GRCm39'),
+                                            (lambda s: s.update(organism='homo_sapiens'), 'release-116/homo_sapiens/GRCh38'),
+                                            (rat, 'release-113/rattus_norvegicus/mRatBN7.2')])
+def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_its_features(tmp_path, update, genome):
+    returncode, output = dry_run(tmp_path, 'biocore', update, printshell=True)
+    assert returncode == 0, output
+    for rule in ('biocore_collapse', 'biocore_align', 'biocore_priority_align', 'biocore_featurecounts', 'biocore_assign'):
+        assert output.count('rule {}:'.format(rule)) == 4, rule
+    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables'):
+        assert output.count('rule {}:'.format(rule)) == 1, rule
+    assert 'rule unitas' not in output
+    align = ' '.join(shell_words(output, 'biocore_align'))
+    index = re.search(r'-x (\S+)', align).group(1)
+    assert re.fullmatch(r'data/ext/ensembl/{}/index/(genome\.extended-trna-rrna\.\w+)/bowtie2/\1'.format(genome), index)
+    assert '-f --reorder -k 100 -L 16 -i S,1,0.50' in align
+    assert all(index + '.' + suffix in rule_block(output, 'biocore_align')
+               for suffix in ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2'))
+    annotate = ' '.join(shell_words(output, 'biocore_featurecounts'))
+    assert '-F SAF -s 1 -O -M -Q 0 -T 1' in annotate and '-R SAM' in annotate
+    assert re.search(r'-a data/ext/ensembl/{}/anno/features\.extended-trna-rrna\.mirbase-23\.1\.\w+\.saf '.format(genome), annotate)
+    # the priority alignment: every alignment (-a), to the added sequences and windows around the arms of the extended genome
+    words = shell_words(output, 'biocore_priority_reference')
+    assert re.fullmatch(r'data/ext/ensembl/{}/fasta/genome\.extended-trna-rrna\.\w+\.fa'.format(genome),
+                        words[words.index('--fasta') + 1])
+    assert words[words.index('--flank') + 1] == '200'
+    priority = ' '.join(shell_words(output, 'biocore_priority_align'))
+    assert '-f --reorder -a -L 16 -i S,1,0.50 -x data/tmp/smallrna/quant/biocore/priority/priority ' in priority
+    assert '-a data/tmp/smallrna/quant/biocore/priority/priority.saf ' in annotate
+    words = shell_words(output, 'biocore_assign')
+    assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/annotated\.priority\.sam', words[words.index('--priority-sam') + 1])
+    assert words[words.index('--classes') + 1].endswith('smallrna/rules/quant/rna_classes.tsv')
+    assert words[words.index('--mt-sequence') + 1] == 'MT'
+    # the class map and its reader are inputs: an edit of either reassigns the reads
+    assert re.search(r'input: .*rna_classes\.tsv, .*scripts/rna_classes\.py', rule_block(output, 'biocore_assign'))
+
+
+@pytest.mark.parametrize('update, reads', [(None, 'data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq'),
+                                           (spikein(ref='smallrna_calibrators', quantifier='bowtie'),
+                                            'data/tmp/smallrna/filter/spikein/bowtie/SR01_R1.fastq')])
+def test_biocore_collapses_the_filtered_reads(tmp_path, update, reads):
+    returncode, output = dry_run(tmp_path, 'biocore', update, printshell=True)
+    assert returncode == 0, output
+    collapse = [b for b in output.split('rule biocore_collapse:')[1:] if '/SR01/' in b.split('\n', 3)[2]]
+    assert collapse and '--fastq {} '.format(reads) in collapse[0]
+
+
+def test_biocore_stops_for_contaminants_left_to_unitas(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore',
+                                 lambda s: s.setdefault('filter', {}).setdefault('contaminants', {}).update(quantifier='unitas'))
+    assert returncode != 0 and 'quant.method: biocore does not quantify contaminants' in output
+
+
+def test_biocore_estimates_native_spikeins_from_the_reads_with_them(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', spikein(ref='smallrna_calibrators', quantifier='native'), printshell=True)
+    assert returncode == 0, output
+    collapse = [b for b in output.split('rule biocore_collapse:')[1:] if '/SR01/' in b.split('\n', 3)[2]]
+    assert '--fastq data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq ' in collapse[0]
+    assert output.count('rule biocore_spikein_index:') == 1 and output.count('rule biocore_spikein_align:') == 4
+    align = ' '.join(shell_words(output, 'biocore_spikein_align'))
+    assert '-f --reorder -a -L 16 -i S,1,0.50 --norc' in align
+    assert '-x data/tmp/smallrna/quant/biocore/spikein/spikein ' in align
+    words = shell_words(output, 'biocore_assign')
+    assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/spikein\.sam', words[words.index('--spikein-sam') + 1])
+    words = shell_words(output, 'biocore_tables')
+    assert words[words.index('--spikein-fasta') + 1] == 'data/tmp/smallrna/filter/spikein/spikein.fa'
+    assert words[words.index('--spikein-counts') + 1] == 'data/tmp/smallrna/quant/biocore/spikein_counts.tsv'
+    rows, _ = settings_of(output)['biocore']
+    assert dict((f, v) for f, v, _ in rows)['spike-ins'].startswith('estimated: Bowtie 2 ')
+
+
+def test_biocore_without_native_spikeins_plans_no_spikein_step(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', spikein(ref='smallrna_calibrators', quantifier='bowtie'), printshell=True)
+    assert returncode == 0, output
+    assert 'rule biocore_spikein' not in output and '--spikein-sam' not in output and '--spikein-fasta' not in output
+    rows, _ = settings_of(output)['biocore']
+    assert dict((f, v) for f, v, _ in rows)['spike-ins'] == 'removed before quantification by bowtie'
+
+
+def test_biocore_records_its_settings_after_its_mirna_table(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', printshell=True)
+    assert returncode == 0, output
+    rows, words = settings_of(output)['biocore']
+    fields = {field: value for field, value, source in rows}
+    assert fields['aligner'] == 'Bowtie 2 end to end -f --reorder -k 100 -L 16 -i S,1,0.50'
+    assert fields['reference'].startswith('genome.extended-trna-rrna.')
+    assert fields['features'].startswith('features.extended-trna-rrna.mirbase-23.1.')
+    assert words[words.index('--table') + 1] == 'data/tmp/smallrna/quant/biocore/mir_counts.tsv'
+
+
+def test_unitas_projects_plan_no_biocore_step(tmp_path):
+    returncode, output = dry_run(tmp_path, 'unitas')
+    assert returncode == 0, output
+    assert 'rule biocore_' not in output
