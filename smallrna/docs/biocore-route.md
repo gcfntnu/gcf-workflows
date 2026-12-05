@@ -74,6 +74,10 @@ not in the default `templated_tails`.
 The form in `isomir_counts.tsv` (templated, tails, trna) is about mismatches to the genome; the layers are about the
 read's position against the mature: a read longer than the mature at its 3' end on the genome is a templated form in
 `isomir_counts.tsv` and an isomiR with `iso_3p` in the mirGFF3.
+The mirGFF3 describes reads against the miRBase hairpins, and a few end at their mature or start just before it.
+There a templated extension past the hairpin's end is written as a non-templated addition (`iso_add3p`), and a read
+that starts before the hairpin is `beyond_limits`, located at its best fit on the hairpin.
+`loci.tsv.gz` has every read's place on the genome.
 Matures of one sequence are features of their own, each with its share of the reads (#554); UNITAS counts them as one.
 
 ## Outputs in `quant/biocore/`

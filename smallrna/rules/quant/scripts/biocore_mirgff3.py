@@ -19,7 +19,9 @@ feature table (#620) and the miRBase release's mature and hairpin sequences of t
 A miRNA read is one with a usable alignment that overlaps an arm (biocore_assign.py, step 2), wherever on the arm. A
 read outside mirgff3's window is counted on the mature without variant fields (placement `beyond_limits`), in the
 `all_forms` layer only. The route's own form (templated, tails, trna; isomir_counts.tsv) is about mismatches to the
-genome, the variant fields about the read against the mature.
+genome, the variant fields about the read against the mature on miRBase's hairpin: where a hairpin ends at its mature,
+a templated extension past the end is an addition, and a read starting before the hairpin is beyond_limits
+(mirgff3.place()).
 
 Stops: a mature without a sequence in --mature or with another name there, a hairpin missing from --hairpins or with
 another accession there, a mature on none of its hairpins, a read's accession the feature table lacks, and a sample

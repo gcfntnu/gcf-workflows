@@ -298,7 +298,9 @@ rule biocore_tables:
         spikein = lambda wildcards, input, output: '--spikein-fasta {} --spikein-counts {}'.format(
             shlex.quote(str(input.spikein)), shlex.quote(output.spikein_counts)) if SPIKEIN_NATIVE else ''
     resources:
-        mem_mb = 4000
+        # the loci table keeps every sequence of the project once, so memory grows with the sequences over all samples:
+        # 140 MB at peak for one public human sample with 17 MB of loci (#628)
+        mem_mb = mem_from_reads(4000, 8, key='loci')
     benchmark:
         join(QUANT_BENCHMARKS, 'biocore_tables.tsv')
     container:
