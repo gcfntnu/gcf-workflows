@@ -90,8 +90,8 @@ the mask covers, under the genome's reference directory (target `rdna_mask_all`;
 
 ### Extended genome for small RNA
 
-[`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-<id>.fa` (the
-rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-<id>.gtf` (the Ensembl GTF
+[`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-trna-rrna.<id>.fa` (the
+rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-trna-rrna.<id>.gtf` (the Ensembl GTF
 plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
 `extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
 

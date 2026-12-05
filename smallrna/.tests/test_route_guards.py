@@ -347,10 +347,10 @@ def test_extended_genome_is_planned_beside_the_genome_only_when_asked(tmp_path, 
     for path in ('{}/fasta/genome.fa '.format(ref), '{}/anno/genes.gtf '.format(ref), '/mask.bed ', '/unit.fa ', '/unit.gtf ',
                  '{}/anno/gtrnadb-{}/mature_trnas.fa '.format(ref, gtrnadb_set), '{}/anno/gtrnadb-{}/trna_genes.bed '.format(ref, gtrnadb_set)):
         assert path in build, path
-    assert re.search(r'--out-fasta \S*{0}/fasta/genome\.extended-([0-9a-f]{{12}})\.fa --out-gtf \S*{0}/anno/genes\.extended-\1\.gtf '
+    assert re.search(r'--out-fasta \S*{0}/fasta/genome\.extended-trna-rrna\.([0-9a-f]{{12}})\.fa --out-gtf \S*{0}/anno/genes\.extended-trna-rrna\.\1\.gtf '
                      .format(re.escape(ref)), build)
     assert '--trna-source "GtRNAdb {}" --mt-source "Ensembl {}" '.format(gtrnadb_set, release) in build
-    assert re.search(r'bowtie2-build .*{0}/fasta/(genome\.extended-[0-9a-f]{{12}})\.fa \S*{0}/index/\1/bowtie2/\1\n'
+    assert re.search(r'bowtie2-build .*{0}/fasta/(genome\.extended-trna-rrna\.[0-9a-f]{{12}})\.fa \S*{0}/index/\1/bowtie2/\1\n'
                      .format(re.escape(ref)), rule_block(output, 'bowtie2_index'))
     returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
     assert returncode == 0, output
