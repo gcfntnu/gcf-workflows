@@ -92,16 +92,20 @@ def paf(sequence, start, end, strand, unit_start, unit_end, matches, block, kind
                                       matches, block, 60, 'tp:A:' + kind, 'cg:Z:{}M'.format(block)))
 
 
-# Two copies that overlap on chromosome 21 (merged), a third on a scaffold, and alignments the mask leaves out: a
-# 500-bp fragment at 99% and a 1500-bp copy at 85% identity.
-PAF = [paf('21', 1000, 14000, '+', 0, 13000, 12900, 13000, 'P'), paf('21', 13500, 16000, '+', 0, 2500, 2490, 2500),
-       paf('GL000220.1', 100, 1300, '-', 11800, 13000, 1190, 1200), paf('5', 5000, 5500, '+', 9000, 9500, 495, 500),
-       paf('5', 9000, 10500, '+', 9000, 10500, 1275, 1500)]
+# Pass 1: two copies that overlap on chromosome 21 (merged), a third on a scaffold, and alignments that are no copies:
+# a 500-bp fragment at 99% and a 1500-bp one at 85% identity. Pass 2 (the genome with those copies replaced by N):
+# a 1.8-kb copy at 90.5% that pass 1 missed. Pass 3: nothing new.
+PASSES = [[paf('21', 1000, 14000, '+', 0, 13000, 12900, 13000, 'P'), paf('21', 13500, 16000, '+', 0, 2500, 2490, 2500),
+           paf('GL000220.1', 100, 1300, '-', 11800, 13000, 1190, 1200), paf('5', 5000, 5500, '+', 9000, 9500, 495, 500),
+           paf('5', 9000, 10500, '+', 9000, 10500, 1275, 1500)],
+          [paf('14', 2000, 3800, '+', 3650, 5450, 1629, 1800, 'P'), paf('5', 5000, 5500, '+', 9000, 9500, 495, 500)],
+          [paf('5', 5000, 5500, '+', 9000, 9500, 495, 500, 'P')]]
 GTF = ['#!genome-build test',
        '21\tensembl\tgene\t2001\t3000\t.\t+\t.\tgene_id "G1"; gene_name "LNC1"; gene_biotype "lncRNA";',
        '21\tensembl\ttranscript\t2001\t3000\t.\t+\t.\tgene_id "G1"; transcript_id "T1";',
        '21\tensembl\tgene\t15501\t17000\t.\t-\t.\tgene_id "G2"; gene_name "MIR1"; gene_biotype "miRNA";',
        '21\tensembl\tgene\t20001\t21000\t.\t+\t.\tgene_id "G3"; gene_name "OUT"; gene_biotype "protein_coding";',
+       '14\tensembl\tgene\t3001\t3200\t.\t+\t.\tgene_id "G5"; gene_name "PSEUDO18S"; gene_biotype "rRNA_pseudogene";',
        '5\tensembl\tgene\t5001\t5400\t.\t+\t.\tgene_id "G4"; gene_name "FRAG"; gene_biotype "lncRNA";']
 
 
@@ -113,55 +117,113 @@ class RdnaMaskTest(unittest.TestCase):
     def tearDown(self):
         shutil.rmtree(self.tmp)
 
-    def mask(self, lines):
-        (self.tmp / 'hits.paf').write_text(''.join(line + '\n' for line in lines))
-        return run('rdna_mask.py', ['--paf', self.tmp / 'hits.paf', '--gtf', self.tmp / 'gtf', '--min-length', 1000,
-                                    '--min-identity', 0.9, '--out-bed', self.tmp / 'mask.bed', '--out-alignments',
-                                    self.tmp / 'alignments.tsv', '--out-overlaps', self.tmp / 'overlaps.tsv'])
+    def pafs(self, passes):
+        paths = []
+        for n, lines in enumerate(passes, 1):
+            paths.append(self.tmp / 'pass{}.paf'.format(n))
+            paths[-1].write_text(''.join(line + '\n' for line in lines))
+        return paths
+
+    def mask(self, passes):
+        return run('rdna_mask.py', ['mask', '--paf'] + self.pafs(passes) + [
+            '--gtf', self.tmp / 'gtf', '--min-length', 1000, '--min-identity', 0.9, '--out-bed', self.tmp / 'mask.bed',
+            '--out-alignments', self.tmp / 'alignments.tsv', '--out-overlaps', self.tmp / 'overlaps.tsv'])
 
     def table(self, name):
         lines = (self.tmp / name).read_text().splitlines()
         return [dict(zip(lines[0].split('\t'), line.split('\t'))) for line in lines[1:]]
 
-    def test_copies_long_and_close_enough_make_the_mask(self):
-        result = self.mask(PAF)
+    def test_copies_of_every_pass_long_and_close_enough_make_the_mask(self):
+        result = self.mask(PASSES)
         self.assertEqual(result.returncode, 0, result.stderr)
-        self.assertEqual((self.tmp / 'mask.bed').read_text(), '21\t1000\t16000\nGL000220.1\t100\t1300\n')
+        self.assertEqual((self.tmp / 'mask.bed').read_text(), '14\t2000\t3800\n21\t1000\t16000\nGL000220.1\t100\t1300\n')
         alignments = self.table('alignments.tsv')
-        self.assertEqual([(a['sequence'], a['start'], a['masked']) for a in alignments],
-                         [('21', '1000', 'yes'), ('21', '13500', 'yes'), ('5', '5000', 'no'), ('5', '9000', 'no'),
-                          ('GL000220.1', '100', 'yes')])
+        self.assertEqual([(a['pass'], a['sequence'], a['start'], a['masked']) for a in alignments],
+                         [('1', '21', '1000', 'yes'), ('1', '21', '13500', 'yes'), ('1', '5', '5000', 'no'),
+                          ('1', '5', '9000', 'no'), ('1', 'GL000220.1', '100', 'yes'), ('2', '14', '2000', 'yes'),
+                          ('2', '5', '5000', 'no'), ('3', '5', '5000', 'no')])
         self.assertEqual(alignments[3]['identity'], '0.8500')
         overlaps = self.table('overlaps.tsv')
         self.assertEqual([(o['gene_id'], o['gene_biotype'], o['masked_bases'], o['masked_fraction']) for o in overlaps],
-                         [('G1', 'lncRNA', '1000', '1.000'), ('G2', 'miRNA', '500', '0.333')])
-        self.assertIn('5 alignments, 3 in the mask: 2 regions, 16200 bases on 2 sequences', result.stdout)
+                         [('G5', 'rRNA_pseudogene', '200', '1.000'), ('G1', 'lncRNA', '1000', '1.000'),
+                          ('G2', 'miRNA', '500', '0.333')])
+        self.assertIn('pass 2: 2 alignments, 1 copies', result.stdout)
+        self.assertIn('mask: 3 regions, 18000 bases on 3 sequences', result.stdout)
+
+    def test_a_copy_in_the_last_pass_stops(self):
+        result = self.mask(PASSES[:2])
+        self.assertNotEqual(result.returncode, 0)
+        self.assertIn('pass 2 still found 1 copies (14:2001-3800): the passes have not converged', result.stderr)
+        self.assertFalse((self.tmp / 'mask.bed').exists())
 
     def test_no_alignment_stops(self):
-        result = self.mask([])
+        result = self.mask([[], []])
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('no alignments', result.stderr)
+
+    def test_the_next_pass_genome_has_the_copies_replaced_by_n(self):
+        genome = {'21': seq(16100), '5': seq(11000), 'GL000220.1': seq(1400), '14': seq(4000)}
+        (self.tmp / 'genome.fa').write_text(''.join('>{} dna:chromosome\n{}'.format(k, ''.join(
+            v[i:i + 70] + '\n' for i in range(0, len(v), 70))) for k, v in genome.items()))
+        result = run('rdna_mask.py', ['genome', '--paf'] + self.pafs(PASSES[:1]) + [
+            '--min-length', 1000, '--min-identity', 0.9, '--genome', self.tmp / 'genome.fa', '--out-genome', self.tmp / 'masked.fa'])
+        self.assertEqual(result.returncode, 0, result.stderr)
+        self.assertIn('1 passes: 3 copies, 16200 bases on 2 sequences replaced by N', result.stdout)
+        text = (self.tmp / 'masked.fa').read_text()
+        self.assertEqual([len(line) for line in text.splitlines()], [len(line) for line in (self.tmp / 'genome.fa').read_text().splitlines()])
+        masked, name = {}, None
+        for line in text.splitlines():
+            if line.startswith('>'):
+                name = line[1:].split()[0]
+                masked[name] = ''
+            else:
+                masked[name] += line
+        self.assertEqual(masked['21'], genome['21'][:1000] + 'N' * 15000 + genome['21'][16000:])
+        self.assertEqual(masked['GL000220.1'], genome['GL000220.1'][:100] + 'N' * 1200 + genome['GL000220.1'][1300:])
+        self.assertEqual(masked['5'], genome['5'])
+        self.assertEqual(masked['14'], genome['14'])
 
 
 @unittest.skipUnless(shutil.which('minimap2'), 'needs minimap2')
 class MinimapTest(unittest.TestCase):
-    """The module's minimap2 options (RDNA_MASK) report a complete copy of a unit, a reverse partial one and a 1-kb one at
-    95% identity (random substitutions), which scores under 10% of the complete copy: minimap2's -p 0.1 drops it."""
+    """The module's minimap2 options and passes on a genome with a complete copy of a unit, one at 98% identity, a
+    reverse partial one and a 1-kb one at 95% identity (random substitutions). Beside the two near-complete copies,
+    minimap2 drops the 1-kb one; the second pass, on the genome with the copies found replaced by N, finds it, and
+    the third finds nothing new."""
 
-    def test_every_copy_is_reported(self):
-        options = re.search(r"'minimap2': '([^']+)'", (SCRIPTS.parent / 'rdna_genome.db').read_text()).group(1).split()
+    def test_the_passes_find_every_copy(self):
+        text = (SCRIPTS.parent / 'rdna_genome.db').read_text()
+        options = re.search(r"'minimap2': '([^']+)'", text).group(1).split()
+        passes = int(re.search(r"'passes': (\d+)", text).group(1))
         unit = seq(8000)
-        part = ''.join(b if RNG.random() > 0.05 else {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}[b] for b in unit[3000:4000])
-        genome = {'1': seq(5000) + unit + seq(5000), '2': seq(4000) + revcomp(unit[:1500]) + seq(4000),
+        swap = {'A': 'C', 'C': 'G', 'G': 'T', 'T': 'A'}
+        mutated = ''.join(b if i % 50 else swap[b] for i, b in enumerate(unit))
+        part = ''.join(b if RNG.random() > 0.05 else swap[b] for b in unit[3000:4000])
+        genome = {'1': seq(5000) + unit + seq(5000) + mutated + seq(5000), '2': seq(4000) + revcomp(unit[:1500]) + seq(4000),
                   '3': seq(3000) + part + seq(3000)}
         with tempfile.TemporaryDirectory() as tmp:
-            Path(tmp, 'genome.fa').write_text(''.join('>{}\n{}\n'.format(k, v) for k, v in genome.items()))
-            Path(tmp, 'unit.fa').write_text('>rDNA_45S\n{}\n'.format(unit))
-            out = subprocess.run(['minimap2', '-t', '1'] + options + [str(Path(tmp, 'genome.fa')), str(Path(tmp, 'unit.fa'))],
-                                 capture_output=True, text=True, check=True).stdout
-        hits = sorted((f[5], f[4], int(f[7]), int(f[8])) for f in (line.split('\t') for line in out.splitlines()))
-        self.assertEqual([h[:2] for h in hits], [('1', '+'), ('2', '-'), ('3', '+')])
-        self.assertGreater(hits[2][3] - hits[2][2], 950)
+            tmp = Path(tmp)
+            (tmp / 'genome.fa').write_text(''.join('>{}\n{}\n'.format(k, v) for k, v in genome.items()))
+            (tmp / 'unit.fa').write_text('>rDNA_45S\n{}\n'.format(unit))
+            target, pafs, hits = tmp / 'genome.fa', [], []
+            for n in range(1, passes + 1):
+                pafs.append(tmp / 'pass{}.paf'.format(n))
+                out = subprocess.run(['minimap2', '-t', '1'] + options + [str(target), str(tmp / 'unit.fa')],
+                                     capture_output=True, text=True, check=True).stdout
+                pafs[-1].write_text(out)
+                hits.append(sorted(line.split('\t')[5] for line in out.splitlines()))
+                if n < passes:
+                    target = tmp / 'pass{}.fa'.format(n)
+                    result = run('rdna_mask.py', ['genome', '--paf'] + pafs + ['--min-length', 1000, '--min-identity', 0.9,
+                                                                               '--genome', tmp / 'genome.fa', '--out-genome', target])
+                    self.assertEqual(result.returncode, 0, result.stderr)
+            (tmp / 'gtf').write_text('')
+            result = run('rdna_mask.py', ['mask', '--paf'] + pafs + [
+                '--gtf', tmp / 'gtf', '--min-length', 1000, '--min-identity', 0.9, '--out-bed', tmp / 'mask.bed',
+                '--out-alignments', tmp / 'alignments.tsv', '--out-overlaps', tmp / 'overlaps.tsv'])
+            self.assertEqual(result.returncode, 0, result.stderr)
+            self.assertEqual(hits[:2], [['1', '1', '2'], ['3']])
+            self.assertEqual([line.split('\t')[0] for line in (tmp / 'mask.bed').read_text().splitlines()], ['1', '1', '2', '3'])
 
 
 if __name__ == '__main__':
