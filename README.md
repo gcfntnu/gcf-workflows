@@ -117,7 +117,7 @@ It contains no facility data.
 
 - Python 3.11
 - Snakemake 9.7.1 (the supported version, pinned in every Snakemake CI job)
-- `pandas`, `peppy`, `rich`
+- `pandas`, `peppy` (deprecated, to be removed: [#610](https://github.com/gcfntnu/gcf-workflows/issues/610)), `rich`
 - [gcf-tools](https://github.com/gcfntnu/gcf-tools), which provides `configmaker.py`
 - `git`
 

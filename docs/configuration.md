@@ -29,6 +29,11 @@ configmaker validates the SampleSheet and submission form, selects the library-p
 - `pep/pep_config.yaml` and `pep/sample_table.csv`
 - `Snakefile`, which loads `config.yaml` and the PEP and includes `src/gcf-workflows/<workflow>/<workflow>.smk`
 
+The PEP and peppy are deprecated: a plain sample table, read by this repository's own code, is to replace them
+([#610](https://github.com/gcfntnu/gcf-workflows/issues/610)).
+Until then, new code adds no peppy uses and does not rely on peppy's behaviour, such as its reading the sample table as
+text.
+
 The selection rules (kit name matching, `PE`/`SE` suffixes, read geometry, `workflow: default`) are owned by gcf-tools: see [libprep-config.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/libprep-config.md) and [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md).
 Under BFQ, configmaker verifies the libprep configuration hash, entry and read geometry that BFQ captured; see [suite.md](suite.md#distinctions-that-matter).
 
