@@ -182,3 +182,17 @@ def test_trf_counts_stop_on_a_mitochondrial_looking_name_the_dump_lacks(tmp_path
     dump = write_dump(tmp_path / 'dump', 'MT-TC-ENSG00000210140.1')
     result = trftable(tmp_path, *trftable_args(base), dump=dump)
     assert result.returncode != 0 and "cannot place tRNA 'MT-TA" in result.stderr
+
+
+def test_trf_counts_stop_on_a_row_without_a_trna_name_even_if_the_dump_has_a_nameless_record(tmp_path):
+    """#629 review: a nameless mitochondrial flank record in the dump must not place a nameless row."""
+    base = tmp_path / 'u'
+    write_unitas(base, reverse=False)
+    for sample in SAMPLES:
+        table = base / sample / 'unitas.tRF-table.txt'
+        table.write_text(table.read_text().replace('\nMT-TA\t', '\n\t'))
+    dump = write_dump(tmp_path / 'dump')
+    with open(dump / 'ncRNA.fas', 'a') as fh:
+        fh.write('>Mt_tRNA|tRNA-leader_\nACGT\n')
+    result = trftable(tmp_path, *trftable_args(base), dump=dump)
+    assert result.returncode != 0 and 'a tRNA row without a tRNA name' in result.stderr

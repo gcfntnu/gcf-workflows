@@ -34,6 +34,8 @@ def fail(message):
 
 def isoacceptor(name, mt_trnas):
     """The row a tRNA of the table goes to; `mt_trnas`: the dump's Mt_tRNA names, without gene IDs."""
+    if not name:
+        fail('a tRNA row without a tRNA name')
     match = NUCLEAR.fullmatch(name)
     if match:
         return match.group(1)
@@ -90,7 +92,7 @@ def main(argv=None):
         fail('sample directories are not unique: {}'.format(samples))
     if [os.path.basename(os.path.dirname(s)) for s in args.summaries] != samples:
         fail('the annotation summaries are not the samples of the tRF tables, in their order')
-    mt_trnas = set(unitas_ncrna.mitochondrial_trnas(args.dump))
+    mt_trnas = set(unitas_ncrna.mitochondrial_trnas(args.dump)) - {''}  # a nameless flank record names no tRNA
     per_sample = []
     for sample, table, summary in zip(samples, args.tables, args.summaries):
         totals = trf_totals(table, mt_trnas)
