@@ -3,6 +3,10 @@
 One set of flat keys for statistical models, shared by the workflows, so that a key means the same thing in smallrna,
 rnaseq and later workflows (#548).
 
+This is a convenience for recurring analyses, not a framework for research code. It describes the current
+implementation; its direction, including literal formulas with the engine's native semantics, is in the
+[downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
+
 Models drive Level 3 analyses: research on the delivered data, run on request after production.
 `multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
 may have errors or be out of date, which is handled during the analysis.
