@@ -1,11 +1,15 @@
 """quant.method: biocore (#624) in dry runs: its steps per sample and per project, the extended genome and features they
 read for each organism, the reads they start from, the settings it records, and the settings it does not support."""
+import hashlib
+import os
 import re
 import shlex
+import shutil
+from pathlib import Path
 
 import pytest
 
-from test_quant_methods import dry_run, rat, rule_block, settings_of
+from test_quant_methods import ROOT, dry_run, rat, rule_block, settings_of, snakemake
 
 
 def spikein(**settings):
@@ -124,3 +128,89 @@ def test_unitas_projects_plan_no_biocore_step(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
     assert 'rule biocore_' not in output
+
+
+
+def planned_files(output, rule=None):
+    """(inputs, outputs) of every planned job of a rule, or of every planned job, from a dry run's job blocks."""
+    inputs, outputs = [], []
+    for block in re.split(r'^(?:local)?rule ', output, flags=re.M)[1:]:
+        name, _, body = block.partition(':')
+        if rule not in (None, name):
+            continue
+        for line in body.splitlines()[1:]:
+            key, _, value = line.strip().partition(': ')
+            if key in ('input', 'output'):
+                (inputs if key == 'input' else outputs).extend(v.strip() for v in value.split(','))
+            elif line and not line.startswith(' '):
+                break
+    return inputs, outputs
+
+
+
+CLASS_FILES = ('smallrna/rules/quant/rna_classes.tsv', 'smallrna/rules/quant/scripts/rna_classes.py')
+
+
+def classes_id(root):
+    """The digest biocore.smk names the class map and its reader by."""
+    return hashlib.sha256(b''.join(hashlib.sha256((root / name).read_bytes()).digest() for name in CLASS_FILES)).hexdigest()[:12]
+
+
+def made_before(project, output, root, before):
+    """The project as an earlier run left it: every file of the plan outside the repository, with the time before."""
+    for name in sorted(set(sum(planned_files(output), []))):
+        if name.startswith(str(root)):
+            continue
+        path = project / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        if not path.exists():
+            path.write_text('x\n')
+        os.utime(path, (before, before))
+
+
+def test_a_checkout_of_the_class_map_does_not_rerun_the_assignment_or_the_tables(tmp_path):
+    # A checkout gives the class map and its reader the checkout time, later than a project's earlier assignment; the
+    # assignment's SAM inputs are temporary, so a rerun would align every sample again (#633). Both rules read them as
+    # ancient() inputs, with a digest of their content as a parameter, which only a recorded run compares.
+    returncode, output = dry_run(tmp_path, 'biocore')
+    assert returncode == 0, output
+    for rule in ('biocore_assign', 'biocore_tables'):
+        inputs = planned_files(output, rule)[0]
+        assert {'rna_classes.tsv', 'rna_classes.py'} <= {Path(path).name for path in inputs if path.startswith(str(ROOT))}
+    made_before(tmp_path, output, ROOT, min((ROOT / name).stat().st_mtime for name in CLASS_FILES) - 86400)
+    returncode, output = dry_run(tmp_path, 'biocore')
+    assert returncode == 0, output
+    assert not re.search(r'^(?:local)?rule biocore_', output, flags=re.M), output
+
+
+@pytest.mark.parametrize('edited', CLASS_FILES)
+def test_an_edit_of_the_class_map_or_its_reader_reruns_the_assignment_and_the_tables(tmp_path, edited):
+    # Their times are ignored, so an edit reaches both rules only through params.classes_id (#633): in a copy of the
+    # repository, a project recorded as done plans both again for changed params. A rerun of the assignment alone would
+    # also plan the tables, and Snakemake then names only that reason, so the tables are checked in a plan of their own.
+    repo, project = tmp_path / 'repo', tmp_path / 'project'
+    shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
+    dry_run(project, 'biocore')
+    (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+                                       f'include: {str(repo / "smallrna/smallrna.smk")!r}\n')
+    returncode, output = dry_run(project, 'biocore')
+    assert returncode == 0, output
+    plan = output
+    targets = {rule: planned_files(plan, rule)[1] for rule in ('biocore_assign', 'biocore_tables')}
+    before = min((repo / name).stat().st_mtime for name in CLASS_FILES) - 86400
+    made_before(project, plan, repo, before)
+    returncode, output = snakemake(project, 'quant_all', '--touch', '--forcerun', 'biocore_assign', 'biocore_tables')
+    assert returncode == 0, output
+    made_before(project, plan, repo, before)  # the recorded run removed the temporary files its consumers had read
+    returncode, output = dry_run(project, 'biocore')
+    assert returncode == 0 and not re.search(r'^(?:local)?rule biocore_', output, flags=re.M), output
+    path = repo / edited
+    old = classes_id(repo)
+    path.write_bytes(path.read_bytes() + b'\n')
+    change = "Params have changed since last execution: Union of exclusive params before and now across all output: " \
+             "before: '{}' now: '{}'".format(old, classes_id(repo))
+    for rule in ('biocore_assign', 'biocore_tables'):
+        returncode, output = snakemake(project, '-n', *targets[rule], '--allowed-rules', rule)
+        assert returncode == 0, output
+        reason = next(line for line in rule_block(output, rule).splitlines() if line.strip().startswith('reason:'))
+        assert reason.split(':', 1)[1].strip() == change, reason
