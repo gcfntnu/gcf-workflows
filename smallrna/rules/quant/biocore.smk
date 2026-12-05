@@ -22,9 +22,12 @@ BIOCORE_MT_SEQUENCE = 'MT'  # Ensembl's name of the mitochondrial genome (human,
 BIOCORE_SPIKEIN_BOWTIE2 = BIOCORE_BOWTIE2 + ' --norc'
 BIOCORE_SPIKEIN_INDEX = join(BIOCORE_DIR, 'spikein', 'spikein')
 BIOCORE_BT2_SUFFIXES = ('1.bt2', '2.bt2', '3.bt2', '4.bt2', 'rev.1.bt2', 'rev.2.bt2')
-# The priority alignment (#624): the same settings, to the extended genome's added sequences and windows around the
-# arms (scripts/biocore_priority.py), so a read with over 100 genome loci keeps its arm or added sequence. A read
-# overlapping an arm fits its window when it is at most BIOCORE_PRIORITY_FLANK bases longer than the overlap.
+# The priority alignment (#624): to the extended genome's added sequences and windows around the arms
+# (scripts/biocore_priority.py), so a read with over 100 genome loci keeps its arm or added sequence. The same settings
+# but every alignment (-a): a capped priority alignment loses arms in low-complexity clusters (mmu-miR-466i-5p), and the
+# reference is small enough (under 1 MB) that -a costs no more than -k 100. A read overlapping an arm fits its window
+# when it is at most BIOCORE_PRIORITY_FLANK bases longer than the overlap.
+BIOCORE_PRIORITY_BOWTIE2 = '-f --reorder -a -L 16 -i S,1,0.50'
 BIOCORE_PRIORITY_FLANK = 200
 BIOCORE_PRIORITY_DIR = join(BIOCORE_DIR, 'priority')
 BIOCORE_PRIORITY_INDEX = join(BIOCORE_PRIORITY_DIR, 'priority')
@@ -50,8 +53,8 @@ def biocore_settings():
     """The settings that decide the route's counting, recorded with its table (quant_settings, #417)."""
     references = biocore_references()
     return [('aligner', 'Bowtie 2 end to end ' + BIOCORE_BOWTIE2, 'fixed'),
-            ('priority', 'the same, to the added sequences and the arms with {} bases on each side; records with an arm or on '
-                         'an added sequence join'.format(BIOCORE_PRIORITY_FLANK), 'fixed'),
+            ('priority', 'Bowtie 2 end to end {}, to the added sequences and the arms with {} bases on each side; records with '
+                         'an arm or on an added sequence join'.format(BIOCORE_PRIORITY_BOWTIE2, BIOCORE_PRIORITY_FLANK), 'fixed'),
             ('reference', os.path.basename(references['index']), 'db.ensembl'),
             ('features', os.path.basename(EXTENDED_FEATURES), 'db.ensembl, db.mirbase'),
             ('annotation', 'featureCounts ' + BIOCORE_FEATURECOUNTS, 'fixed'),
@@ -153,7 +156,7 @@ rule biocore_priority_align:
         temp(join(BIOCORE_DIR, '{sample}', 'priority.sam'))
     params:
         index = BIOCORE_PRIORITY_INDEX,
-        args = BIOCORE_BOWTIE2
+        args = BIOCORE_PRIORITY_BOWTIE2
     threads:
         4
     resources:

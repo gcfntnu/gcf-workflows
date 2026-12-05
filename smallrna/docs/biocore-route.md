@@ -18,7 +18,7 @@ still comes from UNITAS.
 | `biocore_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | End to end, `-k 100 -L 16 -i S,1,0.50`, to the extended genome |
 | `biocore_priority_reference` | project | [biocore_priority.py](../rules/quant/scripts/biocore_priority.py) (`default`) | The priority reference: the extended genome's added sequences, and the arms with 200 bases on each side (overlapping windows merged) |
 | `biocore_priority_index` | project | Bowtie 2 (`smallrna_bowtie2`) | Indexes it |
-| `biocore_priority_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | The same settings, to the priority reference |
+| `biocore_priority_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | The same settings but every alignment (`-a`, the reference being small), to the priority reference |
 | `biocore_spikein_index` | project | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: indexes the project's spike-in sets (`filter/spikein/spikein.fa`) |
 | `biocore_spikein_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: the same settings, forward strand only (`--norc`), to the spike-ins |
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
@@ -35,8 +35,8 @@ The route does not quantify contaminants: `filter.contaminants.quantifier: unita
 Each sequence is assigned once, from its alignments.
 Bowtie 2 reports at most 100 of a read's alignments, an arbitrary choice when it has more equally good ones, so a
 repeat-derived read can lack its arm (e.g. the miR-548 family) or its added tRNA in the genome alignment.
-The priority alignment's records that carry an arm or lie on an added sequence join the genome records, at their
-genome position, unless the genome alignment has that locus already.
+The priority alignment, which reports every alignment, adds them: its records that carry an arm or lie on an added
+sequence join the genome records, at their genome position, unless the genome alignment has that locus already.
 Its other records take no part, so every other class votes as in the genome alignment.
 A read overlapping an arm fits its window when it is at most 200 bases longer than the overlap.
 

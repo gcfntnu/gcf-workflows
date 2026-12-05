@@ -36,13 +36,13 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     annotate = ' '.join(shell_words(output, 'biocore_featurecounts'))
     assert '-F SAF -s 1 -O -M -Q 0 -T 1' in annotate and '-R SAM' in annotate
     assert re.search(r'-a data/ext/ensembl/{}/anno/features\.extended-trna-rrna\.mirbase-23\.1\.\w+\.saf '.format(genome), annotate)
-    # the priority alignment: the same settings, to the added sequences and windows around the arms of the extended genome
+    # the priority alignment: every alignment (-a), to the added sequences and windows around the arms of the extended genome
     words = shell_words(output, 'biocore_priority_reference')
     assert re.fullmatch(r'data/ext/ensembl/{}/fasta/genome\.extended-trna-rrna\.\w+\.fa'.format(genome),
                         words[words.index('--fasta') + 1])
     assert words[words.index('--flank') + 1] == '200'
     priority = ' '.join(shell_words(output, 'biocore_priority_align'))
-    assert '-f --reorder -k 100 -L 16 -i S,1,0.50 -x data/tmp/smallrna/quant/biocore/priority/priority ' in priority
+    assert '-f --reorder -a -L 16 -i S,1,0.50 -x data/tmp/smallrna/quant/biocore/priority/priority ' in priority
     assert '-a data/tmp/smallrna/quant/biocore/priority/priority.saf ' in annotate
     words = shell_words(output, 'biocore_assign')
     assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/annotated\.priority\.sam', words[words.index('--priority-sam') + 1])

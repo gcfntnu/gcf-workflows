@@ -11,10 +11,10 @@ estimates itself (filter.spikein.quantifier: native), Bowtie 2's SAM of the same
 spike-ins, forward strand only (--spikein-sam).
 
 Bowtie 2 reports at most 100 alignments, an arbitrary choice among more equally good ones, so a repeat-derived read
-can lack its arm or added sequence in the genome alignment. The priority alignment adds them: its records that carry
-an arm or lie on an added sequence join the read's genome records, a window's record at its genome position, unless
-the genome alignment already has that locus. Its other records take no part, so the votes of other classes are those
-of the genome alignment.
+can lack its arm or added sequence in the genome alignment. The priority alignment, without a cap, adds them: its
+records that carry an arm or lie on an added sequence join the read's genome records, a window's record at its genome
+position, unless the genome alignment already has that locus. Its other records take no part, so the votes of other
+classes are those of the genome alignment.
 
 Per read:
 0. Spike-ins first: a read with a usable record (step 1's test) on a spike-in is a spike-in read, its candidates those
