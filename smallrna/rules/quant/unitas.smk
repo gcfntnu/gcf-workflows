@@ -370,7 +370,7 @@ rule unitas_ncrna:
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: classes, ncrna and trf modalities'
+smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs'
 
 rule unitas_mudata:
     input:

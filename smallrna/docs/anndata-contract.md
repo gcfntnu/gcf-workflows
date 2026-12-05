@@ -29,7 +29,7 @@ Bioconductor's MuData package does not read the file under R 4.5, the R of the `
 MuData 1.18.0 (Bioconductor 3.24, R 4.6) has code for that encoding; reading the object with it is untested.
 Only the container library `mudata` is needed, not `muon`.
 
-The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the
+The object holds what downstream analysis needs: counts, the sample design, the annotation of the
 features and isomiRs, the window the isomiRs were placed in, and the reads of every RNA class. Provenance (images, commits, reference files and checksums) and QC (FASTQ files, filter reports)
 are recorded outside it; the route's mirGFF3 header keeps its tools and reference checksums.
 
@@ -41,7 +41,7 @@ Later levels (e.g. `isotrf`) are added after them.
 
 | Part | Content |
 | --- | --- |
-| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns, library sizes |
+| `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
 | `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
@@ -65,16 +65,27 @@ Later levels (e.g. `isotrf`) are added after them.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
   they must have a value for every sample.
-- Library sizes, never growing from `libsize_mirna` to `libsize_assigned` to `libsize_input`, are the only numbers in
-  `obs`. They come from `mod['classes']` and `mod['isomir']` by class name alone, so they mean the same for every route.
-  DE and normalization name the column they use (the DE module uses the miRNA column sums, not these). mudata 0.4.1's
-  reader may give them other numeric types in the shared `obs` than the file holds; a modality's `obs` reads as written.
+- No library sizes: `obs` holds the sample sheet alone. `mod['classes']` holds every read the route classified, so a
+  library size is a sum of its rows, and the analysis chooses which classes count (#555). The DE module uses the miRNA
+  column sums. In Python:
 
-  | Column | Meaning |
-  | --- | --- |
-  | `libsize_input` | reads the route classified, i.e. its input after the workflow's filters: the sum of `mod['classes'].X` |
-  | `libsize_assigned` | reads on the organism's RNA: `libsize_input` without the classes `no annotation`, `low_complexity`, `spike-in` and `contaminant`, where the route has them. Spike-ins and contaminants are sequences the project adds to the reference, not the organism's RNA (#555) |
-  | `libsize_mirna` | reads on the organism's miRNAs in every form: the sum of `mod['isomir'].X` and of `mod['mirna'].layers['all_forms']`, and the `miRNA` class of `mod['classes']` |
+  ```python
+  classes = mudata.read_h5ad(path, 'classes')
+  x, cls = classes.X, classes.var['class']
+  total = x.sum(axis=1)                                       # every read the route classified
+  mirna = x[:, (cls == 'miRNA').to_numpy()].sum(axis=1)       # = mod['isomir'].X summed
+  annotated = x[:, ~cls.isin(['no annotation', 'low_complexity', 'contaminant']).to_numpy()].sum(axis=1)
+  ```
+
+  In R, with `read_h5mu_modality`:
+
+  ```r
+  classes <- read_h5mu_modality(path, 'classes')
+  x <- classes$X; cls <- classes$var$class
+  total <- rowSums(x)
+  mirna <- rowSums(x[, cls == 'miRNA', drop = FALSE])
+  annotated <- rowSums(x[, !cls %in% c('no annotation', 'low_complexity', 'contaminant'), drop = FALSE])
+  ```
 
 - Descriptors from the sample sheet (`uns['descriptors']`) have room here once configmaker provides them; not part of v0.
 
@@ -275,8 +286,7 @@ reads in the annotation matrix equal its miR table's, read by read, and stops on
 checks that a read's share on each miRNA is the same in every sample (`weight`).
 
 The classes, for every sample:
-- `mod['classes'].X` adds up to `libsize_input`, and without the classes outside `libsize_assigned` to that;
-- the `miRNA` class equals `libsize_mirna`;
+- the `miRNA` class equals the sum of `mod['isomir'].X`, and so of `mod['mirna'].layers['all_forms']`;
 - each class and compartment of the ncRNA features is a `mod['classes']` row, which their counts add up to (a row with a
   compartment as its part and no features is zero);
 - a tRNA feature's fragments in `mod['trf']` add up to its count in `mod['ncrna']`.
@@ -288,14 +298,14 @@ its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only b
 
 These stop the rule; nothing becomes zero or empty silently:
 
-- a counted sample without a sample sheet row or library sizes; a reference record without the miRNA database or release;
+- a counted sample without a sample sheet row or class rows; a reference record without the miRNA database or release;
 - a route name that is neither a mature nor a hairpin arm of the reference; a mature sequence in no hairpin;
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 7, `hits`
-  and `weight`, library sizes, the `uns` keys, placed rows inside the placement window, no sparse `obsm`, and the
-  classes, ncRNA features and tRNA fragments against each other and the library sizes (section 7);
+  and `weight`, the `uns` keys, placed rows inside the placement window, no sparse `obsm`, and the
+  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
   should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, or gives two samples
   different class rows;

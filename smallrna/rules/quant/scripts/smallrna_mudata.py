@@ -2,8 +2,8 @@
 """The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
 modalities `mirna`, `isomir`, `classes`, `ncrna` and, when the route has tRNA fragments, `trf`, over one sample table.
 They are built from the route's mirGFF3 and miRNA features, and from its RNA classes, ncRNA features and tRNA fragments
-in the writer's input format v1 (#555). It holds what downstream analysis needs: counts, the sample design, library
-sizes, and the features' and isomiRs' annotation. Provenance and QC (images, commits, files, filter reports) are
+in the writer's input format v1 (#555). It holds what downstream analysis needs: counts, the sample design, and
+the features' and isomiRs' annotation; library sizes are sums of the classes, taken at analysis time. Provenance and QC (images, commits, files, filter reports) are
 recorded elsewhere, not in the object.
 
     smallrna_mudata.py build --route unitas --gff unitas.mirgff3.gff --features unitas_mirna_features.tsv \\
@@ -50,16 +50,6 @@ ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end'
                   'iso_3p': int, 'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int,
                   'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'hits': int,
                   'weight': float}
-LIBRARY_SIZES = collections.OrderedDict([
-    ('libsize_input', "reads the route classified, i.e. its input after the workflow's filters: the sum of "
-                      "mod['classes'].X"),
-    ('libsize_assigned', "reads on the organism's RNA: libsize_input without the classes of UNASSIGNED (no "
-                         "annotation, low complexity, spike-ins, contaminants)"),
-    ('libsize_mirna', "reads on the organism's miRNAs, every form: the sum of mod['isomir'].X, also "
-                      "mod['mirna'].layers['all_forms'] and the miRNA class of mod['classes']")])
-# Classes outside libsize_assigned, by name, where a route has them: reads without annotation, low-complexity reads, and
-# reads on sequences a project adds to the reference (spike-ins, contaminants), which are not the organism's RNA.
-UNASSIGNED = ('no annotation', 'low_complexity', 'spike-in', 'contaminant')
 MIRNA_CLASS = 'miRNA'
 # The writer's input format v1 (#555; unitas_ncrna.py, biocore_tables.py) and the var columns it gives.
 TOTALS_COLUMNS = ('sample', 'class', 'part', 'count')
@@ -308,9 +298,6 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
     cells = [(j, i, c) for i, r in enumerate(rows) for j, c in r['counts'].items()]
     counts = sp.csr_matrix((np.array([c for _, _, c in cells], dtype='float64'), ([j for j, _, _ in cells], [i for _, i, _ in cells])),
                            shape=(len(samples), len(rows)), dtype='float64')
-    obs['libsize_input'] = cx.sum(axis=1)
-    obs['libsize_assigned'] = cx[:, ~cvar['class'].isin(UNASSIGNED).to_numpy()].sum(axis=1)
-    obs['libsize_mirna'] = np.asarray(counts.sum(axis=1), dtype='float64').ravel()
     names = encode_column_names(obs)
     isomir = ad.AnnData(X=counts, obs=obs.copy(), var=ivar)
     layers = layer_sums(isomir, mvar.index)
@@ -371,7 +358,7 @@ def close(a, b):
 
 
 def level_errors(mdata):
-    """The contract's rules between the classes, the library sizes, the ncRNA features and the tRNA fragments."""
+    """The contract's rules between the classes, the isomiRs, the ncRNA features and the tRNA fragments."""
     errors = []
     classes, ncrna = mdata.mod['classes'], mdata.mod['ncrna']
     cvar, nvar = classes.var[list(CLASSES_COLUMNS)].astype(str), ncrna.var[list(NCRNA_COLUMNS)].astype(str)
@@ -379,14 +366,10 @@ def level_errors(mdata):
             (cvar['class'] == '').any():
         errors.append("classes: var_names must be <class>, or <class>|<part> with a part")
     cx = _dense(classes.X)
-    sizes = {c: mdata.obs[c].to_numpy(dtype=float) for c in LIBRARY_SIZES}
-    if not close(sizes['libsize_input'], cx.sum(axis=1)):
-        errors.append("obs['libsize_input'] must be the sum of mod['classes'].X")
-    if not close(sizes['libsize_assigned'], cx[:, ~cvar['class'].isin(UNASSIGNED).to_numpy()].sum(axis=1)):
-        errors.append("obs['libsize_assigned'] must be libsize_input without the classes {}".format(', '.join(UNASSIGNED)))
     mirna_class = (cvar['class'] == MIRNA_CLASS).to_numpy()
-    if not mirna_class.any() or not close(sizes['libsize_mirna'], cx[:, mirna_class].sum(axis=1)):
-        errors.append("classes: the miRNA class must equal obs['libsize_mirna']")
+    isomirs = np.asarray(mdata.mod['isomir'].X.sum(axis=1), dtype=float).ravel()
+    if not mirna_class.any() or not close(isomirs, cx[:, mirna_class].sum(axis=1)):
+        errors.append("classes: the miRNA class must equal the sum of mod['isomir'].X")
     if (~nvar['compartment'].isin(COMPARTMENTS)).any():
         errors.append("ncrna: var['compartment'] must be {}".format(' or '.join(COMPARTMENTS)))
     if list(ncrna.var_names) != ['{}|{}'.format(c, g or n) for c, g, n in zip(nvar['class'], nvar['gene_id'], nvar['name'])] or \
@@ -470,12 +453,9 @@ def check(mdata):
         if absent:
             errors.append('{}: var lacks {}'.format(name, absent))
     for column in mdata.obs.columns:
-        # the sample sheet's columns are text as written (stored as categoricals once written); only library sizes are numbers
-        if column not in LIBRARY_SIZES and not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
+        # the sample sheet's columns are text as written (stored as categoricals once written)
+        if not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
             errors.append('obs[{!r}] must hold the sample sheet as written: text, a gap an empty string'.format(column))
-    for column in LIBRARY_SIZES:
-        if column not in mdata.obs.columns or not np.isfinite(mdata.obs[column].to_numpy(dtype=float)).all():
-            errors.append('obs[{!r}] must be present and finite'.format(column))
     for column in RESERVED_OBS:
         if column in mdata.obs.columns and (mdata.obs[column].astype(str) == '').any():
             errors.append('obs[{!r}] is reserved and, when present, has a value for every sample'.format(column))
@@ -567,11 +547,6 @@ def check(mdata):
         errors.append("uns['mirna_default_layer'] must name a layer, got {!r}".format(default))
     elif not np.array_equal(_dense(mirna.X), _dense(mirna.layers[default])):
         errors.append('mirna: X must equal its default layer {}'.format(default))
-    if not np.allclose(mdata.obs['libsize_mirna'].to_numpy(dtype=float), _dense(mirna.layers['all_forms']).sum(axis=1), rtol=1e-12, atol=1e-6):
-        errors.append("obs['libsize_mirna'] must be the sum of the isomiR counts")
-    sizes = [mdata.obs[c].to_numpy(dtype=float) for c in ('libsize_mirna', 'libsize_assigned', 'libsize_input')]
-    if not all((small <= large * (1 + 1e-9) + 1e-6).all() for small, large in zip(sizes, sizes[1:])):
-        errors.append('obs: library sizes must not grow from libsize_mirna to libsize_assigned to libsize_input')
     errors += level_errors(mdata)
     none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
     if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():

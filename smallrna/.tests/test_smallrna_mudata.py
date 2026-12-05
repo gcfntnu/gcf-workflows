@@ -197,18 +197,23 @@ def test_counted_in_marks_where_a_feature_can_have_counts(built):
         assert np.asarray(mirna[:, name].layers['templated_tails']).sum() == 0, name
 
 
-def test_samples_carry_the_sheet_and_library_sizes(built):
-    """#549: the sample sheet's design columns and the library sizes; not its file columns."""
+def test_samples_carry_the_sheet_and_library_sizes_come_from_the_classes(built):
+    """#549: the sample sheet's design columns, not its file columns. No library sizes in obs (#555): they are sums of
+    the classes at analysis time, as the contract's recipe takes them."""
     base, mdata = built
     obs = mdata.obs
     assert obs.loc['S2', 'Sample_Biosource'] == '' and obs.loc['S1', 'Ratio 260%2F280'] == '' and obs.loc['S2', 'Ratio 260%2F280'] == '1.9'
     assert dict(mdata.uns['obs_column_names']) == {'Ratio 260%2F280': 'Ratio 260/280'}
     assert obs.loc['S1', 'External_ID'] == '100001' and not {'R1', 'paired_end', 'n_fastq'} & set(obs.columns)
+    assert not [c for c in obs.columns if c.startswith('libsize')]
+    classes = mdata.mod['classes']
     mir_counts = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
-    np.testing.assert_allclose(obs['libsize_mirna'].to_numpy(), mir_counts.sum().to_numpy())
-    # all reads of totals.tsv; assigned: without no annotation, low complexity and the spike-in (#555)
-    mir = obs['libsize_mirna'].to_numpy()
-    assert (obs['libsize_input'].to_numpy() - mir).tolist() == [62, 61] and (obs['libsize_assigned'].to_numpy() - mir).tolist() == [26, 25]
+    mir = _dense(classes[:, classes.var['class'] == 'miRNA'].X).sum(axis=1)
+    np.testing.assert_allclose(mir, mir_counts.sum().to_numpy())
+    # every read of totals.tsv; without the reads on no annotation and low complexity
+    total = _dense(classes.X).sum(axis=1)
+    annotated = _dense(classes[:, ~classes.var['class'].isin(['no annotation', 'low_complexity'])].X).sum(axis=1)
+    assert (total - mir).tolist() == [62, 61] and (annotated - mir).tolist() == [30, 29]
     alone = mudata.read_h5ad(base / 'unitas.h5mu', 'mirna')
     assert list(alone.obs.columns) == list(obs.columns)
 
@@ -248,14 +253,14 @@ def test_classes_ncrna_and_trf_hold_the_routes_v1_tables(built):
 
 def test_a_biocore_shaped_route_has_no_trf_and_its_own_parts(tmp_path):
     """#628: biocore 2.0's v1 tables, without tRNA fragments or low-complexity reads, with its own parts of no annotation;
-    the library sizes by class name alone, and several counted matures of one sequence (each counted, shared by #554)."""
+    and several counted matures of one sequence (each counted, shared by #554)."""
     files = inputs(tmp_path, route='biocore')
     assert files['trf'] is None
     mdata = build_object(files, route='biocore')
     assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna'] and smallrna_mudata.check(mdata) == []
-    mir = mdata.obs['libsize_mirna'].to_numpy()
-    assert (mdata.obs['libsize_input'].to_numpy() - mir).tolist() == [39, 38]
-    assert (mdata.obs['libsize_assigned'].to_numpy() - mir).tolist() == [26, 25]
+    classes = mdata.mod['classes']
+    mir = _dense(classes[:, 'miRNA'].X).ravel()
+    assert (_dense(classes.X).sum(axis=1) - mir).tolist() == [39, 38]
     assert 'no annotation|unaligned' in mdata.mod['classes'].var_names
     both = ['all' if n == 'miR-9003a-3p' else c for n, c in mdata.mod['mirna'].var['counted_in'].items()]
     set_var(mdata, 'mirna', 'counted_in', both)
@@ -301,7 +306,7 @@ def test_the_build_stops_on_v1_tables_that_do_not_fit(tmp_path):
     # the miRNA class must be the mirGFF3's miRNA reads: the build validates before it writes
     (tmp_path / 'mir.tsv').write_text(text.replace('S1\tmiRNA\t\t', 'S1\tmiRNA\t\t1', 1))
     result = build_cli(dict(files, totals=tmp_path / 'mir.tsv'), tmp_path / 'x.h5mu')
-    assert result.returncode != 0 and "the miRNA class must equal obs['libsize_mirna']" in result.stderr and not (tmp_path / 'x.h5mu').exists()
+    assert result.returncode != 0 and "the miRNA class must equal the sum of mod['isomir'].X" in result.stderr and not (tmp_path / 'x.h5mu').exists()
 
 
 def unitas_totals_agree(base, mdata):
@@ -555,7 +560,7 @@ def set_layer(mdata, layer, value):
     (lambda m: set_var(m, 'mirna', 'accession', ['MIMAT9999999' if k == 'mature' else '' for k in m.mod['mirna'].var['kind']]),
      'its miRBase accession equal to its accession'),
     (lambda m: set_var(m, 'mirna', 'mirbase_name', [''] * m.mod['mirna'].n_vars), 'every mature has its miRBase name'),
-    (lambda m: set_obs(m, [m], 'libsize_mirna', 1), 'differs from the shared obs'),
+    (lambda m: set_obs(m, [m], 'External_ID', 'x'), 'differs from the shared obs'),
     (lambda m: m.uns['reference'].pop('mirna_release'), "uns['reference'] must record"),
     (lambda m: m.uns.pop('route'), "uns lacks 'route'"),
     (lambda m: m.uns.pop('placement_window'), "uns['placement_window'] must record max_offset, max_added, max_substitutions"),
@@ -575,7 +580,6 @@ def set_layer(mdata, layer, value):
     # the fixture has a read trimmed at the 5' end and tailed reads: a narrower window than they were placed in
     (lambda m: m.uns['placement_window'].__setitem__('max_offset', 0), "a placed row lies outside uns['placement_window']"),
     (lambda m: m.uns['placement_window'].__setitem__('max_added', 0), "a placed row lies outside uns['placement_window']"),
-    (lambda m: set_all_obs(m, 'libsize_assigned', [1e9, 1e9]), 'library sizes must not grow'),
     (lambda m: set_all_obs(m, 'donor', ['d1', '']), "obs['donor'] is reserved"),
     (lambda m: set_x(m, 'mirna', np.nan), 'mirna: X must be finite and non-negative'),
     (lambda m: set_x(m, 'isomir', -1.0), 'isomir: X must be finite and non-negative'),
@@ -592,8 +596,8 @@ def set_layer(mdata, layer, value):
      'iso_add3p or iso_snv disagree with their details'),
     (lambda m: set_var(m, 'isomir', 'weight', [1.5] + list(m.mod['isomir'].var['weight'][1:])), "var['weight'] must be in (0, 1]"),
     # the classes, the ncRNA features and the tRNA fragments (#555)
-    (lambda m: set_x(m, 'classes', 1.0), "obs['libsize_input'] must be the sum of mod['classes'].X"),
-    (lambda m: set_all_obs(m, 'libsize_assigned', m.obs['libsize_assigned'] + 4), "obs['libsize_assigned'] must be libsize_input without"),
+    (lambda m: set_x(m, 'classes', 1.0), "classes: the miRNA class must equal the sum of mod['isomir'].X"),
+    (lambda m: set_all_obs(m, 'libsize_input', [100.0, 200.0]), "obs['libsize_input'] must hold the sample sheet as written"),
     (lambda m: set_var(m, 'classes', 'part', ['x'] + list(m.mod['classes'].var['part'][1:])), 'classes: var_names must be'),
     (lambda m: set_var(m, 'ncrna', 'compartment', ['cytosol'] + list(m.mod['ncrna'].var['compartment'][1:])), "var['compartment'] must be"),
     (lambda m: set_var(m, 'ncrna', 'gene_id', ['ENSMUSG00000000001'] + list(m.mod['ncrna'].var['gene_id'][1:])), 'ncrna: var_names must be'),
@@ -614,11 +618,6 @@ def test_each_validator_rule_fails(fresh, change, message):
 def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
     fresh.mod['mirna'].layers['vsd'] = np.log2(np.asarray(fresh.mod['mirna'].layers['templated_tails']) + 1)
     assert smallrna_mudata.check(fresh) == []
-
-
-def test_libsize_mirna_must_match_the_isomirs(fresh):
-    change = lambda m: set_obs(m, [m] + list(m.mod.values()), 'libsize_mirna', 1)
-    assert "obs['libsize_mirna'] must be the sum" in errors_after(fresh, change)
 
 
 def test_modality_order_and_a_mature_without_sequence_fail(fresh):
