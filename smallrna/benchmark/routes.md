@@ -15,9 +15,12 @@ snakemake quant_all --notemp
 snakemake -s <repo>/smallrna/benchmark/benchmark.smk -d <project> benchmark_all
 ```
 
-with the same container settings for both. The benchmark workflow never includes `smallrna.smk` or its rules: it
-takes from the project's own run only its files ([`project_files.py`](project_files.py),
-[`rules/project.smk`](rules/project.smk)), and plans none of its jobs:
+with the same container settings for both. In a project that ran these routes before #598, Snakemake's records hold
+the old script paths of their rules, reference builds included: run its first `benchmark_all` with
+`--rerun-triggers mtime`, after a dry run, or those builds rerun in `EXT_DIR`, removing the files first.
+
+The benchmark workflow never includes `smallrna.smk` or its rules: it takes from the project's own run only its files
+([`project_files.py`](project_files.py), [`rules/project.smk`](rules/project.smk)), and plans none of its jobs:
 
 - **the reads:** every route reads the spike-in prefilter's reads when `filter.spikein.ref` lists sets, otherwise the
   trimming route's (`data/tmp/smallrna/filter/<cutadapt|fastp>/`); with `filter.spikein.quantifier: native` miRge3
