@@ -1,9 +1,9 @@
 """RNA classes of small-RNA reads for every quantification route (#555, #526): the biotype map and two name rules.
 
 rna_classes.tsv (next to this folder) gives each Ensembl biotype (and UNITAS's `tRNA`, the arms' `mature_miRNA` of the
-extended features) its class and level, `other` (Ensembl's `artifact`) last; a read
-annotated with features of several classes counts for the classes of the lowest level, and classes on one level share
-it. The class names are those of smallrna/benchmark/classes.py, and the two must agree (test_rna_classes.py). A
+extended features) its class and level: Ensembl's `miRNA` genes are the class `hairpin`, on the level of miRNA, and
+`artifact` is `other`, last. A read annotated with features of several classes counts for the classes of the lowest
+level, and classes on one level share it. The class names are those of smallrna/benchmark/classes.py, and the two must agree (test_rna_classes.py). A
 biotype without a row stops the caller instead of falling into a class.
 
 - Y RNA (#423): Ensembl files a few Y RNA genes under another biotype (human RNY5 and a mouse Rny1 gene as lncRNA;

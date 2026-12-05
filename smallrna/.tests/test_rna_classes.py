@@ -14,7 +14,7 @@ sys.path.insert(0, str(ROOT / 'smallrna/benchmark'))
 import classes  # noqa: E402
 
 # The precedence decided for biocore 2.0 (#526) and UNITAS (#555): lower levels win, one level shares.
-LEVELS = {'miRNA': 1, 'tRNA': 2, 'rRNA': 3, 'snoRNA': 4, 'snRNA': 4, 'misc ncRNA': 4, 'mRNA': 5, 'lncRNA': 6,
+LEVELS = {'miRNA': 1, 'hairpin': 1, 'tRNA': 2, 'rRNA': 3, 'snoRNA': 4, 'snRNA': 4, 'misc ncRNA': 4, 'mRNA': 5, 'lncRNA': 6,
           'pseudogene': 7, 'other': 8}
 
 
@@ -24,9 +24,24 @@ def test_levels_are_the_agreed_precedence():
     assert rna_classes.level('misc ncRNA') == 4
 
 
+# The benchmark's `miRNA` is the routes' own mature label; Ensembl's miRNA biotype (the hairpin gene) is the class
+# hairpin here, as the benchmark files RNAcentral/Ensembl hairpins under other keys.
+NOT_NATIVE = {'miRNA': 'hairpin'}
+
+
 @pytest.mark.parametrize('biotype', sorted(rna_classes.load()))
 def test_benchmark_classes_agree(biotype):
-    assert classes.common(biotype) == rna_classes.lookup(biotype)[0]
+    expected = NOT_NATIVE.get(biotype, classes.common(biotype))
+    assert rna_classes.lookup(biotype)[0] == expected
+    assert expected in classes.CLASSES
+
+
+def test_y_rna_genes_as_in_the_misc_rna_table():  # one list once the misc_RNA table is exported from the object (#555)
+    spec = importlib.util.spec_from_file_location('unitas_misc_rna', ROOT / 'smallrna/rules/quant/scripts/unitas_misc_rna.py')
+    unitas_misc_rna = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(unitas_misc_rna)
+    assert rna_classes.Y_RNA_GENES == set(unitas_misc_rna.Y_RNA_GENES)
+    assert rna_classes.Y_RNA_BIOTYPES == set(unitas_misc_rna.Y_RNA_CLASSES)
 
 
 def test_unknown_biotype_stops():

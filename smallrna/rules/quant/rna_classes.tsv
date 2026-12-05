@@ -1,5 +1,5 @@
 biotype	class	level
-miRNA	miRNA	1
+miRNA	hairpin	1
 mature_miRNA	miRNA	1
 tRNA	tRNA	2
 Mt_tRNA	tRNA	2
