@@ -4,15 +4,16 @@ N (rdna_genome.db), one annotated 45S unit, and the mature tRNAs with CCA added 
 genome, gtrnadb.db; mitochondrial: Ensembl's Mt_tRNA genes), so rRNA reads align to the unit once and get its part,
 and mature tRNA reads (spliced, CCA-tailed) align end to end. Genomic tRNA genes are not masked.
 
-Laid out as the Ensembl reference beside it, under the genome's reference directory, <id> a digest of the rDNA
-folder (which digests the unit and the mask settings), the assembly and the script:
+Laid out as the Ensembl reference beside it, under the genome's reference directory. In the names, `trna-rrna` says
+what is added, for readers, and changes with it; <id> is a digest of the rDNA folder (which digests the unit and the
+mask settings), the assembly and the script:
 
-- `fasta/genome.extended-<id>.fa`: the masked genome, then the unit, the nuclear tRNAs (genes with one mature
+- `fasta/genome.extended-trna-rrna.<id>.fa`: the masked genome, then the unit, the nuclear tRNAs (genes with one mature
   sequence share it), the mitochondrial tRNAs;
-- `anno/genes.extended-<id>.gtf`: the genome's GTF unchanged, then GtRNAdb's genomic tRNA genes and the added
+- `anno/genes.extended-trna-rrna.<id>.gtf`: the genome's GTF unchanged, then GtRNAdb's genomic tRNA genes and the added
   sequences in Ensembl's gene/transcript/exon layout, with Ensembl's biotypes (rRNA for every 45S part, tRNA,
   Mt_tRNA), `compartment` and `source` (scripts/extended_genome.py);
-- `index/genome.extended-<id>/bowtie2/`: the Bowtie 2 index (bowtie2_index, gcfdb/indexes.smk).
+- `index/genome.extended-trna-rrna.<id>/bowtie2/`: the Bowtie 2 index (bowtie2_index, gcfdb/indexes.smk).
 
 Nothing reads them yet. Target: extended_genome_all.
 """
@@ -26,7 +27,7 @@ if ORG in RDNA_UNITS:
             digest.update(hashlib.sha256(source.read()).digest())
         return digest.hexdigest()[:12]
 
-    EXTENDED_GENOME = 'genome.extended-{}'.format(extended_genome_id())
+    EXTENDED_GENOME = 'genome.extended-trna-rrna.{}'.format(extended_genome_id())
 
     def extended_genome_trnas(wildcards):
         """The GtRNAdb genes on the genome (stops for an assembly without a set)."""
