@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rule_block
+from bench_fixture import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rule_block
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'smallrna/rules/quant/scripts/miraligner_counts.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/miraligner_counts.py'
 DB = f'data/ext/biocore_miraligner/mirbase-23.1/mus_musculus/gff-{MIRBASE_GFF_ID}/db.v1'  # named by the corrected GFF3 (#440)
 OUT = 'data/tmp/smallrna/quant/biocore_miraligner'
 
@@ -21,10 +21,10 @@ biocore_miraligner_counts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(biocore_miraligner_counts)
 
 
-def test_route_plans_database_and_counting_and_delivery_stays_on_unitas(tmp_path):
+def test_route_plans_database_and_counting_and_no_production_job(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas,biocore_miraligner', printshell=True)
     assert returncode == 0, output
-    assert 'rule unitas_mirtable:' in output and output.count('rule biocore_miraligner_count:') == 4
+    assert 'rule unitas_mirtable:' not in output and output.count('rule biocore_miraligner_count:') == 4
     db = rule_block(output, 'biocore_miraligner_db')
     assert ('--species mmu --hairpin data/ext/mirbase/mus_musculus/release-23.1/fasta/hairpin.fa '
             '--mature data/ext/mirbase/mus_musculus/release-23.1/fasta/mature.fa '
@@ -38,9 +38,6 @@ def test_route_plans_database_and_counting_and_delivery_stays_on_unitas(tmp_path
     assert '-minl' not in align  # miraligner's default minimum length (16 nt), as in the pipeline
     assert 'mem_mb=4000' in align.replace(' ', '')
     assert '--samples SR01 SR02 SR03 SR04' in rule_block(output, 'biocore_miraligner_counts')
-    returncode, output = dry_run(tmp_path, 'unitas,biocore_miraligner', target='bfq_all')
-    assert returncode == 0, output
-    assert 'biocore_miraligner' not in output
 
 
 def planned_shell(output, rule):

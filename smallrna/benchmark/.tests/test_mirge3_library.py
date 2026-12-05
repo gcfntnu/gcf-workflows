@@ -9,8 +9,8 @@ import tarfile
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'gcfdb/scripts/mirge3_library.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/gcfdb/scripts/mirge3_library.py'
 spec = importlib.util.spec_from_file_location('mirge3_library', SCRIPT)
 mirge3_library = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(mirge3_library)

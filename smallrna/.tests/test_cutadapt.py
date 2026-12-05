@@ -243,10 +243,10 @@ def test_route_filters_with_cutadapt_only(tmp_path):
     assert '-m gcf_smallrna_cutadapt' in multiqc and '-m cutadapt ' not in multiqc  # gcf-multiqc's small-RNA module (#358)
 
 
-def test_route_sets_the_minimum_length_of_the_quantifiers(tmp_path):
-    returncode, output = dry_run(tmp_path, 'mirge3', use_cutadapt(TRUSEQ), printshell=True)
+def test_route_sets_the_minimum_length(tmp_path):
+    returncode, output = dry_run(tmp_path, 'unitas', use_cutadapt(TRUSEQ), printshell=True)
     assert returncode == 0, output
-    assert '--minimum-length 16 ' in rule_block(output, 'mirge3_quant')
+    assert ' -m 16 ' in rule_block(output, 'smallrna_cutadapt_filter')  # recorded in its report, which the benchmark reads
     assert '-u 4' not in rule_block(output, 'smallrna_cutadapt_filter')
     assert 'artefact-fasta TGGAATTCTCGGGTGCCAAGG ' + STP + ' > ' in rule_block(output, 'smallrna_artefact_fasta')  # the Stop Oligo
 
@@ -264,10 +264,10 @@ def test_projects_with_fastp_settings_keep_the_fastp_route(tmp_path):
     """Projects initialized before #350 carry the kit's fastp route and settings in config.yaml."""
     def update(settings):
         settings.setdefault('filter', {})['trim'] = {'quantifier': 'fastp', 'fastp': {'args': '-f 4 -t 4 -l 16 -q 15 -u 40 -n 5 -e 0'}}
-    returncode, output = dry_run(tmp_path, 'mirge3', update, printshell=True)
+    returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True)
     assert returncode == 0, output
     assert 'rule smallrna_fastp:' in output and 'rule smallrna_cutadapt_filter:' not in output
-    assert '--minimum-length 16 ' in rule_block(output, 'mirge3_quant')
+    assert ' -l 16 ' in rule_block(output, 'smallrna_fastp')
 
 
 @pytest.mark.parametrize('quantifier', [None, 'cutadapt', 'skip'])

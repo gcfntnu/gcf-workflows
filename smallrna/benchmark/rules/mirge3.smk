@@ -1,7 +1,7 @@
 #-*- mode:snakemake -*-
 
 include:
-    join(GCFDB_DIR, 'mirge3.db')
+    '../gcfdb/mirge3.db'
 
 # miRge3 accepts the database name in any case; its library files use these spellings.
 MIRGE3_DATABASES = {'mirbase': 'miRBase', 'mirgenedb': 'MirGeneDB'}

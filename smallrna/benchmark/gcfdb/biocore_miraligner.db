@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""miraligner database for the biocore_miraligner route (smallrna quant.method: biocore_miraligner, #426), from gcfdb's miRBase files
+"""miraligner database for the biocore_miraligner route (the smallrna benchmark, #426), from gcfdb's miRBase files
 (gcfdb/mirbase.db, db.mirbase.release).
 
 miraligner reads `hairpin.fa` and `miRNA.str` from one folder. miRBase does not serve `miRNA.str` for every release
@@ -28,7 +28,7 @@ rule biocore_miraligner_db:
         structure = join(BIOCORE_MIRALIGNER_DB, 'miRNA.str'),
         record = join(BIOCORE_MIRALIGNER_DB, 'miraligner_db.tsv')
     params:
-        script = src_gcf('scripts/miraligner_db.py'),
+        script = join(GCFDB_DIR, 'scripts', 'miraligner_db.py'),  # shared with gcfdb's rat miRBase placement
         species = MIR_ORG[ORG],
         folder = BIOCORE_MIRALIGNER_DB
     benchmark:

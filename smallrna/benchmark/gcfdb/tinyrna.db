@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""tiny-count reference (smallrna quant.method: tinyrna, #373), on the mirflowz reference (gcfdb/mirflowz.db).
+"""tiny-count reference (the smallrna benchmark, #373), on the mirflowz reference (gcfdb/mirflowz.db).
 
 tiny-count needs a genome Bowtie 1 index and a miRNA GFF with the genome's sequence names. Both come from the mirflowz
 reference (the Ensembl release fixed per organism on the assembly of the miRBase GFF, or `db.mirflowz.custom`), so
@@ -12,7 +12,7 @@ tiny-count, mirflowz, TEsmall and the benchmark share one genome and miRBase rel
   as the mirflowz reference's files built from it are (MIRFLOWZ_GFF_ID, #440).
 
 Checks of the mirflowz reference stop the workflow when this route is selected (`TINYRNA_SELECTED`, set in
-smallrna/rules/quant.smk).
+benchmark.smk).
 """
 
 TINYRNA_REF = join(EXT_DIR, 'tinyrna', os.path.relpath(MIRFLOWZ_REF, join(EXT_DIR, 'mirflowz')))

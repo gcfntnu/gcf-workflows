@@ -7,19 +7,19 @@ import sys
 
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, corrected_mirbase_gff, dry_run, rule_block
+from bench_fixture import MIRBASE_GFF, corrected_mirbase_gff, dry_run, rule_block
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPTS = ROOT / 'smallrna/rules/quant/scripts'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPTS = ROOT / 'smallrna/benchmark/rules/scripts'
 OUT = 'data/tmp/smallrna/quant/smrnaseq'
 INDEX = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 ANNOTATION = 'UID\tRead\tmiRNA\tVariant\tiso_5p\tiso_3p\tiso_add3p\tiso_snp\tiso_5p_nt\tiso_3p_nt\tiso_add3p_nt\tiso_snp_nt'
 
 
-def test_route_plans_the_pipelines_steps_on_the_filtered_reads_and_delivery_stays_on_unitas(tmp_path):
+def test_route_plans_the_pipelines_steps_on_the_filtered_reads_and_no_production_job(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas,smrnaseq', printshell=True)
     assert returncode == 0, output
-    assert 'rule unitas_mirtable:' in output
+    assert 'rule unitas_mirtable:' not in output
     for rule, n in (('smrnaseq_hairpin', 1), ('smrnaseq_hairpin_index', 1), ('smrnaseq_collapse', 4), ('smrnaseq_align', 4),
                     ('smrnaseq_mirtop', 4), ('smrnaseq_counts', 1)):
         assert output.count(f'rule {rule}:') == n, rule
@@ -41,9 +41,6 @@ def test_route_plans_the_pipelines_steps_on_the_filtered_reads_and_delivery_stay
     assert f'mirtop gff --sps mmu --hairpin {OUT}/reference/hairpin.fa --gtf {gff} -o {OUT}/mirtop/SR0' in mirtop
     assert f'mirtop counts --add-extra --hairpin {OUT}/reference/hairpin.fa --gtf {gff} --sps mmu --gff {OUT}/mirtop/SR0' in mirtop
     assert f'--joined {OUT}/joined_samples_mirtop.tsv --mirna {OUT}/mirna.tsv' in rule_block(output, 'smrnaseq_counts')
-    returncode, output = dry_run(tmp_path, 'unitas,smrnaseq', target='bfq_all')
-    assert returncode == 0, output
-    assert 'smrnaseq' not in output
 
 
 def test_route_quotes_paths_with_spaces(tmp_path):

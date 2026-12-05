@@ -1,6 +1,6 @@
 #-*- mode:snakemake -*-
-"""nf-core/smrnaseq 2.4.1's mirtop counting as an optional quant_all route (quant.method: smrnaseq, alone or combined,
-e.g. unitas,smrnaseq; #403). Delivery (bfq_all, multiqc_report) does not use it.
+"""nf-core/smrnaseq 2.4.1's mirtop counting, a route of the benchmark workflow (benchmark.routes: smrnaseq; #403,
+#598).
 
 The pipeline's own read preparation (fastp, UMI handling, contaminant filtering) is replaced by the shared filtered
 reads, as for the other routes; the development run in #403 showed that with `--skip_fastp` the pipeline counts
@@ -21,13 +21,13 @@ isomiRs longer than the mature sequence are missed (#403).
 """
 
 SMRNASEQ_SPECIES = {'homo_sapiens': 'hsa', 'mus_musculus': 'mmu', 'rattus_norvegicus': 'rno'}
-SMRNASEQ_SELECTED = 'smrnaseq' in QUANT_SELECTED
+SMRNASEQ_SELECTED = 'smrnaseq' in BENCHMARK_ROUTES
 SMRNASEQ_OUT = join(QUANT_INTERIM, 'smrnaseq')
 SMRNASEQ_REF = join(SMRNASEQ_OUT, 'reference')
 SMRNASEQ_INDEX = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 
 if SMRNASEQ_SELECTED and config['organism'] not in SMRNASEQ_SPECIES:
-    raise ValueError('quant.method smrnaseq supports organism {}, got {!r}'.format(', '.join(SMRNASEQ_SPECIES), config['organism']))
+    raise ValueError('the smrnaseq route supports organism {}, got {!r}'.format(', '.join(SMRNASEQ_SPECIES), config['organism']))
 SMRNASEQ_SPS = SMRNASEQ_SPECIES.get(config['organism'], '')
 SMRNASEQ_COLLAPSE = '-m 1 --min_size 15'
 SMRNASEQ_BOWTIE = '-t -k 50 --best --strata -e 99999 --chunkmbs 2048'

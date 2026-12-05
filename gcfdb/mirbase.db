@@ -70,15 +70,14 @@ rule mirbase_gff_download:
         echo "Mirbase gff,{MIRBASE_RELEASE},{params.url},$(date +%d-%m-%Y)" > {log}
         """
 
-# The GFF3 every consumer reads (UNITAS's annotation and genes.tsv, the genome routes, smrnaseq's mirtop, biocore_miraligner):
+# The GFF3 every consumer reads (UNITAS's annotation and genes.tsv, and the references built from it):
 # miRBase's file corrected with the reviewed rows of tables/mirbase_gff_corrections.tsv, then checked against the
 # release's hairpin and mature sequences; a disagreement the table does not list stops the build
 # (scripts/mirbase_gff_correct.py, #429).
 # It and its record are named by a digest of the table and the script (MIRBASE_GFF_ID, #438). A change to either gives
 # new files, which an EXT_DIR then builds, and the consumers rebuild through the new path; unchanged files are never
 # rebuilt. The shared files built from it carry the same identity (#440): genes.<ID>.tsv here, and `gff-<ID>` in the
-# mirflowz, tiny-count, TEsmall and biocore_miraligner references, so two code versions with different corrections in
-# one EXT_DIR each use their own. The table is therefore an ancient() input: a checkout gives it the checkout time, which would otherwise
+# references built from it, so two code versions with different corrections in one EXT_DIR each use their own. The table is therefore an ancient() input: a checkout gives it the checkout time, which would otherwise
 # rebuild the same file, and everything built from it, in every new project.
 def mirbase_gff_id():
     """The first 12 hex digits of a SHA-256 over the SHA-256 of the correction table and of the correction script."""

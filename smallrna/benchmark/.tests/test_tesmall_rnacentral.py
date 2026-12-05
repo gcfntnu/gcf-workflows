@@ -7,9 +7,9 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'gcfdb/scripts/tesmall_rnacentral.py'
-sys.path.insert(0, str(ROOT / 'gcfdb/scripts'))
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/gcfdb/scripts/tesmall_rnacentral.py'
+sys.path.insert(0, str(ROOT / 'smallrna/benchmark/gcfdb/scripts'))
 import tesmall_rnacentral  # noqa: E402
 
 

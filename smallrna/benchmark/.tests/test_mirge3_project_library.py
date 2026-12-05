@@ -11,8 +11,8 @@ import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'smallrna/rules/quant/scripts/mirge3_project_library.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/mirge3_project_library.py'
 SUFFIXES = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 CALIBRATORS = '>spikeIn|Cal01 spikeIn 01\nGTCCCACTCCGTAGATCTGTTC\n>spikeIn|Cal02 spikeIn 2\nGATGTAACGAGTTGGAATGCAA\n'
 ERCC = '>ERCC-00002\nTCCAGATTACTTCCATTTCCGCCCAAGCTGCTCACAGTATACGGGCGTCGGCATCCAGACCGTCGGCTGATCGTGGTTTTACTAGGCTAGACTAGCGTACG\n'

@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""TEsmall database (smallrna quant.method: tesmall, #374).
+"""TEsmall database (the smallrna benchmark, #374).
 
 TEsmall's own prebuilt databases are replaced by one built from release-pinned public sources, on the genome of the
 mirflowz reference (gcfdb/mirflowz.db: the Ensembl release fixed per organism on the assembly of the miRBase GFF, or

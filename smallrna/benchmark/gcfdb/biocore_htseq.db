@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""Bowtie 2 genome index for the biocore_htseq route (smallrna quant.method: biocore_htseq, #425), on the mirflowz reference
+"""Bowtie 2 genome index for the biocore_htseq route (the smallrna benchmark, #425), on the mirflowz reference
 (gcfdb/mirflowz.db).
 
 The biocore_htseq route aligns reads to the genome with Bowtie 2, so it needs a Bowtie 2 index of the genome the other genome
@@ -10,7 +10,7 @@ genome and miRBase release with mirflowz, TEsmall, tiny-count and the benchmark.
 
 On a reference without TEsmall's genome folder, `tesmall_genome` also builds TEsmall's Bowtie 1 index of it, which
 this route does not use; the folder exists once for every route on the reference. Checks of the mirflowz reference
-stop the workflow when this route is selected (`BIOCORE_HTSEQ_SELECTED`, set in smallrna/rules/quant.smk).
+stop the workflow when this route is selected (`BIOCORE_HTSEQ_SELECTED`, set in benchmark.smk).
 
 The pipeline's ncRNA tables (#503) need its annotation: the miRBase GFF3, RNAcentral transcripts and Ensembl genes, all
 as feature type `miRNA` (scripts/biocore_htseq_annotation.py). RNAcentral is the pipeline's own release, 9.0

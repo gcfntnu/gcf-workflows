@@ -12,7 +12,7 @@ This script:
    exactly one row with that name, so a changed download or a stale table stops the build. A row moved onto another
    row of the same miRNA and hairpin stops it too, as that would silently merge two loci. `new` `-` drops the row
    (with `check: none`, so the note counts it as not checked): a reviewed second hairpin entry of one locus with the
-   same matures at the same positions, and its mature rows, which mirflowz's annotation cannot take (it emits a mature
+   same matures at the same positions, and its mature rows, which a genome annotation cannot take (it emits a mature
    once per hairpin that holds it and stops on the repeated ID: mouse mmu-mir-669a-4 inside mmu-mir-669a-1, with
    miR-669a-5p and -3p). Other duplicates are kept, as before;
 2. checks the rows, by the table's `check` (`sequence` for every row the table does not list):

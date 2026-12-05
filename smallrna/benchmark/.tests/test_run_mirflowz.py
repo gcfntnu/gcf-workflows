@@ -10,8 +10,8 @@ import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'smallrna/rules/quant/scripts/run_mirflowz.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/run_mirflowz.py'
 ADAPTER = 'TGGAATTCTCGGGTGCCAAGG'
 PREPARED = ('genome_processed.fa', 'segemehl_genome_index.idx', 'transcriptome_trimmed_id.fa',
             'segemehl_transcriptome_index.idx', 'exons.bed', 'genome_header.sam', 'chr_size.tsv')

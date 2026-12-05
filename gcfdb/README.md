@@ -32,7 +32,7 @@ corrections, below), is miRBase's file
 (`sources/<code>.gff3`) corrected with the reviewed rows of
 [`tables/mirbase_gff_corrections.tsv`](tables/mirbase_gff_corrections.tsv) and checked by
 [`mirbase_gff_correct.py`](scripts/mirbase_gff_correct.py) ([#429](https://github.com/gcfntnu/gcf-workflows/issues/429)).
-Its consumers are UNITAS's annotation and `genes.<id>.tsv`, the genome routes, smrnaseq's mirtop and biocore_miraligner.
+Its consumers are UNITAS's annotation and `genes.<id>.tsv`, and the references of the benchmark's routes.
 
 - **Table rows:** each names a GFF3 row by ID, `Derives_from` and old position, and gives its new position, how it is
   checked and the reason. A row not found at that position stops the build, so a changed download or a stale table is
@@ -51,9 +51,8 @@ Its consumers are UNITAS's annotation and `genes.<id>.tsv`, the genome routes, s
   never rebuilt: the table is an `ancient()` input, since a checkout gives it the checkout time
   ([#438](https://github.com/gcfntnu/gcf-workflows/issues/438)). The shared files built from the GFF3 carry the same
   identity ([#440](https://github.com/gcfntnu/gcf-workflows/issues/440)): `anno/genes.<id>.tsv`, and a `gff-<id>`
-  folder in the mirflowz (chromosome map, extended annotations), tiny-count, TEsmall and biocore_miraligner
-  references. Code versions with different corrections can therefore share an `EXT_DIR`, each using its own; the
-  files built from the genome alone (the genome FASTA and its indexes, mirflowz's segemehl indexes) are shared.
+  folder in the references built from it. Code versions with different corrections can therefore share an `EXT_DIR`,
+  each using its own; the files built from the genome alone are shared.
 
 **miRBase 23.1's corrections:**
 - hairpin rows that cover only the stem, with their matures placed from them; some of these rows have no strand;
@@ -97,8 +96,8 @@ plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes
 
 ### Small-RNA quantifier references
 
-The smallrna quantification routes each use their own reference under `EXT_DIR`; the getter files' docstrings give
-their identity, sources and checks.
+The smallrna quantification route's reference is under `EXT_DIR`; the getter file's docstring gives its identity,
+sources and checks.
 
 - **UNITAS reference dumps** ([`unitas.db`](unitas.db)): `UNITAS_refdump_<organism>` from `db.unitas.release`
   (miRBase) or `db.unitas.mirgenedb_release` (MirGeneDB, with `db.unitas.mirna_db: mirgenedb`), for human, mouse and
@@ -107,35 +106,9 @@ their identity, sources and checks.
   releases and stops when its miRNA database or miRBase release differs from `db.unitas.mirna_db` or
   `db.mirbase.release`: UNITAS counts are joined to the annotation by name, and names change between releases (with
   the miRBase 22 GFF, 35% of the miRNAs a miRBase 23.1 dump counts are unannotated).
-- **miRge3 libraries** ([`mirge3.db`](mirge3.db), [`mirge3_library.py`](scripts/mirge3_library.py)): dated releases
-  built from public sources ([gcfntnu/gcf-docker#41](https://github.com/gcfntnu/gcf-docker/pull/41), which lists the
-  changes from the old SourceForge libraries: miRBase 23.1, MirGeneDB 3.0, Ensembl 116, merge groups of identical
-  sequences only), checked against `SHA256SUMS`; `sourceforge` keeps the old unversioned library for retained
-  analyses. smallrna builds each project's own library with its spike-in index
-  ([`mirge3_project_library.py`](../smallrna/rules/quant/scripts/mirge3_project_library.py)).
-- **mirflowz references** ([`mirflowz.db`](mirflowz.db)): genome, GTF and miRBase GFF on one assembly, the Ensembl
-  release fixed per organism in `db.mirflowz.ensembl_release`, prepared with mirflowz's own rules. segemehl needs about
-  60 GB of memory for a human or mouse genome index.
-- **TEsmall databases** ([`tesmall.db`](tesmall.db)): built on the mirflowz reference's genome, with a Bowtie 1 index
-  of it, and once per UNITAS dump, from which the piRNA clusters come. The genome FASTA and its index are built from the
-  genome alone, so a new annotation does not rebuild them or the biocore_htseq index
-  ([#433](https://github.com/gcfntnu/gcf-workflows/issues/433)). With `quant.tesmall.structural_rnacentral`, a database
-  derived from that one adds RNAcentral's snoRNA, scaRNA, Y RNA, vault RNA and 7SK entries (release 28.0) to the
-  structural RNA class, in its own folder beside the base database, whose other files it links
-  ([`tesmall_rnacentral.py`](scripts/tesmall_rnacentral.py), [#378](https://github.com/gcfntnu/gcf-workflows/issues/378));
-  human and mouse only.
-- **tiny-count reference** ([`tinyrna.db`](tinyrna.db), [`tinyrna_gff.py`](scripts/tinyrna_gff.py)): TEsmall's Bowtie 1
-  genome index, and the miRBase GFF renamed to the genome's sequence names with the mirflowz chromosome map
-  (`mirna.v<n>.gff3`; `<n>` is raised when the script's output changes, so an older GFF is rebuilt). A mature miRNA
-  listed at one locus under several hairpins is one row with every parent; repeated IDs at other loci get a numeric
-  suffix.
-- **biocore_htseq reference** ([`biocore_htseq.db`](biocore_htseq.db)): a Bowtie 2 index of TEsmall's genome FASTA, under
-  `EXT_DIR/biocore_htseq/<mirflowz reference>/genome/bowtie2/`; the route annotates with tiny-count's renamed miRBase GFF.
-- **biocore_miraligner database** ([`biocore_miraligner.db`](biocore_miraligner.db), [`miraligner_db.py`](scripts/miraligner_db.py)): the
-  organism's miRBase hairpins and a `miRNA.str` with each mature miRNA's position in its hairpin, where its sequence lies
-  there, guided by the GFF3 (for miRBase 22 identical to miRBase's own file; miRBase serves none for 23.1). The record
-  `miraligner_db.tsv` lists the rows whose GFF3 position disagrees with the sequences; with the corrected GFF3 (below),
-  those the correction checks for placement only or not at all.
+
+The routes the smallrna benchmark compares with UNITAS build their references with the benchmark's own gcfdb modules
+([smallrna/benchmark/routes.md](../smallrna/benchmark/routes.md#references)).
 
 ### miRNA knowledge resources
 

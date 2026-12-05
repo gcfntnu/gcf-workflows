@@ -9,8 +9,8 @@ spike-ins, so a read matching one spike-in twice and another once would be count
 table with every spike-in, zeros included, and the project a matrix of them, delivered as `exprs/spikein_counts.tsv`.
 
 It runs whenever spike-in sets are listed (filter.spikein.ref), with either filter.spikein.quantifier, as the
-prefilter for every step that does not estimate spike-ins (mirflowz, miRTrace, STAR, FastQC, ...): they read the reads
-that matched no spike-in (bowtie's `--un`). With bowtie, UNITAS and miRge3 read those reads too and estimate no spike-ins; with
+prefilter for every step that does not estimate spike-ins (miRTrace, STAR, FastQC, ...): they read the reads
+that matched no spike-in (bowtie's `--un`). With bowtie, UNITAS reads those reads too and estimates no spike-ins; with
 native, they read the reads with the spike-ins and estimate them themselves (quant/spikein.smk, filter/cliptrim.smk).
 """
 

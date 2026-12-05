@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""TEsmall 2.1.0 as an optional quant_all route (quant.method: tesmall, alone or combined, e.g. unitas,tesmall; #374).
+"""TEsmall 2.1.0, a route of the benchmark workflow (benchmark.routes: tesmall; #374, #598).
 
 TEsmall aligns reads to the genome with Bowtie 1 (exact by default, up to `maxaln` alignments, after removing reads
 that match the rDNA) and assigns each read to the first RNA class it overlaps by at least 90% of the read, in the
@@ -22,7 +22,7 @@ fractional shares of multimapping reads below 0.5 are lost.
 TESMALL_CONF = config['quant']['tesmall']
 
 include:
-    join(GCFDB_DIR, 'tesmall.db')
+    '../gcfdb/tesmall.db'
 
 # The database TEsmall reads: the base build, or with quant.tesmall.structural_rnacentral the one with RNAcentral's
 # structural entries (#378), chosen here so that the rule's paths and command stay the same without the setting.

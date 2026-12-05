@@ -1,6 +1,5 @@
 #-*- mode:snakemake -*-
-"""tiny-count 1.6.0 (tinyRNA's counter) as an optional quant_all route (quant.method: tinyrna, alone or combined,
-e.g. unitas,tinyrna; #373). Delivery (bfq_all, multiqc_report) does not use it.
+"""tiny-count 1.6.0 (tinyRNA's counter), a route of the benchmark workflow (benchmark.routes: tinyrna; #373, #598).
 
 Only tiny-count runs, not the full tinyRNA pipeline (which trims with fastp again and nests cwltool). Per sample, in
 gcfntnu/tiny-count:
@@ -35,7 +34,7 @@ import shlex
 TINYRNA_CONF = config['quant']['tinyrna']
 
 include:
-    join(GCFDB_DIR, 'tinyrna.db')
+    '../gcfdb/tinyrna.db'
 
 TINYRNA_OUT = join(QUANT_INTERIM, 'tinyrna')
 TINYRNA_BOWTIE = '--all --best --strata --no-unal --sam --seed 0'  # after -v <quant.tinyrna.mismatch>
@@ -75,7 +74,7 @@ def tinyrna_normalize(wildcards):
         tinyrna_flag('normalize_by_genomic_hits'), tinyrna_flag('normalize_by_feature_hits'))
 
 
-TINYRNA_ALIGNMENT = tinyrna_alignment()  # also when tiny-count's outputs are requested without quant.method selecting it
+TINYRNA_ALIGNMENT = tinyrna_alignment()  # also when tiny-count's outputs are requested without benchmark.routes selecting it
 TINYRNA_SEED = TINYRNA_CONF.get('alignment', 'end_to_end') == 'seed'
 # Seed mode: per read (its records are consecutive), only the alignments with the fewest mismatches (NM).
 TINYRNA_FILTER = (" | awk -F '\\t' -v OFS='\\t' 'function flush(  j) {{ for (j = 1; j <= n; j++) print rec[j]; n = 0 }} "

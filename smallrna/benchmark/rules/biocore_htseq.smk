@@ -1,7 +1,6 @@
 #-*- mode:snakemake -*-
-"""The genome counter of an earlier in-house small-RNA pipeline, Bowtie 2 and htseq-count, as an optional quant_all
-route (quant.method: biocore_htseq, alone or combined, e.g. unitas,biocore_htseq; #425). Delivery (bfq_all, multiqc_report) does not
-use it.
+"""The genome counter of an earlier in-house small-RNA pipeline, Bowtie 2 and htseq-count, a route of the benchmark
+workflow (benchmark.routes: biocore_htseq; #425, #598).
 
 The pipeline's own trimming is replaced by the shared filtered reads, as for the other routes. Per sample:
 
@@ -44,7 +43,7 @@ gcfdb/biocore_htseq.db.
 """
 
 include:
-    join(GCFDB_DIR, 'biocore_htseq.db')
+    '../gcfdb/biocore_htseq.db'
 
 BIOCORE_HTSEQ_OUT = join(QUANT_INTERIM, 'biocore_htseq')
 BIOCORE_HTSEQ_MIN_LENGTH = 15  # collapsed sequences shorter than this are not aligned
@@ -89,7 +88,7 @@ def biocore_htseq_local():
     return ' --local -L 16 --score-min L,0,{:g}'.format(2 * share), ' | ' + awk
 
 
-BIOCORE_HTSEQ_LOCAL, BIOCORE_HTSEQ_FILTER = biocore_htseq_local()  # also when its outputs are requested without quant.method selecting it
+BIOCORE_HTSEQ_LOCAL, BIOCORE_HTSEQ_FILTER = biocore_htseq_local()  # also when its outputs are requested without benchmark.routes selecting it
 BIOCORE_HTSEQ_LOCAL_MODE = BIOCORE_HTSEQ_CONF.get('alignment', 'end_to_end') == 'local'
 
 

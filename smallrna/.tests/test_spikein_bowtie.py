@@ -91,25 +91,20 @@ def test_route_counts_every_spikein(tmp_path):
 
 
 def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them(tmp_path):
-    """bowtie is a prefilter: the quantifiers and miRTrace read the reads without spike-ins, UNITAS gets no spike-in
-    reference and miRge3 no spike-in index."""
+    """bowtie is a prefilter: UNITAS and miRTrace read the reads without spike-ins, and UNITAS gets no spike-in
+    reference."""
     update = spikein_settings(quantifier='bowtie', ref='smallrna_calibrators')
     returncode, output = dry_run(tmp_path, 'unitas,mirge3', update, printshell=True, target='multiqc_report')
     assert returncode == 0, output
     assert 'input: data/tmp/smallrna/filter/cutadapt/SR0' in rule_block(output, 'spikein_bowtie')
     for rule in ('unitas', 'qc_mirtrace'):
         assert 'data/tmp/smallrna/filter/spikein/bowtie/SR0' in rule_block(output, rule).split('output:', 1)[0], rule
-    returncode, output = dry_run(tmp_path, 'mirge3', update, printshell=True)  # quant_all: miRge3 is not delivered
-    assert returncode == 0, output
-    assert 'ln -sf "$PWD"/data/tmp/smallrna/filter/spikein/bowtie/SR01_R1.fastq' in rule_block(output, 'mirge3_quant')
-    assert '--spikeIn' not in rule_block(output, 'mirge3_quant')
-    library = [line for line in rule_block(output, 'mirge3_project_library').splitlines() if 'mirge3_project_library.py' in line][0]
-    assert library.rstrip().endswith('--record data/tmp/smallrna/quant/mirge3/spikein.tsv')  # no spike-in FASTA
+    assert 'rule unitas_extra_reference:' not in output
 
 
 def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
-    """native: UNITAS and miRge3 read the reads with the spike-ins and estimate them; mirflowz, miRTrace and STAR read
-    the bowtie prefilter's reads without spike-ins; bowtie's counts per spike-in are delivered too."""
+    """native: UNITAS reads the reads with the spike-ins and estimates them; miRTrace and STAR read the bowtie
+    prefilter's reads without spike-ins; bowtie's counts per spike-in are delivered too."""
     update = spikein_settings(quantifier='native', ref='smallrna_calibrators')
     trimmed, without = 'data/tmp/smallrna/filter/cutadapt/SR0', 'data/tmp/smallrna/filter/spikein/bowtie/SR0'
     returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True, target='multiqc_report')
@@ -119,21 +114,15 @@ def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
         assert without in rule_block(output, rule).split('output:', 1)[0], rule
     assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_spikein')
     assert 'spikein_mqc.py unitas ' in rule_block(output, 'bfq_level2_spikein_mqc')  # General Statistics from UNITAS
-    returncode, output = dry_run(tmp_path, 'mirge3,mirflowz', update, printshell=True)
-    assert returncode == 0, output
-    assert 'ln -sf "$PWD"/data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq' in rule_block(output, 'mirge3_quant')
-    assert '--spikeIn' in rule_block(output, 'mirge3_quant')
-    assert without in rule_block(output, 'mirflowz_quant') and trimmed not in rule_block(output, 'mirflowz_quant')
 
 
 def test_project_fasta_reaches_every_route_in_dna_letters(tmp_path):
-    """A project FASTA (here RNA letters, a space in its name) is used as its DNA copy by the bowtie route, UNITAS and
-    miRge3; the copying command quotes the path and writes DNA."""
+    """A project FASTA (here RNA letters, a space in its name) is used as its DNA copy by the bowtie route and UNITAS;
+    the copying command quotes the path and writes DNA."""
     (tmp_path / 'my spikeins.fa').write_text('>Syn1 synthetic\nACGUACGUACGUACGUACGU\n')
     copy = 'data/tmp/smallrna/filter/spikein/sets/custom1.fa'
     for quantifier, method, rule, target in (('bowtie', 'unitas', 'spikein_bowtie_fasta', 'multiqc_report'),
-                                             ('native', 'unitas', 'spikein_unitas', 'multiqc_report'),
-                                             ('native', 'mirge3', 'mirge3_project_library', 'quant_all')):
+                                             ('native', 'unitas', 'spikein_unitas', 'multiqc_report')):
         returncode, output = dry_run(tmp_path, method, spikein_settings(quantifier=quantifier, ref='smallrna_calibrators,my spikeins.fa'),
                                      printshell=True, target=target)
         assert returncode == 0, output

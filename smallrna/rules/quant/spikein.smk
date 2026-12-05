@@ -1,5 +1,5 @@
 #-*- mode:snakemake -*-
-"""Spike-in sets of `filter.spikein.ref`, shared by the bowtie, UNITAS and miRge3 routes.
+"""Spike-in sets of `filter.spikein.ref`, shared by the bowtie and UNITAS routes.
 
 Spike-ins are set per project, in its own config, not per library prep kit, and `filter.spikein.ref` alone turns them
 on: with no sets listed (the default, null) no spike-in step runs. It lists sets, comma-separated: gcfdb sets by name
@@ -9,10 +9,10 @@ relative to the working directory), e.g. synthetic non-human sequences added to 
 `filter.spikein.quantifier`, optional, says who estimates them, from the same sequences:
 - `bowtie` (default): a prefilter (rules/filter/spikein_bowtie.smk) counts each spike-in in the filtered reads and
   removes those reads, so every later step reads reads without spike-ins and none estimates them: UNITAS gets no
-  spike-in reference and miRge3 no spike-in index;
+  spike-in reference;
 - `native`: every quantifier that supports spike-ins estimates them itself from the reads with the spike-ins: UNITAS
-  adds them to its reference with `-refseq`, miRge3 gets a spike-in index built from them. The bowtie prefilter still
-  runs for the steps without spike-in support (mirflowz, miRTrace, STAR, FastQC), and its counts per spike-in are
+  adds them to its reference with `-refseq`. The bowtie prefilter still
+  runs for the steps without spike-in support (miRTrace, STAR, FastQC), and its counts per spike-in are
   delivered as well. Setting it without sets stops the workflow.
 Former settings stop the workflow: `skip` (no spike-ins is now an empty `filter.spikein.ref`), `unitas` (now `native`)
 and `filter.spikein.filter` (now implied by `bowtie`).
@@ -73,7 +73,7 @@ SPIKEIN_REF_SETS = spikein_sets()
 SPIKEIN_QUANTIFIER = config['filter']['spikein'].get('quantifier')
 if SPIKEIN_QUANTIFIER == 'unitas':
     raise ValueError('filter.spikein.quantifier: unitas is now called native (every quantifier that supports spike-ins '
-                     'estimates them: UNITAS with -refseq, miRge3 with a spike-in index); set filter.spikein.quantifier: native')
+                     'estimates them: UNITAS with -refseq); set filter.spikein.quantifier: native')
 if SPIKEIN_QUANTIFIER == 'skip':
     raise ValueError('filter.spikein.quantifier: skip is no longer used: spike-ins are off when filter.spikein.ref lists '
                      'no sets; remove filter.spikein.quantifier')
@@ -102,12 +102,6 @@ if not SPIKEIN_ACTIVE:
 # A project's own FASTA files, by their name in the filter interim directory: rule spikein_project_fasta
 # (filter/spikein_bowtie.smk) writes each in DNA letters there, so every route reads the same sequences.
 SPIKEIN_CUSTOM = {'custom{}'.format(i): path for i, path in enumerate([n for n in SPIKEIN_REF_SETS if n not in SPIKEIN_SETS], 1)}
-
-
-def native_spikein_fasta():
-    """The spike-in FASTA files for quantifiers with their own spike-in support (UNITAS, miRge3): those of
-    spikein_fasta() with filter.spikein.quantifier: native, none otherwise."""
-    return spikein_fasta() if SPIKEIN_NATIVE else []
 
 
 def spikein_fasta():

@@ -10,9 +10,9 @@ import time
 
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, mirbase_gff_id, rat, rule_block, snakemake
+from bench_fixture import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, mirbase_gff_id, rat, rule_block, snakemake
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 REF = 'data/ext/tesmall/mirbase-23.1_ensembl-116/mus_musculus'
 GENOME = REF + '/genome'
 DUMP = REF + f'/gff-{MIRBASE_GFF_ID}/unitas-04-12-2026'  # one database per miRNA GFF (#440) and UNITAS dump
@@ -21,10 +21,10 @@ CLASSES = ('structural_RNA', 'miRNA', 'hairpin', 'exon', 'TE', 'intron', 'piRNA_
 INDEX = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 
 
-def test_route_plans_database_and_runs_and_delivery_stays_on_unitas(tmp_path):
+def test_route_plans_database_and_runs_and_no_production_job(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas,tesmall', printshell=True)
     assert returncode == 0, output
-    assert 'rule unitas_mirtable:' in output and output.count('rule tesmall_quant:') == 4
+    assert 'rule unitas_mirtable:' not in output and output.count('rule tesmall_quant:') == 4
     genome = rule_block(output, 'tesmall_genome')
     assert 'input: data/ext/ensembl/release-116/mus_musculus/GRCm39/fasta/genome.fa' in genome  # the mirflowz reference genome
     assert re.search(rf'bowtie-build -q --threads \d+ {GENOME}/genome.fa {GENOME}/bowtie_index/genome', genome)
@@ -45,9 +45,6 @@ def test_route_plans_database_and_runs_and_delivery_stays_on_unitas(tmp_path):
     assert f'db=$(realpath {DUMP}/db)' in run
     for path in (f'{DB}/annotation/piRNA_cluster.bed', f'{DB}/sequence/bowtie_index/tDNA.rev.2.ebwt', f'{DB}/sequence/genome.fa.fai'):
         assert path in run.split('output:', 1)[0]  # every file TEsmall checks at startup is an input
-    returncode, output = dry_run(tmp_path, 'unitas,tesmall', target='bfq_all')
-    assert returncode == 0, output
-    assert 'tesmall' not in output
 
 
 def test_each_unitas_dump_has_its_own_database_on_the_shared_genome(tmp_path):
@@ -121,7 +118,7 @@ def test_dotted_sample_names_stop_at_load(tmp_path):
 def test_counts_join_samples_and_reject_unexpected_tables(tmp_path):
     (tmp_path / 'a.txt').write_text('fid\tftype\tS1\nmmu-miR-1a-3p\tmiRNA\t5\nL1:L1:LINE\tsense_TE\t2\n')
     (tmp_path / 'b.txt').write_text('fid\tftype\tS2\nmmu-miR-1a-3p\tmiRNA\t7\nmmu-mir-1a-1\thairpin\t1\n')
-    script = [sys.executable, str(ROOT / 'smallrna/rules/quant/scripts/tesmall_counts.py')]
+    script = [sys.executable, str(ROOT / 'smallrna/benchmark/rules/scripts/tesmall_counts.py')]
     result = subprocess.run(script + ['--samples', 'S1', 'S2', '--tables', str(tmp_path / 'a.txt'), str(tmp_path / 'b.txt')],
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
@@ -138,11 +135,11 @@ def test_tesmall_runs_with_its_temporary_files_in_the_work_directory_and_is_chec
     run = rule_block(output, 'tesmall_quant')
     assert 'cd data/tmp/smallrna/quant/tesmall/SR0' in run and ' && rm -rf tmp && mkdir tmp && TMPDIR=$PWD/tmp ' in run
     assert '--verbose 2 > "$log" 2>&1 && rm -rf tmp && python "$script" --work . --sample SR0' in run
-    assert re.search(r'script=\$\(realpath \S+/smallrna/rules/quant/scripts/tesmall_check.py\)', run)
+    assert re.search(r'script=\$\(realpath \S+/smallrna/benchmark/rules/scripts/tesmall_check.py\)', run)
     assert 'fastq=$(realpath data/tmp/smallrna/filter/cutadapt/SR0' in run  # :q quoting leaves plain paths as they are
 
 
-CHECK = ROOT / 'smallrna/rules/quant/scripts/tesmall_check.py'
+CHECK = ROOT / 'smallrna/benchmark/rules/scripts/tesmall_check.py'
 
 
 def bowtie_log(aligned=60):
@@ -248,13 +245,12 @@ def test_two_correction_sets_in_one_ext_dir_each_use_their_own_derived_files(tmp
     ext = tmp_path / 'ext'
     derived = ('mirbase_genes', 'mirflowz_chr_map', 'mirflowz_annotation', 'tinyrna_gff', 'tesmall_db', 'biocore_miraligner_db')
     genome = ('mirflowz_prepare', 'tesmall_genome', 'biocore_htseq_bowtie2_index')
-    for name, root in (('a', ROOT), ('b', other)):
+    roots = {'a': ROOT, 'b': other}
+    for name in roots:
         configure(tmp_path / name, 'mirflowz,tesmall,tinyrna,biocore_htseq,biocore_miraligner', lambda s: s.update(ext_dir=str(ext)))
-        (tmp_path / name / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
-                                                   f'include: {str(root / "smallrna/smallrna.smk")!r}\n')
     plans = {}
     for name in ids:
-        returncode, output = snakemake(tmp_path / name, '-n', *derived, *genome)
+        returncode, output = snakemake(tmp_path / name, '-n', *derived, *genome, snakefile=roots[name] / 'smallrna/benchmark/benchmark.smk')
         assert returncode == 0, output
         plans[name] = planned_outputs(output)
     for rule in derived:  # each checkout's own files, named by its corrections
@@ -264,7 +260,7 @@ def test_two_correction_sets_in_one_ext_dir_each_use_their_own_derived_files(tmp
         assert plans['a'][rule] == plans['b'][rule] and not any('gff-' in path for path in plans['a'][rule]), rule
 
     def build(name, when):
-        returncode, output = snakemake(tmp_path / name, '-n', *derived, *genome)
+        returncode, output = snakemake(tmp_path / name, '-n', *derived, *genome, snakefile=roots[name] / 'smallrna/benchmark/benchmark.smk')
         assert returncode == 0, output
         made = {p for line in re.findall(r'^    (?:output|log|benchmark): (.+)$', output, re.M) for p in line.split(', ')}
         for path in map(Path, made):

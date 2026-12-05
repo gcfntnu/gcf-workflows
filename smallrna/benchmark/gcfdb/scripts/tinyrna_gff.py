@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""The miRBase GFF3 on the genome's sequence names, for tiny-count (smallrna quant.method: tinyrna, #373).
+"""The miRBase GFF3 on the genome's sequence names, for tiny-count (the smallrna benchmark, #373).
 
 tiny-count matches alignments to GFF features by sequence name, so the miRBase GFF's UCSC names (`chr1`) are renamed
 by mirflowz's chromosome map (scripts/mirflowz_chr_map.py) to the genome's (`1`). Only `miRNA_primary_transcript`

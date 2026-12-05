@@ -9,10 +9,10 @@ from pathlib import Path
 
 import pytest
 
-from test_quant_methods import MIRBASE_GFF_ID, dry_run, rule_block
+from bench_fixture import MIRBASE_GFF_ID, dry_run, rule_block
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'smallrna/rules/quant/scripts/htseq_counts.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/htseq_counts.py'
 REF = 'data/ext/biocore_htseq/mirbase-23.1_ensembl-116/mus_musculus/genome/bowtie2'
 OUT = 'data/tmp/smallrna/quant/biocore_htseq'
 
@@ -21,10 +21,10 @@ biocore_htseq_counts = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(biocore_htseq_counts)
 
 
-def test_route_plans_reference_and_counting_and_delivery_stays_on_unitas(tmp_path):
+def test_route_plans_reference_and_counting_and_no_production_job(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas,biocore_htseq', printshell=True)
     assert returncode == 0, output
-    assert 'rule unitas_mirtable:' in output and output.count('rule biocore_htseq_count:') == 4
+    assert 'rule unitas_mirtable:' not in output and output.count('rule biocore_htseq_count:') == 4
     index = rule_block(output, 'biocore_htseq_bowtie2_index')
     assert 'input: data/ext/tesmall/mirbase-23.1_ensembl-116/mus_musculus/genome/genome.fa' in index
     assert f'bowtie2-build --threads 1 data/ext/tesmall/mirbase-23.1_ensembl-116/mus_musculus/genome/genome.fa {REF}/genome >' in index
@@ -52,9 +52,6 @@ def test_route_plans_reference_and_counting_and_delivery_stays_on_unitas(tmp_pat
     for target in (f'{OUT}/ncrna_types.tsv', f'{OUT}/SR01/ncrna_types.tsv'):
         returncode, output = dry_run(tmp_path, 'unitas,biocore_htseq', target=target)
         assert returncode != 0 and 'MissingRuleException' in output, output[-500:]
-    returncode, output = dry_run(tmp_path, 'unitas,biocore_htseq', target='bfq_all')
-    assert returncode == 0, output
-    assert 'biocore_htseq' not in output
 
 
 def test_guards_stop_at_load(tmp_path):
@@ -311,7 +308,7 @@ def test_join_takes_class_tables(tmp_path):
     assert result.stdout == 'type\tS1\tS2\npiRNA\t0\t3\nsnoRNA\t2.5\t0\ntRNA\t1\t0\n'
 
 
-ANNOTATION = ROOT / 'gcfdb/scripts/biocore_htseq_annotation.py'
+ANNOTATION = ROOT / 'smallrna/benchmark/gcfdb/scripts/biocore_htseq_annotation.py'
 
 
 def test_annotation_joins_mirnas_rnacentral_transcripts_and_ensembl_genes(tmp_path):

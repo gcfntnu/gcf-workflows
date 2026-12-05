@@ -4,9 +4,9 @@ from pathlib import Path
 import subprocess
 import sys
 
-from test_quant_methods import dry_run, rule_block
+from bench_fixture import dry_run, rule_block
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'rules/quant/scripts/mirge3_collect.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'rules/scripts/mirge3_collect.py'
 RESERVED = ['fastq', 'lib', 'mirbase', 'spikein.tsv', 'reference.tsv', 'miR.Counts.mirge3.csv', 'unmapped.fasta']
 
 

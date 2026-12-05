@@ -8,7 +8,7 @@ import sys
 
 import pytest
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'rules/quant/scripts/mirge3_counts.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'rules/scripts/mirge3_counts.py'
 spec = importlib.util.spec_from_file_location('mirge3_counts', SCRIPT)
 counts_module = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(counts_module)

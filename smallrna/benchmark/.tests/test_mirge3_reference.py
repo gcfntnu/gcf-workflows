@@ -6,8 +6,8 @@ import sys
 
 import pytest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'smallrna/rules/quant/scripts/mirge3_reference.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/mirge3_reference.py'
 SUFFIXES = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 FILES = ['annotation.Libs/mouse_{db}.gff3', 'annotation.Libs/mouse_merges_{db}.csv',
          'annotation.Libs/mouse_miRNAs_in_repetitive_element_{db}.csv', 'fasta.Libs/mouse_mature_{db}.fa',

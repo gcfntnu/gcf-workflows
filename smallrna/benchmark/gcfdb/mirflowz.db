@@ -24,7 +24,7 @@ load against the Ensembl lookup table and again against the downloaded GFF's `ge
 
 Reference directory: `EXT_DIR/mirflowz/mirbase-<release>_ensembl-<release>/<organism>/` or
 `EXT_DIR/mirflowz/custom-<name>/<organism>/`. Checks stop the workflow only when the mirflowz route is selected
-(`MIRFLOWZ_SELECTED`, set by smallrna/rules/quant/mirflowz.smk, with the memory budget `MIRFLOWZ_MEM_GB`).
+(`MIRFLOWZ_SELECTED`, set by rules/mirflowz.smk, with the memory budget `MIRFLOWZ_MEM_GB`).
 """
 import gzip
 
@@ -47,7 +47,7 @@ def mirflowz_fail(message):
 
 def mirflowz_ensembl_assembly(release, organism):
     """Assembly of organism in the gcfdb Ensembl lookup table of release (patch level removed), or None."""
-    table = src_gcf('tables/ensembl-{}.gz'.format(release))
+    table = join(GCFDB_DIR, 'tables', 'ensembl-{}.gz'.format(release))  # gcfdb's Ensembl lookup tables
     if not os.path.exists(table):
         return None
     for row in gzip.open(table, 'rt'):

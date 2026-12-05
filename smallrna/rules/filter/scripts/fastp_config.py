@@ -31,8 +31,3 @@ def _length_options(args):
     if options.length_required is not None and options.disable_length_filtering:
         raise ValueError('Small-RNA fastp args cannot combine -l with -L: choose one final length policy')
     return options
-
-
-def final_length_required(settings):
-    """The final minimum read length of filter.trim.fastp.args, or None with -L (only empty reads are removed)."""
-    return _length_options(final_fastp_args(settings)).length_required

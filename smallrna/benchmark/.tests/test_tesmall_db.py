@@ -8,8 +8,8 @@ import tarfile
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-sys.path.insert(0, str(ROOT / 'gcfdb/scripts'))
+ROOT = Path(__file__).resolve().parents[3]
+sys.path.insert(0, str(ROOT / 'smallrna/benchmark/gcfdb/scripts'))
 import tesmall_db  # noqa: E402
 
 NAMES = {'1': 1000, '2': 1000, 'MT': 100}
@@ -132,7 +132,7 @@ class TesmallDbTests(unittest.TestCase):
         args = ['--genome', genome, '--genome-index', self.tmp / 'genome', '--gtf', gtf, '--mirna-gff', gff, '--chr-map', chr_map,
                 '--trna-archive', archive, '--rmsk', rmsk, '--rdna', rdna, '--pirna-clusters', clusters,
                 '--annotation', self.tmp / 'annotation', '--sequence', self.tmp / 'sequence', '--record', self.tmp / 'record.tsv']
-        result = subprocess.run([sys.executable, str(ROOT / 'gcfdb/scripts/tesmall_db.py'), *map(str, args)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, str(ROOT / 'smallrna/benchmark/gcfdb/scripts/tesmall_db.py'), *map(str, args)], capture_output=True, text=True)
         self.assertEqual(result.returncode, 0, result.stderr)
         annotation = lambda name: (self.tmp / 'annotation' / name).read_text()
         self.assertEqual(annotation('miRNA.bed'), '1\t100\t122\tsyn-miR-1\t0\t+\n')
@@ -154,7 +154,7 @@ class TesmallDbTests(unittest.TestCase):
                 info = tarfile.TarInfo(name)
                 info.size = len(text.encode())
                 tar.addfile(info, io.BytesIO(text.encode()))
-        result = subprocess.run([sys.executable, str(ROOT / 'gcfdb/scripts/tesmall_db.py'), *map(str, args)], capture_output=True, text=True)
+        result = subprocess.run([sys.executable, str(ROOT / 'smallrna/benchmark/gcfdb/scripts/tesmall_db.py'), *map(str, args)], capture_output=True, text=True)
         self.assertNotEqual(result.returncode, 0)
         self.assertIn('differ from the genome', result.stderr)
 

@@ -9,8 +9,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'gcfdb/scripts/mirflowz_prepare.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/gcfdb/scripts/mirflowz_prepare.py'
 GFF = ('##gff-version 3\n'
        'chr1\t.\tmiRNA_primary_transcript\t1\t60\t.\t+\t.\tID=MI0014047;Alias=MI0014047;Name=mmu-mir-3084-1\n'
        'chr1\t.\tmiRNA\t10\t31\t.\t+\t.\tID=MIMAT0014876;Alias=MIMAT0014876;Name=mmu-miR-3084-5p;Derives_from=MI0014047\n'

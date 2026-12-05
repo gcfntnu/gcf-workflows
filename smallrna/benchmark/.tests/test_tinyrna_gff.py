@@ -6,7 +6,7 @@ import sys
 import tempfile
 import unittest
 
-SCRIPT = Path(__file__).resolve().parents[1] / 'scripts/tinyrna_gff.py'
+SCRIPT = Path(__file__).resolve().parents[1] / 'gcfdb/scripts/tinyrna_gff.py'
 
 GFF = ('##gff-version 3\n# genome-build-id: GRCr8\n'
        'chr1\t.\tmiRNA_primary_transcript\t10\t80\t.\t+\t.\tID=MI0000001;Alias=MI0000001;Name=rno-mir-1\n'

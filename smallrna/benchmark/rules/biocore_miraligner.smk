@@ -1,7 +1,6 @@
 #-*- mode:snakemake -*-
-"""SeqBuster's miraligner as an optional quant_all route (quant.method: biocore_miraligner, alone or combined, e.g.
-unitas,biocore_miraligner; #426), counted as an earlier in-house small-RNA pipeline counted it. Delivery (bfq_all,
-multiqc_report) does not use it.
+"""SeqBuster's miraligner, a route of the benchmark workflow (benchmark.routes: biocore_miraligner; #426, #598),
+counted as an earlier in-house small-RNA pipeline counted it.
 
 Per sample, on the shared filtered reads:
 
@@ -22,7 +21,7 @@ Per sample the native `<sample>.mirna`, `mature.tsv`, `isomir.tsv` (every row, k
 """
 
 include:
-    join(GCFDB_DIR, 'biocore_miraligner.db')
+    '../gcfdb/biocore_miraligner.db'
 
 BIOCORE_MIRALIGNER_OUT = join(QUANT_INTERIM, 'biocore_miraligner')
 BIOCORE_MIRALIGNER_ARGS = '-sub 1 -trim 3 -add 3'

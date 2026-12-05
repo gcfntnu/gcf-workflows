@@ -1,10 +1,13 @@
 # Small-RNA quantification benchmark
 
-Compares the smallrna quantification methods (`quant.method`: UNITAS, miRge3, mirflowz, TEsmall, tiny-count,
-nf-core/smrnaseq, biocore_htseq, biocore_miraligner) on datasets with a known truth, and makes adding a method or a
-dataset a small change ([#338](https://github.com/gcfntnu/gcf-workflows/issues/338)).
-It runs the workflow's own `quant_all` routes, never the tools directly, so it measures what a project would get.
-It is not run in CI; its own code is tested in `smallrna/.tests/test_benchmark.py`.
+Compares small-RNA quantification methods on datasets with a known truth, and makes adding a method or a dataset a
+small change ([#338](https://github.com/gcfntnu/gcf-workflows/issues/338)): UNITAS, the smallrna workflow's route,
+which a project's `quant_all` runs, and the routes compared with it (miRge3, mirflowz, TEsmall, tiny-count,
+nf-core/smrnaseq, biocore_htseq, biocore_miraligner), which run in the benchmark's own workflow on the reads that run
+filtered ([routes.md](routes.md), [#598](https://github.com/gcfntnu/gcf-workflows/issues/598)). Both run as rules,
+never the tools directly, so the benchmark measures what a project would get.
+Its datasets are not run in CI; its code is tested in `smallrna/.tests/test_benchmark.py` and its workflow in
+`smallrna/benchmark/.tests/`.
 
 ## Two layers (#527)
 
@@ -41,16 +44,19 @@ analysis.
 
    UNITAS and miRge3 match reads by sequence and use their normal references from `EXT_DIR`.
 2. **Project.** `benchmark.py prepare` writes a smallrna project from a declaration: configuration (organism, kit,
-   `quant.method`, the reduced reference as `db.mirflowz.custom`), sample table, reads and the truth table:
+   `quant.method: unitas`), the benchmark workflow's configuration (`benchmark/config.yaml`: the other routes, the
+   reduced reference as `db.mirflowz.custom`), sample table, reads and the truth table:
 
    ```bash
    python smallrna/benchmark/benchmark.py prepare --dataset smallrna/benchmark/datasets/synthetic_mmu_chr19.yaml \
        --project <project> --ext-dir "$EXT_DIR"
    ```
-3. **Run** `snakemake quant_all` in the project, as for any project on that machine (containers, cores, resources);
-   with `--notemp` for pool and biological datasets, whose evaluation reads the workflow's temporary filtered reads
-   (and, for biological datasets, the cutadapt reports; `evaluate` checks those before writing anything). After a
-   complete run without `--notemp`, rerun with `--notemp --forceall`.
+3. **Run** `snakemake quant_all --notemp` in the project, as for any project on that machine (containers, cores,
+   resources), then the benchmark workflow with the same settings
+   (`snakemake -s smallrna/benchmark/benchmark.smk -d <project> benchmark_all`; [routes.md](routes.md)). Its routes
+   read the workflow's temporary filtered reads, as does the evaluation (and, for biological datasets, the cutadapt
+   reports; `evaluate` checks those before writing anything). After a complete run without `--notemp`, rerun with
+   `--notemp --forceall`.
 4. **Evaluate.** `benchmark.py evaluate --project <project>` writes `<project>/benchmark/`: `common.tsv` (every
    method's counts in one table), `isomirs.tsv` (the methods with isomiR output: their counts per read sequence, #454),
    `per_mirna.tsv` (pools: `per_sequence.tsv` and `filter_stages.tsv`), `metrics.tsv`,
@@ -611,7 +617,8 @@ has no `probe_*`, decoy or overlap metrics, its report says so, and the summary 
 of its declaration. It is
 for further seeds and scenarios, where the probe samples (most of a project's samples, a few percent of its reads)
 would test the same read handling again. `--set quant.ROUTE.SETTING=VALUE` (repeatable) a settings variant
-(#417): a route setting of `smallrna.config` changed for the project, for a route it runs, not to its default. The
+(#417): a route setting of `smallrna.config` or `benchmark.config` changed for the project (in `config.yaml` for
+UNITAS, `benchmark/config.yaml` for the others), for a route it runs, not to its default. The
 variant is recorded as `variant` in `benchmark/dataset.yaml` and named in the report; run it with only the varied route
 (`--methods`) and compare it with the project run with the defaults in `summary`. #417's variants: tiny-count
 `mismatch` 1 and `normalize_by_genomic_hits` false, TEsmall's own class `order`
@@ -766,8 +773,7 @@ summed. biocore_htseq's `htseq_counts.tsv` (the genome counter of an earlier in-
 name, isomiRs summed; a read counts in full for every miRNA name it overlaps, so miRNAs with identical sequences, scored
 as one group, sum to a multiple of their reads. biocore_miraligner's `mirna.tsv` (#426) names miRNAs by miRBase name, its
 substitution-free isomiRs summed, a sequence annotated to several miRNAs divided between them. A new method needs one
-function in `ADAPTERS`, next to its smallrna
-route.
+function in `ADAPTERS`, next to its route in the benchmark workflow ([routes.md](routes.md)).
 
 A UNITAS name is placed by name when it is a mature miRNA of the organism, else by hairpin and arm: the hairpin of that
 name in the UNITAS dump (`miRBase_hairpin_<Species>.fas`), and the organism's mature miRNA on that arm, the hairpin

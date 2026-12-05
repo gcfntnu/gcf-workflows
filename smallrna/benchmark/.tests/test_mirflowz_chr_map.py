@@ -6,8 +6,8 @@ import sys
 import tempfile
 import unittest
 
-ROOT = Path(__file__).resolve().parents[2]
-SCRIPT = ROOT / 'gcfdb/scripts/mirflowz_chr_map.py'
+ROOT = Path(__file__).resolve().parents[3]
+SCRIPT = ROOT / 'smallrna/benchmark/gcfdb/scripts/mirflowz_chr_map.py'
 
 
 def gff(build, chromosomes):

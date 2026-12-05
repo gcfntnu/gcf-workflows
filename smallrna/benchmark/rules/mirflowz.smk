@@ -1,9 +1,9 @@
 #-*- mode:snakemake -*-
-"""mirflowz 0.10.0 as an optional quant_all route (quant.method: mirflowz, alone or combined, e.g. unitas,mirflowz).
+"""mirflowz 0.10.0, a route of the benchmark workflow (benchmark.routes: mirflowz; #598).
 
 mirflowz maps the shared filtered reads to the genome and transcriptome (segemehl, oligomap) and counts miRNAs,
 isomiRs and pri-miRs against miRBase coordinates. It runs unmodified in gcfntnu/mirflowz (no inner containers), on the
-reference prepared once by gcfdb/mirflowz.db. Delivery (bfq_all, multiqc_report) does not use it.
+reference prepared once by gcfdb/mirflowz.db.
 
 mirflowz always quality-filters and adapter-trims its input. On the already filtered reads that is made a no-op where
 mirflowz allows it: reads passed as FASTA, so no quality filter, the adapter only trimmed where it occurs in full (overlap = adapter length, so
@@ -11,7 +11,7 @@ mirflowz allows it: reads passed as FASTA, so no quality filter, the adapter onl
 trims N bases at read ends (cutadapt --trim-n; it has no option to turn that off).
 """
 
-MIRFLOWZ_SELECTED = 'mirflowz' in [m.strip() for m in str(config['quant']['method']).split(',')]
+MIRFLOWZ_SELECTED = 'mirflowz' in BENCHMARK_ROUTES
 
 MIRFLOWZ_MEM_GB = int(config['quant']['mirflowz']['mem_gb'])
 MIRFLOWZ_THREADS = int(config['quant']['mirflowz']['threads'])
@@ -19,7 +19,7 @@ if MIRFLOWZ_THREADS < 1:
     raise ValueError('quant.mirflowz.threads must be at least 1, got {}'.format(MIRFLOWZ_THREADS))
 
 include:
-    join(GCFDB_DIR, 'mirflowz.db')
+    '../gcfdb/mirflowz.db'
 
 MIRFLOWZ_MIN_LENGTH = filtered_min_length() or 1
 MIRFLOWZ_OUT = join(QUANT_INTERIM, 'mirflowz')

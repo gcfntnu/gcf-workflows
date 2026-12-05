@@ -1,18 +1,15 @@
 """Dry-run contract for the mirflowz route: selection, reference planning, assembly checks and read settings."""
 import pytest
 
-from test_quant_methods import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, rat, rule_block, snakemake
+from bench_fixture import MIRBASE_GFF, MIRBASE_GFF_ID, configure, dry_run, rat, rule_block, snakemake
 
 REF_116 = 'data/ext/mirflowz/mirbase-23.1_ensembl-116'
 
 
-def test_combined_route_plans_both_quantifiers_and_delivery_stays_on_unitas(tmp_path):
+def test_route_plans_its_quantifier_and_no_production_job(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas,mirflowz')
     assert returncode == 0, output
-    assert 'rule unitas_mirtable:' in output and 'rule mirflowz_quant:' in output
-    returncode, output = dry_run(tmp_path, 'unitas,mirflowz', target='bfq_all')
-    assert returncode == 0, output
-    assert 'mirflowz' not in output
+    assert 'rule unitas_mirtable:' not in output and 'rule mirflowz_quant:' in output
 
 
 @pytest.mark.parametrize('threads', [None, 32])
@@ -20,7 +17,7 @@ def test_threads_follow_quant_mirflowz_threads(tmp_path, threads):
     """mirflowz_quant takes quant.mirflowz.threads (default 8) and hands them to the nested run."""
     update = (lambda s: s.setdefault('quant', {}).setdefault('mirflowz', {}).update(threads=threads)) if threads else None
     configure(tmp_path, 'mirflowz', update)
-    returncode, output = snakemake(tmp_path, '-n', '-p', '--cores', '64', 'quant_all')  # no cap below the threads
+    returncode, output = snakemake(tmp_path, '-n', '-p', '--cores', '64', 'benchmark_all')  # no cap below the threads
     assert returncode == 0, output
     quant = rule_block(output, 'mirflowz_quant')
     assert 'threads: {}'.format(threads or 8) in quant and '--threads {} '.format(threads or 8) in quant
@@ -105,7 +102,7 @@ def test_invalid_mirflowz_settings_fail_at_load_only_when_selected(tmp_path, upd
 def test_nested_runs_receive_the_effective_outer_memory(tmp_path, override, mem_mb):
     """The wrappers get the job's effective mem_mb, also when Snakemake lowers it, not the configured budget."""
     configure(tmp_path, 'mirflowz')
-    returncode, output = snakemake(tmp_path, 'quant_all', '-n', '-p', *override)
+    returncode, output = snakemake(tmp_path, 'benchmark_all', '-n', '-p', *override)
     assert returncode == 0, output
     for rule in ('mirflowz_prepare', 'mirflowz_quant'):
         block = rule_block(output, rule)
