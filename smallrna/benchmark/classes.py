@@ -48,7 +48,7 @@ LUMP_MIRGE3, LUMP_TESMALL, LUMP_EXONS = 'ncRNA (miRge3, lumped)', 'structural RN
 ROUTES = ('unitas', 'mirge3', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
 
 NATIVE = {
-    'miRNA': 'miRNA', 'exact miRNA': 'miRNA', 'isomiR miRNA': 'miRNA', 'miRBase miRNA': 'miRNA',
+    'miRNA': 'miRNA', 'exact miRNA': 'miRNA', 'isomiR miRNA': 'miRNA', 'miRBase miRNA': 'miRNA', 'mature_miRNA': 'miRNA',
     'miRNA (other species)': 'miRNA (other species)',
     'hairpin': 'hairpin', 'hairpin miRNA': 'hairpin', 'pre_miRNA': 'hairpin', 'precursor_RNA': 'hairpin',
     'miRNA (RNAcentral/Ensembl)': 'hairpin',

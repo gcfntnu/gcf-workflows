@@ -1,0 +1,53 @@
+biotype	class	level
+miRNA	hairpin	1
+mature_miRNA	miRNA	1
+tRNA	tRNA	2
+Mt_tRNA	tRNA	2
+rRNA	rRNA	3
+Mt_rRNA	rRNA	3
+rRNA_pseudogene	rRNA	3
+snoRNA	snoRNA	4
+scaRNA	snoRNA	4
+snRNA	snRNA	4
+misc_RNA	misc ncRNA	4
+Y_RNA	misc ncRNA	4
+vault_RNA	misc ncRNA	4
+scRNA	misc ncRNA	4
+sRNA	misc ncRNA	4
+ribozyme	misc ncRNA	4
+protein_coding	mRNA	5
+protein_coding_LoF	mRNA	5
+protein_coding_CDS_not_defined	mRNA	5
+nonsense_mediated_decay	mRNA	5
+non_stop_decay	mRNA	5
+retained_intron	mRNA	5
+IG_C_gene	mRNA	5
+IG_D_gene	mRNA	5
+IG_J_gene	mRNA	5
+IG_LV_gene	mRNA	5
+IG_V_gene	mRNA	5
+TR_C_gene	mRNA	5
+TR_D_gene	mRNA	5
+TR_J_gene	mRNA	5
+TR_V_gene	mRNA	5
+lncRNA	lncRNA	6
+processed_transcript	lncRNA	6
+TEC	lncRNA	6
+pseudogene	pseudogene	7
+processed_pseudogene	pseudogene	7
+unprocessed_pseudogene	pseudogene	7
+unitary_pseudogene	pseudogene	7
+polymorphic_pseudogene	pseudogene	7
+transcribed_processed_pseudogene	pseudogene	7
+transcribed_unprocessed_pseudogene	pseudogene	7
+transcribed_unitary_pseudogene	pseudogene	7
+translated_processed_pseudogene	pseudogene	7
+translated_unprocessed_pseudogene	pseudogene	7
+IG_pseudogene	pseudogene	7
+IG_C_pseudogene	pseudogene	7
+IG_D_pseudogene	pseudogene	7
+IG_J_pseudogene	pseudogene	7
+IG_V_pseudogene	pseudogene	7
+TR_J_pseudogene	pseudogene	7
+TR_V_pseudogene	pseudogene	7
+artifact	other	8
