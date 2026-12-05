@@ -23,6 +23,9 @@ def mem_from_reads(floor_mb, per_mb, base_mb=0, key='fastq'):
         return max(floor_mb, int(base_mb + per_mb * size / 1e6))
     return mem_mb
 
+# Before the routes: their object rules read the loci table (#556).
+include:
+    'quant/mirna_loci.smk'
 include:
     'quant/unitas.smk'
 include:

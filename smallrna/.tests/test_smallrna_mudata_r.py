@@ -62,7 +62,7 @@ def test_r_reads_every_column_with_its_type_and_missing_values(read, frame):
 def test_r_reads_x_and_the_layers(read):
     mdata, r = read
     for name, mod in mdata.mod.items():
-        anndata_r.assert_conforms(mod, r[name], name, uns_tables={'isomir': ('loci',), 'mirna': ('hairpins',)}.get(name, ()))
+        anndata_r.assert_conforms(mod, r[name], name, uns_tables={'isomir': ('loci',), 'mirna': ('hairpins', 'mirna_loci')}.get(name, ()))
     # the object has both storages: dense miRNA X, sparse isomiR X
     assert not sp.issparse(mdata.mod['mirna'].X) and sp.issparse(mdata.mod['isomir'].X)
     # fractional counts (shares of reads that map to several miRNAs) are among the values compared

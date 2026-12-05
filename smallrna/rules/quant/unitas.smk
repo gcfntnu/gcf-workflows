@@ -317,7 +317,7 @@ rule unitas_ncrna:
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs; hairpin sequences in mirna uns'
+smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs; hairpin sequences and the matures\' genome loci in mirna uns'
 
 rule unitas_mudata:
     input:
@@ -325,6 +325,7 @@ rule unitas_mudata:
         features = rules.unitas_mirgff3.output.features,
         hairpins = rules.unitas_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        mirna_loci = mirna_loci_input('unitas'),
         totals = rules.unitas_ncrna.output.totals,
         ncrna_features = rules.unitas_ncrna.output.features,
         ncrna_counts = rules.unitas_ncrna.output.counts,
@@ -336,13 +337,14 @@ rule unitas_mudata:
         script = src_gcf('scripts/smallrna_mudata.py'),
         # The object's contract revision, here for Snakemake's params trigger alone: changing it rebuilds an object
         # written under an earlier draft (the validator would reject it downstream), from the retained mirGFF3.
-        contract_revision = smallrna_mudata_revision
+        contract_revision = smallrna_mudata_revision,
+        mirna_loci = mirna_loci_args
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} --output {output:q}'
+        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}'
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
 # counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the

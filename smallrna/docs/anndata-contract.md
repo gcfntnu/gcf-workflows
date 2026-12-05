@@ -42,7 +42,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | Part | Content |
 | --- | --- |
 | `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
-| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences |
+| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences; `uns['mirna_loci']` (from miRBase): the matures' genome loci and genes |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
@@ -154,6 +154,30 @@ Later levels (e.g. `isotrf`) are added after them.
   The route's mirGFF3 script writes the table beside the mirGFF3 (`mirgff3.HAIRPIN_COLUMNS`), and
   `smallrna_mudata.py build --hairpin-table` reads it with format v1's reader. It sits in the modality for the reason
   `uns['loci']` does (section 3).
+- **`uns['mirna_loci']`** (#556, an object from miRBase): where the matures lie on the genome, to join them to genomic
+  resources (variants, QTLs, host genes, promoters). One row per mature feature, miRBase hairpin and locus of that
+  hairpin; a table, not `var` columns, because a mature can lie in several hairpins and a read cannot say which locus
+  made it. The genome and the gene annotation are in `uns['reference']` (section 9). Positions are int64, 1-based and
+  inclusive; the other columns are text, gene lists comma-separated and empty for none.
+
+  | Column | Content |
+  | --- | --- |
+  | `mirna` | the mature feature (a `var_name`) |
+  | `hairpin` | its hairpin (the route's name, a row of `uns['hairpins']`) |
+  | `mirbase_hairpin`, `hairpin_accession` | the miRBase hairpin of this locus, one of the hairpin's pairs in `uns['hairpins']` |
+  | `chromosome` | the genome's sequence name (Ensembl's: `1`, `MT`) |
+  | `start`, `end`, `strand` | the mature on the genome |
+  | `hairpin_start`, `hairpin_end` | the hairpin locus; at the mature's offset in it, the hairpin's sequence is the mature's |
+  | `span_from` | `annotation`: miRBase's row of the mature in this locus; `hairpin_sequence`: the mature's place in the hairpin's sequence, where the release annotates the mature on another hairpin of the same sequence (the first of two copies for a 5p arm, the last for a 3p arm) |
+  | `mirna_genes` | Ensembl genes of biotype miRNA that overlap the hairpin locus on its strand |
+  | `host_genes`, `host_gene_names` | Ensembl genes of other biotypes that contain the hairpin locus on its strand, and their names (else their IDs) |
+
+  `rules/quant/scripts/mirna_loci.py` writes it (rule `mirna_loci`) from the route's feature and hairpin tables,
+  miRBase's annotation on the genome (the release's corrected GFF3 for human and mouse; the placement by sequence,
+  `gcfdb/mirbase_genome.db`, for rat) and the genome's Ensembl GTF, and stops unless both name the genome's assembly.
+  `smallrna_mudata.py build --mirna-loci --genome-assembly --gene-annotation` reads it with format v1's reader. Arm
+  features have no rows, nor do the few matures whose miRBase hairpins have no locus on the genome (the script lists
+  them). An object from MirGeneDB has no table yet: MirGeneDB's coordinates for mouse and rat are on earlier assemblies.
 
 ## 3. The `isomir` modality
 
@@ -330,7 +354,7 @@ These stop the rule; nothing becomes zero or empty silently:
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 7, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
-  the placed isomiRs, no sparse `obsm`, and the
+  the placed isomiRs, the loci table against the features and hairpins, no sparse `obsm`, and the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
   should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples
@@ -343,7 +367,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | --- | --- |
 | `contract` | name, version (`0`), this document |
 | `route` | e.g. `unitas` |
-| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to |
+| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`) |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
 | `placement_window` | `max_offset` (nt from either end of the mature), `max_added` (non-templated 3' bases) and `max_substitutions`: the window the reads were placed in, from the mirGFF3 header's `PLACEMENT` line |
 | `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |

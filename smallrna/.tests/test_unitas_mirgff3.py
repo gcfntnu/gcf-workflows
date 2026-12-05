@@ -266,6 +266,8 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', select, printshell=True, target=H5MU)
     assert returncode == 0, output
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
+    # no genome loci of the matures from MirGeneDB (#556)
+    assert 'rule mirna_loci:' not in output and '--mirna-loci' not in rule_block(output, 'unitas_mudata')
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
@@ -307,6 +309,12 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in gff
     assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in build
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
+    # the matures' genome loci (#556), with the genome they are on
+    assert "--mirna-loci data/tmp/smallrna/quant/unitas/mirna_loci.tsv --genome-assembly GRCm39 --gene-annotation 'Ensembl 116'" in build
+    loci = rule_block(output, 'mirna_loci')
+    assert '--features data/tmp/smallrna/quant/unitas/unitas_mirna_features.tsv' in loci and '--assembly GRCm39' in loci
+    assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in loci and '--gtf data/ext/ensembl/release-116/mus_musculus/GRCm39/anno/genes.gtf' in loci
+    assert '--gff data/ext/mirbase/mus_musculus/release-23.1/anno/genes.' in loci
     for flag, name in (('--totals', 'totals'), ('--ncrna-features', 'features'), ('--ncrna-counts', 'counts'), ('--trf', 'trf')):
         assert '{} data/tmp/smallrna/quant/unitas/ncrna/{}.tsv'.format(flag, name) in build
     assert '--class-summary' not in build and 'annotations.tsv' not in build

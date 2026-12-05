@@ -30,7 +30,7 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     assert returncode == 0, output
     for rule in ('biocore_collapse', 'biocore_align', 'biocore_priority_align', 'biocore_featurecounts', 'biocore_assign'):
         assert output.count('rule {}:'.format(rule)) == 4, rule
-    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables', 'biocore_mirgff3', 'biocore_mudata'):
+    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables', 'biocore_mirgff3', 'biocore_mudata', 'mirna_loci'):
         assert output.count('rule {}:'.format(rule)) == 1, rule
     assert 'rule unitas' not in output
     # the isomiRs as mirGFF3 (#628): every sample's assignment, placed on the release's hairpins
@@ -54,7 +54,18 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
         '--ncrna-features': 'data/tmp/smallrna/quant/biocore/ncrna/features.tsv',
         '--ncrna-counts': 'data/tmp/smallrna/quant/biocore/ncrna/counts.tsv',
         '--loci': 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv', '--reference': 'data/tmp/smallrna/quant/biocore/reference.tsv',
-        '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
+        '--mirna-loci': 'data/tmp/smallrna/quant/biocore/mirna_loci.tsv', '--genome-assembly': genome.split('/')[2],
+        '--gene-annotation': 'Ensembl ' + genome.split('/')[0].split('-')[1], '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
+    # the matures' genome loci (#556): miRBase's corrected GFF3, or the placement by sequence for rat, and the GTF
+    words = shell_words(output, 'mirna_loci')
+    loci = {words[i]: words[i + 1] for i in range(2, len(words) - 1, 2)}
+    annotation = (r'data/ext/ensembl/{}/anno/mirbase-23\.1/genes\.placed\.\w+\.gff3'.format(genome) if genome.endswith('mRatBN7.2')
+                  else r'data/ext/mirbase/{}/release-23\.1/anno/genes\.\w+\.gff3'.format(genome.split('/')[1]))
+    assert re.fullmatch(annotation, loci.pop('--gff')) and words[1].endswith('smallrna/rules/quant/scripts/mirna_loci.py')
+    assert loci == {'--features': 'data/tmp/smallrna/quant/biocore/biocore_mirna_features.tsv',
+                    '--hairpin-table': 'data/tmp/smallrna/quant/biocore/biocore_hairpins.tsv',
+                    '--gtf': 'data/ext/ensembl/{}/anno/genes.gtf'.format(genome), '--assembly': genome.split('/')[2],
+                    '--output': 'data/tmp/smallrna/quant/biocore/mirna_loci.tsv'}
     # the loci per sample, once per sequence in the project's table; the classes in the writer's format v1
     words = shell_words(output, 'biocore_assign')
     assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/loci\.tsv\.gz', words[words.index('--loci') + 1])

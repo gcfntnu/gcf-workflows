@@ -269,9 +269,9 @@ def test_rat_on_ensembl_113_plans_mratbn7_references_and_checks_the_unitas_dump(
     assert '--ensembl-release 113 ' in rule_block(output, 'unitas_reference')
 
 
-def test_rat_places_mirbase_on_its_genome_only_when_asked(tmp_path):
-    """The placed miRBase annotation (#587): planned for rat on 113 when requested, from the genome's Bowtie index and
-    UCSC's rn6-to-rn7 chain, under the genome's reference directory; the delivery does not request it yet."""
+def test_rat_places_mirbase_on_its_genome(tmp_path):
+    """The placed miRBase annotation (#587): planned for rat on 113, from the genome's Bowtie index and UCSC's rn6-to-rn7
+    chain, under the genome's reference directory; the delivery requests it for the matures' genome loci (#556)."""
     returncode, output = dry_run(tmp_path, rat, printshell=True, target='mirbase_genome_gff')
     assert returncode == 0, output
     for rule in ('mirbase_genome_sources', 'mirbase_genome_hits', 'bowtie_index', 'mirbase_gff'):
@@ -280,9 +280,9 @@ def test_rat_places_mirbase_on_its_genome_only_when_asked(tmp_path):
     gff = rule_block(output, 'mirbase_genome_gff')
     assert 'release-113/rattus_norvegicus/mRatBN7.2/anno/mirbase-23.1/genes.placed.' in gff
     assert 'rn6ToRn7.over.chain.gz' in gff and '--assembly mRatBN7.2 ' in gff
-    returncode, output = dry_run(tmp_path / 'report', rat, target='multiqc_report')
+    returncode, output = dry_run(tmp_path / 'report', rat, printshell=True, target='multiqc_report')
     assert returncode == 0, output
-    assert 'mirbase_genome' not in output
+    assert 'rule mirbase_genome_gff:' in output and '/anno/mirbase-23.1/genes.placed.' in rule_block(output, 'mirna_loci')
 
 
 def test_mouse_has_no_placed_mirbase_annotation(tmp_path):
