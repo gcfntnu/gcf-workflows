@@ -15,6 +15,8 @@ biotype without a row stops the caller instead of falling into a class.
 import csv
 import functools
 from pathlib import Path
+import re
+import types
 
 TSV = Path(__file__).resolve().parents[1] / 'rna_classes.tsv'
 COLUMNS = ['biotype', 'class', 'level']
@@ -25,8 +27,8 @@ Y_RNA_CLASS = 'misc ncRNA'
 
 @functools.lru_cache(maxsize=None)
 def load(path=TSV):
-    """{biotype: (class, level)} of a class table; a wrong header, a repeated biotype, a level that is not a positive
-    integer or a class on two levels stops with the file and line."""
+    """{biotype: (class, level)} of a class table, read-only; a wrong header, a repeated biotype, a level that is not a
+    positive integer or a class on two levels stops with the file and line."""
     path = Path(path)
     table, levels = {}, {}
     with open(path, newline='') as fh:
@@ -38,14 +40,14 @@ def load(path=TSV):
             if len(row) != len(COLUMNS) or not all(row):
                 raise ValueError('{}:{}: expected {} non-empty fields, got {}'.format(path, line, len(COLUMNS), row))
             biotype, name, level = row
-            if not level.isdigit() or int(level) < 1:
+            if not re.fullmatch('[0-9]+', level) or int(level) < 1:
                 raise ValueError('{}:{}: level {!r} is not a positive integer'.format(path, line, level))
             if biotype in table:
                 raise ValueError('{}:{}: biotype {} twice'.format(path, line, biotype))
             if levels.setdefault(name, int(level)) != int(level):
                 raise ValueError('{}:{}: class {} on levels {} and {}'.format(path, line, name, levels[name], level))
             table[biotype] = (name, int(level))
-    return table
+    return types.MappingProxyType(table)
 
 
 def lookup(biotype, path=TSV):
@@ -63,10 +65,11 @@ def is_y_rna(biotype, gene_id):
 
 
 def classify(biotype, gene_id=None, path=TSV):
-    """(class, level) of a feature: its biotype's row, with Y RNA (is_y_rna) moved to misc ncRNA."""
+    """(class, level) of a feature: its biotype's row (which must exist), with Y RNA (is_y_rna) moved to misc ncRNA."""
+    row = lookup(biotype, path)
     if is_y_rna(biotype, gene_id):
         return Y_RNA_CLASS, level(Y_RNA_CLASS, path)
-    return lookup(biotype, path)
+    return row
 
 
 def level(name, path=TSV):

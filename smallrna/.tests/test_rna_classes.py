@@ -18,6 +18,29 @@ LEVELS = {'miRNA': 1, 'hairpin': 1, 'tRNA': 2, 'rRNA': 3, 'snoRNA': 4, 'snRNA': 
           'pseudogene': 7, 'other': 8}
 
 
+# Every biotype the routes' references use: the human, mouse and rat UNITAS dumps of 03-12-2026 (ncRNA.fas, cDNA.fas)
+# and biocore 2.0's feature tables (Ensembl 116 human and mouse, 113 rat, with the added rows), plus
+# polymorphic_pseudogene. A row removed from the table fails here.
+BIOTYPES = {
+    'IG_C_gene', 'IG_C_pseudogene', 'IG_D_gene', 'IG_D_pseudogene', 'IG_J_gene', 'IG_J_pseudogene', 'IG_LV_gene', 'IG_V_gene',
+    'IG_V_pseudogene', 'IG_pseudogene', 'Mt_rRNA', 'Mt_tRNA', 'TEC', 'TR_C_gene', 'TR_D_gene', 'TR_J_gene', 'TR_J_pseudogene',
+    'TR_V_gene', 'TR_V_pseudogene', 'Y_RNA', 'artifact', 'lncRNA', 'mature_miRNA', 'miRNA', 'misc_RNA', 'non_stop_decay',
+    'nonsense_mediated_decay', 'polymorphic_pseudogene', 'processed_pseudogene', 'processed_transcript', 'protein_coding',
+    'protein_coding_CDS_not_defined', 'protein_coding_LoF', 'pseudogene', 'rRNA', 'rRNA_pseudogene', 'retained_intron',
+    'ribozyme', 'sRNA', 'scRNA', 'scaRNA', 'snRNA', 'snoRNA', 'tRNA', 'transcribed_processed_pseudogene',
+    'transcribed_unitary_pseudogene', 'transcribed_unprocessed_pseudogene', 'translated_processed_pseudogene',
+    'translated_unprocessed_pseudogene', 'unitary_pseudogene', 'unprocessed_pseudogene', 'vault_RNA'}
+
+
+def test_rows_are_the_references_biotypes():
+    assert set(rna_classes.load()) == BIOTYPES
+
+
+def test_the_table_is_read_only():
+    with pytest.raises(TypeError):
+        rna_classes.load()['lncRNA'] = ('mRNA', 5)
+
+
 def test_levels_are_the_agreed_precedence():
     table = rna_classes.load()
     assert {name: level for name, level in table.values()} == LEVELS
@@ -49,6 +72,8 @@ def test_unknown_biotype_stops():
         rna_classes.lookup('novel_biotype')
     with pytest.raises(ValueError, match="'piRNA' has no row"):
         rna_classes.level('piRNA')
+    with pytest.raises(ValueError, match="'novel_biotype' has no row"):  # a Y RNA gene does not excuse its biotype
+        rna_classes.classify('novel_biotype', 'ENSG00000286171.1')
 
 
 @pytest.mark.parametrize('biotype, gene_id, expected', [
@@ -78,6 +103,7 @@ def test_is_mitochondrial(name, expected):
     ('biotype\tclass\tlevel\nlncRNA\tlncRNA\t6\nTEC\tlncRNA\t5\n', ':3: class lncRNA on levels 6 and 5'),
     ('biotype\tclass\tlevel\nlncRNA\tlncRNA\t0\n', ":2: level '0' is not a positive integer"),
     ('biotype\tclass\tlevel\nlncRNA\tlncRNA\tx\n', ":2: level 'x' is not a positive integer"),
+    ('biotype\tclass\tlevel\nlncRNA\tlncRNA\t\u00b2\n', ":2: level '\u00b2' is not a positive integer"),
     ('biotype\tclass\tlevel\nlncRNA\t\t6\n', ':2: expected 3 non-empty fields'),
 ])
 def test_load_stops_on_a_wrong_table(tmp_path, text, message):
