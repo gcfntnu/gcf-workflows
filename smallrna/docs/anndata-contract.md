@@ -42,16 +42,20 @@ Later levels (e.g. `trf`, `isotrf`) are added after them.
 - One row per sample, after merging that sample's runs and lanes. `obs_names` are the workflow's sample IDs.
   Every sample the route counted must have a sample sheet row; samples in the sheet that the route did not count are
   left out.
-- The sample sheet columns are carried with their types, in the shared `obs` and in each modality's `obs` alike, except
-  the file columns (`R1`, `R2`, `paired_end`), which describe the sequencing files, not the design. mudata 0.4.1's
-  reader may give the shared `obs` other numeric types than the file holds; a modality's `obs` reads as written.
-  HDF5 and Bioconductor's reader have no NA, so a gap is an empty string in a text column and NaN in a numeric column.
+- The sample sheet columns are carried as written, in the shared `obs` and in each modality's `obs` alike, except
+  the file columns (`R1`, `R2`, `paired_end`), which describe the sequencing files, not the design.
+  Every value is the text of `sample_info.tsv` (`010` stays `010`, `1.50` stays `1.50`, `NA` stays `NA`), and a gap is
+  an empty string: no type is inferred from the values. A type is not a statistical role, so an analysis that needs a
+  number converts the text ([analysis architecture](../../docs/analysis-architecture.md), #604).
+  The text values are the guarantee; a written object may store a column as categorical text or as plain strings
+  (anndata leaves a column with a different value for every sample as strings).
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
   they must have a value for every sample.
-- Library sizes, never growing from `libsize_mirna` to `libsize_assigned` to `libsize_input`. DE and normalization name
-  the column they use.
+- Library sizes, never growing from `libsize_mirna` to `libsize_assigned` to `libsize_input`, are the only numbers in
+  `obs`. DE and normalization name the column they use. mudata 0.4.1's reader may give them other numeric types in the
+  shared `obs` than the file holds; a modality's `obs` reads as written.
 
   | Column | Meaning (UNITAS) |
   | --- | --- |
@@ -216,7 +220,7 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route name that is neither a mature nor a hairpin arm of the reference; a mature sequence in no hairpin;
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
-- any validator rule (`smallrna_mudata.py validate`): types, missing values (variant fields missing exactly on the
+- any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 4, `hits`
   and `weight`, library sizes, the `uns` keys, placed rows inside the placement window, no sparse `obsm`;
 - a mirGFF3 file whose header does not record the placement window.

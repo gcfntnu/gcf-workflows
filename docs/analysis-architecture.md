@@ -149,7 +149,7 @@ Dependencies that genuinely exist:
 | Area | Now | Direction |
 | --- | --- | --- |
 | Metadata model | single-cell contract; small RNA has reserved columns; bulk has none | shared core (#604) |
-| Types | small RNA types sample columns by pandas inference | typed ingestion, values as written (#604, #549) |
+| Types | small RNA's object keeps the sheet as written (#549); single-cell (except Parse), rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610) |
 | Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
 | Readers | Python; R untested | tested readers in both (#604, gcf-docker#69) |
 | Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |

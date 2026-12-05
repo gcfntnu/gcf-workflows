@@ -162,9 +162,9 @@ def test_samples_carry_the_sheet_and_library_sizes(built):
     """#549: the sample sheet's design columns and the library sizes; not its file columns."""
     base, mdata = built
     obs = mdata.obs
-    assert obs.loc['S2', 'Sample_Biosource'] == '' and np.isnan(obs.loc['S1', 'Ratio 260%2F280'])
+    assert obs.loc['S2', 'Sample_Biosource'] == '' and obs.loc['S1', 'Ratio 260%2F280'] == '' and obs.loc['S2', 'Ratio 260%2F280'] == '1.9'
     assert dict(mdata.uns['obs_column_names']) == {'Ratio 260%2F280': 'Ratio 260/280'}
-    assert obs.loc['S1', 'External_ID'] == 100001 and not {'R1', 'paired_end', 'n_fastq'} & set(obs.columns)
+    assert obs.loc['S1', 'External_ID'] == '100001' and not {'R1', 'paired_end', 'n_fastq'} & set(obs.columns)
     assert obs['libsize_input'].tolist() == [100, 101] and obs['libsize_assigned'].tolist() == [70, 71]
     mir_counts = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
     np.testing.assert_allclose(obs['libsize_mirna'].to_numpy(), mir_counts.sum().to_numpy())
@@ -277,6 +277,24 @@ def test_the_isomir_table_is_written_in_chunks(built, tmp_path):
     smallrna_mudata.write_isomir_counts(mdata, whole)
     smallrna_mudata.write_isomir_counts(mdata, parts, chunk=3)
     assert mdata.mod['isomir'].n_vars > 3 and whole.read_text() == parts.read_text()
+
+
+def test_sheet_values_are_kept_as_written_through_the_file(tmp_path):
+    """#604: no type is inferred, so values that look like numbers, booleans or missing values come back as written,
+    in the shared obs and in each modality's obs, from mudata's and from anndata's reader alike."""
+    files = inputs(tmp_path)
+    lines = files['sample_info'].read_text().splitlines()
+    written = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
+    lines = [lines[0] + ''.join('\t' + k for k in written)] + [
+        line + ''.join('\t' + v[i] for v in written.values()) for i, line in enumerate(lines[1:3])]
+    files['sample_info'].write_text('\n'.join(lines) + '\n')
+    result = build_cli(files, tmp_path / 'unitas.h5mu')
+    assert result.returncode == 0, result.stderr
+    mdata = mudata.read_h5mu(tmp_path / 'unitas.h5mu')
+    for obs in (mdata.obs, mdata.mod['mirna'].obs, mudata.read_h5ad(tmp_path / 'unitas.h5mu', 'isomir').obs):
+        for column, values in written.items():
+            assert obs[column].astype(object).tolist() == values, column
+    assert smallrna_mudata.check(mdata) == []
 
 
 def test_sample_ids_are_read_as_written(tmp_path):
@@ -439,7 +457,8 @@ def set_layer(mdata, layer, value):
      'mirna: var_names must be unique'),
     (first_row_as_second, '(read, mirna) must be unique'),
     (lambda m: setattr(m.mod['mirna'], 'var', m.mod['mirna'].var.drop(columns='arm')), "mirna: var lacks ['arm']"),
-    (lambda m: set_all_obs(m, 'Sample_Group', [None, 'x']), "obs['Sample_Group'] has missing values"),
+    (lambda m: set_all_obs(m, 'Sample_Group', [None, 'x']), "obs['Sample_Group'] must hold the sample sheet as written"),
+    (lambda m: set_all_obs(m, 'Sample_Group', [10, 2]), "obs['Sample_Group'] must hold the sample sheet as written"),
     (lambda m: set_var(m, 'mirna', 'kind', ['hairpin'] + list(m.mod['mirna'].var['kind'][1:])), "var['kind'] must be mature or arm"),
     (lambda m: set_var(m, 'isomir', 'placement', ['maybe'] + list(m.mod['isomir'].var['placement'][1:])), "var['placement'] must be"),
     (lambda m: set_var(m, 'isomir', 'iso_add3p_nt', m.mod['isomir'].var['iso_add3p_nt'].mask(
