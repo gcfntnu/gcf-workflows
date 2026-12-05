@@ -90,14 +90,22 @@ def test_r_reads_every_column_with_its_type_and_missing_values(read, frame):
     assert any(v is None for v in r['isomir']['var']['iso_5p']['values'])
 
 
+def same_matrix(got, matrix, where):
+    """R keeps the storage (a sparse matrix stays sparse, so a large isomiR matrix is not densified) and holds doubles."""
+    assert got['sparse'] == sp.issparse(matrix) and got['type'] == 'double', (where, got['sparse'], got['type'])
+    np.testing.assert_allclose(np.array(got['values'], dtype=float), dense(matrix), rtol=1e-12, atol=0, err_msg=str(where))
+
+
 def test_r_reads_x_and_the_layers(read):
     mdata, r = read
     for name, mod in mdata.mod.items():
-        np.testing.assert_allclose(np.array(r[name]['X'], dtype=float), dense(mod.X), rtol=1e-12, atol=0)
+        same_matrix(r[name]['X'], mod.X, (name, 'X'))
         layers = [k for k in mod.layers.keys() if k is not None]
         assert sorted(r[name]['layers'] or {}) == sorted(layers), name
         for layer in layers:
-            np.testing.assert_allclose(np.array(r[name]['layers'][layer], dtype=float), dense(mod.layers[layer]), rtol=1e-12, atol=0)
+            same_matrix(r[name]['layers'][layer], mod.layers[layer], (name, layer))
+    # the object has both storages: dense miRNA X, sparse isomiR X
+    assert not sp.issparse(mdata.mod['mirna'].X) and sp.issparse(mdata.mod['isomir'].X)
     # fractional counts (shares of reads that map to several miRNAs) are among the values compared
     assert not np.all(dense(mdata.mod['mirna'].X) == np.round(dense(mdata.mod['mirna'].X)))
     assert not np.all(dense(mdata.mod['isomir'].X) == np.round(dense(mdata.mod['isomir'].X)))
