@@ -277,7 +277,8 @@ def loci_of(mdata):
 
 
 def test_the_isomir_modality_can_hold_where_its_reads_lie(fresh, tmp_path):
-    """#628: a route that records its reads' loci keeps them in mod['isomir'].uns['loci'], keyed (read, mirna)."""
+    """#628: a route that records its reads' loci keeps them in mod['isomir'].uns['loci'], a row per read, miRNA and
+    locus."""
     fresh.mod['isomir'].uns['loci'] = loci_of(fresh)
     assert smallrna_mudata.check(fresh) == []
     fresh.write(tmp_path / 'loci.h5mu')
@@ -289,6 +290,36 @@ def test_the_isomir_modality_can_hold_where_its_reads_lie(fresh, tmp_path):
     loci.loc[0, 'mirna'] = 'miR-0000'
     fresh.mod['isomir'].uns['loci'] = loci
     assert "uns['loci'] names miRNAs that are not features: ['miR-0000']" in ' | '.join(smallrna_mudata.check(fresh))
+    # a read and miRNA at a second locus (a mature of two hairpins) is a row of its own
+    loci = loci_of(fresh)
+    fresh.mod['isomir'].uns['loci'] = pd.concat([loci, loci.iloc[[0]].assign(reference='7', start=501, end=522)], ignore_index=True)
+    assert smallrna_mudata.check(fresh) == []
+
+
+def broken_loci(column, value, row=0):
+    def change(m):
+        loci = loci_of(m)
+        if column == 'twice':
+            loci = pd.concat([loci, loci.iloc[[row]]], ignore_index=True)
+        else:
+            loci[column] = loci[column] if isinstance(value, int) else loci[column].astype(object)
+            loci.loc[row, column] = value
+        m.mod['isomir'].uns['loci'] = loci
+    return change
+
+
+@pytest.mark.parametrize('change, message', [
+    (broken_loci('read', ''), 'must have a read, miRNA, reference and strand in every row'),
+    (broken_loci('reference', ''), 'must have a read, miRNA, reference and strand in every row'),
+    (broken_loci('start', 0), 'start and end must be integers, 1 <= start <= end'),
+    (broken_loci('end', 0), 'start and end must be integers, 1 <= start <= end'),
+    (broken_loci('start', 1.5), 'start and end must be integers'),
+    (broken_loci('strand', '.'), 'strand must be + or -'),
+    (broken_loci('twice', None), 'has a row twice'),
+])
+def test_loci_rows_must_be_complete_and_placed(fresh, change, message):
+    """#635 review: every locus row has its read, miRNA, reference and strand, 1-based inclusive coordinates, once."""
+    assert message in errors_after(fresh, change)
 
 
 def test_the_build_stops_on_v1_tables_that_do_not_fit(tmp_path):
@@ -297,6 +328,14 @@ def test_the_build_stops_on_v1_tables_that_do_not_fit(tmp_path):
     (tmp_path / 'other.tsv').write_text(text.replace('S2\tspike-in\t', 'S2\tspike-ins\t'))
     result = build_cli(dict(files, totals=tmp_path / 'other.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode != 0 and 'sample S2 has other class rows than sample S1' in result.stderr and not (tmp_path / 'x.h5mu').exists()
+    # a column named twice, a short row and a long row stop the read (#635 review): pandas would rename or pad them
+    trf_text = files['trf'].read_text()
+    for name, bad, message in (('twice.tsv', trf_text.replace('\tabsolute\n', '\tabsolute\tabsolute\n', 1), "columns named twice: ['absolute']"),
+                                ('short.tsv', trf_text.replace('\t12\n', '\n', 1), 'line 2 has 4 fields, the header has 5'),
+                                ('long.tsv', trf_text.replace('\t12\n', '\t12\t13\n', 1), 'line 2 has 6 fields, the header has 5')):
+        (tmp_path / name).write_text(bad)
+        result = build_cli(dict(files, trf=tmp_path / name), tmp_path / 'x.h5mu')
+        assert result.returncode != 0 and message in result.stderr and not (tmp_path / 'x.h5mu').exists(), result.stderr
     (tmp_path / 'bad_counts.tsv').write_text(files['ncrna_counts'].read_text() + 'S1\ttRNA|tRNA-Ala-AGC-1-1\t1\n')
     result = build_cli(dict(files, ncrna_counts=tmp_path / 'bad_counts.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode != 0 and "['tRNA|tRNA-Ala-AGC-1-1'] not in" in result.stderr
@@ -603,7 +642,13 @@ def set_layer(mdata, layer, value):
     (lambda m: set_var(m, 'ncrna', 'gene_id', ['ENSMUSG00000000001'] + list(m.mod['ncrna'].var['gene_id'][1:])), 'ncrna: var_names must be'),
     (lambda m: set_x(m, 'ncrna', 99.0), "the features' counts must add up to their class and compartment"),
     (lambda m: set_var(m, 'ncrna', 'class', ['lncRNA'] + list(m.mod['ncrna'].var['class'][1:])), "features of class and compartment that mod['classes'] lacks"),
-    (lambda m: set_x(m, 'trf', 0.5), "a tRNA feature's fragments must add up to its count"),
+    (lambda m: set_x(m, 'trf', 0.5), "every tRNA feature's fragments must add up to its count"),
+    # a tRNA feature without fragment rows, and no fragment rows at all, are not complete (#635 review)
+    (lambda m: m.mod.__setitem__('trf', m.mod['trf'][:, m.mod['trf'].var['ncrna'] != 'tRNA|tRNA-Gly-GCC-2-1'].copy()),
+     "every tRNA feature's fragments must add up to its count"),
+    (lambda m: m.mod.__setitem__('trf', m.mod['trf'][:, []].copy()), "every tRNA feature's fragments must add up to its count"),
+    (lambda m: set_var(m, 'trf', 'ncrna', [m.mod['ncrna'].var_names[m.mod['ncrna'].var['class'] == 'snoRNA'][0]] + list(m.mod['trf'].var['ncrna'][1:])),
+     "var['ncrna'] must be tRNA features"),
     (lambda m: m.mod['trf'].layers.pop('absolute'), "layers['absolute'] must be sparse float64"),
     (lambda m: m.mod['trf'].layers.__setitem__('absolute', m.mod['trf'].X * 0.5), "layers['absolute'] must be finite and at least X"),
     (lambda m: set_var(m, 'trf', 'ncrna', ['tRNA|x'] + list(m.mod['trf'].var['ncrna'][1:])), "var['ncrna'] not in the ncrna features"),

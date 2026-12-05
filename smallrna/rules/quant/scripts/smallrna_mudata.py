@@ -20,6 +20,7 @@ mudata, numpy, pandas and scipy (the `scanpy` image).
 import argparse
 import collections
 import collections.abc
+import csv
 import re
 import sys
 
@@ -51,6 +52,7 @@ ISOMIR_COLUMNS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end'
                   'iso_snv_region': str, 'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'hits': int,
                   'weight': float}
 MIRNA_CLASS = 'miRNA'
+TRNA_CLASS = 'tRNA'  # the class of the trf modality's features
 # The writer's input format v1 (#555; unitas_ncrna.py, biocore_tables.py) and the var columns it gives.
 TOTALS_COLUMNS = ('sample', 'class', 'part', 'count')
 CLASSES_COLUMNS = {'class': str, 'part': str}
@@ -97,8 +99,20 @@ def sample_obs(path, samples):
 
 
 def read_v1(path, columns):
-    """A table of the writer's input format v1 (#555): tab-separated with a header, every value read as written."""
-    table = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False)
+    """A table of the writer's input format v1 (#555): tab-separated with a header, every value read as written. Stops
+    on a column named twice and on a row with more or fewer fields than the header, which pandas would rename or pad."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    if not rows:
+        fail('{}: no header'.format(path))
+    header = rows[0]
+    twice = sorted({c for c in header if header.count(c) > 1})
+    if twice:
+        fail('{}: columns named twice: {}'.format(path, twice))
+    ragged = next((n for n, row in enumerate(rows[1:], 2) if len(row) != len(header)), None)
+    if ragged:
+        fail('{}: line {} has {} fields, the header has {}'.format(path, ragged, len(rows[ragged - 1]), len(header)))
+    table = pd.DataFrame(rows[1:], columns=header, dtype=str)
     absent = [c for c in columns if c not in table.columns]
     if absent:
         fail('{}: no columns {}'.format(path, absent))
@@ -357,6 +371,16 @@ def close(a, b):
     return np.allclose(np.asarray(a, dtype=float), np.asarray(b, dtype=float), rtol=1e-9, atol=1e-6)
 
 
+def below(x, tolerance):
+    """Whether a sparse matrix has a value below -tolerance (its implicit zeros are not)."""
+    return x.nnz > 0 and x.min() < -tolerance
+
+
+def above(x, tolerance):
+    """Whether a sparse matrix has a value above tolerance (its implicit zeros are not)."""
+    return x.nnz > 0 and x.max() > tolerance
+
+
 def level_errors(mdata):
     """The contract's rules between the classes, the isomiRs, the ncRNA features and the tRNA fragments."""
     errors = []
@@ -398,27 +422,46 @@ def level_errors(mdata):
         if (parent < 0).any():
             errors.append("trf: var['ncrna'] not in the ncrna features: {}".format(sorted(set(tvar['ncrna'][parent < 0]))[:5]))
             return errors
+        trna = (nvar['class'] == TRNA_CLASS).to_numpy()
+        if not trna[parent].all():
+            errors.append("trf: var['ncrna'] must be tRNA features: {}".format(sorted(set(tvar['ncrna'][~trna[parent]]))[:5]))
         absolute = trf.layers['absolute'] if 'absolute' in trf.layers else None
         if absolute is None or absolute.dtype != np.float64 or not sp.issparse(absolute):
             errors.append("trf: layers['absolute'] must be sparse float64")
-        elif not np.isfinite(absolute.data).all() or (_dense(absolute) < _dense(trf.X) - 1e-9).any():
+        elif not np.isfinite(absolute.data).all() or below(sp.csr_matrix(absolute) - sp.csr_matrix(trf.X), 1e-9):
             errors.append("trf: layers['absolute'] must be finite and at least X")
+        # every tRNA feature, with or without fragment rows: its fragments (none: zero) add up to its count
         group = sp.csr_matrix((np.ones(len(parent)), (np.arange(len(parent)), parent)), shape=(len(parent), ncrna.n_vars))
-        sums, used = sp.csr_matrix(trf.X) @ group, np.unique(parent)
-        if not close(_dense(sums)[:, used], _dense(nx[:, used])):
-            errors.append("trf: a tRNA feature's fragments must add up to its count in mod['ncrna']")
+        sums = (sp.csr_matrix(trf.X) @ group).tocsc()[:, trna]
+        counts = nx[:, trna]
+        if above(abs(sums - counts) - 1e-9 * abs(counts), 1e-6):
+            errors.append("trf: every tRNA feature's fragments must add up to its count in mod['ncrna']")
     return errors
 
 
 def loci_errors(isomir, mirna_names):
-    """mod['isomir'].uns['loci'], when present: a table of LOCI_COLUMNS whose miRNAs are features."""
+    """mod['isomir'].uns['loci'], when present: a table of LOCI_COLUMNS, one row per read, miRNA and locus (a read and
+    miRNA can have several loci), whose miRNAs are features; coordinates 1-based and inclusive, strand + or -."""
     loci = isomir.uns.get('loci')
     if loci is None:
         return []
     if not isinstance(loci, pd.DataFrame) or [c for c in LOCI_COLUMNS if c not in loci.columns]:
         return ["isomir: uns['loci'] must be a table with the columns {}".format(', '.join(LOCI_COLUMNS))]
+    errors = []
+    text = {c: loci[c].astype(object) for c in ('read', 'mirna', 'reference', 'strand')}
+    if any(not all(isinstance(v, str) and v for v in values) for values in text.values()):
+        errors.append("isomir: uns['loci'] must have a read, miRNA, reference and strand in every row")
     unknown = sorted(set(loci['mirna'].astype(str)) - set(mirna_names))
-    return ["isomir: uns['loci'] names miRNAs that are not features: {}".format(unknown[:5])] if unknown else []
+    if unknown:
+        errors.append("isomir: uns['loci'] names miRNAs that are not features: {}".format(unknown[:5]))
+    if not (pd.api.types.is_integer_dtype(loci['start']) and pd.api.types.is_integer_dtype(loci['end'])) or \
+            not ((loci['start'] >= 1) & (loci['start'] <= loci['end'])).all():
+        errors.append("isomir: uns['loci'] start and end must be integers, 1 <= start <= end")
+    if not loci['strand'].astype(str).isin(['+', '-']).all():
+        errors.append("isomir: uns['loci'] strand must be + or -")
+    if loci.duplicated(subset=list(LOCI_COLUMNS)).any():
+        errors.append("isomir: uns['loci'] has a row twice")
+    return errors
 
 
 def check(mdata):

@@ -382,6 +382,9 @@ def write(args, labels, samples, alone, order, listed, totals, partial):
     levels = rna_classes.load(args.classes)
     level_of = {class_: level for class_, level in levels.values()}
     keys = {k for t in totals.values() for k in t if k[0] in level_of and k[0] != MIRNA}
+    # every listed feature's class and compartment has a row, zero where its features got no share (a tRNA named only by
+    # its fragments' absolute count, e.g. a mitochondrial tRNA whose reads all went to a nuclear one)
+    keys |= {(labels.features[f]['class'], labels.features[f]['compartment']) for f in listed}
     added = [(row, '') for row in ADDED.values() if any((row, '') in t for t in totals.values())]
     rows = [(MIRNA, '')] + sorted(keys, key=lambda k: (level_of[k[0]], k[0], COMPARTMENTS.index(k[1]))) + added + \
         [(NO_ANNOTATION, PIRNA_PART), (NO_ANNOTATION, UNANNOTATED_PART), (LOW_COMPLEXITY, '')]

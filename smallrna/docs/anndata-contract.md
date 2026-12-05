@@ -184,8 +184,9 @@ Later levels (e.g. `isotrf`) are added after them.
   pooled under the miRNA whose hairpin comes first in the reference file. The miRNA reads of the matrix and of the miR
   table are checked equal, read by read.
 
-- **`uns['loci']`**, when the route records where its reads lie (biocore 2.0, #628): a table keyed (`read`, `mirna`)
-  with at least `read`, `mirna` (a feature of `mod['mirna']`), `reference`, `start`, `end` and `strand`, a row per locus.
+- **`uns['loci']`**, when the route records where its reads lie (biocore 2.0, #628): a table with at least `read`,
+  `mirna` (a feature of `mod['mirna']`), `reference`, `start` and `end` (integers, 1-based and inclusive) and `strand`
+  (`+` or `-`), one row per read, miRNA and locus: a read and miRNA can have several loci (a mature of two hairpins).
   It sits in the modality, not in the file-level `uns`, because the tested R reader reads a modality, with its tables, as
   a whole (`test_smallrna_mudata_r.py` checks the table's columns and types in R).
 
@@ -250,8 +251,14 @@ every line, and `mirtop export --format isomir` (with the release's `hairpin.fa`
   included, with zeros): one per class and gene. The feature ID is `<class>|<gene_id>`, the unversioned Ensembl gene ID,
   or `<class>|<name>` for a sequence without one (a GtRNAdb tRNA, `rRNA|45S rDNA`, a cDNA symbol). The miRNAs are not
   here; they are `mod['mirna']`.
-- **`X`:** raw counts, sparse (CSR), float64. A read goes to the classes of the highest level it has; within them, to
-  features in proportion to their reads from reads on them alone, summed over all samples (#554, #555).
+- **`X`:** raw counts, sparse (CSR), float64. Each route chooses a read's class its own way, so the same read can count
+  for different classes in the two routes:
+  - UNITAS (`unitas_ncrna`): the classes of the highest level among the read's labels (#555).
+  - biocore 2.0: the class most of the read's loci vote for, structured classes outvoting host classes, ties going to
+    the higher level ([biocore-route.md](biocore-route.md), step 4).
+
+  Within the class, both share a read among features in proportion to their reads from reads on them alone, summed over
+  all samples (#554).
 - **`var`:**
 
   | Column | Type | Content |
@@ -269,7 +276,7 @@ Only for a route that counts tRNA fragments (UNITAS).
   types are the route's (UNITAS: `5p-tR-half`, `5p-tRF`, `3p-tR-half`, `3p-CCA-tRF`, `3p-tRF`, `tRF-1`, `tRF-leader`,
   `misc-tRF`).
 - **`X`:** raw counts, sparse (CSR), float64: the tRNA feature's count divided by where its reads lie, so a feature's
-  fragments add up to its count in `mod['ncrna']`.
+  fragments add up to its count in `mod['ncrna']`. Every tRNA feature has its fragments.
 - **`layers['absolute']`:** each read in full on every fragment it lies on (as UNITAS's tRF table counts), so it is
   never below `X` and does not add up.
 - **`var`:** `ncrna` (the parent, a `var_name` of `mod['ncrna']`) and `fragment_type`.
@@ -289,7 +296,8 @@ The classes, for every sample:
 - the `miRNA` class equals the sum of `mod['isomir'].X`, and so of `mod['mirna'].layers['all_forms']`;
 - each class and compartment of the ncRNA features is a `mod['classes']` row, which their counts add up to (a row with a
   compartment as its part and no features is zero);
-- a tRNA feature's fragments in `mod['trf']` add up to its count in `mod['ncrna']`.
+- with `mod['trf']`, every tRNA feature's fragments add up to its count in `mod['ncrna']` (a feature without
+  fragments: zero), and every fragment's parent is a tRNA feature.
 
 UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA, low-complexity and unannotated reads and
 its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only between the other classes.
@@ -307,8 +315,8 @@ These stop the rule; nothing becomes zero or empty silently:
   and `weight`, the `uns` keys, placed rows inside the placement window, no sparse `obsm`, and the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
-  should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, or gives two samples
-  different class rows;
+  should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples
+  different class rows, names a column twice or has a row with more or fewer fields than its header;
 - a mirGFF3 file whose header does not record the placement window.
 
 ## 9. `uns`
