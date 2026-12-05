@@ -278,6 +278,15 @@ def test_non_parse_converter_keeps_sheet_values_as_written(tmp_path):
         assert obs[column].astype(object).tolist() == [values[0], values[0], values[1], values[1]], column
 
 
+def test_protected_identities_are_not_inferred_whatever_their_dtype():
+    """#604 review: a categorical identity (as an h5ad stores text) is protected too, so 001 and 1 stay two."""
+    obs = pd.DataFrame({'Sample_ID': pd.Categorical(['001', '1', '001']), 'library_id': pd.Categorical(['007', '7', '7']),
+                        'score': pd.Categorical(['1', '2', '3'])}, index=['a', 'b', 'c'])
+    out = convert.anndata_friendly_dtypes(obs, protect_cols=('Sample_ID', 'library_id'))
+    assert out.Sample_ID.tolist() == ['001', '1', '001'] and out.library_id.tolist() == ['007', '7', '7']
+    assert out.score.tolist() == [1, 2, 3]  # unprotected columns keep the inference
+
+
 def test_aggregated_barcode_tables_keep_identities_as_text(tmp_path):
     """#604: sidecar tables are aggregated with their identities as written; workflow results keep their types."""
     aggr = load('aggr_barcode_info')

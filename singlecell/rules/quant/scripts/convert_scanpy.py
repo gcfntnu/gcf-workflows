@@ -2350,6 +2350,20 @@ def anndata_friendly_dtypes(
         s = out[col]
 
         # ------------------------------------------------------------
+        # Protected identifiers: never infer numeric/bool/category, whatever
+        # their stored dtype (a categorical 001 and 1 stay two identities, #604)
+        # ------------------------------------------------------------
+        if col in protect_cols:
+            if isinstance(s.dtype, pd.CategoricalDtype) or s.dtype.kind in {"U", "S"}:
+                s = s.astype(object)
+            out[col] = (
+                s.astype("string")
+                if allow_string_dtype
+                else s.astype(object)
+            )
+            continue
+
+        # ------------------------------------------------------------
         # Native bool / numeric dtypes
         # ------------------------------------------------------------
         if is_bool_dtype(s.dtype):
@@ -2400,17 +2414,6 @@ def anndata_friendly_dtypes(
         # ------------------------------------------------------------
         if s.dtype.kind in {"U", "S"}:
             s = s.astype(object)
-
-        # ------------------------------------------------------------
-        # Protected identifiers: never infer numeric/bool/category
-        # ------------------------------------------------------------
-        if col in protect_cols:
-            out[col] = (
-                s.astype("string")
-                if allow_string_dtype
-                else s.astype(object)
-            )
-            continue
 
         # ------------------------------------------------------------
         # Object / string-like metadata
