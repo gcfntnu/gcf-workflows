@@ -60,11 +60,11 @@ The fastp report `logs/<sample>/<sample>.fastp.json` combines both passes; each 
 | gcfdb | `rules/gcfdb.smk` | Reference selection |
 | filter | `rules/quant/spikein.smk`, `rules/filter/cutadapt.smk`, `rules/filter/cliptrim.smk`, `rules/filter/spikein_bowtie.smk`, shared `common/` rules | Spike-in sets; FASTQ merging; adapter removal and filtering; spike-in counts and removal |
 | align | `rules/align/star.smk` | STAR, the only supported aligner |
-| quant | `rules/quant/unitas.smk` | UNITAS (delivered) |
+| quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (delivered); biocore 2.0 ([route](docs/biocore-route.md), count tables only) |
 | qc | `rules/qc/`, shared `common/` rules | FastQC; miRTrace contamination check and miRNA complexity on the filtered reads |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
 
-**`quant.method` and delivery.** `quant.method` is `unitas`, the route `quant_all` builds and `bfq_all` and `multiqc_report` deliver. The routes the [benchmark](benchmark/README.md) compares with it (miRge3, mirflowz, TEsmall, tiny-count, nf-core/smrnaseq, biocore_htseq, biocore_miraligner) run in its own workflow on a project's filtered reads ([routes](benchmark/routes.md), #598); naming one in `quant.method` stops the workflow.
+**`quant.method` and delivery.** `quant.method` is `unitas` or `biocore` ([biocore 2.0](docs/biocore-route.md)), the route `quant_all` builds. `bfq_all` and `multiqc_report` deliver UNITAS whatever it says, until biocore 2.0's delivery (#526). The routes the [benchmark](benchmark/README.md) compares with it (miRge3, mirflowz, TEsmall, tiny-count, nf-core/smrnaseq, biocore_htseq, biocore_miraligner) run in its own workflow on a project's filtered reads ([routes](benchmark/routes.md), #598); naming one in `quant.method` stops the workflow.
 UNITAS also writes `quant/unitas/settings.tsv`, the settings that decide its counting, with its count table's SHA-256 (#417).
 
 ## Quantification
@@ -122,7 +122,7 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 | Key | Default | Set in |
 | --- | --- | --- |
 | `db.ensembl.release` | `116` for human and mouse; a rat project sets `113` (mRatBN7.2), the rat release of smallrna's references, and any other stops the workflow at load (#588) | `main.config`, project |
-| `quant.method` | `unitas`, the only route; the benchmark's routes stop the workflow | [smallrna.config](smallrna.config) |
+| `quant.method` | `unitas`; or `biocore` ([biocore 2.0](docs/biocore-route.md)); the benchmark's routes stop the workflow | [smallrna.config](smallrna.config) |
 | `filter.trim.quantifier` | `cutadapt`; also `fastp` or `skip` (reads already trimmed) | Kit entry |
 | `filter.trim.cutadapt` | Per kit (table above) | Kit entry |
 | `filter.trim.fastp.args` | None; required with the fastp route only | Project |
