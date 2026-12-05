@@ -71,6 +71,7 @@ The `unittest discover` commands are unaffected, and CI runs the tests serially.
 | Small-RNA AnnData | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_create_anndata.py` | `.dev/anndata` |
 | Small-RNA isomiR placement, mirGFF3 and the UNITAS mirGFF3 step (with its dry run) | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py` | `.dev/ci` |
 | Small-RNA MuData object and its validator; joining knowledge-resource sets to it | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_smallrna_mudata.py smallrna/.tests/test_smallrna_knowledge.py` (skipped without `mudata`) | `.dev/anndata` with `mudata==0.4.1` |
+| R reader of the small-RNA MuData object (`common/scripts/read_h5mu.R`) against mudata | `MUDATA_RSCRIPT=<Rscript> .dev/anndata/bin/python -m pytest -q smallrna/.tests/test_smallrna_mudata_r.py`, where `<Rscript>` runs `Rscript` in the `r-analysis` image of `docker.config` with the test's temporary directory and the checkout mounted (skipped without it) | `.dev/anndata` with `mudata==0.4.1` |
 | Small-RNA report figures (PCA, top miRNAs) | `python -m pytest -q smallrna/.tests/test_report_figures.py`; the figure tests need scanpy 1.12.3 and anndata 0.13.3.post0 (the `scanpy` image), the dry runs need `.dev/ci` | scanpy image versions |
 
 Run the checks for the areas you changed; the [area map](architecture.md#area-map) lists them.
@@ -158,7 +159,7 @@ Each file in [.github/workflows](../.github/workflows) runs on every push and pu
 | `test-rna-seq.yaml` | `build` | 3.11 | 9.7.1 | `rnaseq` dry run |
 | `test-single-cell.yaml` | `build` | 3.11 | 9.7.1 (`singlecell/.tests/requirements.txt`) | `singlecell` dry run, singlecell pytest selection |
 | `test-small-rna.yml` | `build` | 3.11 | 9.7.1 | `smallrna` dry run and synthetic fastp 0.20.1 regressions |
-| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest |
+| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest; the R reader test in the `r-analysis` image of `docker.config` |
 | `test-metagenome.yaml` | `bracken-database` | 3.11 | 9.7.1 | `metagenome/.tests`, `gcfdb/.tests` |
 | `test-metagenome.yaml` | `build` | 3.11 | 9.7.1 | `metagenome` dry run |
 | `test-microbiome.yaml` | `build` | 3.11 | 9.7.1 | `microbiome` dry run |
