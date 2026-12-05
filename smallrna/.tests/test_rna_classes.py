@@ -59,14 +59,6 @@ def test_benchmark_classes_agree(biotype):
     assert expected in classes.CLASSES
 
 
-def test_y_rna_genes_as_in_the_misc_rna_table():  # one list once the misc_RNA table is exported from the object (#555)
-    spec = importlib.util.spec_from_file_location('unitas_misc_rna', ROOT / 'smallrna/rules/quant/scripts/unitas_misc_rna.py')
-    unitas_misc_rna = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(unitas_misc_rna)
-    assert rna_classes.Y_RNA_GENES == set(unitas_misc_rna.Y_RNA_GENES)
-    assert rna_classes.Y_RNA_BIOTYPES == set(unitas_misc_rna.Y_RNA_CLASSES)
-
-
 def test_unknown_biotype_stops():
     with pytest.raises(ValueError, match="'novel_biotype' has no row"):
         rna_classes.lookup('novel_biotype')

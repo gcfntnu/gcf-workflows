@@ -1,0 +1,111 @@
+"""Delivery takes one quantification route (#555): the tables exported from that route's object, the object and the route's
+counting settings. quant.method may list both routes for quant_all, but then delivery stops, as it does when bfq/ holds an
+earlier delivery of the other route."""
+import os
+from pathlib import Path
+
+import pytest
+
+from test_quant_methods import configure, dry_run, rule_block, snakemake
+
+COMMON = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv', 'class_counts.tsv',
+          'ncrna_counts.tsv', 'ncrna_features.tsv', 'misc_rna_families.tsv')
+OWN = {'unitas': ('trf_counts.tsv', 'trf_fragment_counts.tsv', 'trf_fragment_absolute.tsv'), 'biocore': ('isomir_loci.tsv',)}
+OTHER = {'unitas': 'biocore', 'biocore': 'unitas'}
+QUANT = 'data/tmp/smallrna/quant/'
+EXPRS = 'data/tmp/smallrna/bfq/exprs/'
+
+
+@pytest.mark.parametrize('target', ['bfq_all', 'multiqc_report'])
+def test_two_routes_quantify_side_by_side_but_do_not_deliver(tmp_path, target):
+    returncode, output = dry_run(tmp_path / 'quant', 'unitas,biocore')
+    assert returncode == 0, output
+    assert 'rule unitas_mudata:' in output and 'rule biocore_mudata:' in output
+    returncode, output = dry_run(tmp_path / 'deliver', 'unitas,biocore', target=target)
+    assert returncode != 0
+    assert ("delivery takes the tables of one quantification route, but quant.method is 'unitas,biocore': list only the "
+            'route to deliver (unitas or biocore)') in output
+
+
+def test_an_unknown_route_stops_delivery_as_it_stops_quantification(tmp_path):
+    returncode, output = dry_run(tmp_path, 'unitas,mirge3', target='multiqc_report')
+    assert returncode != 0
+    assert 'quant.method: mirge3 is not a quantification route of the smallrna workflow, which has unitas, biocore' in output
+
+
+@pytest.mark.parametrize('route', ['unitas', 'biocore'])
+def test_delivery_takes_the_selected_routes_tables_object_and_settings(tmp_path, route):
+    returncode, output = dry_run(tmp_path, route, printshell=True, target='multiqc_report')
+    assert returncode == 0, output
+    inputs, outputs = rule_block(output, 'bfq_level2_exprs').split('output:', 1)
+    outputs = outputs.split('\n', 1)[0]
+    for name in COMMON + OWN[route]:
+        assert QUANT + route + '/export/' + name in inputs and EXPRS + name in outputs, name
+    for name in OWN[OTHER[route]]:
+        assert name not in inputs and name not in outputs, name
+    assert QUANT + route + '/' + route + '.h5mu' in inputs and EXPRS + route + '.h5mu' in outputs
+    assert QUANT + route + '/settings.tsv' in inputs and EXPRS + 'settings.tsv' in outputs
+    for figure in ('bfq_level2_pca', 'bfq_level2_mirna_high'):
+        assert QUANT + route + '/' + route + '.h5mu' in rule_block(output, figure).split('output:', 1)[0]
+    planned = {line[len('rule '):-1] for line in output.splitlines() if line.startswith('rule ')}
+    assert not [rule for rule in planned if rule.startswith(OTHER[route])]
+    assert ('bfq_level2_unitas' in planned) == (route == 'unitas')
+    assert ('bfq_level2_mirtop' in planned) == (route == 'unitas')  # the fixture's dump is miRBase's
+
+
+@pytest.mark.parametrize('route, leftover', [('biocore', 'exprs/unitas.h5mu'), ('biocore', 'exprs/trf_counts.tsv'),
+                                             ('biocore', 'logs/unitas/'), ('biocore', 'exprs/isomirs.mirtop.gff'),
+                                             ('unitas', 'exprs/biocore.h5mu'), ('unitas', 'exprs/isomir_loci.tsv')])
+def test_an_earlier_delivery_of_the_other_route_stops_delivery_not_quantification(tmp_path, route, leftover):
+    configure(tmp_path, route)
+    path = tmp_path / 'data/tmp/smallrna/bfq' / leftover
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir() if leftover.endswith('/') else path.symlink_to('elsewhere')  # a dangling link counts too
+    returncode, output = dry_run(tmp_path, route, target='multiqc_report')
+    assert returncode != 0
+    assert 'quant.method delivers {}, but bfq/ holds an earlier delivery of another route'.format(route) in output
+    assert 'data/tmp/smallrna/bfq/' + leftover.rstrip('/') in output
+    returncode, output = dry_run(tmp_path, route)
+    assert returncode == 0, output
+
+
+def exprs_inputs(work, route):
+    """The inputs of bfq_level2_exprs for the route, the object older than the tables exported from it, so only
+    bfq_level2_exprs is planned (the route's upstream rules have outputs and no newer inputs)."""
+    names = [route + '/' + route + '.h5mu', route + '/settings.tsv'] + [route + '/export/' + name for name in COMMON + OWN[route]]
+    for age, name in enumerate(reversed(names), 1):
+        path = work / QUANT / name
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(name + '\n')
+        os.utime(path, (path.stat().st_mtime - age, path.stat().st_mtime - age))
+    return names
+
+
+def test_delivery_removes_the_links_of_retired_tables(tmp_path):
+    configure(tmp_path, 'unitas')
+    exprs_inputs(tmp_path, 'unitas')
+    bfq = tmp_path / 'data/tmp/smallrna/bfq'
+    retired = [bfq / 'exprs/annotations.tsv', bfq / 'figs/unitas_misc_rna_mqc.yaml']
+    for link in retired:
+        link.parent.mkdir(parents=True, exist_ok=True)
+        link.symlink_to('../../quant/unitas/' + link.name)
+    returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
+    assert returncode == 0, output
+    assert not any(os.path.lexists(link) for link in retired)
+    assert 'removed data/tmp/smallrna/bfq/exprs/annotations.tsv, which is no longer delivered (#555)' in output
+    for name in COMMON + OWN['unitas'] + ('unitas.h5mu', 'settings.tsv'):
+        link = bfq / 'exprs' / name
+        assert link.is_symlink() and not os.path.isabs(os.readlink(link)) and link.read_text().endswith(name + '\n'), name
+
+
+def test_a_retired_table_that_is_not_a_link_stops_delivery(tmp_path):
+    configure(tmp_path, 'unitas')
+    exprs_inputs(tmp_path, 'unitas')
+    table = tmp_path / 'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv'
+    table.parent.mkdir(parents=True)
+    table.write_text('edited by hand\n')
+    returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
+    assert returncode != 0
+    assert ('data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv is no longer delivered (#555), but it is not a link the workflow '
+            'made; move it out of bfq/') in output
+    assert table.read_text() == 'edited by hand\n'

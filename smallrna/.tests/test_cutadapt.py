@@ -222,7 +222,7 @@ def use_cutadapt(kit):
 
 
 def test_route_filters_with_cutadapt_only(tmp_path):
-    returncode, output = dry_run(tmp_path, 'unitas,mirge3', use_cutadapt(V3), printshell=True, target='multiqc_report')
+    returncode, output = dry_run(tmp_path, 'unitas', use_cutadapt(V3), printshell=True, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule smallrna_fastp:' not in output and 'rule smallrna_trim_fastp:' not in output
     adapter = rule_block(output, 'smallrna_cutadapt_adapter')

@@ -94,7 +94,7 @@ def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them
     """bowtie is a prefilter: UNITAS and miRTrace read the reads without spike-ins, and UNITAS gets no spike-in
     reference."""
     update = spikein_settings(quantifier='bowtie', ref='smallrna_calibrators')
-    returncode, output = dry_run(tmp_path, 'unitas,mirge3', update, printshell=True, target='multiqc_report')
+    returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True, target='multiqc_report')
     assert returncode == 0, output
     assert 'input: data/tmp/smallrna/filter/cutadapt/SR0' in rule_block(output, 'spikein_bowtie')
     for rule in ('unitas', 'qc_mirtrace'):
