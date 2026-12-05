@@ -1,0 +1,67 @@
+#-*- mode:snakemake -*-
+"""A genome extended for small RNA (#585), biocore 2.0's reference (#526): the genome with its rDNA copies replaced by
+N (rdna_genome.db), one annotated 45S unit, and the mature tRNAs with CCA added (nuclear: GtRNAdb's genes on the
+genome, gtrnadb.db; mitochondrial: Ensembl's Mt_tRNA genes), so rRNA reads align to the unit once and get its part,
+and mature tRNA reads (spliced, CCA-tailed) align end to end. Genomic tRNA genes are not masked.
+
+Laid out as the Ensembl reference beside it, under the genome's reference directory, <id> a digest of the rDNA
+folder (which digests the unit and the mask settings), the assembly and the script:
+
+- `fasta/genome.extended-<id>.fa`: the masked genome, then the unit, the nuclear tRNAs (genes with one mature
+  sequence share it), the mitochondrial tRNAs;
+- `anno/genes.extended-<id>.gtf`: the genome's GTF unchanged, then GtRNAdb's genomic tRNA genes and the added
+  sequences in Ensembl's gene/transcript/exon layout, with Ensembl's biotypes (rRNA for every 45S part, tRNA,
+  Mt_tRNA), `compartment` and `source` (scripts/extended_genome.py);
+- `index/genome.extended-<id>/bowtie2/`: the Bowtie 2 index (bowtie2_index, gcfdb/indexes.smk).
+
+Nothing reads them yet. Target: extended_genome_all.
+"""
+
+if ORG in RDNA_UNITS:
+
+    def extended_genome_id():
+        """The first 12 hex digits of a SHA-256 over the rDNA folder, the assembly and the script."""
+        digest = hashlib.sha256(json.dumps([os.path.basename(RDNA_DIR), ENS_ASSEMBLY]).encode())
+        with open(src_gcf('scripts/extended_genome.py'), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+        return digest.hexdigest()[:12]
+
+    EXTENDED_GENOME = 'genome.extended-{}'.format(extended_genome_id())
+
+    def extended_genome_trnas(wildcards):
+        """The GtRNAdb genes on the genome (stops for an assembly without a set)."""
+        files = gtrnadb_genome_files(ENS_ASSEMBLY, REF_DIR)
+        return {'mature': files['mature'], 'trna_bed': files['bed']}
+
+    rule extended_genome:
+        input:
+            unpack(extended_genome_trnas),
+            genome = join(REF_DIR, 'fasta', 'genome.fa'),
+            gtf = join(REF_DIR, 'anno', 'genes.gtf'),
+            mask = rules.rdna_mask.output.bed,
+            unit_fasta = rules.rdna_unit.output.fasta,
+            unit_gtf = rules.rdna_unit.output.gtf
+        output:
+            fasta = join(REF_DIR, 'fasta', EXTENDED_GENOME + '.fa'),
+            gtf = join(REF_DIR, 'anno', EXTENDED_GENOME.replace('genome.', 'genes.', 1) + '.gtf')
+        params:
+            script = src_gcf('scripts/extended_genome.py'),
+            trna_source = lambda wildcards: 'GtRNAdb ' + GTRNADB_SETS[ENS_ASSEMBLY][1],
+            mt_source = 'Ensembl {}'.format(ENS_RELEASE)
+        resources:
+            mem_mb = 4000
+        log:
+            join(REF_DIR, 'logs', EXTENDED_GENOME + '.log')
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'python {params.script} --genome {input.genome} --gtf {input.gtf} --mask {input.mask} '
+            '--unit-fasta {input.unit_fasta} --unit-gtf {input.unit_gtf} --mature {input.mature} --trna-bed {input.trna_bed} '
+            '--trna-source "{params.trna_source}" --mt-source "{params.mt_source}" '
+            '--out-fasta {output.fasta} --out-gtf {output.gtf} > {log} 2>&1'
+
+    rule extended_genome_all:
+        input:
+            rules.extended_genome.output,
+            expand(join(REF_DIR, 'index', EXTENDED_GENOME, 'bowtie2', EXTENDED_GENOME + '.{part}.bt2'),
+                   part=('1', '2', '3', '4', 'rev.1', 'rev.2'))
