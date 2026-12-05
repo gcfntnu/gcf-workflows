@@ -653,6 +653,15 @@ def test_mirgff3_writes_the_loci_of_its_reads_and_matures_for_the_object(tmp_pat
         out.write(''.join(kept))
     result = run_mirgff3(tmp_path)
     assert result.returncode != 0 and "1 mirGFF3 reads and matures have no locus, e.g. ('{}', 'xx-let-7a-5p')".format(shared) in result.stderr
+    # a loci table with a column named twice, or a line with another number of fields, stops (#638 review)
+    with gzip.open(tmp_path / 'loci.tsv.gz', 'wt') as out:
+        out.write(''.join(kept).replace('\treference\t', '\treference\treference\t', 1))
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and "not the loci table's" in result.stderr
+    with gzip.open(tmp_path / 'loci.tsv.gz', 'wt') as out:
+        out.write(''.join(kept[:2] + [kept[2].rstrip('\n') + '\textra\n'] + kept[3:]))
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and 'line 3 has 8 fields, the header has 7' in result.stderr
 
 
 
