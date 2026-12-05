@@ -14,7 +14,7 @@ Paths are relative to the repository root.
 | `<workflow>/` | One directory per workflow: entry point `<workflow>.smk`, optional `<workflow>.config`, `rules/`, `.tests/` |
 | `gcfdb/` | Reference getters (`*.db`), index and format conversion rules (`indexes.smk`, `convert.smk`), checksums and tables |
 | `misc/multiqc/` | MultiQC report configuration per workflow and `create_mqc_config.py` |
-| `scripts/` | Shared scripts: sample-info creation from the PEP, AnnData helpers |
+| `scripts/` | Shared scripts: sample-info creation from the PEP (deprecated, #610), AnnData helpers |
 | `main.config`, `libprep.config`, `docker.config`, `demultiplexing.config` | Shared configuration ([configuration.md](configuration.md)) |
 | `schemas/config.yaml` | Minimal schema, not used for validation ([configuration.md](configuration.md#validation)) |
 | `test-all.sh`, `.tests/`, `<workflow>/.tests/`, `.github/workflows/` | Checks ([Tests](#area-map)) |
