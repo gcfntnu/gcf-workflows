@@ -252,7 +252,9 @@ rule biocore_assign:
         reader = src_gcf('scripts/rna_classes.py'),
         spikein = rules.biocore_spikein_align.output if SPIKEIN_NATIVE else []
     output:
-        join(BIOCORE_DIR, '{sample}', 'assigned.tsv.gz')
+        assigned = join(BIOCORE_DIR, '{sample}', 'assigned.tsv.gz'),
+        # the records behind each candidate, for the project's loci table (biocore_tables)
+        loci = temp(join(BIOCORE_DIR, '{sample}', 'loci.tsv.gz'))
     params:
         script = src_gcf('scripts/biocore_assign.py'),
         mt = BIOCORE_MT_SEQUENCE,
@@ -266,19 +268,24 @@ rule biocore_assign:
     shell:
         'python {params.script:q} --sam {input.sam:q} --priority-sam {input.priority:q} --counts {input.counts:q} '
         '--features {input.features:q} '
-        '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} {params.spikein} --output {output:q}'
+        '--saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} {params.spikein} '
+        '--output {output.assigned:q} --loci {output.loci:q}'
 
 
-# the spike-in table only when the route estimates them
+# The route's tables; the classes also in the MuData writer's input format v1 (ncrna/, #555), the loci once per
+# sequence; the spike-in table only when the route estimates them
 BIOCORE_TABLES = {'mir_counts': join(BIOCORE_DIR, 'mir_counts.tsv'), 'isomir_counts': join(BIOCORE_DIR, 'isomir_counts.tsv'),
-                  'class_counts': join(BIOCORE_DIR, 'class_counts.tsv')}
+                  'class_counts': join(BIOCORE_DIR, 'class_counts.tsv'),
+                  'ncrna_features': join(BIOCORE_DIR, 'ncrna', 'features.tsv'), 'ncrna_counts': join(BIOCORE_DIR, 'ncrna', 'counts.tsv'),
+                  'totals': join(BIOCORE_DIR, 'ncrna', 'totals.tsv'), 'loci': join(BIOCORE_DIR, 'loci.tsv.gz')}
 if SPIKEIN_NATIVE:
     BIOCORE_TABLES['spikein_counts'] = join(BIOCORE_DIR, 'spikein_counts.tsv')
 
 
 rule biocore_tables:
     input:
-        assigned = expand(rules.biocore_assign.output, sample=SAMPLES),
+        assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
+        loci = expand(rules.biocore_assign.output.loci, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
         classes = BIOCORE_CLASSES,
         reader = src_gcf('scripts/rna_classes.py'),
@@ -291,7 +298,9 @@ rule biocore_tables:
         spikein = lambda wildcards, input, output: '--spikein-fasta {} --spikein-counts {}'.format(
             shlex.quote(str(input.spikein)), shlex.quote(output.spikein_counts)) if SPIKEIN_NATIVE else ''
     resources:
-        mem_mb = 4000
+        # the loci table keeps every sequence of the project once, so memory grows with the sequences over all samples:
+        # 140 MB at peak for one public human sample with 17 MB of loci (#628)
+        mem_mb = mem_from_reads(4000, 8, key='loci')
     benchmark:
         join(QUANT_BENCHMARKS, 'biocore_tables.tsv')
     container:
@@ -299,9 +308,43 @@ rule biocore_tables:
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
         '--classes {input.classes:q} --mir-counts {output.mir_counts:q} --isomir-counts {output.isomir_counts:q} '
-        '--class-counts {output.class_counts:q} {params.spikein}'
+        '--class-counts {output.class_counts:q} --ncrna-features {output.ncrna_features:q} '
+        '--ncrna-counts {output.ncrna_counts:q} --totals {output.totals:q} '
+        '--loci {input.loci:q} --loci-table {output.loci:q} {params.spikein}'
+
+
+# The route's isomiRs as mirGFF3 (#628, scripts/biocore_mirgff3.py): each miRNA read with its shares from the tables'
+# rule (#554), placed on its matures' miRBase hairpins (scripts/mirgff3.py, as the UNITAS route's), with the miRNA
+# features and the miRNA reference of the MuData object. Stops when a sample's placed reads differ from its miRNA reads.
+rule biocore_mirgff3:
+    input:
+        assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
+        features = lambda wildcards: biocore_references()['features'],
+        mature = rules.mirbase_mature_fasta.output.fasta,
+        hairpins = rules.mirbase_hairpin_fasta.output.fasta
+    output:
+        gff = join(BIOCORE_DIR, 'biocore.mirgff3.gff'),
+        features = join(BIOCORE_DIR, 'biocore_mirna_features.tsv'),
+        reference = join(BIOCORE_DIR, 'reference.tsv')
+    params:
+        script = src_gcf('scripts/biocore_mirgff3.py'),
+        samples = SAMPLES,
+        release = MIRBASE_RELEASE,
+        tools = '--tool {} --tool {}'.format(shlex.quote('bowtie2 ' + config['docker']['smallrna_bowtie2']),
+                                             shlex.quote('featureCounts ' + config['docker']['smallrna_subread']))
+    resources:
+        mem_mb = 4000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_mirgff3.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
+        '--mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
+        '--gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q}'
 
 
 rule biocore_all:
     input:
-        rules.biocore_tables.output
+        rules.biocore_tables.output,
+        rules.biocore_mirgff3.output

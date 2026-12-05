@@ -6,9 +6,10 @@ It aligns to the extended genome (the genome with the 45S rDNA unit and the matu
 with the route's features (#620): Ensembl genes, miRBase arms placed on the genome, the added sequences.
 The design and its evaluation are in #526.
 
-Today the route writes count tables in `quant/biocore/`.
-Delivery, the MuData object and the benchmark adapters follow in later parts of #526; until then a project's delivery
-still comes from UNITAS.
+Today the route writes count tables, its isomiRs as mirGFF3, the classes in the MuData writer's input format and the
+loci behind every count in `quant/biocore/`.
+The MuData object, delivery (#628) and the benchmark adapters follow in later parts of #526; until then a project's
+delivery still comes from UNITAS.
 
 ## Steps
 
@@ -23,7 +24,8 @@ still comes from UNITAS.
 | `biocore_spikein_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | With native spike-ins: the priority alignment's settings (every alignment), forward strand only (`--norc`), to the spike-ins |
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
-| `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables |
+| `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
+| `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
 
 The reads are the filtered reads every step reads.
 With `filter.spikein.quantifier: bowtie` the spike-ins are removed before the route; with `native` the route reads the
@@ -62,16 +64,38 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
 
 Reads with several candidates are shared in proportion to each candidate's reads from reads on it alone, summed over
 all the project's samples (#554, as in the UNITAS route); equally when no candidate has such reads.
+A candidate whose share is zero is in no output.
 A miRNA read is divided by mature accession.
+
+**isomiRs.** Each miRNA read is placed on its matures' miRBase hairpins and described against the mature, as the
+UNITAS route's reads are ([MuData contract](anndata-contract.md), mirGFF3).
+A read that overlaps an arm counts for miRNA wherever on the arm; one that starts or ends more than 3 bases from the
+mature's ends is counted on it without variant fields (placement `beyond_limits`), so only in the `all_forms` layer,
+not in the default `templated_tails`.
+The form in `isomir_counts.tsv` (templated, tails, trna) is about mismatches to the genome; the layers are about the
+read's position against the mature: a read longer than the mature at its 3' end on the genome is a templated form in
+`isomir_counts.tsv` and an isomiR with `iso_3p` in the mirGFF3.
+The mirGFF3 describes reads against the miRBase hairpins, and a few end at their mature or start just before it.
+There a templated extension past the hairpin's end is written as a non-templated addition (`iso_add3p`), and a read
+that starts before the hairpin is `beyond_limits`, located at its best fit on the hairpin.
+A read of a mature with several hairpins is described against whichever fits it within the window, which need not
+be the hairpin at its locus.
+`loci.tsv.gz` has every read's place on the genome.
+Matures of one sequence are features of their own, each with its share of the reads (#554); UNITAS counts them as one.
 
 ## Outputs in `quant/biocore/`
 
 | File | Content |
 | --- | --- |
-| `mir_counts.tsv` | Reads per mature miRNA (miRBase name), samples as columns |
+| `mir_counts.tsv` | Reads per mature miRNA (miRBase name; `<name>_<accession>` where a name has several accessions, as for UNITAS), samples as columns |
 | `isomir_counts.tsv` | Reads per mature miRNA and read sequence, with the read's form |
 | `class_counts.tsv` | Reads per class of the class map, then `spike-in` (native spike-ins), `no feature`, `unusable` and `unaligned`; each sample's column sums to the reads the route read |
 | `spikein_counts.tsv` | With native spike-ins: reads per spike-in, every spike-in of the project's sets, zeros included |
+| `biocore.mirgff3.gff` | The miRNA reads as mirGFF3: one line per read and mature, with its shares (`weight`), placement and variant fields; `route_name` is the mature accession |
+| `biocore_mirna_features.tsv` | Every mature of the route's features, with the miRBase hairpins that hold its sequence and their accessions, arm and matures of the same sequence (the `mirna` modality's features) |
+| `reference.tsv` | The miRNA reference: database, release, checksums of the release's mature and hairpin files |
+| `ncrna/features.tsv`, `ncrna/counts.tsv`, `ncrna/totals.tsv` | The classes in the MuData writer's input format (#555): features `<class>\|<gene ID or name>` with their compartment, reads per feature and sample, and per sample the reads per class and compartment, with `no feature`, `unusable` and `unaligned` as parts of `no annotation` |
+| `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates), once per sequence |
 | `settings.tsv` | The settings that decide the counts, bound to `mir_counts.tsv` (#417) |
 | `<sample>/collapsed.tsv` | Each sequence and its reads |
 | `<sample>/assigned.tsv.gz` | Each sequence's status, form, number of genome alignments, candidates with their classes, a miRNA read's arms, and the records the priority alignment added |

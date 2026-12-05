@@ -26,9 +26,22 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     assert returncode == 0, output
     for rule in ('biocore_collapse', 'biocore_align', 'biocore_priority_align', 'biocore_featurecounts', 'biocore_assign'):
         assert output.count('rule {}:'.format(rule)) == 4, rule
-    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables'):
+    for rule in ('biocore_priority_reference', 'biocore_priority_index', 'biocore_tables', 'biocore_mirgff3'):
         assert output.count('rule {}:'.format(rule)) == 1, rule
     assert 'rule unitas' not in output
+    # the isomiRs as mirGFF3 (#628): every sample's assignment, placed on the release's hairpins
+    words = shell_words(output, 'biocore_mirgff3')
+    assert words[words.index('--samples') + 1:words.index('--features')] == ['SR01', 'SR02', 'SR03', 'SR04']
+    release = 'data/ext/mirbase/{}/release-23.1/fasta/'.format(genome.split('/')[1])
+    assert words[words.index('--mature') + 1] == release + 'mature.fa' and words[words.index('--hairpins') + 1] == release + 'hairpin.fa'
+    assert words[words.index('--release') + 1] == '23.1'
+    # the loci per sample, once per sequence in the project's table; the classes in the writer's format v1
+    words = shell_words(output, 'biocore_assign')
+    assert re.fullmatch(r'data/tmp/smallrna/quant/biocore/SR0\d/loci\.tsv\.gz', words[words.index('--loci') + 1])
+    words = shell_words(output, 'biocore_tables')
+    assert words[words.index('--loci-table') + 1] == 'data/tmp/smallrna/quant/biocore/loci.tsv.gz'
+    assert [words[words.index(o) + 1] for o in ('--ncrna-features', '--ncrna-counts', '--totals')] == [
+        'data/tmp/smallrna/quant/biocore/ncrna/' + f for f in ('features.tsv', 'counts.tsv', 'totals.tsv')]
     align = ' '.join(shell_words(output, 'biocore_align'))
     index = re.search(r'-x (\S+)', align).group(1)
     assert re.fullmatch(r'data/ext/ensembl/{}/index/(genome\.extended-trna-rrna\.\w+)/bowtie2/\1'.format(genome), index)

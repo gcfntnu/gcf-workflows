@@ -1,7 +1,8 @@
 """biocore 2.0's scripts (#624) on synthetic data: the collapse, the priority reference, the assignment of each
 sequence from featureCounts' per-alignment SAM (the priority alignment's records, usable records, miRNA first, added
-sequences, majority-structured across loci, mitochondrial overlap, hairpin), and the project's tables with shared reads
-split by one rule for all samples (#554)."""
+sequences, majority-structured across loci, mitochondrial overlap, hairpin) and its loci, the project's tables with shared
+reads split by one rule for all samples (#554), the classes in the MuData writer's format v1 and the loci table, and the
+mirGFF3 with the miRNA features (#628)."""
 import csv
 import gzip
 import subprocess
@@ -15,7 +16,10 @@ SCRIPTS = ROOT / 'smallrna/rules/quant/scripts'
 sys.path.insert(0, str(SCRIPTS))
 
 import biocore_assign  # noqa: E402
+import biocore_tables  # noqa: E402
+import mirgff3  # noqa: E402
 import rna_classes  # noqa: E402
+import unitas_mirgff3  # noqa: E402
 
 READ = 'TGAGGTAGTAGGTTGTATAGTT'  # 22 nt
 TRNA_READ = 'GCATTGGTGGTTCAGTGGTAGAATTCTCGCCTCCA'  # ends in CCA
@@ -36,6 +40,9 @@ FEATURES = {
     'GMTTV': ('MT-TV', 'Mt_tRNA', '0', '', 'MT', 1602, 1670),
     'GMTRNR2': ('MT-RNR2', 'Mt_rRNA', '0', '', 'MT', 1671, 3229),
 }
+
+
+HAIRPIN_OF = {'MI1': ('xx-let-7a-1', 'MI1'), 'MI2': ('xx-let-7a-2', 'MI2')}  # an arm's miRBase hairpin, by its key
 
 
 def features():
@@ -70,6 +77,11 @@ def assign(*lines, spikein=()):
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
     return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, records(*spikein))
+
+
+def loci(result):
+    """(candidate, reference, position) of assign()'s loci, sorted."""
+    return sorted((c, r.reference, r.position) for c, r in result[5])
 
 
 def added_references():
@@ -117,8 +129,9 @@ def test_a_gapped_genome_record_at_the_same_start_does_not_hide_an_ungapped_prio
 
 def test_spikein_reads_count_first_by_their_usable_forward_records():
     arm = sam(READ, '9', 101, found=('MIMAT1@MI1',))
-    assert assign(arm, spikein=[sam(READ, 'cal-2', 5), sam(READ, 'cal-1', 5)]) == (
-        'assigned', 'templated', ['cal-1', 'cal-2'], ['spike-in', 'spike-in'], [])
+    result = assign(arm, spikein=[sam(READ, 'cal-2', 5), sam(READ, 'cal-1', 5)])
+    assert result[:5] == ('assigned', 'templated', ['cal-1', 'cal-2'], ['spike-in', 'spike-in'], [])
+    assert loci(result) == [('cal-1', 'cal-1', 5), ('cal-2', 'cal-2', 5)]
     assert assign(sam(READ, flag=4), spikein=[sam(READ, 'cal-1', 5, md='20A0C0', score=-12)])[:4] == (
         'assigned', 'tails', ['cal-1'], ['spike-in'])
     # a reverse-strand record, or one with a mismatch away from the 3' end, is no spike-in read
@@ -161,7 +174,7 @@ def test_templated_records_outrank_tails_and_mismatches_elsewhere_leave_a_read_u
 def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_only():
     length = len(TRNA_READ)
     cca_and_one = '10A{}T0C0G0'.format(length - 14)  # an inner mismatch and the non-templated CCA
-    status, form, candidates, classes, _ = assign(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md=cca_and_one, score=-24,
+    status, form, candidates, classes, *_ = assign(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md=cca_and_one, score=-24,
                                                       found=('tRNA-Gly-GCC-1',)))
     assert (status, form, candidates, classes) == ('assigned', 'trna', ['tRNA-Gly-GCC-1'], ['tRNA'])
     two_inner = '10A5C{}'.format(length - 17)
@@ -170,25 +183,27 @@ def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_onl
 
 
 def test_a_read_on_an_arm_is_a_mirna_read_by_its_mature_accessions_and_nothing_else():
-    status, form, candidates, classes, arms = assign(
-        sam(READ, '9', 101, found=('GHOST', 'GMIR1', 'MIMAT1@MI1')),
-        sam(READ, '11', 501, found=('MIMAT1@MI2',)),
-        sam(READ, '4', 1001, found=('GSN',)))
+    result = assign(sam(READ, '9', 101, found=('GHOST', 'GMIR1', 'MIMAT1@MI1')),
+                    sam(READ, '11', 501, found=('MIMAT1@MI2',)),
+                    sam(READ, '4', 1001, found=('GSN',)))
+    status, form, candidates, classes, arms, _ = result
     assert (status, candidates, classes, arms) == ('assigned', ['MIMAT1'], ['miRNA'], ['MIMAT1@MI1', 'MIMAT1@MI2'])
+    # its loci: the records with the arms, not the snRNA's
+    assert loci(result) == [('MIMAT1', '11', 501), ('MIMAT1', '9', 101)]
 
 
 def test_a_read_on_a_hairpin_but_on_no_arm_is_class_hairpin():
-    status, form, candidates, classes, arms = assign(sam(READ, '9', 125, found=('GHOST', 'GMIR1')))
+    status, form, candidates, classes, arms, _ = assign(sam(READ, '9', 125, found=('GHOST', 'GMIR1')))
     assert (candidates, classes, arms) == (['GMIR1'], ['hairpin'], [])
 
 
 def test_added_sequences_win_over_genomic_records_with_features_only():
-    status, form, candidates, classes, _ = assign(sam(READ, 'rDNA_45S', 4000, found=('RDNA_18S',)),
+    status, form, candidates, classes, *_ = assign(sam(READ, 'rDNA_45S', 4000, found=('RDNA_18S',)),
                                                   sam(READ, '2', 1010, found=('GSNO1',)),
                                                   sam(READ, '2', 1010, found=('GSNO1',)))
     assert (candidates, classes) == (['RDNA_18S'], ['rRNA'])
     # an alignment without a feature (antisense to an added tRNA) is no locus
-    status, form, candidates, classes, _ = assign(sam(READ, 'tRNA-Gly-GCC-1', 10, flag=16),
+    status, form, candidates, classes, *_ = assign(sam(READ, 'tRNA-Gly-GCC-1', 10, flag=16),
                                                   sam(READ, '2', 1010, found=('GSNO1',)))
     assert (candidates, classes) == (['GSNO1'], ['snoRNA'])
 
@@ -203,6 +218,14 @@ def test_structured_classes_outvote_hosts_the_majority_wins_and_ties_go_to_the_l
     assert assign(sam(READ, '2', 1010, found=('GSNO1',)), sam(READ, '4', 1010, found=('GSN',))
                   )[2:4] == (['GSN', 'GSNO1'], ['snRNA', 'snoRNA'])
     assert assign(*hosts, sam(READ, '2', 1010, found=('GLNC',)))[2:4] == (['GHOST'], ['mRNA'])
+
+
+def test_the_loci_of_a_read_are_the_records_that_voted_for_its_winning_classes():
+    result = assign(sam(READ, '2', 1010, found=('GSNO1',)), sam(READ, '3', 1010, found=('GSNO2',)),
+                    sam(READ, '2', 2000, found=('GLNC',)), sam(READ, '7', 10))
+    assert result[2:4] == (['GSNO1', 'GSNO2'], ['snoRNA', 'snoRNA'])
+    assert loci(result) == [('GSNO1', '2', 1010), ('GSNO2', '3', 1010)]
+    assert loci(assign(sam(READ, flag=4))) == [] and loci(assign(sam(READ, '7', 10))) == []
 
 
 def test_mitochondrial_features_are_narrowed_to_the_one_covering_most_of_the_read():
@@ -220,7 +243,8 @@ def test_unaligned_unusable_and_no_feature_reads_have_their_status():
 def write_features(path):
     header = ['feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
               'mirbase_hairpin', 'mirbase_hairpin_accession']
-    rows = ['\t'.join([f, name, biotype, 'synthetic', added, '', '', accession, '', '']) for f, (name, biotype, added, accession, *_) in FEATURES.items()]
+    rows = ['\t'.join([f, name, biotype, 'synthetic', added, '', '', accession, *HAIRPIN_OF.get(f.partition('@')[2], ('', ''))])
+            for f, (name, biotype, added, accession, *_) in FEATURES.items()]
     (path / 'features.tsv').write_text('\t'.join(header) + '\n' + '\n'.join(rows) + '\n')
     saf = ['\t'.join([f, reference, str(start), str(end), '+']) for f, (*_, reference, start, end) in FEATURES.items()]
     (path / 'features.saf').write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + '\n'.join(saf) + '\n')
@@ -244,7 +268,7 @@ def run_assign(tmp_path, sam_lines, counts, spikein=None, priority=None):
         extra += ['--spikein-sam', tmp_path / 'spikein.sam']
     return run('biocore_assign.py', '--sam', tmp_path / 'annotated.sam', '--counts', tmp_path / 'collapsed.tsv',
                '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--classes', rna_classes.TSV,
-               '--mt-sequence', 'MT', *extra, '--output', tmp_path / 'assigned.tsv.gz')
+               '--mt-sequence', 'MT', *extra, '--output', tmp_path / 'assigned.tsv.gz', '--loci', tmp_path / 'loci.tsv.gz')
 
 
 def read_assigned(path):
@@ -260,6 +284,9 @@ def test_assign_writes_one_row_per_sequence_in_the_collapsed_order(tmp_path):
     rows = read_assigned(tmp_path / 'assigned.tsv.gz')
     assert [(r['sequence'], r['reads'], r['status'], r['records'], r['candidates'], r['arms']) for r in rows] == [
         (READ, '7', 'assigned', '2', 'MIMAT1', 'MIMAT1@MI1,MIMAT1@MI2'), (other, '2', 'unaligned', '0', '', '')]
+    # the records behind the candidate, with the read's span on each
+    assert [tuple(r.values()) for r in read_assigned(tmp_path / 'loci.tsv.gz')] == [
+        (READ, 'miRNA', 'MIMAT1', '11', '501', '522', '+'), (READ, 'miRNA', 'MIMAT1', '9', '101', '122', '+')]
 
 
 def test_assign_stops_when_alignments_and_counts_are_out_of_step(tmp_path):
@@ -384,6 +411,15 @@ def write_assigned(path, rows):
             fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '']) + '\n')
 
 
+def v1_outputs(path):
+    return ['--ncrna-features', path / 'v1_features.tsv', '--ncrna-counts', path / 'v1_counts.tsv', '--totals', path / 'v1_totals.tsv']
+
+
+def read_tsv(path):
+    with open(path, newline='') as fh:
+        return [tuple(row) for row in csv.reader(fh, delimiter='\t')]
+
+
 def read_table(path):
     lines = [line.split('\t') for line in path.read_text().splitlines()]
     return lines[0], {tuple(row[:-2]) if len(row) > 3 else row[0]: row[-2:] for row in lines[1:]}
@@ -400,7 +436,7 @@ def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_
                                            ('CCC', 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
                                            ('GTG', 3, 'no feature', '', '')])
     out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv')}
-    result = run('biocore_tables.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
                  '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'],
                  '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'])
     assert result.returncode == 0, result.stderr
@@ -427,12 +463,12 @@ def test_tables_keep_a_spikein_named_like_a_mature_accession_out_of_the_mirna_sh
                                            ('CCC', 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA')])
     write_assigned(tmp_path / 'b.tsv.gz', [('TTT', 1, 'unaligned', '', '')])
     out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'spike.tsv')}
-    result = run('biocore_tables.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
                  '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'],
                  '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
                  '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
     assert result.returncode == 0, result.stderr
-    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-5p': ['0', '0'], 'xx-let-7a-3p': ['5', '0']}
+    assert read_table(out['mir.tsv'])[1] == {'xx-let-7a-3p': ['5', '0']}  # MIMAT1's zero share: no row
     assert read_table(out['spike.tsv'])[1] == {'MIMAT1': ['90', '0']}
 
 
@@ -447,7 +483,7 @@ def test_tables_count_spikeins_with_every_spikein_of_the_project(tmp_path):
     args = ['--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv',
             '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'],
             '--class-counts', out['classes.tsv']]
-    result = run('biocore_tables.py', *args, '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), *args, '--spikein-fasta', tmp_path / 'spikein.fa', '--spikein-counts', out['spike.tsv'])
     assert result.returncode == 0, result.stderr
     header, spike = read_table(out['spike.tsv'])
     # CCC splits by cal-1's and cal-2's reads alone over both samples, 6:2
@@ -455,5 +491,179 @@ def test_tables_count_spikeins_with_every_spikein_of_the_project(tmp_path):
     header, classes = read_table(out['classes.tsv'])
     assert classes['spike-in'] == ['10', '2'] and list(classes)[-4:] == ['spike-in', 'no feature', 'unusable', 'unaligned']
     # spike-in reads without the project's spike-ins stop
-    result = run('biocore_tables.py', *args)
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), *args)
     assert result.returncode != 0 and 'class spike-in' in result.stderr
+
+
+def test_tables_write_the_classes_in_the_writers_format_v1_and_the_loci_once_per_sequence(tmp_path):
+    write_features(tmp_path)
+    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 4, 'assigned', 'MIMAT1', 'miRNA'),
+                                           ('CCC', 6, 'assigned', 'GSNO1,GSNO2', 'snoRNA,snoRNA'),
+                                           ('GGG', 3, 'assigned', 'GMTTV', 'tRNA'),
+                                           ('GAG', 1, 'assigned', 'tRNA-Gly-GCC-1', 'tRNA'),
+                                           ('GTG', 2, 'assigned', 'GMIR1', 'hairpin'),
+                                           ('TTT', 5, 'unaligned', '', ''), ('TGT', 1, 'unusable', '', '')])
+    write_assigned(tmp_path / 'b.tsv.gz', [('CCC', 2, 'assigned', 'GSNO1,GSNO2', 'snoRNA,snoRNA'), ('ACA', 1, 'no feature', '', '')])
+    loci = {'a': [('AAA', 'miRNA', 'MIMAT1', '9', '101', '103', '+'), ('CCC', 'snoRNA', 'GSNO1', '2', '1010', '1012', '+'),
+                  ('CCC', 'snoRNA', 'GSNO2', '3', '1010', '1012', '+')],
+            'b': [('CCC', 'snoRNA', 'GSNO1', '2', '1010', '1012', '+'), ('CCC', 'snoRNA', 'GSNO2', '3', '1010', '1012', '+')]}
+    for name, lines in loci.items():
+        with gzip.open(tmp_path / '{}.loci.tsv.gz'.format(name), 'wt') as fh:
+            fh.write('\t'.join(biocore_tables.LOCI_COLUMNS) + '\n' + ''.join('\t'.join(l) + '\n' for l in lines))
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'loci.tsv.gz')}
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz',
+                 '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV,
+                 '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
+                 '--loci', tmp_path / 'a.loci.tsv.gz', tmp_path / 'b.loci.tsv.gz', '--loci-table', out['loci.tsv.gz'])
+    assert result.returncode == 0, result.stderr
+    # keyed <class>|<gene_id or name>; an added sequence has no gene ID; MT- names are mitochondrial; by class level
+    assert read_tsv(tmp_path / 'v1_features.tsv') == [
+        ('feature_id', 'class', 'compartment', 'gene_id', 'name'), ('hairpin|MIR1', 'hairpin', 'nuclear', '', 'MIR1'),
+        ('tRNA|MT-TV', 'tRNA', 'mitochondrial', '', 'MT-TV'), ('tRNA|tRNA-Gly-GCC-1', 'tRNA', 'nuclear', '', 'tRNA-Gly-GCC-1'),
+        ('snoRNA|SNORD1', 'snoRNA', 'nuclear', '', 'SNORD1'), ('snoRNA|SNORD2', 'snoRNA', 'nuclear', '', 'SNORD2')]
+    assert read_tsv(tmp_path / 'v1_counts.tsv') == [
+        ('sample', 'feature_id', 'count'), ('S1', 'hairpin|MIR1', '2.0'), ('S1', 'tRNA|MT-TV', '3.0'),
+        ('S1', 'tRNA|tRNA-Gly-GCC-1', '1.0'), ('S1', 'snoRNA|SNORD1', '3.0'), ('S1', 'snoRNA|SNORD2', '3.0'),
+        ('S2', 'snoRNA|SNORD1', '1.0'), ('S2', 'snoRNA|SNORD2', '1.0')]
+    totals = read_tsv(tmp_path / 'v1_totals.tsv')
+    rows = [('miRNA', ''), ('hairpin', 'nuclear'), ('tRNA', 'nuclear'), ('tRNA', 'mitochondrial'), ('snoRNA', 'nuclear'),
+            ('no annotation', 'no feature'), ('no annotation', 'unusable'), ('no annotation', 'unaligned')]
+    assert totals[0] == ('sample', 'class', 'part', 'count')
+    assert [t[1:3] for t in totals[1:]] == rows * 2  # the same rows in every sample, zeros included
+    assert {t[0]: sum(float(x[3]) for x in totals[1:] if x[0] == t[0]) for t in totals[1:]} == {'S1': 22, 'S2': 3}
+    assert ('S2', 'no annotation', 'no feature', '1.0') in totals and ('S2', 'miRNA', '', '0.0') in totals
+    # each sequence's loci once, from the first sample that has it
+    assert read_tsv_gz(out['loci.tsv.gz']) == [tuple(biocore_tables.LOCI_COLUMNS)] + loci['a']
+
+
+def read_tsv_gz(path):
+    with gzip.open(path, 'rt', newline='') as fh:
+        return [tuple(row) for row in csv.reader(fh, delimiter='\t')]
+
+
+MATURE_5P, MATURE_3P = READ, 'CTATACAATCTACTGTCTTTCC'
+HAIRPINS = {'xx-let-7a-1': ('MI1', 'GGCA' + MATURE_5P + 'GGGTCACACCCACCACTGGGAGA' + MATURE_3P + 'TTGCC'),
+            'xx-let-7a-2': ('MI2', 'TT' + MATURE_5P + 'GGAGTTACACCCTGGGAGTTAA' + MATURE_3P[:-1] + 'GAAA')}
+
+
+def write_mirbase(path, hairpins=HAIRPINS):
+    (path / 'mature.fa').write_text('>xx-let-7a-5p MIMAT1 Xx yy let-7a-5p\n{}\n>xx-let-7a-3p MIMAT2 Xx yy let-7a-3p\n{}\n'.format(
+        MATURE_5P, MATURE_3P))
+    (path / 'hairpin.fa').write_text(''.join('>{} {} Xx yy {} stem-loop\n{}\n'.format(h, mi, h, seq) for h, (mi, seq) in hairpins.items()))
+
+
+def run_mirgff3(tmp_path):
+    return run('biocore_mirgff3.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+               '--features', tmp_path / 'features.tsv', '--mature', tmp_path / 'mature.fa', '--hairpins', tmp_path / 'hairpin.fa',
+               '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--gff', tmp_path / 'out.gff',
+               '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv')
+
+
+def test_mirgff3_places_the_mirna_reads_with_the_tables_shares_and_lists_every_mature(tmp_path):
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    shifted = 'GGCA' + MATURE_5P[:-4]  # starts 4 nt before the mature: outside the window
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (MATURE_5P + 'A', 2, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (MATURE_3P, 4, 'assigned', 'MIMAT2', 'miRNA'),
+                                           (shifted, 1, 'assigned', 'MIMAT1', 'miRNA'),
+                                           ('GGGTCACACCCACCACTGGG', 3, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
+                                           ('TTT', 5, 'unaligned', '', ''), ('GTG', 2, 'assigned', 'GMIR1', 'hairpin')])
+    write_assigned(tmp_path / 'b.tsv.gz', [(MATURE_5P, 5, 'assigned', 'MIMAT1', 'miRNA')])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    header, samples, rows = mirgff3.read(tmp_path / 'out.gff')
+    assert samples == ['S1', 'S2'] and 'bowtie2 image:1,featureCounts image:2' in header.get('TOOLS', '')
+    by = {(r['read'], r['mirna']): r for r in rows}
+    # the reads per sample are the miRNA reads; the shared read splits by the reads alone, as in mir_counts.tsv
+    assert [sum(r['counts'].get(j, 0) for r in rows) for j in (0, 1)] == pytest.approx([20, 5])
+    shared = 'GGGTCACACCCACCACTGGG'
+    assert by[(shared, 'xx-let-7a-5p')]['counts'][0] == pytest.approx(3 * 18 / 22)  # 10 + 2 + 1 + 5 alone against 4
+    assert by[(shared, 'xx-let-7a-5p')]['route_hits'] == 2 and by[(shared, 'xx-let-7a-3p')]['route_name'] == 'MIMAT2'
+    exact, tail = by[(MATURE_5P, 'xx-let-7a-5p')], by[(MATURE_5P + 'A', 'xx-let-7a-5p')]
+    assert (exact['placement'], exact['variant'], exact['counts']) == ('placed', 'NA', {0: 10.0, 1: 5.0})
+    assert (tail['placement'], tail['iso_add3p'], tail['iso_add3p_nt']) == ('placed', 1, 'A')
+    assert by[(shifted, 'xx-let-7a-5p')]['placement'] == 'beyond_limits'
+    assert by[(shared, 'xx-let-7a-3p')]['placement'] == 'beyond_limits'
+    # every mature of the feature table, by name, with its miRBase hairpins in order and its arm by position
+    features = read_tsv(tmp_path / 'mirna_features.tsv')
+    assert features[0] == tuple(unitas_mirgff3.FEATURE_COLUMNS)
+    assert features[1:] == [
+        ('xx-let-7a-3p', 'mature', 'xx-let-7a-3p', 'MIMAT2', 'xx-let-7a-3p', 'MIMAT2', MATURE_3P, 'xx-let-7a-1', 'xx-let-7a-1',
+         'MI1', '3p', '', 'True'),
+        ('xx-let-7a-5p', 'mature', 'xx-let-7a-5p', 'MIMAT1', 'xx-let-7a-5p', 'MIMAT1', MATURE_5P, 'xx-let-7a-1,xx-let-7a-2',
+         'xx-let-7a-1,xx-let-7a-2', 'MI1,MI2', '5p', '', 'True')]
+    assert dict((r[0], r[1]) for r in read_tsv(tmp_path / 'reference.tsv')[1:])['mirna_release'] == '23.1'
+
+
+def test_mirgff3_stops_on_a_mature_on_none_of_its_hairpins(tmp_path):
+    write_features(tmp_path)
+    write_mirbase(tmp_path, {'xx-let-7a-1': ('MI1', 'A' * 80), 'xx-let-7a-2': HAIRPINS['xx-let-7a-2']})
+    write_assigned(tmp_path / 'a.tsv.gz', [])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and 'xx-let-7a-3p (MIMAT2) is on none of its hairpins' in result.stderr
+    assert not (tmp_path / 'out.gff').exists()
+
+
+def test_a_mature_with_a_zero_share_of_a_read_is_in_no_table_and_has_no_mirgff3_line(tmp_path):
+    # the read is on both matures, and only the 5p one has reads of its own (#554): the 3p one's share is zero
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    shared = 'GGGTCACACCCACCACTGGG'
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (shared, 3, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'out.gff')
+    assert [(r['read'], r['mirna'], r['weight'], r['hits'], r['route_hits']) for r in rows if r['read'] == shared] == [
+        (shared, 'xx-let-7a-5p', 1.0, 1, 2)]
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv')}
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz',
+                 '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV,
+                 '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'])
+    assert result.returncode == 0, result.stderr
+    assert [r[0] for r in read_tsv(out['mir.tsv'])[1:]] == ['xx-let-7a-5p']
+    assert [r[:2] for r in read_tsv(out['iso.tsv'])[1:]] == [('xx-let-7a-5p', shared), ('xx-let-7a-5p', MATURE_5P)]
+
+
+def test_a_read_longer_than_its_hairpins_is_beyond_the_window_on_a_whole_hairpin(tmp_path):
+    # an arm-overlapping read can be longer than every hairpin of its mature: counted, not a stop (#628 review)
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    long = 'AA' + HAIRPINS['xx-let-7a-1'][1] + 'CC'
+    write_assigned(tmp_path / 'a.tsv.gz', [(long, 2, 'assigned', 'MIMAT1', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    (row,) = mirgff3.read(tmp_path / 'out.gff')[2]
+    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['counts']) == (
+        'beyond_limits', 'xx-let-7a-1', 1, len(HAIRPINS['xx-let-7a-1'][1]), {0: 2.0})
+
+
+def test_a_mature_lists_only_the_hairpins_that_hold_its_sequence(tmp_path):
+    # the feature table can place a mature on a paralogous hairpin that differs (e.g. mmu-let-7f-5p on mmu-let-7f-2)
+    write_features(tmp_path)
+    with open(tmp_path / 'features.tsv', 'a') as fh:
+        fh.write('\t'.join(['MIMAT2@MI2', 'xx-let-7a-3p', 'mature_miRNA', 'synthetic', '0', '', '', 'MIMAT2', 'xx-let-7a-2',
+                            'MI2']) + '\n')
+    write_mirbase(tmp_path)
+    assert MATURE_3P not in HAIRPINS['xx-let-7a-2'][1]
+    write_assigned(tmp_path / 'a.tsv.gz', [('ACGT' + MATURE_3P, 1, 'assigned', 'MIMAT2', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    features = {r[0]: r for r in read_tsv(tmp_path / 'mirna_features.tsv')[1:]}
+    assert features['xx-let-7a-3p'][7:10] == ('xx-let-7a-1', 'xx-let-7a-1', 'MI1')
+    assert [r['hairpin'] for r in mirgff3.read(tmp_path / 'out.gff')[2]] == ['xx-let-7a-1']
+
+
+def test_mirgff3_stops_on_an_empty_mature_sequence(tmp_path):
+    write_features(tmp_path)
+    write_mirbase(tmp_path)
+    (tmp_path / 'mature.fa').write_text('>xx-let-7a-5p MIMAT1 Xx yy let-7a-5p\n{}\n>xx-let-7a-3p MIMAT2 Xx yy let-7a-3p\n\n'.format(MATURE_5P))
+    write_assigned(tmp_path / 'a.tsv.gz', [])
+    write_assigned(tmp_path / 'b.tsv.gz', [])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode != 0 and 'xx-let-7a-3p has no sequence' in result.stderr

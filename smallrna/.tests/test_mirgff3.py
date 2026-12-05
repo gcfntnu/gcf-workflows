@@ -187,6 +187,17 @@ def test_isomir_rows_record_hits_weights_and_merge_rows_of_one_read_and_mirna():
     assert (beyond['hairpin'], beyond['start']) == ('hp', 8)  # located on the hairpin, without variant fields
 
 
+def test_a_read_longer_than_every_hairpin_spans_the_one_it_holds_best():
+    # biocore counts a read that only overlaps an arm (#628): one longer than the hairpin is beyond the window
+    read = 'AC' + HAIRPIN[:40] + other(HAIRPIN[40]) + HAIRPIN[41:] + 'GT'
+    worse = HAIRPIN[:30] + ''.join(other(b) for b in HAIRPIN[30:50]) + HAIRPIN[50:]
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'hq': worse}) == ('hp', 1, 90)
+    # a hairpin the read fits comes first, as before
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'long': 'TTTT' + HAIRPIN + 'TTTT'}) == ('long', 3, 96)
+    row, = mirgff3.isomir_rows([(read, 'm5', [2], 'm5', 1)], features(), {'hp': HAIRPIN})
+    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['variant']) == (mirgff3.BEYOND, 'hp', 1, 90, 'NA')
+
+
 def test_isomir_rows_reject_a_read_given_two_hit_counts():
     with pytest.raises(ValueError, match='hits in the route'):
         mirgff3.isomir_rows([(mature('5p'), 'm5', [1, 0], 'm5', 1), (mature('5p'), 'm3', [1, 0], 'm3', 2)], features(), {'hp': HAIRPIN})
