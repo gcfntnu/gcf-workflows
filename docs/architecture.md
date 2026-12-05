@@ -131,7 +131,7 @@ Where to look first for a change, and which tests cover it.
 | Statistical models and analyses (Level 3) | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/.tests/test_de.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
-| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py`, dry run |
+| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py` (the R reader in `test_anndata_r.py`), dry run |
 | smallrna | `smallrna/` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md)) | `smallrna/.tests/test_create_anndata.py`, `test_mirgff3.py`, `test_unitas_mirgff3.py`, `test_smallrna_mudata.py`, `test_smallrna_mudata_r.py` (R reader `common/scripts/read_h5mu.R`), `test_smallrna_knowledge.py`, dry run |
 | metagenome | `metagenome/` | `metagenome/.tests/test_*.py`, dry run |
 | wgs | `wgs/` | `wgs/.tests/test_bfq_qc.py`, dry run |

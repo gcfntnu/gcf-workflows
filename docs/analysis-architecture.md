@@ -151,7 +151,7 @@ Dependencies that genuinely exist:
 | Metadata model | single-cell contract; small RNA has reserved columns; bulk has none | shared core (#604) |
 | Types | small RNA's and single-cell's objects keep the sheet as written (#549, #604); rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610; microbiome #616) |
 | Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
-| Readers | Python; R for small RNA's object (`common/scripts/read_h5mu.R`, tested against mudata in CI), other objects untested in R | tested readers in both (#604, gcf-docker#69) |
+| Readers | Python; R tested against Python in CI for small RNA's MuData (`common/scripts/read_h5mu.R`) and single-cell's filtered AnnData (`anndataR::read_h5ad`); single-cell's preprocessed object untested in R | tested readers in both (#604, gcf-docker#69) |
 | Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
 | Production boundary | an analysis entry includes the project's production Snakefile, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first) | production outputs protected (#548) |
 | Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |

@@ -112,6 +112,11 @@ axes before alignment. Velocity features must map into the canonical feature nam
 Canonical cells or genes absent from the velocity source axis are represented by zero
 padding. The raw velocity count layers are not normalized by canonical preprocessing.
 
+In R, `anndataR::read_h5ad(path)` reads the filtered object (the `r-analysis` image of
+`docker.config`). `singlecell/.tests/test_anndata_r.py` checks, in CI, that it reads what
+anndata reads: identities, every `obs` and `var` column with its type and missing values,
+and `X` and the layers.
+
 ## 4. Annotation data flow
 
 Annotation currently spans more than one workflow role. The intended direction is to
