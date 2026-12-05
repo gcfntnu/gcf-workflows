@@ -16,8 +16,7 @@ import scipy.sparse as sp
 ROOT = Path(__file__).resolve().parents[2]
 READER = ROOT / 'common/scripts/read_h5mu.R'
 DUMP = Path(__file__).resolve().parent / 'dump_anndata.R'
-RSCRIPT = os.environ.get('ANNDATA_RSCRIPT')
-SKIP_REASON = 'ANNDATA_RSCRIPT: an Rscript with anndataR, rhdf5 and jsonlite (the r-analysis image)'
+RSCRIPT = os.environ.get('ANNDATA_RSCRIPT')  # the test modules skip without it, before importing this module
 
 # R's classes for the values of a pandas column: text (str, categorical) is character or factor, numbers are numbers
 R_CLASSES = {'text': {'character', 'factor'}, 'number': {'integer', 'numeric'}, 'logical': {'logical'}}

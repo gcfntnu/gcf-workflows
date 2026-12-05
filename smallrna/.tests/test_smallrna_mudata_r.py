@@ -5,17 +5,17 @@ value with its type and missing values, X and the layers with their storage, fra
 file-level obs and uns are outside a modality and not compared.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
+import os
 from pathlib import Path
 import sys
 
 import pytest
 
+if not os.environ.get('ANNDATA_RSCRIPT'):
+    pytest.skip('ANNDATA_RSCRIPT: an Rscript with anndataR, rhdf5 and jsonlite (the r-analysis image)', allow_module_level=True)
+# with a runner given, a missing Python package (mudata) is an error, not a skip
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'common/.tests'))
 import anndata_r  # noqa: E402
-
-if not anndata_r.RSCRIPT:
-    pytest.skip(anndata_r.SKIP_REASON, allow_module_level=True)
-# with a runner given, a missing mudata is an error, not a skip
 import mudata  # noqa: E402
 import numpy as np  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
