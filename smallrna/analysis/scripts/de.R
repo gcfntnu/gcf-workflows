@@ -1,0 +1,292 @@
+#!/usr/bin/env Rscript
+# Differential expression of a project's miRNAs for one statistical model (#564; smallrna/docs/differential-expression.md,
+# docs/models.md). The model arrives as --<key>=<value> arguments, with no defaults here: the analysis entry
+# (smallrna/analysis/de.smk) passes the model over de.defaults.yaml, and the script also runs without Snakemake.
+#
+# Inputs: a route's delivered miRNA counts (mir_counts.tsv: features by samples, fractional where the route divides
+# reads) and features (mir_features.tsv), and the sample sheet (sample_info.tsv, with Sample_ID). Only features that can
+# be counted in the matrix are tested (counted_in == 'all'): an arm feature's zeros there are not measurements. The
+# library size is a sample's column sum of the counted miRNA matrix, before filtering.
+#
+# Model: limma-voom (voomLmFit) on ~ 0 + condition + covariates (or the formula's other terms), so contrasts are
+# expressions over the condition's levels; by default every level against ref_level. block: a fixed term when every
+# block holds several levels of the condition (pairs), voomLmFit(block=) when every block holds one (repeated samples of
+# a subject); a design that mixes the two stops. lfc > 0 tests with TREAT.
+#
+# Outputs: --results (every contrast, a `contrast` column), --volcano (PDF, a page per contrast), --record (JSON: the
+# arguments, samples, design, block handling, features, library sizes, normalization factors, package versions).
+#
+# Every flag must be exactly one of this script's, as --<key>=<value>; anything else stops with a message.
+suppressPackageStartupMessages({
+  library(edgeR)
+  library(limma)
+  library(jsonlite)
+})
+
+IO <- c('name', 'counts', 'features', 'samples', 'results', 'volcano', 'record')
+MODEL <- c('condition', 'ref_level', 'contrasts', 'covariates', 'block', 'formula', 'subset', 'exclude', 'method',
+           'normalization', 'filter', 'min_count', 'min_samples', 'alpha', 'adjust', 'lfc')
+REQUIRED <- c(IO, 'condition', 'ref_level', 'method', 'normalization', 'filter', 'alpha', 'adjust', 'lfc')
+METHODS <- c('limma-voom')
+NORMALIZATIONS <- c(tmm = 'TMM', tmmwsp = 'TMMwsp', rle = 'RLE', upperquartile = 'upperquartile', libsize = 'none', none = 'none')
+FILTERS <- c('filterByExpr', 'counts', 'none')
+ADJUST <- c('BH', 'BY', 'holm', 'hochberg', 'hommel', 'bonferroni', 'none')
+
+fail <- function(...) {
+  message('de.R: ', ...)
+  quit(save = 'no', status = 1)
+}
+fail_all <- function(problems) if (length(problems)) fail(paste(problems, collapse = '\n  '))
+
+read_args <- function(argv) {
+  if (length(argv) == 1 && argv %in% c('-h', '--help')) {
+    cat('Usage: de.R', paste0('--', IO, '=...'), paste0('[--', MODEL, '=...]'), '\nSee smallrna/docs/differential-expression.md\n')
+    quit(save = 'no', status = 0)
+  }
+  args <- list()
+  problems <- character()
+  for (a in argv) {
+    m <- regmatches(a, regexec('^--([A-Za-z][A-Za-z0-9_]*)=(.*)$', a, perl = TRUE))[[1]]
+    if (length(m) == 0) {
+      problems <- c(problems, sprintf("'%s' is not --<key>=<value>", a))
+    } else if (!m[2] %in% c(IO, MODEL)) {
+      problems <- c(problems, sprintf('unknown flag --%s (flags: %s)', m[2], paste(c(IO, MODEL), collapse = ', ')))
+    } else if (!is.null(args[[m[2]]])) {
+      problems <- c(problems, sprintf('--%s is given twice', m[2]))
+    } else {
+      args[[m[2]]] <- m[3]
+    }
+  }
+  missing <- setdiff(REQUIRED, names(args))
+  if (length(missing)) problems <- c(problems, sprintf('missing --%s', paste(missing, collapse = ', --')))
+  fail_all(problems)
+  args
+}
+
+as_list <- function(value) if (is.null(value) || value == '') character() else strsplit(value, ',', fixed = TRUE)[[1]]
+
+number <- function(key, lower, upper = Inf, integer = FALSE, open = FALSE) {
+  # the value of a numeric flag, or NA with a problem added to `problems`
+  value <- suppressWarnings(as.numeric(args[[key]]))
+  ok <- length(value) == 1 && is.finite(value) && value >= lower && value <= upper && (!integer || value == round(value)) &&
+    (!open || (value > lower && value < upper))
+  if (!ok) {
+    problems <<- c(problems, sprintf('--%s=%s must be a finite number%s', key, args[[key]],
+                                     if (open) sprintf(' between %s and %s', lower, upper)
+                                     else if (integer) sprintf(', a whole number of at least %s', lower)
+                                     else sprintf(' of at least %s', lower)))
+    return(NA_real_)
+  }
+  value
+}
+
+args <- read_args(commandArgs(trailingOnly = TRUE))
+
+# --- the model's values ---------------------------------------------------------------------------------------------
+problems <- character()
+if (!args$method %in% METHODS) problems <- c(problems, sprintf('--method=%s: this engine fits %s', args$method, paste(METHODS, collapse = ', ')))
+if (!args$normalization %in% names(NORMALIZATIONS))
+  problems <- c(problems, sprintf('--normalization=%s must be one of %s', args$normalization, paste(names(NORMALIZATIONS), collapse = ', ')))
+if (!args$filter %in% FILTERS) problems <- c(problems, sprintf('--filter=%s must be one of %s', args$filter, paste(FILTERS, collapse = ', ')))
+if (!args$adjust %in% ADJUST) problems <- c(problems, sprintf('--adjust=%s must be one of %s', args$adjust, paste(ADJUST, collapse = ', ')))
+alpha <- number('alpha', 0, 1, open = TRUE)
+lfc <- number('lfc', 0)
+if (identical(args$filter, 'counts')) {
+  for (key in c('min_count', 'min_samples')) if (is.null(args[[key]])) problems <- c(problems, sprintf('--filter=counts needs --%s', key))
+  if (!is.null(args$min_count)) min_count <- number('min_count', 0)
+  if (!is.null(args$min_samples)) min_samples <- number('min_samples', 1, integer = TRUE)
+} else {
+  for (key in c('min_count', 'min_samples')) if (!is.null(args[[key]])) problems <- c(problems, sprintf('--%s is used only with --filter=counts', key))
+}
+if (!is.null(args$formula) && length(as_list(args$covariates)))
+  problems <- c(problems, '--formula replaces --covariates: give one of them')
+fail_all(problems)
+
+# --- inputs ---------------------------------------------------------------------------------------------------------
+read_tsv <- function(path, row_names = FALSE) {
+  if (!file.exists(path)) fail(path, ': no such file')
+  read.delim(path, colClasses = 'character', check.names = FALSE, quote = '', comment.char = '', na.strings = character(),
+             row.names = if (row_names) 1 else NULL)
+}
+sheet <- read_tsv(args$samples)
+if (!'Sample_ID' %in% names(sheet)) fail(args$samples, ': no Sample_ID column')
+if (anyDuplicated(sheet$Sample_ID)) fail(args$samples, ': Sample_ID ', sheet$Sample_ID[anyDuplicated(sheet$Sample_ID)], ' is there twice')
+counts_text <- read_tsv(args$counts, row_names = TRUE)
+counts <- matrix(suppressWarnings(as.numeric(as.matrix(counts_text))), nrow = nrow(counts_text), dimnames = dimnames(counts_text))
+if (any(!is.finite(counts)) || any(counts < 0)) fail(args$counts, ': counts must be finite numbers, 0 or more')
+features <- read_tsv(args$features)
+if (!all(c('mirna_id', 'counted_in') %in% names(features))) fail(args$features, ': needs mirna_id and counted_in columns')
+if (!setequal(colnames(counts), sheet$Sample_ID))
+  fail('the samples of ', args$counts, ' and the Sample_IDs of ', args$samples, ' differ: ',
+       paste(c(setdiff(colnames(counts), sheet$Sample_ID), setdiff(sheet$Sample_ID, colnames(counts))), collapse = ', '))
+unknown <- setdiff(rownames(counts), features$mirna_id)
+if (length(unknown)) fail(args$counts, ': features not in ', args$features, ': ', paste(head(unknown, 5), collapse = ', '))
+
+# --- samples --------------------------------------------------------------------------------------------------------
+covariates <- as_list(args$covariates)
+named <- c(condition = args$condition, block = args$block, setNames(covariates, rep('covariates', length(covariates))))
+formula <- NULL
+if (!is.null(args$formula)) {
+  formula <- tryCatch(as.formula(args$formula), error = function(e) fail('--formula=', args$formula, ': ', conditionMessage(e)))
+  if (length(formula) != 2) fail('--formula=', args$formula, ': a formula has no left-hand side here, such as ~ batch + treatment')
+  named <- c(named, setNames(all.vars(formula), rep('formula', length(all.vars(formula)))))
+}
+absent <- named[!named %in% names(sheet)]
+if (length(absent)) fail_all(sprintf("--%s: '%s' is not a sample-sheet column", names(absent), absent))
+if (!is.null(args$block) && args$block == args$condition) fail('--block cannot be the condition')
+if (args$condition %in% covariates) fail('--covariates cannot hold the condition')
+
+typed <- sheet
+typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
+typed[[args$condition]] <- sheet[[args$condition]]   # levels as text
+if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
+keep <- rep(TRUE, nrow(sheet))
+excluded <- as_list(args$exclude)
+missing_ids <- setdiff(excluded, sheet$Sample_ID)
+if (length(missing_ids)) fail('--exclude: not in the sample sheet: ', paste(missing_ids, collapse = ', '))
+keep <- keep & !sheet$Sample_ID %in% excluded
+subset_out <- character()
+if (!is.null(args$subset)) {
+  chosen <- tryCatch(eval(parse(text = args$subset), envir = typed, enclos = baseenv()),
+                     error = function(e) fail('--subset=', args$subset, ': ', conditionMessage(e)))
+  if (!is.logical(chosen) || length(chosen) != nrow(sheet) || anyNA(chosen))
+    fail('--subset=', args$subset, ': must give TRUE or FALSE for every sample')
+  subset_out <- sheet$Sample_ID[keep & !chosen]
+  keep <- keep & chosen
+}
+data <- typed[keep, , drop = FALSE]
+ids <- sheet$Sample_ID[keep]
+levels_all <- unique(sheet[[args$condition]])
+levels_kept <- unique(data[[args$condition]])
+if (!args$ref_level %in% levels_all)
+  fail(sprintf("--ref_level=%s is not a value of '%s' (%s)", args$ref_level, args$condition, paste(sort(levels_all), collapse = ', ')))
+if (!args$ref_level %in% levels_kept) fail(sprintf('--ref_level=%s has no samples after --subset and --exclude', args$ref_level))
+if (length(levels_kept) < 2) fail(sprintf("'%s' has fewer than two levels after --subset and --exclude", args$condition))
+if (any(data[[args$condition]] == ''))
+  fail(sprintf("'%s' has no value for %s: leave them out with --exclude or --subset", args$condition,
+               paste(ids[data[[args$condition]] == ''], collapse = ', ')))
+condition <- factor(data[[args$condition]], levels = c(args$ref_level, sort(setdiff(levels_kept, args$ref_level), method = 'radix')))
+
+# --- design ---------------------------------------------------------------------------------------------------------
+rest <- covariates
+if (!is.null(formula)) {
+  labels <- attr(terms(formula), 'term.labels')
+  term_vars <- lapply(labels, function(label) all.vars(as.formula(paste('~', label))))
+  for (i in seq_along(labels)) {
+    if (args$condition %in% term_vars[[i]] && length(term_vars[[i]]) > 1)
+      fail(sprintf("--formula=%s: the term '%s' combines the condition with another variable, so a contrast between its levels would be ambiguous", args$formula, labels[i]))
+  }
+  rest <- labels[!vapply(term_vars, identical, TRUE, args$condition)]
+}
+block_handling <- 'none'
+block <- NULL
+if (!is.null(args$block)) {
+  per_block <- tapply(as.character(condition), data[[args$block]], function(x) length(unique(x)))
+  if (all(per_block > 1)) {
+    block_handling <- 'fixed term'
+    rest <- c(rest, sprintf('`%s`', args$block))
+    data[[args$block]] <- factor(data[[args$block]])
+  } else if (all(per_block == 1)) {
+    block_handling <- 'duplicateCorrelation'
+    block <- data[[args$block]]
+  } else {
+    fail(sprintf("--block=%s: %d blocks hold several levels of '%s' and %d hold one; a design that mixes pairs with between-block comparisons is not decided yet",
+                 args$block, sum(per_block > 1), args$condition, sum(per_block == 1)))
+  }
+}
+design_variables <- unique(c(covariates, if (!is.null(formula)) all.vars(formula), args$block))
+for (v in setdiff(design_variables, args$condition)) {
+  if (anyNA(data[[v]]) || any(data[[v]] == '', na.rm = TRUE))
+    fail(sprintf("'%s' has no value for %s", v, paste(ids[is.na(data[[v]]) | data[[v]] %in% ''], collapse = ', ')))
+}
+data$.condition <- condition
+rest_terms <- vapply(rest, function(x) if (grepl('^`', x) || !x %in% names(data)) x else sprintf('`%s`', x), '')
+design_formula <- as.formula(paste('~ 0 + .condition', paste(c('', rest_terms), collapse = ' + ')))
+design <- tryCatch(model.matrix(design_formula, data = data), error = function(e) fail('the design: ', conditionMessage(e)))
+condition_columns <- paste0('.condition', levels(condition))
+colnames(design)[match(condition_columns, colnames(design))] <- levels(condition)
+not_estimable <- nonEstimable(design)
+if (!is.null(not_estimable)) fail('the design cannot be estimated: ', paste(not_estimable, collapse = ', '), ' depend on other columns')
+if (nrow(design) <= ncol(design)) fail(sprintf('the design has %d columns for %d samples: no residual degrees of freedom', ncol(design), nrow(design)))
+
+# --- contrasts ------------------------------------------------------------------------------------------------------
+others <- setdiff(colnames(design), levels(condition))
+if (is.null(args$contrasts)) {
+  contrast_names <- paste(setdiff(levels(condition), args$ref_level), '-', args$ref_level)
+  contrast_matrix <- sapply(setdiff(levels(condition), args$ref_level), function(l) (colnames(design) == l) - (colnames(design) == args$ref_level))
+  contrast_matrix <- matrix(contrast_matrix, nrow = ncol(design), dimnames = list(colnames(design), contrast_names))
+} else {
+  contrast_names <- as_list(args$contrasts)
+  # a contrast names levels as R names; a level that is not one (CTRL/G1, 2-weeks) can only be the default contrasts'
+  used <- unique(unlist(lapply(contrast_names, function(x)
+    tryCatch(all.vars(parse(text = x)), error = function(e) fail('--contrasts: ', x, ': ', conditionMessage(e))))))
+  gone <- setdiff(used, levels(condition))
+  if (length(gone)) {
+    unnamed <- levels(condition)[make.names(levels(condition)) != levels(condition)]
+    fail_all(c(sprintf('--contrasts: %s %s', gone, ifelse(gone %in% levels_all, 'has no samples after --subset and --exclude',
+                                                           sprintf("is not a level of '%s'", args$condition))),
+               if (length(unnamed)) sprintf('(the levels %s are not R names, so a contrast cannot name them)', paste(unnamed, collapse = ', '))))
+  }
+  named_levels <- ifelse(make.names(levels(condition)) == levels(condition), levels(condition), sprintf('..level%d', seq_along(levels(condition))))
+  placeholders <- c(named_levels, sprintf('..column%d', seq_along(others)))
+  contrast_matrix <- tryCatch(makeContrasts(contrasts = contrast_names, levels = placeholders),
+                              error = function(e) fail('--contrasts: ', conditionMessage(e)))
+  rownames(contrast_matrix) <- c(levels(condition), others)
+  contrast_matrix <- contrast_matrix[colnames(design), , drop = FALSE]
+  colnames(contrast_matrix) <- contrast_names
+}
+
+# --- counts, filter, normalization, fit -----------------------------------------------------------------------------
+countable <- features$mirna_id[features$counted_in == 'all']
+tested <- counts[rownames(counts) %in% countable, ids, drop = FALSE]
+library_size <- colSums(counts[, ids, drop = FALSE])
+if (any(library_size <= 0)) fail('samples without miRNA counts: ', paste(ids[library_size <= 0], collapse = ', '))
+y <- DGEList(counts = tested, lib.size = library_size)
+kept <- switch(args$filter,
+               filterByExpr = filterByExpr(y, design = design),
+               counts = rowSums(y$counts >= min_count) >= min_samples,
+               none = rep(TRUE, nrow(y)))
+y <- y[kept, , keep.lib.sizes = TRUE]
+if (nrow(y) < 2) fail(sprintf('%d features pass --filter=%s; at least two are needed', nrow(y), args$filter))
+normalize <- if (exists('normLibSizes', envir = asNamespace('edgeR'), inherits = FALSE)) edgeR::normLibSizes else edgeR::calcNormFactors
+y <- normalize(y, method = NORMALIZATIONS[[args$normalization]])
+if (any(!is.finite(y$samples$norm.factors))) fail('--normalization=', args$normalization, ' gives factors that are not finite')
+voom_from <- if (exists('voomLmFit', envir = asNamespace('limma'), inherits = FALSE)) 'limma' else 'edgeR'
+voom_lm_fit <- getExportedValue(voom_from, 'voomLmFit')
+fit <- voom_lm_fit(y, design = design, block = block, plot = FALSE)
+fit2 <- contrasts.fit(fit, contrast_matrix)
+fit2 <- if (lfc > 0) treat(fit2, lfc = lfc) else eBayes(fit2)
+tables <- lapply(contrast_names, function(name) {
+  top <- if (lfc > 0) topTreat(fit2, coef = name, number = Inf, adjust.method = args$adjust, sort.by = 'p')
+         else topTable(fit2, coef = name, number = Inf, adjust.method = args$adjust, sort.by = 'p')
+  data.frame(contrast = name, mirna_id = rownames(top), logFC = top$logFC, AveExpr = top$AveExpr, t = top$t,
+             P.Value = top$P.Value, adj.P.Val = top$adj.P.Val, significant = top$adj.P.Val < alpha, check.names = FALSE)
+})
+results <- do.call(rbind, tables)
+
+# --- outputs --------------------------------------------------------------------------------------------------------
+for (path in c(args$results, args$volcano, args$record)) dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+write.table(results, args$results, sep = '\t', quote = FALSE, row.names = FALSE)
+pdf(args$volcano, width = 7, height = 6)
+for (table in tables) {
+  plot(table$logFC, -log10(table$P.Value), pch = 20, col = ifelse(table$significant, 'firebrick', 'grey50'),
+       xlab = 'log2 fold change', ylab = '-log10 p-value',
+       main = sprintf('%s: %d of %d at %s %s < %s', table$contrast[1], sum(table$significant), nrow(table), args$adjust, 'adjusted p', alpha))
+  abline(v = c(-lfc, lfc), lty = if (lfc > 0) 2 else 0, col = 'grey70')
+}
+invisible(dev.off())
+record <- list(
+  model = args$name, arguments = args[setdiff(names(args), IO)],
+  inputs = list(counts = args$counts, features = args$features, samples = args$samples),
+  samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
+                 per_level = as.list(table(as.character(condition))[levels(condition)])),
+  design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(colnames(design)), block = args$block, block_handling = block_handling,
+                consensus_correlation = if (!is.null(fit$correlation)) fit$correlation else NULL),
+  contrasts = I(contrast_names),
+  features = list(in_table = nrow(counts), countable = nrow(tested), tested = nrow(y),
+                  significant = as.list(setNames(vapply(tables, function(t) sum(t$significant), 0L), contrast_names))),
+  library_size = list(definition = 'column sums of the counted miRNA matrix, before filtering', values = as.list(library_size)),
+  norm_factors = as.list(setNames(y$samples$norm.factors, ids)),
+  versions = list(R = R.version.string, edgeR = as.character(packageVersion('edgeR')), limma = as.character(packageVersion('limma')),
+                  voomLmFit = voom_from))
+writeLines(toJSON(record, auto_unbox = TRUE, pretty = TRUE, digits = NA, null = 'null'), args$record)
