@@ -39,11 +39,16 @@ else:
     BFQ_DELIVERED.update(mudata=BFQ_MUDATA, settings=join(QUANT_INTERIM, BFQ_ROUTE, 'settings.tsv'))
 
     def bfq_leftovers(wildcards):
-        """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed."""
+        """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, or a
+        retired table that is not a link the workflow made, before the job removes the retired links (#641 review)."""
         left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
         if left:
             raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
                              'delivered with it: {}; delete those, or select that route again'.format(BFQ_ROUTE, ', '.join(left)))
+        kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
+        if kept:
+            raise ValueError('{} no longer delivered (#555), but not a link the workflow made; move it out of bfq/'.format(
+                ', '.join(kept) + (' is' if len(kept) == 1 else ' are')))
         return []
 
     # The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).
@@ -77,8 +82,8 @@ else:
             '--output {output} '
 
     # The route's tables exported from its MuData object and the object itself (#549, #560, #555), and its settings
-    # (#417), linked into exprs/. The links of retired tables (BFQ_RETIRED) are removed; another route's (BFQ_ROUTE_ONLY)
-    # stop the job when it is planned (bfq_leftovers).
+    # (#417), linked into exprs/. The links of retired tables (BFQ_RETIRED) are removed; another route's files
+    # (BFQ_ROUTE_ONLY) and a retired file that is not a link stop the job when it is planned (bfq_leftovers).
     rule bfq_level2_exprs:
         input:
             leftovers = bfq_leftovers,
@@ -92,8 +97,6 @@ else:
                 if os.path.islink(path):
                     os.remove(path)
                     print('bfq_level2_exprs: removed {}, which is no longer delivered (#555)'.format(path))
-                elif os.path.lexists(path):
-                    raise ValueError('{} is no longer delivered (#555), but it is not a link the workflow made; move it out of bfq/'.format(path))
             for name in BFQ_DELIVERED:
                 shell('ln -srf {} {}'.format(shlex.quote(getattr(input, name)), shlex.quote(getattr(output, name))))
 

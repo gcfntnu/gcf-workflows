@@ -98,14 +98,18 @@ def test_delivery_removes_the_links_of_retired_tables(tmp_path):
         assert link.is_symlink() and not os.path.isabs(os.readlink(link)) and link.read_text().endswith(name + '\n'), name
 
 
-def test_a_retired_table_that_is_not_a_link_stops_delivery(tmp_path):
+def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_removed(tmp_path):
+    """#641 review: the check runs when the job is planned, so a retired link beside it stays, and quant_all still plans."""
     configure(tmp_path, 'unitas')
     exprs_inputs(tmp_path, 'unitas')
-    table = tmp_path / 'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv'
-    table.parent.mkdir(parents=True)
-    table.write_text('edited by hand\n')
+    exprs = tmp_path / 'data/tmp/smallrna/bfq/exprs'
+    exprs.mkdir(parents=True)
+    (exprs / 'isotrf_counts.tsv').write_text('edited by hand\n')
+    (exprs / 'annotations.tsv').symlink_to('../../quant/unitas/annotations.tsv')
     returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
     assert returncode != 0
-    assert ('data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv is no longer delivered (#555), but it is not a link the workflow '
-            'made; move it out of bfq/') in output
-    assert table.read_text() == 'edited by hand\n'
+    assert ('data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv is no longer delivered (#555), but not a link the workflow made; '
+            'move it out of bfq/') in output
+    assert (exprs / 'isotrf_counts.tsv').read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
+    returncode, output = dry_run(tmp_path, 'unitas')
+    assert returncode == 0, output
