@@ -748,6 +748,41 @@ def test_loci_set_to_none_are_no_loci_for_the_export(tmp_path):
     assert list(out.iterdir()) == []
 
 
+def test_mirna_loci_is_the_objects_genome_loci_table(built, tmp_path):
+    """#556: mirna_loci.tsv is mod['mirna'].uns['mirna_loci'] as stored, the positions as integers."""
+    base, mdata = built
+    result, out = export_cli(base / 'unitas.h5mu', tmp_path, mirna_loci=True)
+    assert result.returncode == 0, result.stderr
+    loci = pd.read_csv(out['mirna_loci'], sep='\t', dtype=str, keep_default_na=False)
+    stored = mdata.mod['mirna'].uns['mirna_loci']
+    assert list(loci.columns) == list(mirgff3.MIRNA_LOCI_COLUMNS) and len(loci)
+    assert loci.to_numpy().tolist() == stored.astype(str).to_numpy().tolist()
+
+
+def mirgenedb_object(files):
+    """The fixture's object as from a MirGeneDB reference: no miRBase names or hairpins, and no genome loci."""
+    mdata = build_object(files)
+    mdata.mod['mirna'].uns['hairpins'] = mdata.mod['mirna'].uns['hairpins'].assign(mirbase_hairpins='', hairpin_accessions='')
+    for column in ('mirbase_name', 'mirbase_hairpins', 'hairpin_accessions'):
+        set_var(mdata, 'mirna', column, '')
+    del mdata.mod['mirna'].uns['mirna_loci']
+    mdata.uns['reference'] = {'mirna_database': 'mirgenedb', 'mirna_release': '3.0'}
+    return mdata
+
+
+def test_a_mirgenedb_object_gives_no_genome_loci(tmp_path):
+    """#556: only a miRBase object has the loci table; asking a MirGeneDB object for mirna_loci.tsv stops before
+    anything is written, and its export without it runs."""
+    mirgenedb_object(inputs(tmp_path)).write(tmp_path / 'mirgenedb.h5mu')
+    out = tmp_path / 'out'
+    out.mkdir()
+    result, _ = export_cli(tmp_path / 'mirgenedb.h5mu', out, class_counts=True, mirna_loci=True)
+    assert result.returncode != 0 and "no mod['mirna'].uns['mirna_loci'] for mirna_loci.tsv" in result.stderr, result.stderr
+    assert list(out.iterdir()) == []
+    result, written = export_cli(tmp_path / 'mirgenedb.h5mu', out, class_counts=True)
+    assert result.returncode == 0, result.stderr
+    assert sorted(p.name for p in out.iterdir()) == sorted(p.name for p in written.values())
+
 def test_isoacceptor_rows_of_trna_features():
     """trf_counts.tsv rows: a nuclear tRNA's isoacceptor; a mitochondrial tRNA by name (rat's GenBank accession, #627),
     by gene ID without a name; a nuclear name of another form stops."""

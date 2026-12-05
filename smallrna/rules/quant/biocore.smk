@@ -353,8 +353,9 @@ rule biocore_mudata:
 
 
 # The tables exported from the object, as for UNITAS (unitas_export, #560, #555): miRNA counts per feature (the default
-# rule), the feature table, and the isomiRs with their placement and their loci; the RNA classes, the ncRNA features with
-# their counts and the misc ncRNA families. No tRNA fragment tables: the route has no trf modality.
+# rule), the feature table, and the isomiRs with their placement and their loci; the matures' genome loci (#556); the RNA
+# classes, the ncRNA features with their counts and the misc ncRNA families. No tRNA fragment tables: the route has no
+# trf modality.
 rule biocore_export:
     input:
         rules.biocore_mudata.output
@@ -364,6 +365,7 @@ rule biocore_export:
         isomir_counts = join(BIOCORE_DIR, 'export', 'isomir_counts.tsv'),
         isomir_anno = join(BIOCORE_DIR, 'export', 'isomir_counts_anno.tsv'),
         isomir_loci = join(BIOCORE_DIR, 'export', 'isomir_loci.tsv'),
+        mirna_loci = join(BIOCORE_DIR, 'export', 'mirna_loci.tsv'),
         class_counts = join(BIOCORE_DIR, 'export', 'class_counts.tsv'),
         ncrna_counts = join(BIOCORE_DIR, 'export', 'ncrna_counts.tsv'),
         ncrna_features = join(BIOCORE_DIR, 'export', 'ncrna_features.tsv'),
@@ -375,6 +377,7 @@ rule biocore_export:
     shell:
         'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} --isomir-loci {output.isomir_loci:q} '
+        '--mirna-loci {output.mirna_loci:q} '
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q}'
 

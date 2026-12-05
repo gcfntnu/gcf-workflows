@@ -349,7 +349,10 @@ rule unitas_mudata:
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
 # counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the
 # ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
-# UNITAS's own tables (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output.
+# UNITAS's own tables (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output. With a miRBase dump also
+# the matures' genome loci (#556); a MirGeneDB object has none.
+UNITAS_EXPORT_LOCI = {'mirna_loci': join(QUANT_INTERIM, 'unitas', 'export', 'mirna_loci.tsv')} if UNITAS_MIRNA_DB == 'mirbase' else {}
+
 rule unitas_export:
     input:
         rules.unitas_mudata.output
@@ -364,7 +367,8 @@ rule unitas_export:
         misc_rna_families = join(QUANT_INTERIM, 'unitas', 'export', 'misc_rna_families.tsv'),
         trf_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_counts.tsv'),
         trf_fragment_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_counts.tsv'),
-        trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv')
+        trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv'),
+        **UNITAS_EXPORT_LOCI
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
     container:
@@ -375,7 +379,7 @@ rule unitas_export:
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q} '
         '--trf-counts {output.trf_counts:q} --trf-fragment-counts {output.trf_fragment_counts:q} '
-        '--trf-fragment-absolute {output.trf_fragment_absolute:q}'
+        '--trf-fragment-absolute {output.trf_fragment_absolute:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '')
 
 # The route's mirGFF3 as mirtop reads it (#549, scripts/unitas_mirtop.py), for a miRBase dump: miRBase Name and Parent
 # (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on

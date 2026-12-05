@@ -8,8 +8,9 @@ import pytest
 
 from test_quant_methods import configure, dry_run, rule_block, snakemake
 
+# mirna_loci.tsv: both routes with a miRBase reference (#556), as the fixture's UNITAS dump is
 COMMON = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv', 'class_counts.tsv',
-          'ncrna_counts.tsv', 'ncrna_features.tsv', 'misc_rna_families.tsv')
+          'ncrna_counts.tsv', 'ncrna_features.tsv', 'misc_rna_families.tsv', 'mirna_loci.tsv')
 OWN = {'unitas': ('trf_counts.tsv', 'trf_fragment_counts.tsv', 'trf_fragment_absolute.tsv'), 'biocore': ('isomir_loci.tsv',)}
 OTHER = {'unitas': 'biocore', 'biocore': 'unitas'}
 QUANT = 'data/tmp/smallrna/quant/'
@@ -67,6 +68,30 @@ def test_an_earlier_delivery_of_the_other_route_stops_delivery_not_quantificatio
     assert 'data/tmp/smallrna/bfq/' + leftover.rstrip('/') in output
     returncode, output = dry_run(tmp_path, route)
     assert returncode == 0, output
+
+
+def mirgenedb(settings, db='mirgenedb'):
+    settings.setdefault('db', {}).setdefault('unitas', {})['mirna_db'] = db
+
+
+def test_a_mirgenedb_delivery_has_no_genome_loci_and_stops_on_an_earlier_one(tmp_path):
+    """#556: a MirGeneDB object has no loci table, so UNITAS exports and delivers none; the table of an earlier miRBase
+    run (of either route) in bfq/ stops delivery when it is planned, not quantification."""
+    returncode, output = dry_run(tmp_path, 'unitas', mirgenedb, printshell=True, target='multiqc_report')
+    assert returncode == 0, output
+    assert 'mirna_loci' not in rule_block(output, 'unitas_export') and 'mirna_loci' not in rule_block(output, 'bfq_level2_exprs')
+    assert 'rule mirna_loci:' not in output
+    loci = tmp_path / 'data/tmp/smallrna/bfq/exprs/mirna_loci.tsv'
+    loci.parent.mkdir(parents=True, exist_ok=True)
+    loci.symlink_to('../../quant/biocore/export/mirna_loci.tsv')
+    returncode, output = dry_run(tmp_path, 'unitas', mirgenedb, target='multiqc_report')
+    assert returncode != 0
+    assert ('a MirGeneDB delivery has no genome loci of the matures, but bfq/ holds those of an earlier miRBase run, which '
+            'would be delivered with it: data/tmp/smallrna/bfq/exprs/mirna_loci.tsv') in output
+    returncode, output = dry_run(tmp_path, 'unitas', mirgenedb)
+    assert returncode == 0, output
+    returncode, output = dry_run(tmp_path, 'unitas', lambda settings: mirgenedb(settings, 'mirbase'), target='multiqc_report')
+    assert returncode == 0, output  # miRBase again: delivery replaces the link
 
 
 def exprs_inputs(work, route):

@@ -178,6 +178,7 @@ Later levels (e.g. `isotrf`) are added after them.
   `smallrna_mudata.py build --mirna-loci --genome-assembly --gene-annotation` reads it with format v1's reader. Arm
   features have no rows, nor do the few matures whose miRBase hairpins have no locus on the genome (the script lists
   them). An object from MirGeneDB has no table yet: MirGeneDB's coordinates for mouse and rat are on earlier assemblies.
+  Delivered as `exprs/mirna_loci.tsv` ([implementation](#unitas-implementation-and-status)).
 
 ## 3. The `isomir` modality
 
@@ -402,6 +403,8 @@ modalities sharing `obs`.
     without a Y RNA name by gene ID; the families add up to the misc ncRNA class;
   - `trf_counts.tsv`: the tRNA fragments summed per isoacceptor, a mitochondrial tRNA by its name; it adds up to the
     tRNA class. `trf_fragment_counts.tsv` and `trf_fragment_absolute.tsv`: `mod['trf']`'s X and `layers['absolute']`.
+
+  - `mirna_loci.tsv` (`mod['mirna'].uns['mirna_loci']` as stored, #556), from a miRBase dump only.
 
   biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
   (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The

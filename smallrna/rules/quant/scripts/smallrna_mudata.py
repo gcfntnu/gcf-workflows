@@ -16,7 +16,7 @@ recorded elsewhere, not in the object.
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv [--class-counts class_counts.tsv] \
         [--ncrna-counts ncrna_counts.tsv] [--ncrna-features ncrna_features.tsv] [--misc-rna-families misc_rna_families.tsv] \
         [--trf-counts trf_counts.tsv] [--trf-fragment-counts trf_fragment_counts.tsv] \
-        [--trf-fragment-absolute trf_fragment_absolute.tsv] [--isomir-loci isomir_loci.tsv]
+        [--trf-fragment-absolute trf_fragment_absolute.tsv] [--isomir-loci isomir_loci.tsv] [--mirna-loci mirna_loci.tsv]
 
 `build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
 file; `export` writes the delivered tables from a valid object (#560, #555), so they cannot disagree with it. Needs anndata,
@@ -914,24 +914,28 @@ def delivered_misc_rna_families(mdata):
 
 # export's optional outputs, and what the object needs for those it can lack (the trf modality, uns['loci'])
 EXPORT_OPTIONAL = ('class_counts', 'ncrna_counts', 'ncrna_features', 'misc_rna_families', 'trf_counts', 'trf_fragment_counts',
-                   'trf_fragment_absolute', 'isomir_loci')
-NEEDS = {'trf_counts': 'trf', 'trf_fragment_counts': 'trf', 'trf_fragment_absolute': 'trf', 'isomir_loci': 'loci'}
+                   'trf_fragment_absolute', 'isomir_loci', 'mirna_loci')
+NEEDS = {'trf_counts': 'trf', 'trf_fragment_counts': 'trf', 'trf_fragment_absolute': 'trf', 'isomir_loci': 'loci',
+         'mirna_loci': 'mirna_loci'}
+NEEDED = {'trf': 'trf modality', 'loci': "mod['isomir'].uns['loci']", 'mirna_loci': "mod['mirna'].uns['mirna_loci']"}
 
 
 def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_counts=None, ncrna_counts=None,
            ncrna_features=None, misc_rna_families=None, trf_counts=None, trf_fragment_counts=None,
-           trf_fragment_absolute=None, isomir_loci=None):
-    """Writes the delivered tables from a valid object. The tRNA tables need its trf modality and isomir_loci.tsv its
-    mod['isomir'].uns['loci']: asking for one the object lacks stops before anything is written."""
+           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None):
+    """Writes the delivered tables from a valid object. The tRNA tables need its trf modality, isomir_loci.tsv its
+    mod['isomir'].uns['loci'] and mirna_loci.tsv its mod['mirna'].uns['mirna_loci'] (a miRBase reference, #556): asking
+    for one the object lacks stops before anything is written."""
     validate(mdata)
     asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
-                                   trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci).items() if v}
-    has = {'trf': 'trf' in mdata.mod, 'loci': mdata.mod['isomir'].uns.get('loci') is not None}  # None: no loci, as in loci_errors
+                                   trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci,
+                                   mirna_loci=mirna_loci).items() if v}
+    has = {'trf': 'trf' in mdata.mod, 'loci': mdata.mod['isomir'].uns.get('loci') is not None,  # None: no loci, as in loci_errors
+           'mirna_loci': mdata.mod['mirna'].uns.get('mirna_loci') is not None}
     lacking = sorted(k for k in asked if not has[NEEDS[k]])
     if lacking:
         raise ExportError('the object has no {} for {}'.format(
-            ' or '.join(sorted({"trf modality" if NEEDS[k] == 'trf' else "mod['isomir'].uns['loci']" for k in lacking})),
-            ', '.join(k + '.tsv' for k in lacking)))
+            ' or '.join(sorted({NEEDED[NEEDS[k]] for k in lacking})), ', '.join(k + '.tsv' for k in lacking)))
     samples = mdata.obs_names
     trf_table = delivered_trf_counts(mdata) if trf_counts else None  # stops on a tRNA it cannot place, before writing
     delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format=mirgff3.number)
@@ -954,6 +958,8 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
         write_counts(mdata.mod['trf'].layers['absolute'], mdata.mod['trf'].var_names, samples, trf_fragment_absolute, 'trf_id')
     if isomir_loci:
         mdata.mod['isomir'].uns['loci'].to_csv(isomir_loci, sep='\t', index=False)  # as stored, any further columns too
+    if mirna_loci:
+        mdata.mod['mirna'].uns['mirna_loci'].to_csv(mirna_loci, sep='\t', index=False)
 
 
 def main(argv=None):
