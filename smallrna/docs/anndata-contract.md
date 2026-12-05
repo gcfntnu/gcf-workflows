@@ -42,7 +42,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | Part | Content |
 | --- | --- |
 | `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
-| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features |
+| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
@@ -139,6 +139,21 @@ Later levels (e.g. `isotrf`) are added after them.
   How the route treats miRNAs with identical mature sequences is recorded in `same_sequence` and `counted_in`. UNITAS:
   they count as one, all their reads on one member (the name UNITAS keeps for the sequence); the others have no reads
   (`counted_in` `none`).
+- **`uns['hairpins']`** (#556): the hairpins the route places its reads on, one row for each hairpin that
+  `var['hairpins']` names and no other, so the template beyond a mature's ends is in the object (which 5' and 3'
+  offsets a hairpin allows, the seed of an offset without reads). All columns are text; an empty value is an empty
+  string.
+
+  | Column | Content |
+  | --- | --- |
+  | `hairpin` | the route's name, as in `var['hairpins']` and in the isomiRs' `hairpin` |
+  | `sequence` | the sequence the reads are placed on (DNA); it holds the mature sequence of every feature on the hairpin |
+  | `mirbase_hairpins` | the miRBase hairpin IDs with this sequence, comma-separated (several where a dump keeps one of identical hairpins); empty from MirGeneDB |
+  | `hairpin_accessions` | their MI accessions, in the same order |
+
+  The route's mirGFF3 script writes the table beside the mirGFF3 (`mirgff3.HAIRPIN_COLUMNS`), and
+  `smallrna_mudata.py build --hairpin-table` reads it with format v1's reader. It sits in the modality for the reason
+  `uns['loci']` does (section 3).
 
 ## 3. The `isomir` modality
 

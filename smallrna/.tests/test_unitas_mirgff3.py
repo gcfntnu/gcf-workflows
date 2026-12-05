@@ -9,7 +9,7 @@ import pytest
 
 from test_biocore_route import CLASS_FILES, classes_id, made_before, planned_files
 from test_quant_methods import ROOT, dry_run, rule_block, snakemake
-from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
+from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, HAIRPINS, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
                             SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
                             write_simplified)
 
@@ -63,6 +63,23 @@ def test_features_carry_their_mirbase_identifiers(route):
     assert 'hairpin.fa sha256 ' in (route / 'unitas.mirgff3.gff').read_text()
 
 
+def read_hairpins(path):
+    lines = [line.split('\t') for line in path.read_text().splitlines()]
+    assert tuple(lines[0]) == mirgff3.HAIRPIN_COLUMNS
+    return {row[0]: tuple(row[1:]) for row in lines[1:]}
+
+
+def test_the_hairpin_table_has_every_hairpin_of_the_features_with_the_sequence_reads_are_placed_on(route):
+    """#556: each dump hairpin the features name, in DNA, with the release's hairpins of its sequence (several where the
+    release has identical hairpins; the release's hairpins of other species left out)."""
+    table = read_hairpins(route / 'unitas_hairpins.tsv')
+    feats = read_features(route / 'unitas_mirna_features.tsv')
+    assert list(table) == sorted({h for f in feats.values() for h in f['hairpins'].split(',')}) == sorted(HAIRPINS)
+    assert {h: row[0] for h, row in table.items()} == HAIRPINS
+    assert table['miR-9002'][1:] == ('mmu-mir-9002-1,mmu-mir-9002-2', 'MI9000004,MI9000005')
+    assert table['miR-9001'][1:] == ('mmu-mir-9001', 'MI9000003') and table['miR-9004'][1:] == ('mmu-mir-9004c', 'MI9000008')
+
+
 def test_matures_that_share_a_name_are_features_of_their_own(tmp_path):
     """#571: two matures named alike (miRBase 23.1, rat miR-3084b-3p): IDs by accession, and a read UNITAS labels with
     that name goes to the one it places on."""
@@ -98,6 +115,9 @@ def test_a_mirgenedb_dump_gives_mimat_aliases_only(tmp_path):
     feats = read_features(tmp_path / 'unitas_mirna_features.tsv')
     assert feats['let-7z-5p']['mirbase_accession'] == 'MIMAT0000001' and feats['miR-9001-5p']['mirbase_accession'] == ''
     assert {f['mirbase_name'] for f in feats.values()} == {''} and {f['hairpin_accessions'] for f in feats.values()} == {''}
+    # the hairpins keep their sequences, without miRBase hairpins (#556)
+    table = read_hairpins(tmp_path / 'unitas_hairpins.tsv')
+    assert {h: row[0] for h, row in table.items()} == HAIRPINS and {row[1:] for row in table.values()} == {('', '')}
 
 
 def test_reads_go_to_the_features_unitas_names_them_after(route):
@@ -272,6 +292,9 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--mir-counts data/tmp/smallrna/quant/unitas/mir_counts.tsv' in gff
     assert '--mirbase-hairpins data/ext/mirbase/mus_musculus/release-' in gff and '/fasta/hairpin.fa' in gff
     build = rule_block(output, 'unitas_mudata')
+    # the hairpins the reads are placed on, from the mirGFF3's script to the object (#556)
+    assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in gff
+    assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in build
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     for flag, name in (('--totals', 'totals'), ('--ncrna-features', 'features'), ('--ncrna-counts', 'counts'), ('--trf', 'trf')):
         assert '{} data/tmp/smallrna/quant/unitas/ncrna/{}.tsv'.format(flag, name) in build

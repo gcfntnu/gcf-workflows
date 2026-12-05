@@ -42,13 +42,15 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     # with the project's loci table, from which it writes the isomiRs' loci for the object
     assert words[words.index('--loci') + 1] == 'data/tmp/smallrna/quant/biocore/loci.tsv.gz'
     assert words[words.index('--isomir-loci') + 1] == 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv'
+    # and the hairpins the reads are placed on (#556)
+    assert words[words.index('--hairpin-table') + 1] == 'data/tmp/smallrna/quant/biocore/biocore_hairpins.tsv'
     # the object (#628): the writer on the route's mirGFF3, classes in format v1 and loci, without tRNA fragments
     words = shell_words(output, 'biocore_mudata')
     assert words[2:5] == ['build', '--route', 'biocore'] and words[1].endswith('smallrna/rules/quant/scripts/smallrna_mudata.py')
     assert {words[i]: words[i + 1] for i in range(3, len(words) - 1, 2)} == {
         '--route': 'biocore', '--gff': 'data/tmp/smallrna/quant/biocore/biocore.mirgff3.gff',
         '--features': 'data/tmp/smallrna/quant/biocore/biocore_mirna_features.tsv', '--sample-info': 'data/tmp/sample_info.tsv',
-        '--totals': 'data/tmp/smallrna/quant/biocore/ncrna/totals.tsv',
+        '--hairpin-table': 'data/tmp/smallrna/quant/biocore/biocore_hairpins.tsv', '--totals': 'data/tmp/smallrna/quant/biocore/ncrna/totals.tsv',
         '--ncrna-features': 'data/tmp/smallrna/quant/biocore/ncrna/features.tsv',
         '--ncrna-counts': 'data/tmp/smallrna/quant/biocore/ncrna/counts.tsv',
         '--loci': 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv', '--reference': 'data/tmp/smallrna/quant/biocore/reference.tsv',

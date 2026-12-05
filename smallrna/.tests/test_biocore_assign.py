@@ -511,12 +511,12 @@ def run_mirgff3(tmp_path):
                '--features', tmp_path / 'features.tsv', '--mature', tmp_path / 'mature.fa', '--hairpins', tmp_path / 'hairpin.fa',
                '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--loci', tmp_path / 'loci.tsv.gz',
                '--gff', tmp_path / 'out.gff', '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv',
-               '--isomir-loci', tmp_path / 'isomir_loci.tsv')
+               '--isomir-loci', tmp_path / 'isomir_loci.tsv', '--hairpin-table', tmp_path / 'hairpins.tsv')
 
 
 def test_mirgff3_places_the_mirna_reads_with_the_tables_shares_and_lists_every_mature(tmp_path):
     write_features(tmp_path)
-    write_mirbase(tmp_path)
+    write_mirbase(tmp_path, dict(HAIRPINS, **{'xx-mir-99': ('MI9', 'ACGT' * 20)}))  # a hairpin no mature of the table is on
     shifted = 'GGCA' + MATURE_5P[:-4]  # starts 4 nt before the mature: outside the window
     write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'),
                                            (MATURE_5P + 'A', 2, 'assigned', 'MIMAT1', 'miRNA'),
@@ -549,6 +549,11 @@ def test_mirgff3_places_the_mirna_reads_with_the_tables_shares_and_lists_every_m
         ('xx-let-7a-5p', 'mature', 'xx-let-7a-5p', 'MIMAT1', 'xx-let-7a-5p', 'MIMAT1', MATURE_5P, 'xx-let-7a-1,xx-let-7a-2',
          'xx-let-7a-1,xx-let-7a-2', 'MI1,MI2', '5p', '', 'True')]
     assert dict((r[0], r[1]) for r in read_tsv(tmp_path / 'reference.tsv')[1:])['mirna_release'] == '23.1'
+    # the hairpins the features name, with the sequences the reads are placed on, for the object (#556); the release's
+    # other hairpins are left out
+    assert read_tsv(tmp_path / 'hairpins.tsv') == [tuple(mirgff3.HAIRPIN_COLUMNS),
+                                                   ('xx-let-7a-1', HAIRPINS['xx-let-7a-1'][1], 'xx-let-7a-1', 'MI1'),
+                                                   ('xx-let-7a-2', HAIRPINS['xx-let-7a-2'][1], 'xx-let-7a-2', 'MI2')]
 
 
 def test_mirgff3_stops_on_a_mature_on_none_of_its_hairpins(tmp_path):

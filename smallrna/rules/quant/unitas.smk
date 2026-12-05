@@ -312,7 +312,9 @@ rule unitas_mirgff3:
         mirbase_hairpins = rules.mirbase_hairpin_fasta.output.fasta if UNITAS_MIRNA_DB == 'mirbase' else []
     output:
         gff = join(QUANT_INTERIM, 'unitas', 'unitas.mirgff3.gff'),
-        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv')
+        features = join(QUANT_INTERIM, 'unitas', 'unitas_mirna_features.tsv'),
+        # the hairpins the reads are placed on, for the object's mirna modality (uns['hairpins'], #556)
+        hairpins = join(QUANT_INTERIM, 'unitas', 'unitas_hairpins.tsv')
     params:
         script = src_gcf('scripts/unitas_mirgff3.py'),
         organism = config['organism'],
@@ -320,7 +322,7 @@ rule unitas_mirgff3:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
-        '--gff {output.gff:q} --features {output.features:q} '
+        '--gff {output.gff:q} --features {output.features:q} --hairpin-table {output.hairpins:q} '
         '--tables {input.tables:q} --annotation-matrices {input.matrices:q} --mirbase-hairpins {input.mirbase_hairpins:q}'
 
 # UNITAS's reads per RNA class, ncRNA feature and tRNA fragment, re-assigned from each sample's annotation matrix by
@@ -370,12 +372,13 @@ rule unitas_ncrna:
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs'
+smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs; hairpin sequences in mirna uns'
 
 rule unitas_mudata:
     input:
         gff = rules.unitas_mirgff3.output.gff,
         features = rules.unitas_mirgff3.output.features,
+        hairpins = rules.unitas_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         totals = rules.unitas_ncrna.output.totals,
         ncrna_features = rules.unitas_ncrna.output.features,
@@ -393,7 +396,7 @@ rule unitas_mudata:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
-        '--sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
+        '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
         '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} --output {output:q}'
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA

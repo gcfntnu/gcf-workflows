@@ -52,6 +52,11 @@ LAYER_RULES = collections.OrderedDict([
     ('templated_tails', "placement == 'placed' and iso_snv == 0"),
     ('all_forms', 'every isomiR row')])
 DEFAULT_LAYER = 'templated_tails'
+# The hairpins a route places its reads on (#556), the table each route writes beside its mirGFF3 for the MuData writer
+# (mod['mirna'].uns['hairpins']): the route's name (as the features' `hairpins` and the lines' Parent), the DNA sequence
+# the reads are placed on, and the miRBase hairpins with that sequence and their MI accessions (comma-separated; empty
+# from MirGeneDB).
+HAIRPIN_COLUMNS = ('hairpin', 'sequence', 'mirbase_hairpins', 'hairpin_accessions')
 
 
 def in_layer(layer, row):
@@ -299,6 +304,21 @@ def write(path, rows, samples, database, release, tools, extra_header=()):
                      ('weight', repr(float(row['weight']))), ('route_name', row['route_name']), ('route_hits', row['route_hits'])]
             out.write('\t'.join([escape(row['hairpin']), label, 'ref_miRNA' if canonical else 'isomiR', str(row['start']),
                                  str(row['end']), '.', '+', '.', ';'.join('{}={}'.format(k, escape(v)) for k, v in attrs)]) + '\n')
+
+
+def write_hairpins(path, features, hairpins, identifiers=None):
+    """The table of HAIRPIN_COLUMNS for the hairpins `features` name (their `hairpins` lists), sorted by name: each one's
+    sequence in `hairpins` ({name: DNA sequence}, what isomir_rows() places on) and, for miRBase, its miRBase hairpins in
+    `identifiers` ({name: [(ID, MI accession)]}). ValueError for a named hairpin without a sequence or identifiers."""
+    named = sorted({h for feature in features.values() for h in feature['hairpins']})
+    missing = [h for h in named if not hairpins.get(h) or (identifiers is not None and not identifiers.get(h))]
+    if missing:
+        raise ValueError('hairpins without a sequence{}: {}'.format('' if identifiers is None else ' or miRBase hairpin', missing[:5]))
+    with open(path, 'w') as out:
+        out.write('\t'.join(HAIRPIN_COLUMNS) + '\n')
+        for h in named:
+            ids = [] if identifiers is None else identifiers[h]
+            out.write('\t'.join([h, hairpins[h], ','.join(i for i, _ in ids), ','.join(a for _, a in ids)]) + '\n')
 
 
 def read(path):

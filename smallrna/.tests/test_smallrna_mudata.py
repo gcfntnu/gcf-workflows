@@ -14,7 +14,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from unitas_fixture import EVIDENCE_9001, H9001, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
+from unitas_fixture import EVIDENCE_9001, H9001, HAIRPINS, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import mirgff3  # noqa: E402
@@ -89,14 +89,14 @@ def inputs(base, extra=(), per_sample=None, labels=None, route='unitas', feature
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                reference=base / 'reference.tsv', **write_v1(base, route, features=features))
+                reference=base / 'reference.tsv', hairpin_table=base / 'unitas_hairpins.tsv', **write_v1(base, route, features=features))
 
 
 BUILD_ARGS = ('gff', 'features', 'sample_info', 'totals', 'ncrna_features', 'ncrna_counts', 'trf', 'reference')
 
 
 def build_object(files, route='unitas'):
-    return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route)
+    return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route, hairpins=str(files['hairpin_table']))
 
 
 def build_cli(files, output, **override):
@@ -390,6 +390,54 @@ def unitas_totals_agree(base, mdata):
     reads between miRNAs, never in or out."""
     delivered = pd.read_csv(base / 'mir_counts.tsv', sep='\t', index_col=0)
     np.testing.assert_allclose(_dense(mdata.mod['isomir'].X).sum(axis=1), delivered[list(mdata.obs_names)].to_numpy(dtype=float).sum(axis=0), rtol=1e-12)
+
+
+def test_the_object_has_the_sequences_of_its_hairpins(built, tmp_path):
+    """#556: mod['mirna'].uns['hairpins'], a row per hairpin the features name, with the sequence the reads were placed on
+    (so a placed read's templated part is that sequence at its span) and the release's hairpins; text through the file,
+    an empty value an empty string."""
+    base, mdata = built
+    table = mdata.mod['mirna'].uns['hairpins']
+    assert list(table.columns) == list(mirgff3.HAIRPIN_COLUMNS) and dict(zip(table['hairpin'], table['sequence'])) == HAIRPINS
+    assert table.set_index('hairpin').loc['miR-9002', 'mirbase_hairpins'] == 'mmu-mir-9002-1,mmu-mir-9002-2'
+    sequence = dict(zip(table['hairpin'], table['sequence']))
+    var = mdata.mod['isomir'].var
+    plain = var[(var['placement'] == 'placed') & (var['iso_add3p'] == 0) & (var['iso_snv'] == 0)]
+    assert len(plain) and all(sequence[h][s - 1:e] == r for h, s, e, r in zip(plain['hairpin'], plain['start'], plain['end'], plain['read']))
+    # a MirGeneDB reference gives no miRBase hairpins: empty strings, also after the file
+    fresh = mudata.read_h5mu(base / 'unitas.h5mu')
+    fresh.mod['mirna'].uns['hairpins'] = table.assign(mirbase_hairpins='', hairpin_accessions='')
+    fresh.write(tmp_path / 'mirgenedb.h5mu')
+    back = mudata.read_h5mu(tmp_path / 'mirgenedb.h5mu').mod['mirna'].uns['hairpins']
+    assert list(back['hairpin_accessions']) == [''] * len(table)
+    assert smallrna_mudata.hairpin_errors(fresh.mod['mirna'], fresh.mod['isomir']) == []
+
+
+def change_hairpins(mdata, change):
+    table = mdata.mod['mirna'].uns['hairpins'].copy()
+    mdata.mod['mirna'].uns['hairpins'] = change(table)
+    return ' | '.join(smallrna_mudata.check(mdata))
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda t: t.drop(columns='sequence'), "uns['hairpins'] must be a table with the columns"),
+    (lambda t: t.assign(hairpin_accessions=[None] + list(t['hairpin_accessions'][1:])), "uns['hairpins'] must be text in every cell"),
+    (lambda t: t.iloc[1:], "a row for each hairpin of var['hairpins'] and no other; missing ['let-7z-1']"),
+    (lambda t: pd.concat([t, t.iloc[[0]].assign(hairpin='miR-0000')], ignore_index=True), "extra ['miR-0000']"),
+    (lambda t: pd.concat([t, t.iloc[[0]]], ignore_index=True), "uns['hairpins'] must name each hairpin once"),
+    (lambda t: t.assign(sequence=t['sequence'].str.replace('T', 'U')), "uns['hairpins'] sequences must be DNA"),
+    (lambda t: t.assign(sequence=['A' * 80] + list(t['sequence'][1:])), "matures whose sequence is not in each of their hairpins"),
+    (lambda t: t.assign(hairpin_accessions=['MI9000001,MI9000002,MI1'] + list(t['hairpin_accessions'][1:])), 'one MI accession per miRBase hairpin'),
+])
+def test_each_hairpin_rule_fails(fresh, change, message):
+    assert message in change_hairpins(fresh, change)
+
+
+def test_an_isomir_on_a_hairpin_without_a_row_fails(fresh):
+    set_var(fresh, 'isomir', 'hairpin', ['miR-0000'] + list(fresh.mod['isomir'].var['hairpin'][1:]))
+    assert "var['hairpin'] names hairpins without a row in mirna.uns['hairpins']: ['miR-0000']" in ' | '.join(smallrna_mudata.check(fresh))
+    fresh.mod['mirna'].uns.pop('hairpins')
+    assert "uns['hairpins'] must be a table" in ' | '.join(smallrna_mudata.check(fresh))
 
 
 def test_the_isomir_counts_add_up_to_unitas_own_table(built):
