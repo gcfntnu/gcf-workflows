@@ -279,20 +279,27 @@ def test_the_isomir_table_is_written_in_chunks(built, tmp_path):
     assert mdata.mod['isomir'].n_vars > 3 and whole.read_text() == parts.read_text()
 
 
+# sheet values a reader could type: numbers, booleans, a missing-value word, a comparison, an exponent and a gap
+WRITTEN = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
+
+
+def add_written_columns(sheet):
+    lines = sheet.read_text().splitlines()
+    lines = [lines[0] + ''.join('\t' + k for k in WRITTEN)] + [
+        line + ''.join('\t' + v[i] for v in WRITTEN.values()) for i, line in enumerate(lines[1:3])]
+    sheet.write_text('\n'.join(lines) + '\n')
+
+
 def test_sheet_values_are_kept_as_written_through_the_file(tmp_path):
     """#604: no type is inferred, so values that look like numbers, booleans or missing values come back as written,
     in the shared obs and in each modality's obs, from mudata's and from anndata's reader alike."""
     files = inputs(tmp_path)
-    lines = files['sample_info'].read_text().splitlines()
-    written = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
-    lines = [lines[0] + ''.join('\t' + k for k in written)] + [
-        line + ''.join('\t' + v[i] for v in written.values()) for i, line in enumerate(lines[1:3])]
-    files['sample_info'].write_text('\n'.join(lines) + '\n')
+    add_written_columns(files['sample_info'])
     result = build_cli(files, tmp_path / 'unitas.h5mu')
     assert result.returncode == 0, result.stderr
     mdata = mudata.read_h5mu(tmp_path / 'unitas.h5mu')
     for obs in (mdata.obs, mdata.mod['mirna'].obs, mudata.read_h5ad(tmp_path / 'unitas.h5mu', 'isomir').obs):
-        for column, values in written.items():
+        for column, values in WRITTEN.items():
             assert obs[column].astype(object).tolist() == values, column
     assert smallrna_mudata.check(mdata) == []
 

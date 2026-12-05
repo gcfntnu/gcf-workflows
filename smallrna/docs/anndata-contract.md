@@ -19,6 +19,9 @@ The miRNA axis is the reference's complete set; the isomiR axis is the sequences
 One file keeps them together with one sample table, and each isomiR names its parent miRNA.
 Each modality is an ordinary AnnData, so a reader of one level reads that modality alone
 (`mudata.read_h5ad(path, 'mirna')`); Bioconductor's MuData package reads the file into a MultiAssayExperiment.
+In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) reads one
+modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
+what mudata reads.
 Only the container library `mudata` is needed, not `muon`.
 
 The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the

@@ -71,6 +71,17 @@ jobs:
       run: python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5 mudata==0.4.1
     - name: Test AnnData creation and VSN layer assembly, the MuData object, and joining knowledge-resource sets to it
       run: python -m pytest -q -rs smallrna/.tests/test_create_anndata.py smallrna/.tests/test_smallrna_mudata.py smallrna/.tests/test_smallrna_knowledge.py
+    - name: Read the MuData object in R, in the r-analysis image of docker.config, as mudata reads it (#604)
+      run: |
+        image=$(sed -n 's/^  r-analysis: *//p' docker.config)
+        test -n "$image"
+        docker pull -q "$image"
+        cat > "$RUNNER_TEMP/Rscript" <<EOF
+        #!/bin/sh
+        exec docker run --rm -i --user "\$(id -u):\$(id -g)" -e HOME=/tmp --read-only --tmpfs /tmp -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$PWD:$PWD:ro" "$image" Rscript "\$@"
+        EOF
+        chmod +x "$RUNNER_TEMP/Rscript"
+        MUDATA_RSCRIPT="$RUNNER_TEMP/Rscript" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" smallrna/.tests/test_smallrna_mudata_r.py
 
   report-figures:
     runs-on: ubuntu-latest
