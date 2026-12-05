@@ -94,7 +94,7 @@ A model states only what differs from the defaults, and a `null` removes a defau
   In simulated data the t-statistics differed from an exact fit by up to 6% (median 1%) with a fixed subject term, 2%
   with a batch covariate, and 4% with an uncentred slope; that can change small p-values by up to about a factor of
   two.
-  Whether to fit each contrast exactly instead is open (#564).
+  The engine keeps `contrasts.fit` for now; an exact fit per contrast can be revisited later (#564).
 
 ## Outputs
 
