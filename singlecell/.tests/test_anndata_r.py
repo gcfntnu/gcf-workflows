@@ -106,5 +106,6 @@ def test_the_object_has_the_values_a_reader_could_get_wrong(read):
     assert pd.api.types.is_bool_dtype(adata.var['mt'].dtype) and r['var']['mt']['class'] == 'logical'
     assert r['var']['seqname']['values'] == ['1', '10', 'MT'] and r['var']['gc_content']['values'][1] is None
     assert sp.issparse(adata.X) and adata.X.dtype.kind == 'i'
-    assert list(adata.layers) == ['cellbender'] and sp.issparse(adata.layers['cellbender'])
+    # anndata 0.13 lists X as the layer None
+    assert [k for k in adata.layers.keys() if k is not None] == ['cellbender'] and sp.issparse(adata.layers['cellbender'])
     assert r['layers']['cellbender']['sparse'] and r['layers']['cellbender']['values'] == np.vstack([np.array(CELLBENDER).T] * 2).tolist()
