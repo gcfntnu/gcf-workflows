@@ -56,22 +56,22 @@ OTHER_CLASSES = {'unitas': [('spike-in', '', 4), ('no annotation', 'piRNA cluste
                  'biocore': [('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1), ('no annotation', 'unaligned', 7)]}
 
 
-def write_v1(base, route='unitas', samples=SAMPLES):
+def write_v1(base, route='unitas', samples=SAMPLES, features=FEATURES):
     """The route's classes, ncRNA features and (UNITAS) tRNA fragments, each sample's miRNA class its miRNA reads in the
     mirGFF3. The snoRNA feature has reads in the first sample only."""
     _, gff_samples, rows = mirgff3.read(base / 'unitas.mirgff3.gff')
     mirna = {s: sum(r['counts'].get(j, 0) for r in rows) for j, s in enumerate(gff_samples)}
-    counts = {s: {f[0]: f[5] + (i if k == 0 else 0) for k, f in enumerate(FEATURES) if not (f[1] == 'snoRNA' and i)}
+    counts = {s: {f[0]: f[5] + (i if k == 0 else 0) for k, f in enumerate(features) if not (f[1] == 'snoRNA' and i)}
               for i, s in enumerate(samples)}
     lines = ['sample\tclass\tpart\tcount']
     for s in samples:
         by_class = collections.Counter()
-        for f in FEATURES:
+        for f in features:
             by_class[(f[1], f[2])] += counts[s].get(f[0], 0)
         class_rows = [(MIRNA, '', mirna[s])] + [(c, p, n) for (c, p), n in by_class.items()] + OTHER_CLASSES[route]
         lines += ['{}\t{}\t{}\t{}'.format(s, c, p, mirgff3.number(n)) for c, p, n in class_rows]
     (base / 'totals.tsv').write_text('\n'.join(lines) + '\n')
-    (base / 'features.tsv').write_text('\n'.join(['feature_id\tclass\tcompartment\tgene_id\tname'] + ['\t'.join(f[:5]) for f in FEATURES]) + '\n')
+    (base / 'features.tsv').write_text('\n'.join(['feature_id\tclass\tcompartment\tgene_id\tname'] + ['\t'.join(f[:5]) for f in features]) + '\n')
     (base / 'counts.tsv').write_text('\n'.join(['sample\tfeature_id\tcount'] + [
         '{}\t{}\t{}'.format(s, f, mirgff3.number(n)) for s in samples for f, n in counts[s].items()]) + '\n')
     trf = None
@@ -83,13 +83,13 @@ def write_v1(base, route='unitas', samples=SAMPLES):
     return dict(totals=base / 'totals.tsv', ncrna_features=base / 'features.tsv', ncrna_counts=base / 'counts.tsv', trf=trf)
 
 
-def inputs(base, extra=(), per_sample=None, labels=None, route='unitas'):
+def inputs(base, extra=(), per_sample=None, labels=None, route='unitas', features=FEATURES):
     tables = write_route(base, extra=extra, per_sample=per_sample, labels=labels)
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                reference=base / 'reference.tsv', **write_v1(base, route))
+                reference=base / 'reference.tsv', **write_v1(base, route, features=features))
 
 
 BUILD_ARGS = ('gff', 'features', 'sample_info', 'totals', 'ncrna_features', 'ncrna_counts', 'trf', 'reference')
@@ -477,6 +477,139 @@ def test_the_isomir_table_is_written_in_chunks(built, tmp_path):
     smallrna_mudata.write_isomir_counts(mdata, whole)
     smallrna_mudata.write_isomir_counts(mdata, parts, chunk=3)
     assert mdata.mod['isomir'].n_vars > 3 and whole.read_text() == parts.read_text()
+
+
+def export_cli(h5mu, out, **optional):
+    """`export` with its four required tables in `out` and the optional ones named (class_counts=True, ...); the paths."""
+    paths = {k: out / '{}.tsv'.format(k) for k in ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno')}
+    paths.update({k: out / '{}.tsv'.format(k) for k, v in optional.items() if v})
+    cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'export', str(h5mu)]
+    for k, path in paths.items():
+        cmd += ['--' + k.replace('_', '-'), str(path)]
+    return subprocess.run(cmd, capture_output=True, text=True), paths
+
+
+def read_counts(path):
+    return pd.read_csv(path, sep='\t', index_col=0, float_precision='round_trip')
+
+
+ALL_TABLES = dict.fromkeys(smallrna_mudata.EXPORT_OPTIONAL, True)
+
+
+def test_the_class_ncrna_and_trna_tables_are_the_object(built, tmp_path):
+    """#555: class_counts.tsv is mod['classes'], ncrna_counts.tsv and ncrna_features.tsv mod['ncrna'], the fragment tables
+    mod['trf'] (X and layers['absolute']), and trf_counts.tsv the fragments summed per isoacceptor (#558 layout), so
+    per sample it adds up to the tRNA class."""
+    base, mdata = built
+    result, out = export_cli(base / 'unitas.h5mu', tmp_path, **dict(ALL_TABLES, isomir_loci=False))
+    assert result.returncode == 0, result.stderr
+    classes, ncrna, trf = mdata.mod['classes'], mdata.mod['ncrna'], mdata.mod['trf']
+    for name, mod, X in (('class_counts', classes, classes.X), ('ncrna_counts', ncrna, ncrna.X),
+                         ('trf_fragment_counts', trf, trf.X), ('trf_fragment_absolute', trf, trf.layers['absolute'])):
+        table = read_counts(out[name])
+        assert list(table.index) == list(mod.var_names) and list(table.columns) == list(mdata.obs_names), name
+        assert np.array_equal(table.to_numpy(), _dense(X).T), name
+    assert read_counts(out['class_counts']).index.name == 'class_id' and read_counts(out['trf_fragment_counts']).index.name == 'trf_id'
+    features = pd.read_csv(out['ncrna_features'], sep='\t', index_col=0, keep_default_na=False, dtype=str)
+    assert features.index.name == 'ncrna_id'
+    assert features.equals(ncrna.var[list(smallrna_mudata.NCRNA_COLUMNS)].astype(str).rename_axis('ncrna_id'))
+    trna = read_counts(out['trf_counts'])
+    assert trna.index.name == 'TRNA_ID' and list(trna.index) == ['mt-Tf', 'tRNA-Glu-CTC', 'tRNA-Gly-GCC']
+    assert trna.to_numpy().tolist() == [[4.5, 4.5], [10.5, 11.5], [6, 6]]
+    assert np.allclose(trna.sum(axis=0), _dense(classes[:, ['tRNA|nuclear', 'tRNA|mitochondrial']].X).sum(axis=1))
+    families = read_counts(out['misc_rna_families'])
+    assert list(families.index) == ['Y_RNA', '7SK', '7SL', 'other'] and families.to_numpy().sum() == 0  # no misc ncRNA
+    assert not (tmp_path / 'isomir_loci.tsv').exists()
+
+
+# misc ncRNA features (#379, #423): RNY5 without a symbol (named by its gene ID, as biocore 2.0 names it), a Y_RNA gene,
+# 7SK, 7SL by the Rfam family name, and one of no family
+MISC = [('misc ncRNA|ENSG00000286171', 'misc ncRNA', 'nuclear', 'ENSG00000286171', 'ENSG00000286171', 1.5),
+        ('misc ncRNA|ENSG00000199200', 'misc ncRNA', 'nuclear', 'ENSG00000199200', 'Y_RNA', 3),
+        ('misc ncRNA|ENSG00000283293', 'misc ncRNA', 'nuclear', 'ENSG00000283293', 'RN7SK', 2),
+        ('misc ncRNA|ENSG00000196274', 'misc ncRNA', 'nuclear', 'ENSG00000196274', 'Metazoa_SRP', 0.25),
+        ('misc ncRNA|ENSG00000277209', 'misc ncRNA', 'nuclear', 'ENSG00000277209', 'RPPH1', 1)]
+
+
+def test_misc_rna_families_are_the_misc_ncrna_features_by_family(tmp_path):
+    """#379 from the object: the misc ncRNA features by family, Y RNA by gene ID before the name (a Y RNA gene without
+    a symbol); the families add up to the misc ncRNA class."""
+    files = inputs(tmp_path, features=FEATURES + MISC)
+    build_object(files).write(tmp_path / 'unitas.h5mu')
+    result, out = export_cli(tmp_path / 'unitas.h5mu', tmp_path, misc_rna_families=True, class_counts=True)
+    assert result.returncode == 0, result.stderr
+    families = read_counts(out['misc_rna_families'])
+    assert families.index.name == 'family' and list(families.index) == ['Y_RNA', '7SK', '7SL', 'other']
+    assert families[SAMPLES[0]].tolist() == [4.5, 2, 0.25, 1]
+    assert families.sum(axis=0).tolist() == read_counts(out['class_counts']).loc['misc ncRNA|nuclear'].tolist()
+
+
+def test_a_table_the_object_cannot_give_stops_the_export_before_it_writes(tmp_path):
+    """The tRNA tables need the trf modality, isomir_loci.tsv mod['isomir'].uns['loci']: a biocore-shaped object without
+    them stops, and no table is written."""
+    files = inputs(tmp_path, route='biocore')
+    build_object(files, route='biocore').write(tmp_path / 'biocore.h5mu')
+    for asked, lacking in (({'trf_counts': True}, 'no trf modality for trf_counts.tsv'),
+                           ({'isomir_loci': True}, "no mod['isomir'].uns['loci'] for isomir_loci.tsv")):
+        out = tmp_path / next(iter(asked))
+        out.mkdir()
+        result, _ = export_cli(tmp_path / 'biocore.h5mu', out, class_counts=True, **asked)
+        assert result.returncode != 0 and lacking in result.stderr, result.stderr
+        assert list(out.iterdir()) == []
+    result, out = export_cli(tmp_path / 'biocore.h5mu', tmp_path, class_counts=True, ncrna_counts=True, ncrna_features=True,
+                             misc_rna_families=True)
+    assert result.returncode == 0, result.stderr
+    assert 'no annotation|unaligned' in read_counts(out['class_counts']).index
+
+
+def test_isomir_loci_is_the_objects_loci_table(tmp_path):
+    """#628: isomir_loci.tsv is mod['isomir'].uns['loci'] as is, with a column beyond the contract's (#639 review)."""
+    files = inputs(tmp_path, route='biocore')
+    mdata = build_object(files, route='biocore')
+    stored = loci_of(mdata).assign(source='bowtie2')
+    mdata.mod['isomir'].uns['loci'] = stored
+    mdata.write(tmp_path / 'biocore.h5mu')
+    result, out = export_cli(tmp_path / 'biocore.h5mu', tmp_path, isomir_loci=True)
+    assert result.returncode == 0, result.stderr
+    loci = pd.read_csv(out['isomir_loci'], sep='\t', dtype=str, keep_default_na=False)
+    assert list(loci.columns) == list(smallrna_mudata.LOCI_COLUMNS) + ['source']
+    assert loci.to_numpy().tolist() == stored.astype(str).to_numpy().tolist()
+
+
+def test_loci_set_to_none_are_no_loci_for_the_export(tmp_path):
+    """#639 review: uns['loci'] None passes the validator as no loci, so asking for isomir_loci.tsv stops before writing."""
+    files = inputs(tmp_path, route='biocore')
+    mdata = build_object(files, route='biocore')
+    mdata.mod['isomir'].uns['loci'] = None
+    out = tmp_path / 'out'
+    out.mkdir()
+    names = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'isomir_loci')
+    with pytest.raises(smallrna_mudata.ExportError, match=r"no mod\['isomir'\].uns\['loci'\] for isomir_loci.tsv"):
+        smallrna_mudata.export(mdata, *(str(out / (name + '.tsv')) for name in names[:4]), isomir_loci=str(out / 'isomir_loci.tsv'))
+    assert list(out.iterdir()) == []
+
+
+def test_isoacceptor_rows_of_trna_features():
+    """trf_counts.tsv rows: a nuclear tRNA's isoacceptor; a mitochondrial tRNA by name (rat's GenBank accession, #627),
+    by gene ID without a name; a nuclear name of another form stops."""
+    assert smallrna_mudata.isoacceptor('tRNA-iMet-CAT-1-1', '', 'nuclear') == 'tRNA-iMet-CAT'
+    assert smallrna_mudata.isoacceptor('tRNA-Undet-NNN-1-1', '', 'nuclear') == 'tRNA-Undet-NNN'
+    assert smallrna_mudata.isoacceptor('AY172581.1', 'ENSRNOG00000029070', 'mitochondrial') == 'AY172581.1'
+    assert smallrna_mudata.isoacceptor('', 'ENSMUSG00000064336', 'mitochondrial') == 'ENSMUSG00000064336'
+    with pytest.raises(smallrna_mudata.ExportError, match="cannot place the nuclear tRNA 'Trna-x'"):
+        smallrna_mudata.isoacceptor('Trna-x', '', 'nuclear')
+
+
+@pytest.mark.parametrize('name, gene_id, expected', [
+    ('RNY1', 'ENSG00000201098', 'Y_RNA'), ('Rny3', '', 'Y_RNA'), ('Y_RNA', 'ENSG00000199200', 'Y_RNA'),
+    ('ENSG00000286171', 'ENSG00000286171', 'Y_RNA'),  # RNY5: no symbol, named by its gene ID
+    ('Rny1', 'ENSMUSG00000138036.1', 'Y_RNA'),  # a versioned ID
+    ('RN7SK', '', '7SK'), ('7SK', '', '7SK'), ('RN7SL1', '', '7SL'), ('Metazoa_SRP', '', '7SL'), ('Rn7s1', '', '7SL'),
+    ('RPPH1', '', 'other'), ('VTRNA1-1', '', 'other'), ('', '', 'other')])
+def test_misc_ncrna_family_by_y_rna_gene_then_name_prefix(name, gene_id, expected):
+    """#379: Y RNA by gene ID first (rna_classes.Y_RNA_GENES), then by name prefix, the first match counting."""
+    import rna_classes
+    assert smallrna_mudata.family(name, gene_id, rna_classes.Y_RNA_GENES) == expected
 
 
 # sheet values a reader could type: numbers, booleans, a missing-value word, a comparison, an exponent and a gap

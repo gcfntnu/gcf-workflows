@@ -353,8 +353,17 @@ modalities sharing `obs`.
   `unitas.h5mu`, written only when it passes the validator.
 - Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1), and delivered as
   `bfq/exprs/unitas.h5mu`.
-- `unitas_export` (`smallrna_mudata.py export`): the delivered `mir_counts.tsv` (`mod['mirna'].X` of every feature
-  whose `counted_in` is not `none`), `mir_features.tsv` (`mod['mirna'].var`), `isomir_counts.tsv` and
-  `isomir_counts_anno.tsv` (`mod['isomir']`), from a valid object (#560). The report's PCA and highly-expressed
-  figures read `mod['mirna']`.
+- `unitas_export` (`smallrna_mudata.py export`): the tables for delivery, from a valid object (#560, #555), a row per
+  feature and a column per sample:
+  - `mir_counts.tsv` (`mod['mirna'].X` of every feature whose `counted_in` is not `none`), `mir_features.tsv`
+    (`mod['mirna'].var`), `isomir_counts.tsv` and `isomir_counts_anno.tsv` (`mod['isomir']`);
+  - `class_counts.tsv` (`mod['classes']`), `ncrna_counts.tsv` and `ncrna_features.tsv` (`mod['ncrna']`);
+  - `misc_rna_families.tsv`: the misc ncRNA features by family (Y RNA, 7SK, 7SL, other, by gene name), Y RNA genes
+    without a Y RNA name by gene ID; the families add up to the misc ncRNA class;
+  - `trf_counts.tsv`: the tRNA fragments summed per isoacceptor, a mitochondrial tRNA by its name; it adds up to the
+    tRNA class. `trf_fragment_counts.tsv` and `trf_fragment_absolute.tsv`: `mod['trf']`'s X and `layers['absolute']`.
+
+  biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
+  (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The
+  report's PCA and highly-expressed figures read `mod['mirna']`.
 - What UNITAS's counting leaves in the object, and what the placement limits: [UNITAS counting limitations](../README.md#unitas-counting-limitations) (#561).

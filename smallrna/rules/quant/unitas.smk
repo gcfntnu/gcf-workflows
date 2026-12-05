@@ -396,9 +396,10 @@ rule unitas_mudata:
         '--sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
         '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} --output {output:q}'
 
-# The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560): miRNA counts
-# per feature (the default rule), the feature table, and the isomiRs with their placement. UNITAS's own tables
-# (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output.
+# The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
+# counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the
+# ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
+# UNITAS's own tables (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output.
 rule unitas_export:
     input:
         rules.unitas_mudata.output
@@ -406,14 +407,25 @@ rule unitas_export:
         mir_counts = join(QUANT_INTERIM, 'unitas', 'export', 'mir_counts.tsv'),
         mir_features = join(QUANT_INTERIM, 'unitas', 'export', 'mir_features.tsv'),
         isomir_counts = join(QUANT_INTERIM, 'unitas', 'export', 'isomir_counts.tsv'),
-        isomir_anno = join(QUANT_INTERIM, 'unitas', 'export', 'isomir_counts_anno.tsv')
+        isomir_anno = join(QUANT_INTERIM, 'unitas', 'export', 'isomir_counts_anno.tsv'),
+        class_counts = join(QUANT_INTERIM, 'unitas', 'export', 'class_counts.tsv'),
+        ncrna_counts = join(QUANT_INTERIM, 'unitas', 'export', 'ncrna_counts.tsv'),
+        ncrna_features = join(QUANT_INTERIM, 'unitas', 'export', 'ncrna_features.tsv'),
+        misc_rna_families = join(QUANT_INTERIM, 'unitas', 'export', 'misc_rna_families.tsv'),
+        trf_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_counts.tsv'),
+        trf_fragment_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_counts.tsv'),
+        trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv')
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
-        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q}'
+        '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} '
+        '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
+        '--misc-rna-families {output.misc_rna_families:q} '
+        '--trf-counts {output.trf_counts:q} --trf-fragment-counts {output.trf_fragment_counts:q} '
+        '--trf-fragment-absolute {output.trf_fragment_absolute:q}'
 
 # The route's mirGFF3 as mirtop reads it (#549, scripts/unitas_mirtop.py), for a miRBase dump: miRBase Name and Parent
 # (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on
