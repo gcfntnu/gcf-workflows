@@ -53,6 +53,8 @@ read_args <- function(argv) {
       problems <- c(problems, sprintf('unknown flag --%s (flags: %s)', m[2], paste(c(IO, MODEL), collapse = ', ')))
     } else if (!is.null(args[[m[2]]])) {
       problems <- c(problems, sprintf('--%s is given twice', m[2]))
+    } else if (m[3] == '') {
+      problems <- c(problems, sprintf('--%s has an empty value: leave the flag out instead', m[2]))
     } else {
       args[[m[2]]] <- m[3]
     }
@@ -81,6 +83,7 @@ number <- function(key, lower, upper = Inf, integer = FALSE, open = FALSE) {
 }
 
 args <- read_args(commandArgs(trailingOnly = TRUE))
+engine_path <- normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(trailingOnly = FALSE), value = TRUE)[1]))
 
 # --- the model's values ---------------------------------------------------------------------------------------------
 problems <- character()
@@ -103,16 +106,19 @@ if (!is.null(args$formula) && length(as_list(args$covariates)))
 fail_all(problems)
 
 # --- inputs ---------------------------------------------------------------------------------------------------------
-read_tsv <- function(path, row_names = FALSE) {
+read_tsv <- function(path) {
   if (!file.exists(path)) fail(path, ': no such file')
-  read.delim(path, colClasses = 'character', check.names = FALSE, quote = '', comment.char = '', na.strings = character(),
-             row.names = if (row_names) 1 else NULL)
+  # the workflow's tables are written by pandas: a field holding a quote, tab or line break is quoted, quotes doubled
+  read.delim(path, colClasses = 'character', check.names = FALSE, quote = '"', comment.char = '', na.strings = character())
 }
 sheet <- read_tsv(args$samples)
 if (!'Sample_ID' %in% names(sheet)) fail(args$samples, ': no Sample_ID column')
 if (anyDuplicated(sheet$Sample_ID)) fail(args$samples, ': Sample_ID ', sheet$Sample_ID[anyDuplicated(sheet$Sample_ID)], ' is there twice')
-counts_text <- read_tsv(args$counts, row_names = TRUE)
-counts <- matrix(suppressWarnings(as.numeric(as.matrix(counts_text))), nrow = nrow(counts_text), dimnames = dimnames(counts_text))
+counts_text <- read_tsv(args$counts)
+twice <- c(names(counts_text)[duplicated(names(counts_text))], counts_text[[1]][duplicated(counts_text[[1]])])
+if (length(twice)) fail(args$counts, ': ', paste(unique(twice), collapse = ', '), ' there twice')
+counts <- matrix(suppressWarnings(as.numeric(as.matrix(counts_text[-1]))), nrow = nrow(counts_text),
+                 dimnames = list(counts_text[[1]], names(counts_text)[-1]))
 if (any(!is.finite(counts)) || any(counts < 0)) fail(args$counts, ': counts must be finite numbers, 0 or more')
 features <- read_tsv(args$features)
 if (!all(c('mirna_id', 'counted_in') %in% names(features))) fail(args$features, ': needs mirna_id and counted_in columns')
@@ -138,7 +144,9 @@ if (args$condition %in% covariates) fail('--covariates cannot hold the condition
 
 typed <- sheet
 typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
-typed[[args$condition]] <- sheet[[args$condition]]   # levels as text
+# a column whose values are all numbers is read as numbers (a covariate then is a slope); IDs, levels and blocks stay text
+typed$Sample_ID <- sheet$Sample_ID
+typed[[args$condition]] <- sheet[[args$condition]]
 if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
 keep <- rep(TRUE, nrow(sheet))
 excluded <- as_list(args$exclude)
@@ -199,22 +207,28 @@ for (v in setdiff(design_variables, args$condition)) {
   if (anyNA(data[[v]]) || any(data[[v]] == '', na.rm = TRUE))
     fail(sprintf("'%s' has no value for %s", v, paste(ids[is.na(data[[v]]) | data[[v]] %in% ''], collapse = ', ')))
 }
-data$.condition <- condition
 rest_terms <- vapply(rest, function(x) if (grepl('^`', x) || !x %in% names(data)) x else sprintf('`%s`', x), '')
-design_formula <- as.formula(paste('~ 0 + .condition', paste(c('', rest_terms), collapse = ' + ')))
+condition_var <- tail(make.unique(c(names(data), '.condition')), 1)  # a name no sample-sheet column has
+data[[condition_var]] <- condition
+design_formula <- as.formula(paste(sprintf('~ 0 + `%s`', condition_var), paste(c('', rest_terms), collapse = ' + ')))
 design <- tryCatch(model.matrix(design_formula, data = data), error = function(e) fail('the design: ', conditionMessage(e)))
-condition_columns <- paste0('.condition', levels(condition))
-colnames(design)[match(condition_columns, colnames(design))] <- levels(condition)
+# The condition's columns are found by their term, not by name, and every coefficient gets an internal name: a level
+# such as batchb2 can then share its name with a covariate's column without either being tested in the other's place.
+condition_columns <- which(attr(design, 'assign') == 1)
+if (length(condition_columns) != nlevels(condition)) fail('the design: the condition does not have a column per level')
+column_labels <- colnames(design)
+column_labels[condition_columns] <- levels(condition)
+colnames(design) <- sprintf('coef%d', seq_len(ncol(design)))
 not_estimable <- nonEstimable(design)
-if (!is.null(not_estimable)) fail('the design cannot be estimated: ', paste(not_estimable, collapse = ', '), ' depend on other columns')
+if (!is.null(not_estimable))
+  fail('the design cannot be estimated: ', paste(column_labels[match(not_estimable, colnames(design))], collapse = ', '), ' depend on other columns')
 if (nrow(design) <= ncol(design)) fail(sprintf('the design has %d columns for %d samples: no residual degrees of freedom', ncol(design), nrow(design)))
 
 # --- contrasts ------------------------------------------------------------------------------------------------------
-others <- setdiff(colnames(design), levels(condition))
+level_weight <- function(i) replace(numeric(ncol(design)), condition_columns[i], 1)  # level i's coefficient
 if (is.null(args$contrasts)) {
-  contrast_names <- paste(setdiff(levels(condition), args$ref_level), '-', args$ref_level)
-  contrast_matrix <- sapply(setdiff(levels(condition), args$ref_level), function(l) (colnames(design) == l) - (colnames(design) == args$ref_level))
-  contrast_matrix <- matrix(contrast_matrix, nrow = ncol(design), dimnames = list(colnames(design), contrast_names))
+  contrast_names <- paste(levels(condition)[-1], '-', args$ref_level)
+  weights <- lapply(seq_len(nlevels(condition))[-1], function(i) level_weight(i) - level_weight(1))
 } else {
   contrast_names <- as_list(args$contrasts)
   # a contrast names levels as R names; a level that is not one (CTRL/G1, 2-weeks) can only be the default contrasts'
@@ -227,14 +241,19 @@ if (is.null(args$contrasts)) {
                                                            sprintf("is not a level of '%s'", args$condition))),
                if (length(unnamed)) sprintf('(the levels %s are not R names, so a contrast cannot name them)', paste(unnamed, collapse = ', '))))
   }
-  named_levels <- ifelse(make.names(levels(condition)) == levels(condition), levels(condition), sprintf('..level%d', seq_along(levels(condition))))
-  placeholders <- c(named_levels, sprintf('..column%d', seq_along(others)))
-  contrast_matrix <- tryCatch(makeContrasts(contrasts = contrast_names, levels = placeholders),
-                              error = function(e) fail('--contrasts: ', conditionMessage(e)))
-  rownames(contrast_matrix) <- c(levels(condition), others)
-  contrast_matrix <- contrast_matrix[colnames(design), , drop = FALSE]
-  colnames(contrast_matrix) <- contrast_names
+  if (anyDuplicated(contrast_names)) fail('--contrasts: ', contrast_names[anyDuplicated(contrast_names)], ' is there twice')
+  # each contrast is evaluated with only the levels bound, each to its own coefficient (as makeContrasts does)
+  levels_env <- new.env(parent = baseenv())
+  for (i in seq_len(nlevels(condition))) if (make.names(levels(condition)[i]) == levels(condition)[i]) assign(levels(condition)[i], level_weight(i), envir = levels_env)
+  weights <- lapply(contrast_names, function(x) {
+    w <- tryCatch(eval(parse(text = x)[[1]], levels_env), error = function(e) fail('--contrasts: ', x, ': ', conditionMessage(e)))
+    if (!is.numeric(w) || length(w) != ncol(design) || any(!is.finite(w)) || all(w == 0))
+      fail('--contrasts: ', x, ': not a weighted combination of levels')
+    if (abs(sum(w)) > 1e-8) fail(sprintf('--contrasts: %s: not a difference between levels (its weights sum to %g)', x, sum(w)))
+    w
+  })
 }
+contrast_matrix <- matrix(unlist(weights), nrow = ncol(design), dimnames = list(colnames(design), contrast_names))
 
 # --- counts, filter, normalization, fit -----------------------------------------------------------------------------
 countable <- features$mirna_id[features$counted_in == 'all']
@@ -280,13 +299,14 @@ record <- list(
   inputs = list(counts = args$counts, features = args$features, samples = args$samples),
   samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),
-  design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(colnames(design)), block = args$block, block_handling = block_handling,
+  design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), block = args$block, block_handling = block_handling,
                 consensus_correlation = if (!is.null(fit$correlation)) fit$correlation else NULL),
   contrasts = I(contrast_names),
   features = list(in_table = nrow(counts), countable = nrow(tested), tested = nrow(y),
                   significant = as.list(setNames(vapply(tables, function(t) sum(t$significant), 0L), contrast_names))),
   library_size = list(definition = 'column sums of the counted miRNA matrix, before filtering', values = as.list(library_size)),
   norm_factors = as.list(setNames(y$samples$norm.factors, ids)),
+  engine = list(path = engine_path, md5 = unname(tools::md5sum(engine_path))),
   versions = list(R = R.version.string, edgeR = as.character(packageVersion('edgeR')), limma = as.character(packageVersion('limma')),
                   voomLmFit = voom_from))
 writeLines(toJSON(record, auto_unbox = TRUE, pretty = TRUE, digits = NA, null = 'null'), args$record)

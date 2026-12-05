@@ -49,10 +49,9 @@ A model states only what differs from the defaults, and a `null` removes a defau
 
 ## What it tests
 
-- **Counts:** the route's delivered miRNA tables (`quant/<route>/export/mir_counts.tsv` and `mir_features.tsv`), for
-  `quant.method`'s route.
+- **Counts:** the route's delivered miRNA tables (`quant/<route>/export/mir_counts.tsv` and `mir_features.tsv`).
   Only routes that export these tables from a validated object have them: today `unitas`.
-  Another route stops the analysis call with a message.
+  `quant.method` must select exactly one such route; none, or several, stops the analysis call with a message.
 - **Features:** those that can be counted in the matrix (`counted_in` `all`).
   An arm feature (`all_forms`) has zeros there that are not measurements, so it is left out.
 - **Library size:** a sample's total in the counted miRNA matrix (`X` of the `mirna` modality, the column sums of
@@ -61,6 +60,8 @@ A model states only what differs from the defaults, and a `null` removes a defau
   miRNAs only.
 - **Samples:** the sample sheet (`sample_info.tsv`) after `exclude` and `subset`.
   `subset` is an R expression on the sheet's columns.
+  A column whose values are all numbers is read as numbers, so a covariate such as `age` is a slope; `Sample_ID`, the
+  condition and the block stay text.
 - **Design:** `~ 0 + condition + covariates`, or `~ 0 + condition` plus the other terms of `formula`, so each level of
   the condition has its own column and contrasts are differences between levels.
   A formula term that combines the condition with another variable (`Sample_Group:batch`) stops the job.
@@ -70,7 +71,8 @@ A model states only what differs from the defaults, and a `null` removes a defau
     (`voomLmFit(block=)`), and recorded;
   - otherwise the job stops: a design that mixes the two is not decided yet.
 - **Contrasts:** without `contrasts`, every level against `ref_level`.
-  A contrast names levels as R names (`treated - control`, `(low + high)/2 - control`).
+  A contrast names levels as R names (`treated - control`, `(low + high)/2 - control`), and its weights must sum
+  to 0: it is a difference between levels.
   A level that is not an R name, such as `CTRL/G1` or `2-weeks`, can only be compared through the default contrasts.
 - **Fit:** limma-voom with `voomLmFit` (edgeR's, or limma's where it has one), then `eBayes`, or `treat` when `lfc` is
   above 0.
@@ -85,10 +87,10 @@ Per model, in `<interim>/smallrna/analysis/de/<route>/<model>/`:
 - `volcano.pdf`: a page per contrast.
 - `record.json`: the arguments, the samples used and left out, the design formula and columns, the block handling and
   correlation, the feature counts (in the table, countable, tested, significant), the library sizes, the
-  normalization factors and the R, edgeR and limma versions.
+  normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.
 - `de.log`: the engine's messages.
 
-A changed model or default reruns that model's job only.
+A changed model or default reruns that model's job only; a changed engine (`de.R`) reruns every model's.
 
 ## Running the engine alone
 
@@ -103,11 +105,11 @@ Rscript de.R --name=paired --counts=mir_counts.tsv --features=mir_features.tsv -
 
 It stops with a message on:
 
-- a flag that is not exactly one of its own, or that is given twice;
+- a flag that is not exactly one of its own, that is given twice, or that has an empty value;
 - a value it does not support, or a number that is not finite;
 - a column the sheet does not have, or a design variable without a value for a used sample;
 - a reference level or contrast level without samples after `subset` and `exclude`;
-- samples that differ between the counts and the sheet;
+- samples that differ between the counts and the sheet, or a sample or feature that is in the counts twice;
 - a design that cannot be estimated or leaves no residual degrees of freedom;
 - fewer than two features after filtering.
 

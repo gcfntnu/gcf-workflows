@@ -2,6 +2,7 @@
 smallrna/analysis/scripts/de.R on synthetic counts (with DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite, as in
 the sartools image the entry runs)."""
 import csv
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -78,12 +79,19 @@ def test_production_neither_reads_models_nor_plans_an_analysis(tmp_path):
     ('a:\n  ref_level: x\n', lambda s: s.update(models={'a': {'ref_level': 'y'}}),
      'model a defined both in models: of the configuration and in models.yaml (models_file): keep one'),
     ('a:\n  ref_level: x\n  results: elsewhere.tsv\n', None, 'model a: results is set by the rule itself, not by a model'),
-    ('a:\n  ref_level: x\n', lambda s: s['quant'].update(method='mirge3'), 'de: quant.method mirge3 has no delivered miRNA tables'),
+    ('a:\n  ref_level: x\n', lambda s: s['quant'].update(method='mirge3'),
+     'de: quant.method mirge3 selects 0 routes with delivered miRNA tables (an <route>_export rule; none): the analysis needs exactly one'),
 ])
 def test_a_model_error_stops_the_analysis_call(tmp_path, models, update, message):
     code, output = snakemake(project(tmp_path, models, update), 'de_all')
     assert code != 0
     assert message in output
+
+
+def test_the_route_comes_from_the_parsed_selection(tmp_path):
+    code, output = snakemake(project(tmp_path, 'a:\n  ref_level: x\n', lambda s: s['quant'].update(method=' mirge3 , unitas')), 'de_all')
+    assert code == 0, output
+    assert '--counts=data/tmp/smallrna/quant/unitas/export/mir_counts.tsv' in output
 
 
 # --- the engine -------------------------------------------------------------------------------------------------------
@@ -272,9 +280,90 @@ def test_a_used_sample_without_a_condition_value_stops(tmp_path):
 
 
 @needs_r
-def test_flags_must_be_exact_and_given_once(tmp_path):
+def test_flags_must_be_exact_given_once_and_not_empty(tmp_path):
     data = write_data(tmp_path / 'd', paired())
     code, err = engine(data, raw=['--ref_level', 'control'])
     assert code == 1 and "'--ref_level' is not --<key>=<value>" in err
     code, err = engine(data, raw=['--alpha=0.05', '--alpha=0.1'])
     assert code == 1 and '--alpha is given twice' in err
+    code, err = engine(data, ref_level='control', exclude='')
+    assert code == 1 and '--exclude has an empty value: leave the flag out instead' in err
+
+
+def rename_level(data, old, new):
+    sheet = (data / 'sample_info.tsv').read_text().replace(f'\t{old}\t', f'\t{new}\t')
+    (data / 'sample_info.tsv').write_text(sheet)
+
+
+@needs_r
+@pytest.mark.parametrize('level', ['batchb2', '..column1', 'coef3'])
+def test_a_level_named_like_a_design_column_tests_the_same_coefficients(tmp_path, level):
+    """A condition level that shares its name with a covariate's column (batchb2), an internal coefficient name or a
+    former placeholder gives the same results as when it is called treated."""
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, out='treated', ref_level='control', covariates='batch')
+    assert code == 0, err
+    expected = [(r['mirna_id'], r['logFC'], r['P.Value']) for r in outputs(data, 'treated')[0]]
+    rename_level(data, 'treated', level)
+    for out, contrasts in (('default', None), ('explicit', f'{level} - control')):
+        code, err = engine(data, out=out, ref_level='control', covariates='batch', contrasts=contrasts)
+        assert code == 0, err
+        rows, record = outputs(data, out)
+        assert record['design']['columns'] == ['control', level, 'batchb2']
+        assert [(r['mirna_id'], r['logFC'], r['P.Value']) for r in rows] == expected
+
+
+@needs_r
+def test_a_contrast_must_be_a_difference_between_levels(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    code, err = engine(data, ref_level='control', contrasts='treated')
+    assert code == 1 and '--contrasts: treated: not a difference between levels (its weights sum to 1)' in err
+    code, err = engine(data, ref_level='control', contrasts='treated - control,treated - control')
+    assert code == 1 and '--contrasts: treated - control is there twice' in err
+
+
+@needs_r
+def test_a_block_column_named_like_the_internal_condition_stays_a_fixed_term(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    sheet = (data / 'sample_info.tsv').read_text().replace('\tsubject\t', '\t.condition\t')
+    (data / 'sample_info.tsv').write_text(sheet)
+    code, err = engine(data, ref_level='control', block='.condition')
+    assert code == 0, err
+    _, record = outputs(data)
+    assert record['design']['block_handling'] == 'fixed term' and len(record['design']['columns']) == 7
+
+
+@needs_r
+def test_quoted_fields_are_read_as_pandas_writes_them(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    rename_level(data, 'control', '"say ""hi"""')  # pandas' to_csv quotes a field holding a quote and doubles it
+    code, err = engine(data, ref_level='say "hi"')
+    assert code == 0, err
+    assert outputs(data)[1]['contrasts'] == ['treated - say "hi"']
+
+
+@needs_r
+def test_sample_ids_stay_text_in_subset(tmp_path):
+    data = write_data(tmp_path / 'd', [(f'{i:02d}',) + d[1:] for i, d in enumerate(paired(), 1)])
+    code, err = engine(data, ref_level='control', subset="Sample_ID != '01' & Sample_ID != '02'")
+    assert code == 0, err
+    assert outputs(data)[1]['samples']['removed_by_subset'] == ['01', '02']
+
+
+@needs_r
+def test_a_count_column_or_feature_given_twice_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    lines = (data / 'mir_counts.tsv').read_text().splitlines()
+    (data / 'mir_counts.tsv').write_text('\n'.join([lines[0].replace('S02', 'S01')] + lines[1:]) + '\n')
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and 'mir_counts.tsv: S01 there twice' in err
+    (data / 'mir_counts.tsv').write_text('\n'.join(lines + [lines[1]]) + '\n')
+    code, err = engine(data, ref_level='control')
+    assert code == 1 and 'mir_counts.tsv: mir-0 there twice' in err
+
+
+@needs_r
+def test_the_record_names_the_engine(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    assert engine(data, ref_level='control')[0] == 0
+    assert outputs(data)[1]['engine'] == {'path': str(ENGINE), 'md5': hashlib.md5(ENGINE.read_bytes()).hexdigest()}
