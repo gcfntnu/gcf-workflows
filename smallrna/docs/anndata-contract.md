@@ -23,9 +23,9 @@ In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../
 tested reader: it reads one modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
 each modality's obs, var, X and layers as mudata does. anndataR's SingleCellExperiment conversion of the result makes
 column names syntactic (`Project ID` becomes `Project.ID`); the values stay as written.
-Bioconductor's MuData package does not read the file yet: its release for R 4.5 (1.14) stops at the
-`nullable-string-array` encoding in which anndata 0.13 stores text sample columns. Upstream MuData reads that encoding
-from 1.17 (in development).
+Bioconductor's MuData package does not read the file under R 4.5, the R of the `r-analysis` image: MuData 1.14.0
+(Bioconductor 3.22) stops at the `nullable-string-array` encoding in which anndata 0.13 stores text sample columns.
+MuData 1.18.0 (Bioconductor 3.24, R 4.6) has code for that encoding; reading the object with it is untested.
 Only the container library `mudata` is needed, not `muon`.
 
 The object holds what downstream analysis needs: counts, the sample design, library sizes, the annotation of the
