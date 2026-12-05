@@ -1,0 +1,278 @@
+"""biocore 2.0's scripts (#624) on synthetic data: the collapse, the assignment of each sequence from featureCounts'
+per-alignment SAM (usable records, miRNA first, added sequences, majority-structured across loci, mitochondrial
+overlap, hairpin), and the project's tables with shared reads split by one rule for all samples (#554)."""
+import csv
+import gzip
+import subprocess
+import sys
+from pathlib import Path
+
+import pytest
+
+ROOT = Path(__file__).resolve().parents[2]
+SCRIPTS = ROOT / 'smallrna/rules/quant/scripts'
+sys.path.insert(0, str(SCRIPTS))
+
+import biocore_assign  # noqa: E402
+import rna_classes  # noqa: E402
+
+READ = 'TGAGGTAGTAGGTTGTATAGTT'  # 22 nt
+TRNA_READ = 'GCATTGGTGGTTCAGTGGTAGAATTCTCGCCTCCA'  # ends in CCA
+# feature: (name, biotype, added, mature accession, reference, start, end)
+FEATURES = {
+    'MIMAT1@MI1': ('xx-let-7a-5p', 'mature_miRNA', '0', 'MIMAT1', '9', 101, 122),
+    'MIMAT1@MI2': ('xx-let-7a-5p', 'mature_miRNA', '0', 'MIMAT1', '11', 501, 522),
+    'MIMAT2@MI1': ('xx-let-7a-3p', 'mature_miRNA', '0', 'MIMAT2', '9', 140, 161),
+    'GMIR1': ('MIR1', 'miRNA', '0', '', '9', 90, 170),
+    'GHOST': ('HOST1', 'protein_coding', '0', '', '9', 1, 5000),
+    'GLNC': ('LNC1', 'lncRNA', '0', '', '2', 1, 5000),
+    'GSNO1': ('SNORD1', 'snoRNA', '0', '', '2', 1001, 1100),
+    'GSNO2': ('SNORD2', 'snoRNA', '0', '', '3', 1001, 1100),
+    'GSN': ('RNU1', 'snRNA', '0', '', '4', 1001, 1200),
+    'GTRNA': ('TRNA1', 'tRNA', '0', '', '5', 1001, 1072),
+    'tRNA-Gly-GCC-1': ('tRNA-Gly-GCC-1', 'tRNA', '1', '', 'tRNA-Gly-GCC-1', 1, 74),
+    'RDNA_18S': ('18S', 'rRNA', '1', '', 'rDNA_45S', 3658, 5526),
+    'GMTTV': ('MT-TV', 'Mt_tRNA', '0', '', 'MT', 1602, 1670),
+    'GMTRNR2': ('MT-RNR2', 'Mt_rRNA', '0', '', 'MT', 1671, 3229),
+}
+
+
+def features():
+    out = {}
+    for feature, (name, biotype, added, accession, *_) in FEATURES.items():
+        cls, level = rna_classes.classify(biotype, feature)
+        out[feature] = biocore_assign.Feature(biotype, cls, level, accession, added == '1')
+    return out
+
+
+def sam(read, reference='9', position=101, cigar=None, md=None, score=0, flag=0, found=()):
+    """One record of featureCounts' -R SAM: Bowtie 2's fields and tags (its own XS:i and XN:i included), then
+    featureCounts' XS:Z, XN:i and XT:Z; AS written unsigned, as featureCounts writes a negative one."""
+    if flag & 4:
+        fields = [read, '4', '*', '0', '0', '*', '*', '0', '0', read, 'I' * len(read), 'YT:Z:UU',
+                  'XS:Z:Unassigned_Unmapped']
+        return '\t'.join(fields)
+    tags = ['AS:i:{}'.format(score + 2 ** 32 if score < 0 else score), 'XS:i:-12', 'XN:i:0', 'XM:i:0',
+            'MD:Z:{}'.format(md if md is not None else len(read)), 'YT:Z:UU']
+    fc = ['XS:Z:Assigned', 'XN:i:{}'.format(len(found)), 'XT:Z:' + ','.join(found)] if found else ['XS:Z:Unassigned_NoFeatures']
+    fields = [read, str(flag), reference, str(position), '255', cigar or '{}M'.format(len(read)), '*', '0', '0', read,
+              'I' * len(read), *tags, *fc]
+    return '\t'.join(fields)
+
+
+def records(*lines):
+    return [biocore_assign.Record(line) for line in lines]
+
+
+def assign(*lines):
+    saf = {f: [(start, end)] for f, (*_, reference, start, end) in FEATURES.items() if reference == 'MT'}
+    added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
+    feats = features()
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added)
+
+
+def test_featurecounts_tags_follow_the_aligners_own_and_a_negative_score_comes_back():
+    record = records(sam(READ, score=-5, md='21A0', found=('GHOST', 'GMIR1')))[0]
+    assert (record.score, record.md, record.features) == (-5, '21A0', ['GHOST', 'GMIR1'])
+    assert records(sam(READ, found=()))[0].features == []
+
+
+@pytest.mark.parametrize('flag, md, cigar, expected', [
+    (0, '21A0', None, [0]),         # last base, forward strand
+    (16, '0A21', None, [0]),        # the same base on the reverse strand: the alignment's first
+    (0, '19A2', None, [2]),
+    (0, '22', '10M1I11M', None),    # an insertion
+    (0, '22', '1S21M', None),       # clipping
+    (0, '10^A12', None, None),      # a deletion
+])
+def test_mismatches_are_counted_from_the_reads_3_end(flag, md, cigar, expected):
+    assert records(sam(READ, flag=flag, md=md, cigar=cigar))[0].mismatches_from_3p() == expected
+
+
+def test_templated_records_outrank_tails_and_mismatches_elsewhere_leave_a_read_unusable():
+    status, form, candidates, *_ = assign(sam(READ, md='22', found=('GHOST',)),
+                                          sam(READ, reference='2', md='22', found=('GLNC',)))
+    assert (status, form) == ('assigned', 'templated')
+    status, form, *_ = assign(sam(READ, md='20A0C0', score=-12, found=('GHOST',)))
+    assert (status, form) == ('assigned', 'tails')
+    # the best score decides: a lower-scoring templated-looking record does not exist, a better one on a tail wins
+    status, form, candidates, *_ = assign(sam(READ, md='21A0', score=-6, found=('GHOST',)),
+                                          sam(READ, reference='2', md='10A11', score=-12, found=('GLNC',)))
+    assert (status, form, candidates) == ('assigned', 'tails', ['GHOST'])
+    for md in ('18A3', '19A0C0G0'):  # 4th base from the end; three mismatches in the last three
+        assert assign(sam(READ, md=md, score=-6, found=('GHOST',)))[0] == 'unusable'
+
+
+def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_only():
+    length = len(TRNA_READ)
+    cca_and_one = '10A{}T0C0G0'.format(length - 14)  # an inner mismatch and the non-templated CCA
+    status, form, candidates, classes, _ = assign(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md=cca_and_one, score=-24,
+                                                      found=('tRNA-Gly-GCC-1',)))
+    assert (status, form, candidates, classes) == ('assigned', 'trna', ['tRNA-Gly-GCC-1'], ['tRNA'])
+    two_inner = '10A5C{}'.format(length - 17)
+    assert assign(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md=two_inner, score=-12, found=('tRNA-Gly-GCC-1',)))[0] == 'unusable'
+    assert assign(sam(TRNA_READ, '2', 1001, md=cca_and_one, score=-24, found=('GLNC',)))[0] == 'unusable'
+
+
+def test_a_read_on_an_arm_is_a_mirna_read_by_its_mature_accessions_and_nothing_else():
+    status, form, candidates, classes, arms = assign(
+        sam(READ, '9', 101, found=('GHOST', 'GMIR1', 'MIMAT1@MI1')),
+        sam(READ, '11', 501, found=('MIMAT1@MI2',)),
+        sam(READ, '4', 1001, found=('GSN',)))
+    assert (status, candidates, classes, arms) == ('assigned', ['MIMAT1'], ['miRNA'], ['MIMAT1@MI1', 'MIMAT1@MI2'])
+
+
+def test_a_read_on_a_hairpin_but_on_no_arm_is_class_hairpin():
+    status, form, candidates, classes, arms = assign(sam(READ, '9', 125, found=('GHOST', 'GMIR1')))
+    assert (candidates, classes, arms) == (['GMIR1'], ['hairpin'], [])
+
+
+def test_added_sequences_win_over_genomic_records_with_features_only():
+    status, form, candidates, classes, _ = assign(sam(READ, 'rDNA_45S', 4000, found=('RDNA_18S',)),
+                                                  sam(READ, '2', 1010, found=('GSNO1',)),
+                                                  sam(READ, '2', 1010, found=('GSNO1',)))
+    assert (candidates, classes) == (['RDNA_18S'], ['rRNA'])
+    # an alignment without a feature (antisense to an added tRNA) is no locus
+    status, form, candidates, classes, _ = assign(sam(READ, 'tRNA-Gly-GCC-1', 10, flag=16),
+                                                  sam(READ, '2', 1010, found=('GSNO1',)))
+    assert (candidates, classes) == (['GSNO1'], ['snoRNA'])
+
+
+def test_structured_classes_outvote_hosts_the_majority_wins_and_ties_go_to_the_lower_level_then_share():
+    hosts = [sam(READ, '9', 1000 + i, found=('GHOST',)) for i in range(3)]
+    assert assign(*hosts, sam(READ, '2', 1010, found=('GLNC', 'GSNO1')))[2:4] == (['GSNO1'], ['snoRNA'])
+    assert assign(sam(READ, '2', 1010, found=('GSNO1',)), sam(READ, '3', 1010, found=('GSNO2',)),
+                  sam(READ, '5', 1010, found=('GTRNA',)))[2:4] == (['GSNO1', 'GSNO2'], ['snoRNA', 'snoRNA'])
+    assert assign(sam(READ, '2', 1010, found=('GSNO1',)), sam(READ, '5', 1010, found=('GTRNA',))
+                  )[2:4] == (['GTRNA'], ['tRNA'])
+    assert assign(sam(READ, '2', 1010, found=('GSNO1',)), sam(READ, '4', 1010, found=('GSN',))
+                  )[2:4] == (['GSN', 'GSNO1'], ['snRNA', 'snoRNA'])
+    assert assign(*hosts, sam(READ, '2', 1010, found=('GLNC',)))[2:4] == (['GHOST'], ['mRNA'])
+
+
+def test_mitochondrial_features_are_narrowed_to_the_one_covering_most_of_the_read():
+    # 20 of 22 bases in MT-RNR2, 2 in MT-TV
+    assert assign(sam(READ, 'MT', 1669, found=('GMTTV', 'GMTRNR2')))[2:4] == (['GMTRNR2'], ['rRNA'])
+    assert assign(sam(READ, 'MT', 1640, found=('GMTTV', 'GMTRNR2')))[2:4] == (['GMTTV'], ['tRNA'])
+
+
+def test_unaligned_unusable_and_no_feature_reads_have_their_status():
+    assert assign(sam(READ, flag=4))[0] == 'unaligned'
+    assert assign(sam(READ, md='5A16', score=-6, found=('GHOST',)))[0] == 'unusable'
+    assert assign(sam(READ, '7', 10))[:2] == ('no feature', 'templated')
+
+
+def write_features(path):
+    header = ['feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
+              'mirbase_hairpin', 'mirbase_hairpin_accession']
+    rows = ['\t'.join([f, name, biotype, 'synthetic', added, '', '', accession, '', '']) for f, (name, biotype, added, accession, *_) in FEATURES.items()]
+    (path / 'features.tsv').write_text('\t'.join(header) + '\n' + '\n'.join(rows) + '\n')
+    saf = ['\t'.join([f, reference, str(start), str(end), '+']) for f, (*_, reference, start, end) in FEATURES.items()]
+    (path / 'features.saf').write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + '\n'.join(saf) + '\n')
+
+
+def run(script, *args):
+    return subprocess.run([sys.executable, str(SCRIPTS / script), *map(str, args)], capture_output=True, text=True)
+
+
+def run_assign(tmp_path, sam_lines, counts):
+    write_features(tmp_path)
+    (tmp_path / 'annotated.sam').write_text(''.join(line + '\n' for line in sam_lines))
+    (tmp_path / 'collapsed.tsv').write_text('sequence\treads\n' + ''.join('{}\t{}\n'.format(*c) for c in counts))
+    return run('biocore_assign.py', '--sam', tmp_path / 'annotated.sam', '--counts', tmp_path / 'collapsed.tsv',
+               '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--classes', rna_classes.TSV,
+               '--mt-sequence', 'MT', '--output', tmp_path / 'assigned.tsv.gz')
+
+
+def read_assigned(path):
+    with gzip.open(path, 'rt', newline='') as fh:
+        return list(csv.DictReader(fh, delimiter='\t'))
+
+
+def test_assign_writes_one_row_per_sequence_in_the_collapsed_order(tmp_path):
+    other = 'ACGTACGTACGTACGTACGTAC'
+    result = run_assign(tmp_path, [sam(READ, '9', 101, found=('MIMAT1@MI1',)), sam(READ, '11', 501, found=('MIMAT1@MI2',)),
+                                   sam(other, flag=4)], [(READ, 7), (other, 2)])
+    assert result.returncode == 0, result.stderr
+    rows = read_assigned(tmp_path / 'assigned.tsv.gz')
+    assert [(r['sequence'], r['reads'], r['status'], r['records'], r['candidates'], r['arms']) for r in rows] == [
+        (READ, '7', 'assigned', '2', 'MIMAT1', 'MIMAT1@MI1,MIMAT1@MI2'), (other, '2', 'unaligned', '0', '', '')]
+
+
+def test_assign_stops_when_alignments_and_counts_are_out_of_step(tmp_path):
+    other = 'ACGTACGTACGTACGTACGTAC'
+    result = run_assign(tmp_path, [sam(other, flag=4), sam(READ, found=('GHOST',))], [(READ, 7), (other, 2)])
+    assert result.returncode != 0 and 'is not the next sequence' in result.stderr
+    result = run_assign(tmp_path, [sam(READ, found=('GHOST',)), sam(other, flag=4), sam(READ, found=('GHOST',))],
+                        [(READ, 7), (other, 2)])
+    assert result.returncode != 0 and 'are not together' in result.stderr
+    result = run_assign(tmp_path, [sam(READ, found=('GHOST',))], [(READ, 7), (other, 2)])
+    assert result.returncode != 0 and 'has no records' in result.stderr
+    result = run_assign(tmp_path, [sam(READ, found=('GNONE',))], [(READ, 7)])
+    assert result.returncode != 0 and 'not in the feature table' in result.stderr
+
+
+def test_assign_of_a_sample_without_reads_writes_the_header_only(tmp_path):
+    result = run_assign(tmp_path, [], [])
+    assert result.returncode == 0, result.stderr
+    assert read_assigned(tmp_path / 'assigned.tsv.gz') == []
+
+
+def test_collapse_names_each_sequence_by_itself_most_reads_first(tmp_path):
+    fastq = tmp_path / 'reads.fastq.gz'
+    with gzip.open(fastq, 'wt') as fh:
+        for i, sequence in enumerate(['CCCC', 'AAAA', 'GGGG', 'AAAA', 'GGGG']):
+            fh.write('@r{}\n{}\n+\nIIII\n'.format(i, sequence.lower() if i == 4 else sequence))
+    result = run('biocore_collapse.py', '--fastq', fastq, '--fasta', tmp_path / 'c.fa', '--counts', tmp_path / 'c.tsv')
+    assert result.returncode == 0, result.stderr
+    assert (tmp_path / 'c.fa').read_text() == '>AAAA\nAAAA\n>GGGG\nGGGG\n>CCCC\nCCCC\n'
+    assert (tmp_path / 'c.tsv').read_text() == 'sequence\treads\nAAAA\t2\nGGGG\t2\nCCCC\t1\n'
+    (tmp_path / 'empty.fastq').write_text('')
+    result = run('biocore_collapse.py', '--fastq', tmp_path / 'empty.fastq', '--fasta', tmp_path / 'e.fa', '--counts', tmp_path / 'e.tsv')
+    assert result.returncode == 0, result.stderr
+    assert ((tmp_path / 'e.fa').read_text(), (tmp_path / 'e.tsv').read_text()) == ('', 'sequence\treads\n')
+    (tmp_path / 'cut.fastq').write_text('@r1\nACGT\n+\n')
+    result = run('biocore_collapse.py', '--fastq', tmp_path / 'cut.fastq', '--fasta', tmp_path / 'x.fa', '--counts', tmp_path / 'x.tsv')
+    assert result.returncode != 0 and 'not whole FASTQ records' in result.stderr
+
+
+def write_assigned(path, rows):
+    with gzip.open(path, 'wt') as fh:
+        fh.write('\t'.join(biocore_assign.COLUMNS) + '\n')
+        for sequence, reads, status, candidates, classes in rows:
+            form = 'templated' if status in ('assigned', 'no feature') else ''
+            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '']) + '\n')
+
+
+def read_table(path):
+    lines = [line.split('\t') for line in path.read_text().splitlines()]
+    return lines[0], {tuple(row[:-2]) if len(row) > 3 else row[0]: row[-2:] for row in lines[1:]}
+
+
+def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_path):
+    write_features(tmp_path)
+    # MIMAT1 has 30 + 0 reads alone and MIMAT2 0 + 10: the shared sequence splits 3:1 in both samples
+    write_assigned(tmp_path / 'a.tsv.gz', [('AAA', 30, 'assigned', 'MIMAT1', 'miRNA'),
+                                           ('CCC', 8, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
+                                           ('GGG', 6, 'assigned', 'GSNO1,GSNO2', 'snoRNA,snoRNA'),
+                                           ('TTT', 5, 'unaligned', '', '')])
+    write_assigned(tmp_path / 'b.tsv.gz', [('ACA', 10, 'assigned', 'MIMAT2', 'miRNA'),
+                                           ('CCC', 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
+                                           ('GTG', 3, 'no feature', '', '')])
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv')}
+    result = run('biocore_tables.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+                 '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV, '--mir-counts', out['mir.tsv'],
+                 '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'])
+    assert result.returncode == 0, result.stderr
+    header, mir = read_table(out['mir.tsv'])
+    assert header == ['mirna_id', 'S1', 'S2']
+    assert mir == {'xx-let-7a-5p': ['36', '3'], 'xx-let-7a-3p': ['2', '11']}
+    header, iso = read_table(out['iso.tsv'])
+    assert header == ['mirna_id', 'sequence', 'form', 'S1', 'S2']
+    assert iso[('xx-let-7a-5p', 'CCC', 'templated')] == ['6', '3']
+    header, classes = read_table(out['classes.tsv'])
+    # snoRNAs without reads alone share equally; every sample's column sums to its reads
+    assert classes['miRNA'] == ['38', '14'] and classes['snoRNA'] == ['6', '0'] and classes['hairpin'] == ['0', '0']
+    assert classes['unaligned'] == ['5', '0'] and classes['no feature'] == ['0', '3']
+    assert [sum(float(v[i]) for v in classes.values()) for i in (0, 1)] == [49, 17]
+    assert list(classes)[-3:] == ['no feature', 'unusable', 'unaligned']
