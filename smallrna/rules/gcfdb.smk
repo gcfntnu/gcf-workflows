@@ -27,6 +27,9 @@ include:
 # The genome extended with the 45S unit and mature tRNAs, rDNA copies masked (#585); built by nothing in the workflow yet.
 include:
     join(GCFDB_DIR, 'extended_genome.db')
+# featureCounts' annotation of the extended genome: its genes and miRBase's arms (#620); built by nothing in the workflow yet.
+include:
+    join(GCFDB_DIR, 'extended_features.db')
 include:
     join(GCFDB_DIR, 'mirbase_names.db')
 include:
