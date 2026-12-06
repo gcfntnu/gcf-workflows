@@ -515,10 +515,14 @@ def first(column, value):
     (lambda t: t.assign(start=t['start'] + 1, end=t['end'] + 1), "whose spans do not hold the mature's and hairpin's sequences"),
     (lambda t: t.assign(hairpin_end=t['hairpin_end'] + 1), "whose spans do not hold"),
     (lambda t: t.assign(end=t['end'] - 1), "whose spans do not hold"),
-    (first('strand', '.'), "rows without a strand and span_from"),
-    (first('span_from', 'guess'), "rows without a strand and span_from"),
+    (first('strand', '.'), "rows without a chromosome, strand and span_from"),
+    (first('span_from', 'guess'), "rows without a chromosome, strand and span_from"),
+    (first('chromosome', ''), "rows without a chromosome, strand and span_from"),  # #642 review
     (lambda t: t.assign(host_gene_names=t['host_gene_names'].where(t['host_genes'] == '', 'one,two,three')), 'as many host gene names as host genes'),
     (lambda t: t.assign(mirna_genes=t['mirna_genes'].where(t['mirna_genes'] == '', ',')), 'without empty items'),
+    # #642 review: two host genes, one name and an empty one
+    (lambda t: t.assign(host_genes=['G1,G2'] + list(t['host_genes'][1:]), host_gene_names=['N1,'] + list(t['host_gene_names'][1:])),
+     'without empty items'),
 ])
 def test_each_mirna_loci_rule_fails(fresh, change, message):
     assert message in change_loci(fresh, change)

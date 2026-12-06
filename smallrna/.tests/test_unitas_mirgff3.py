@@ -277,6 +277,8 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     stale.symlink_to(tmp_path / 'gone.gff')
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode != 0 and 'the mirtop copy of an earlier miRBase run remains' in output, output[-2000:]
+    returncode, output = dry_run(tmp_path, 'unitas', select)  # when delivery is planned, so quant_all still runs (#642 review)
+    assert returncode == 0, output
     stale.unlink()
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output

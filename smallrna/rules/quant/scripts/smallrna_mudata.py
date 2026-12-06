@@ -631,7 +631,7 @@ def mirna_loci_errors(mirna, reference):
             continue
         mature, hairpin = var.at[row.mirna, 'sequence'], sequence.get(row.hairpin)
         offset = row.start - row.hairpin_start if row.strand == '+' else row.hairpin_end - row.end
-        if row.strand not in ('+', '-') or row.span_from not in mirgff3.SPAN_FROM or \
+        if not row.chromosome or row.strand not in ('+', '-') or row.span_from not in mirgff3.SPAN_FROM or \
                 not 1 <= row.hairpin_start <= row.start <= row.end <= row.hairpin_end or row.end - row.start + 1 != len(mature) or \
                 (usable and (row.hairpin_end - row.hairpin_start + 1 != len(hairpin) or hairpin[offset:offset + len(mature)] != mature)):
             misplaced.append(row.mirna)
@@ -641,9 +641,9 @@ def mirna_loci_errors(mirna, reference):
         errors.append("mirna: uns['mirna_loci'] rows whose hairpin or miRBase hairpin is not the feature's in var['hairpins'] "
                       "and uns['hairpins']: {}".format(sorted(set(foreign))[:5]))
     if misplaced:
-        errors.append("mirna: uns['mirna_loci'] rows without a strand and span_from, or whose spans do not hold the mature's and "
-                      "hairpin's sequences: {}".format(sorted(set(misplaced))[:5]))
-    if any('' in items(g) or len(items(g)) != len(items(n)) for g, n in zip(table['host_genes'], table['host_gene_names'])) or \
+        errors.append("mirna: uns['mirna_loci'] rows without a chromosome, strand and span_from, or whose spans do not hold the "
+                      "mature's and hairpin's sequences: {}".format(sorted(set(misplaced))[:5]))
+    if any('' in items(g) or '' in items(n) or len(items(g)) != len(items(n)) for g, n in zip(table['host_genes'], table['host_gene_names'])) or \
             any('' in items(g) for g in table['mirna_genes']):
         errors.append("mirna: uns['mirna_loci'] must list as many host gene names as host genes, without empty items")
     return errors

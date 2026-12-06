@@ -56,13 +56,36 @@ def test_genes_at_a_hairpin_on_its_strand(route):
     assert by[('miR-9002-5p', 'MI9000004', '1')]['host_genes'] == ''
 
 
-def test_a_mature_twice_in_its_hairpin_takes_the_copy_of_its_arm():
+def test_without_a_row_in_the_locus_the_place_comes_from_mirbase_else_from_the_sequence():
+    """#642 review: where miRBase annotates the mature on a hairpin of the same sequence, that place, also for a mature
+    twice in the sequence; else its only place; a place miRBase does not settle stops."""
     feature = {'mirna_id': 'x', 'sequence': 'ACGT'}
-    assert mirna_loci.position(dict(feature, arm='5p'), 'h', 'ACGTTTACGT') == 0
-    assert mirna_loci.position(dict(feature, arm='3p'), 'h', 'ACGTTTACGT') == 6
-    assert mirna_loci.position(dict(feature, arm='5p,3p'), 'h', 'TTACGTTT') == 2
-    with pytest.raises(SystemExit, match="x: 2 times in hairpin h, arm '5p,3p'"):
-        mirna_loci.position(dict(feature, arm='5p,3p'), 'h', 'ACGTTTACGT')
+    assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', {6}) == 6
+    assert mirna_loci.sequence_offset(feature, 'h', 'TTACGTTT', set()) == 2
+    for known, sequence, message in (({0, 6}, 'ACGTTTACGT', 'x: miRBase annotates it at 2 places in hairpins of the sequence of h'),
+                                     (set(), 'ACGTTTACGT', 'x: 2 times in hairpin h, and miRBase annotates none of them'),
+                                     (set(), 'TTTT', 'x: 0 times in hairpin h')):
+        with pytest.raises(SystemExit, match=message):
+            mirna_loci.sequence_offset(feature, 'h', sequence, known)
+
+
+@pytest.mark.parametrize('parent', ['MI9000001', 'MI9000001_2'])
+def test_overlapping_loci_of_one_hairpin_each_get_their_own_row(route, parent):
+    """#642 review: a second locus of let-7z-1 that overlaps the first on its strand, its mature row Derives_from the bare
+    accession (the rat placement) or its own ID: inside both loci, each row goes to the locus whose sequence it fits."""
+    gff = route / 'genome.gff3'
+    shift, lines = 5, gff.read_text().splitlines(True)
+    hairpin = next(l for l in lines if 'ID=MI9000001;' in l).split('\t')
+    mature = next(l for l in lines if 'ID=MIMAT9000001;' in l).split('\t')
+    moved = lambda fields, attributes: '\t'.join(fields[:3] + [str(int(fields[3]) + shift), str(int(fields[4]) + shift)] + fields[5:8] + [attributes])
+    lines += [moved(hairpin, 'ID=MI9000001_2;Alias=MI9000001;Name=mmu-let-7z-1\n'),
+              moved(mature, 'ID=MIMAT9000001_1;Alias=MIMAT9000001;Name=mmu-let-7z-5p;Derives_from={}\n'.format(parent))]
+    gff.write_text(''.join(lines))
+    result = run_loci(route)
+    assert result.returncode == 0, result.stderr
+    rows = [r for r in read_loci(route / 'mirna_loci.tsv') if r['mirna'] == 'let-7z-5p' and r['hairpin_accession'] == 'MI9000001']
+    assert sorted((r['hairpin_start'], r['start'], r['span_from']) for r in rows) == [
+        ('10000', '10012', 'annotation'), ('10005', '10017', 'annotation')]
 
 
 def test_matures_whose_hairpins_have_no_locus_are_listed(route):

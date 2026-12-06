@@ -15,9 +15,10 @@ give a hairpin several):
 - mirna, hairpin (the route's name), mirbase_hairpin, hairpin_accession;
 - chromosome: the GTF's name of the GFF3's sequence (`1` for `chr1`, `MT` for `chrM`);
 - start, end, strand: the mature on the genome, 1-based and inclusive. span_from `annotation`: the GFF3's row of the
-  mature's accession in that locus. `hairpin_sequence`: the release annotates the mature on another hairpin of the same
-  sequence (a UNITAS dump keeps one of identical hairpins), so its position in the hairpin's sequence, the first of two
-  copies for a 5p arm and the last for a 3p arm;
+  mature's accession in that locus (Derives_from the locus's ID or the bare accession, inside the locus, where the
+  hairpin's sequence is the mature's). `hairpin_sequence`: the release annotates the mature on another hairpin of the
+  same sequence (a UNITAS dump keeps one of identical hairpins), so the place it annotates there, else the mature's
+  only place in the hairpin's sequence;
 - hairpin_start, hairpin_end: the hairpin locus;
 - mirna_genes: Ensembl genes of biotype miRNA that overlap the hairpin locus on its strand;
 - host_genes, host_gene_names: Ensembl genes of other biotypes that contain the hairpin locus on its strand, and their
@@ -27,8 +28,9 @@ miRBase or the placement leaves off the genome); those are listed on stderr.
 
 Stops: an assembly that differs; a GFF3 sequence the GTF lacks; a mature without miRBase hairpins (a MirGeneDB
 reference); a mature span outside its hairpin locus or of another length than its sequence; two rows of a mature in one
-hairpin locus; a mature twice in a hairpin's sequence whose arm does not say which; a gene name with a comma. The output
-appears under its name only when complete.
+hairpin locus; a mature without a row in the locus whose place miRBase does not settle (annotated at two places in
+hairpins of one sequence, or not annotated and not once in the sequence); a gene name with a comma. The output appears
+under its name only when complete.
 
 Usage: mirna_loci.py --features TSV --hairpin-table TSV --gff GFF3 --gtf GTF --assembly NAME --output TSV
 """
@@ -41,7 +43,7 @@ import sys
 
 import mirgff3
 
-FEATURE_COLUMNS = ('mirna_id', 'kind', 'sequence', 'hairpins', 'mirbase_accession', 'arm')
+FEATURE_COLUMNS = ('mirna_id', 'kind', 'sequence', 'hairpins', 'mirbase_accession')
 GTF_ATTRIBUTE = re.compile(r'\s*([^\s;]+)\s+"([^"]*)"')
 
 
@@ -66,8 +68,9 @@ def read_table(path, columns):
 
 
 def read_gff(path, assembly):
-    """{MI accession: [locus]} of the hairpin rows, and {(MIMAT, MI, seqid, strand): [(start, end)]} of the mature rows
-    (Derives_from names a hairpin row by its ID, or the rat placement by its accession)."""
+    """{MI accession: [locus with its ID]} of the hairpin rows, and {(MIMAT, MI, seqid, strand): [(start, end, parent)]}
+    of the mature rows; Derives_from (the parent) names a hairpin row by its ID, or by the bare accession (the rat
+    placement names every locus so)."""
     build, accession_of, loci, rows = None, {}, collections.defaultdict(list), []
     with open(path) as fh:
         for number, line in enumerate(fh, 1):
@@ -83,14 +86,15 @@ def read_gff(path, assembly):
                 fail('{} line {}: no ID or Alias'.format(path, number))
             if fields[2] == 'miRNA_primary_transcript':
                 accession_of[attributes['ID']] = attributes['Alias']
-                loci[attributes['Alias']].append({'seqid': fields[0], 'start': int(fields[3]), 'end': int(fields[4]), 'strand': fields[6]})
+                loci[attributes['Alias']].append({'id': attributes['ID'], 'seqid': fields[0], 'start': int(fields[3]), 'end': int(fields[4]),
+                                                  'strand': fields[6]})
             elif fields[2] == 'miRNA':
                 rows.append((attributes['Alias'], attributes.get('Derives_from', ''), fields[0], int(fields[3]), int(fields[4]), fields[6]))
     if build != assembly:
         fail('{}: genome-build-id {!r}, not the genome assembly {!r}'.format(path, build, assembly))
     annotated = collections.defaultdict(list)
     for mature, parent, seqid, start, end, strand in rows:
-        annotated[(mature, accession_of.get(parent, parent), seqid, strand)].append((start, end))
+        annotated[(mature, accession_of.get(parent, parent), seqid, strand)].append((start, end, parent))
     return loci, annotated
 
 
@@ -124,14 +128,32 @@ def genome_name(seqid, names):
     fail('the GFF3 sequence {} is not in the GTF'.format(seqid))
 
 
-def position(feature, hairpin, sequence):
-    """The 0-based start of the mature in the hairpin's sequence."""
+def offset(locus, start, end):
+    """The 0-based place of a span in its locus, counted along the locus's strand (as in the hairpin's sequence)."""
+    return start - locus['start'] if locus['strand'] == '+' else locus['end'] - end
+
+
+def annotated_spans(annotated, mature, accession, locus, sequence, hairpin):
+    """miRBase's rows of the mature in the locus: inside it, Derives_from this locus's ID or the bare accession (a row
+    of another locus's own ID is that locus's), and where the hairpin's sequence is the mature's, so a row inside two
+    overlapping loci of one hairpin goes to the locus whose sequence it fits."""
+    return [(start, end) for start, end, parent in annotated.get((mature, accession, locus['seqid'], locus['strand']), [])
+            if parent in (locus['id'], accession) and locus['start'] <= start <= end <= locus['end']
+            and hairpin[offset(locus, start, end):][:len(sequence)] == sequence]
+
+
+def sequence_offset(feature, hairpin, sequence, known):
+    """The mature's 0-based place in the hairpin's sequence, for a locus where miRBase has no row of it: where miRBase
+    annotates it on a hairpin of the same sequence (`known`), else its only place in the sequence; a place miRBase does
+    not settle stops."""
+    if len(known) > 1:
+        fail('{}: miRBase annotates it at {} places in hairpins of the sequence of {}'.format(feature['mirna_id'], len(known), hairpin))
+    if known:
+        return next(iter(known))
     found = [m.start() for m in re.finditer('(?={})'.format(re.escape(feature['sequence'])), sequence)]
-    if len(found) == 1 or (found and feature['arm'] == '5p'):
-        return found[0]
-    if found and feature['arm'] == '3p':
-        return found[-1]
-    fail('{}: {} times in hairpin {}, arm {!r}'.format(feature['mirna_id'], len(found), hairpin, feature['arm']))
+    if len(found) != 1:
+        fail('{}: {} times in hairpin {}, and miRBase annotates none of them'.format(feature['mirna_id'], len(found), hairpin))
+    return found[0]
 
 
 def genes_at(genes, chromosome, locus):
@@ -172,19 +194,22 @@ def main(argv=None):
             row = hairpins[hairpin]
             if not row['hairpin_accessions']:
                 fail('{}: hairpin {} has no miRBase hairpins (a MirGeneDB reference?)'.format(feature['mirna_id'], hairpin))
-            for name, accession in zip(items(row['mirbase_hairpins']), items(row['hairpin_accessions'])):
+            pairs = list(zip(items(row['mirbase_hairpins']), items(row['hairpin_accessions'])))
+            # the mature's places in the identical hairpins (one sequence per row) where miRBase annotates it
+            known = {offset(locus, start, end) for _, accession in pairs for locus in loci.get(accession, [])
+                     for start, end in annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], row['sequence'])}
+            for name, accession in pairs:
                 for locus in loci.get(accession, []):
                     chromosome = genome_name(locus['seqid'], genes)
-                    spans = [s for s in annotated.get((feature['mirbase_accession'], accession, locus['seqid'], locus['strand']), [])
-                             if locus['start'] <= s[0] and s[1] <= locus['end']]
+                    spans = annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], row['sequence'])
                     if len(spans) > 1:
                         fail('{}: {} rows in the locus {}:{}-{} of {}'.format(feature['mirna_id'], len(spans), chromosome,
                                                                               locus['start'], locus['end'], accession))
                     if spans:
                         (start, end), span_from = spans[0], 'annotation'
                     else:
-                        offset, span_from = position(feature, hairpin, row['sequence']), 'hairpin_sequence'
-                        start = locus['start'] + offset if locus['strand'] == '+' else locus['end'] - offset - length + 1
+                        index, span_from = sequence_offset(feature, hairpin, row['sequence'], known), 'hairpin_sequence'
+                        start = locus['start'] + index if locus['strand'] == '+' else locus['end'] - index - length + 1
                         end = start + length - 1
                     if not locus['start'] <= start <= end <= locus['end'] or end - start + 1 != length:
                         fail('{}: {}:{}-{} is not a span of its length ({}) in the locus {}:{}-{} of {}'.format(

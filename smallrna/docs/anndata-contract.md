@@ -168,7 +168,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | `chromosome` | the genome's sequence name (Ensembl's: `1`, `MT`) |
   | `start`, `end`, `strand` | the mature on the genome |
   | `hairpin_start`, `hairpin_end` | the hairpin locus; at the mature's offset in it, the hairpin's sequence is the mature's |
-  | `span_from` | `annotation`: miRBase's row of the mature in this locus; `hairpin_sequence`: the mature's place in the hairpin's sequence, where the release annotates the mature on another hairpin of the same sequence (the first of two copies for a 5p arm, the last for a 3p arm) |
+  | `span_from` | `annotation`: miRBase's row of the mature in this locus; `hairpin_sequence`: where the release annotates the mature on another hairpin of the same sequence, the place it annotates there, else the mature's only place in the hairpin's sequence (a place miRBase does not settle stops the script) |
   | `mirna_genes` | Ensembl genes of biotype miRNA that overlap the hairpin locus on its strand |
   | `host_genes`, `host_gene_names` | Ensembl genes of other biotypes that contain the hairpin locus on its strand, and their names (else their IDs) |
 
@@ -178,6 +178,8 @@ Later levels (e.g. `isotrf`) are added after them.
   `smallrna_mudata.py build --mirna-loci --genome-assembly --gene-annotation` reads it with format v1's reader. Arm
   features have no rows, nor do the few matures whose miRBase hairpins have no locus on the genome (the script lists
   them). An object from MirGeneDB has no table yet: MirGeneDB's coordinates for mouse and rat are on earlier assemblies.
+  For the same reason the table needs miRBase's annotation on the workflow's genome: a mouse project on a miRBase release
+  annotated on GRCm38 stops in `mirna_loci`, and the rat placement is checked for miRBase 23.1 only.
   Delivered as `exprs/mirna_loci.tsv` ([implementation](#unitas-implementation-and-status)).
 
 ## 3. The `isomir` modality

@@ -42,8 +42,9 @@ else:
 
     def bfq_leftovers(wildcards):
         """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, the
-        matures' genome loci of an earlier miRBase delivery when this one has none (MirGeneDB, #556), or a retired table
-        that is not a link the workflow made, before the job removes the retired links (#641 review)."""
+        matures' genome loci or the mirtop copy of an earlier miRBase delivery when this one has neither (MirGeneDB, #556,
+        #549), or a retired table that is not a link the workflow made, before the job removes the retired links (#641
+        review). Checked when delivery is planned, so quant_all still runs."""
         left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
         if left:
             raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
@@ -52,6 +53,12 @@ else:
         if 'mirna_loci' not in BFQ_DELIVERED and os.path.lexists(loci):
             raise ValueError('a MirGeneDB delivery has no genome loci of the matures, but bfq/ holds those of an earlier miRBase '
                              'run, which would be delivered with it: {}; delete it, or select miRBase again'.format(loci))
+        # A project switched to MirGeneDB after a miRBase run: the earlier run's mirtop copy would be delivered with the
+        # MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
+        mirtop = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
+        if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB != 'mirbase' and os.path.lexists(mirtop):
+            raise ValueError('db.unitas.mirna_db is mirgenedb, but the mirtop copy of an earlier miRBase run remains and would be '
+                             'delivered: {}; delete it, or select miRBase again'.format(mirtop))
         kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
         if kept:
             raise ValueError('{} no longer delivered (#555), but not a link the workflow made; move it out of bfq/'.format(
@@ -180,13 +187,6 @@ if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB == 'mirbase':
             'ln -srf {input:q} {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
-elif BFQ_ROUTE == 'unitas':
-    # A project switched to MirGeneDB after a miRBase run: delivery takes bfq/exprs, so the earlier run's mirtop copy
-    # would be delivered with the MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
-    MIRTOP_STALE = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
-    if os.path.lexists(MIRTOP_STALE):
-        raise ValueError('db.unitas.mirna_db is mirgenedb, but the mirtop copy of an earlier miRBase run remains and would be '
-                         'delivered: {}; delete it, or select miRBase again'.format(MIRTOP_STALE))
 
 if SPIKEIN_ACTIVE:
     rule bfq_level2_spikein:
