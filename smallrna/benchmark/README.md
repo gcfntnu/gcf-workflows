@@ -379,7 +379,8 @@ analysis.
      read sequences are thinned per sample (each sequence's reads as a whole, one generator per sample), then divided
      over their features as UNITAS divides them, so a depth is a real subsample of UNITAS's reads. A feature is an
      Ensembl gene (records naming one), a tRNA gene (tRNA fragments), an rRNA subunit (SILVA copies), a piRNA cluster or
-     a miRNA. Per class and depth (`depth_classes.tsv`, a section of `depth.md`): reads, share of the reads (unassigned
+     a miRNA. miRNA labels are those of the dump the run recorded (`quant/unitas/reference.tsv`), so MirGeneDB names
+     count as miRNA too (#648); the added spike-in and contaminant references count as `other`. Per class and depth (`depth_classes.tsv`, a section of `depth.md`): reads, share of the reads (unassigned
      included), features with at least 1 and 10 reads and at `--cpm` per million of the sample's reads or more,
      `full_cpm_seen` as for miRNAs, features with at least 10 in every sample, and the depth at which features reach
      90% and 95% of their full-depth value, for both definitions. With `--plot`,

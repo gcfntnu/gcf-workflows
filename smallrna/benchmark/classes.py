@@ -90,9 +90,6 @@ NATIVE = {
     'ncrna others': LUMP_MIRGE3, 'structural_RNA': LUMP_TESMALL,
     'ncRNA': 'other', 'other': 'other', 'spike-in': 'other', 'contaminant': 'other', 'artifact': 'other', 'misc_rna': 'other',
 }
-MIRNA_WORD = r'(miR|mir|MIR|let|lin|lsy|bantam|iab)(-|(?=[0-9]))'  # plant names: `MIR156a`
-SPECIES_PREFIX = re.compile(r'^[a-z][a-z0-9]{1,5}-' + MIRNA_WORD)  # `mmu-mir-…`, `hsv1-mir-…`, `osa-MIR…`; not `let-7a-5p`
-MIRNA_NAME = re.compile(r'^([a-z][a-z0-9]{1,5}-)?' + MIRNA_WORD)
 TRF_NAME = re.compile(r"^(\d+p-tR-half|tRF-1|misc-tRF|tRNA-leader|\d'tRF|\d'CCA-tRF|\d'tR-half|\d+p-tRF|3p-CCA-tRF)")
 
 ALL = set(CLASSES)
@@ -146,11 +143,19 @@ class Counts:
 
 # --- the routes
 
-def unitas_native(head, vocabulary):
+def unitas_native(head, vocabulary, mirna):
     """UNITAS's native class of an annotation head. A tRNA fragment (`<type> from <tRNA>`: the fragment types of
     unitas_ncrna.py, `tRF-leader` included, #632) is Mt_tRNA by its tRNA's name (MT-, mt-), else tRNA. Rat's
     accession-named mitochondrial tRNAs (`AY172581.1-ENSRNOG…`) read as tRNA here: common() joins both into tRNA,
-    the only use of this class (the depth series, unitas_feature), so it needs no dump."""
+    the only use of this class (the depth series, unitas_feature), so they need no dump. UNITAS's heads of the
+    workflow's added references (`Spikein`, `Contaminant`) are the object's classes of them (unitas_ncrna.ADDED).
+    miRNA labels are those `mirna` accepts, the run's dump's (mirna_labels; #648): MirGeneDB's `Let-7-P1b-5p` as much
+    as miRBase's `let-7a-5p`. UNITAS runs with -species_miR_only, so a miRNA-like name outside the dump is no miRNA of
+    the run; it stays its own name, which common() reports as unmapped."""
+    if head in unitas_ncrna.ADDED:
+        return unitas_ncrna.ADDED[head]
+    if mirna(head):
+        return 'miRNA'
     if head in vocabulary and head != 'miRNA':
         return head
     fragment = unitas_ncrna.FRAGMENT.fullmatch(COORDINATES.sub('', head))
@@ -162,8 +167,6 @@ def unitas_native(head, vocabulary):
         return 'Mt_rRNA'
     if head.startswith('piR-cluster') or head.startswith('piR-'):
         return 'piRNA cluster'
-    if MIRNA_NAME.match(head):
-        return 'miRNA (other species)' if SPECIES_PREFIX.match(head) else 'miRNA'
     return head
 
 
@@ -295,16 +298,19 @@ TRANSCRIPT = re.compile(r'[-_]\(\d+\)$')  # a gene's further transcripts: '<symb
 UNASSIGNED = ('unassigned', 'unassigned')
 
 
-def unitas_feature(annotation, vocabulary):
+def unitas_feature(annotation, vocabulary, mirna):
     """(common class, feature) of one UNITAS annotation of a read sequence (#409): the feature a class's detection
     counts. Ensembl records (`class|NAME-ENSG… (a-b)`) and tRNA fragments (`5p-tRF from MT-TS1-ENSG… (a-b)`) count
     by Ensembl gene where the record names one, else by record name without coordinates; SILVA rRNA copies by
     subunit (SSU, LSU); piRNA clusters by cluster; miRNAs and the rest by name. A mismatch UNITAS notes after a name
-    (`miR-21-5p(12C->A)`) is the same feature."""
+    (`miR-21-5p(12C->A)`) is the same feature. `mirna` as for unitas_native: a miRNA label is taken whole, since its
+    mismatches can hold `|` (`miR-668-3p(22A->T|23C->A)`)."""
     annotation = annotation.strip()
+    if mirna(annotation):
+        return 'miRNA', annotation.split('(', 1)[0].strip()
     head, bar, record = annotation.partition('|')
     head = head.strip()
-    cls = common(unitas_native(head, vocabulary))
+    cls = common(unitas_native(head, vocabulary, mirna))
     if bar:
         name = COORDINATES.sub('', record.strip())
         subunit = SILVA_SUBUNIT.match(name)
@@ -319,11 +325,30 @@ def unitas_feature(annotation, vocabulary):
     return cls, gene.group(0) if gene else TRANSCRIPT.sub('', name)
 
 
+MIRNA_LABELS = {}  # (dump, organism): its miRNA-label test; the depth series reads one dump for all its samples
+
+
+@route_code
+def mirna_labels(dump, organism):
+    """Whether a UNITAS label names a miRNA of the dump: a mature or an arm of one of its hairpins, as the route itself
+    tests it (unitas_mirgff3.is_mirna_label, unitas_ncrna.Labels). A dump the route's code cannot read is a ValueError
+    (route_code), not a SystemExit, which would leave a worker pool of the depth series waiting."""
+    key = (str(dump), organism)
+    if key not in MIRNA_LABELS:
+        _, hairpins = unitas_mirgff3.dump_hairpins(dump)
+        feats, _ = unitas_mirgff3.features(unitas_mirgff3.dump_matures(dump, organism), hairpins)
+        names = unitas_mirgff3.named(feats)
+        MIRNA_LABELS[key] = lambda label: unitas_mirgff3.is_mirna_label(label, feats, hairpins, names)
+    return MIRNA_LABELS[key]
+
+
 def unitas_sequences(quant, sample):
     """Iterator of (reads, {(class, feature): share}) over a sample's UNITAS read sequences (#409), from its full
     annotation matrix: each annotated sequence's reads with the share each feature gets under UNITAS's equal split over
     its annotations (one feature's records together). A sequence without annotation is ('unassigned', 'unassigned'),
-    so the reads of all rows are UNITAS's input reads."""
+    so the reads of all rows are UNITAS's input reads. miRNA labels are those of the dump the run recorded
+    (unitas_reference, mirna_labels; #648). The sample's run takes that record as input, so a matrix older than it is
+    from an earlier run, possibly on another dump: an error."""
     folder = Path(quant) / 'unitas' / 'unitas' / sample
     vocabulary = set()
     with open(folder / 'unitas.annotation_summary.txt') as fh:
@@ -334,6 +359,11 @@ def unitas_sequences(quant, sample):
     with open(folder / 'unitas.full_annotation_matrix.txt') as fh:
         if 'annotation(s)' not in next(fh, ''):  # as the workflow's parser (unitas_feature_counts.py): empty or not a matrix
             raise ValueError('{}: no UNITAS full annotation matrix header'.format(folder / 'unitas.full_annotation_matrix.txt'))
+        record = Path(quant) / 'unitas' / 'reference.tsv'
+        if (folder / 'unitas.full_annotation_matrix.txt').stat().st_mtime_ns < record.stat().st_mtime_ns:
+            raise ValueError('{} is older than {}, the record of the dump it was made with, as a run stopped between them '
+                             'leaves it; rerun UNITAS'.format(folder / 'unitas.full_annotation_matrix.txt', record))
+        mirna = mirna_labels(*unitas_reference(quant))
         for line in fh:
             fields = line.rstrip('\n').split('\t')
             if len(fields) < 2:
@@ -344,7 +374,7 @@ def unitas_sequences(quant, sample):
                 record = a.rsplit(' (', 1)[0] if a.endswith(')') and ' (' in a else a
                 key = cache.get(record)
                 if key is None:
-                    key = cache[record] = unitas_feature(record, vocabulary)
+                    key = cache[record] = unitas_feature(record, vocabulary, mirna)
                 hits[key] += 1
             # one division per feature: six annotations of one feature give it 1.0, not six sixths summed (0.999...)
             yield int(round(_float(fields[1]))), {k: n / len(annotations) for k, n in hits.items()} or {UNASSIGNED: 1.0}
