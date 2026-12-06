@@ -55,15 +55,12 @@ def biocore_references():
 
 
 def biocore_reads(wildcards):
-    """The sample's filtered reads. The extended genome has no spike-in sequences, so the spike-in reads are counted and
-    removed before the route (filter/spikein_bowtie.smk). Stops when spike-ins are left to the quantifier
-    (filter.spikein.quantifier: native) or contaminants to UNITAS: this route quantifies neither."""
+    """The sample's filtered reads. The extended genome has no spike-in sequences, so the spike-in reads are always
+    counted and removed before the route (filter/spikein_bowtie.smk), also with filter.spikein.quantifier: native,
+    which concerns UNITAS alone (#574). Stops when contaminants are left to UNITAS: this route does not quantify them."""
     if config['filter']['contaminants']['quantifier'] == 'unitas':
         raise ValueError('quant.method: biocore does not quantify contaminants; filter.contaminants.quantifier: unitas '
                          'leaves them to UNITAS')
-    if SPIKEIN_NATIVE:
-        raise ValueError('quant.method: biocore does not estimate spike-ins; it reads the reads after the spike-in filter, '
-                         'which counts them: set filter.spikein.quantifier: bowtie')
     return filtered_fastq_pattern().format(sample=wildcards.sample)
 
 

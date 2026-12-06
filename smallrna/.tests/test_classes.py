@@ -109,6 +109,22 @@ def test_unitas_counts_classes_as_its_object(tmp_path):
         classes.unitas(tmp_path, ['S1'], skip={'x'})
 
 
+@pytest.mark.parametrize('quantifier', [None, 'native'])
+def test_unitas_spikein_row_of_the_filter_is_not_unitas_own(tmp_path, quantifier):
+    """#574: with the bowtie spike-in filter (the default) the object's spike-in row holds the reads the filter removed
+    before UNITAS read the rest, so UNITAS's reads hold none of them and the check leaves that row out; with native
+    spike-ins the row is UNITAS's own and is checked."""
+    spikein = {'ref': 'ERCC92', **({'quantifier': quantifier} if quantifier else {})}
+    write(tmp_path / 'config.yaml', 'filter:\n  spikein: {}\n'.format(spikein))
+    quant = tmp_path / 'data/tmp/smallrna/quant'
+    unitas_project(quant, {'S1': [(unitas_fixture.LET7, 10, ['let-7z-5p'])]}, {'miRNA': {'S1': 10}, 'spike-in': {'S1': 7}})
+    if quantifier:
+        with pytest.raises(ValueError, match='S1 spike-in: 0 reads from the read table, 7 in'):
+            classes.unitas(quant, ['S1'])
+    else:
+        assert classes.unitas(quant, ['S1']).classes['S1'] == {('miRNA', 22): 10}
+
+
 def mirge3_tables(tmp_path):
     header = 'Sequence,annotFlag,exact miRNA,hairpin miRNA,mature tRNA,primary tRNA,snoRNA,rRNA,ncrna others,mRNA,isomiR miRNA,S1,S2\n'
     write(tmp_path / 'mirge3/mapped.csv', header + f'{MIR21},1,hsa-miR-21-5p,,,,,,,,,10,4\n'

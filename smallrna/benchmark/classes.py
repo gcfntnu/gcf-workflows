@@ -54,6 +54,8 @@ import biocore_tables
 import unitas_mirgff3
 import unitas_ncrna
 
+import project_files
+
 CLASS_MAP = Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'rna_classes.tsv'
 
 CLASSES = ('miRNA', 'miRNA (other species)', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA',
@@ -248,10 +250,14 @@ def unitas(quant, samples, skip=frozenset()):
             else:  # miRNA, low_complexity or the piRNA-cluster part
                 out.add(sample, 'piRNA cluster' if kind == unitas_ncrna.PIRNA_PART else kind, len(read), count)
     if not skip:
+        # With the bowtie spike-in filter (filter.spikein.quantifier: bowtie, the default) the spike-in reads were
+        # counted and removed before UNITAS read the rest, and the object's spike-in row is the filter's (#574): UNITAS's
+        # reads hold none of them. The row exists only with spike-in sets, so only then is the project's config read.
+        prefiltered = any(c == unitas_ncrna.SPIKEIN for c, _ in table) and project_files.bowtie_spikeins(quant.parents[3])
         expected = collections.defaultdict(lambda: [0.0] * len(counted))
         for class_id, values in table:
             cls, _, part = class_id.partition('|')
-            if cls == unitas_ncrna.NO_ANNOTATION and part != unitas_ncrna.PIRNA_PART:
+            if (cls == unitas_ncrna.NO_ANNOTATION and part != unitas_ncrna.PIRNA_PART) or (cls == unitas_ncrna.SPIKEIN and prefiltered):
                 continue
             native = 'piRNA cluster' if cls == unitas_ncrna.NO_ANNOTATION else cls
             expected[native] = [a + b for a, b in zip(expected[native], values)]
