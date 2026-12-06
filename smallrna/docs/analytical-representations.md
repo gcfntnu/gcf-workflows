@@ -44,8 +44,9 @@ A composition's parents are the miRNA features of `mod['mirna']` that can have c
 | `none` (a mature whose identical sequence the route counts under another name of `same_sequence`) | no rule: left out, never given a zero |
 
 A parent without reads in the project is still a parent, with a total of zero. A row of the universe on a feature that is
-no parent would be left out of the components; the routes' objects have none: a `none` feature has no counts (the
-validator checks it), and an arm feature's rows have no placement.
+no parent stops the build, naming the rows and features: leaving it out would lose its counts unseen. The routes'
+objects have none: a `none` feature has no counts (the validator checks it), and an arm feature's rows have no
+placement (the writers give them none; the validator does not compare placement with the feature's kind).
 
 ## Compositions
 
@@ -69,15 +70,16 @@ A parent's total is its count in the layer of the universe's rule, `mod['mirna']
 already checks against the isomiR rows. The representation carries these totals in its `parents` modality, copied, so a
 consumer that filters or drops components still has them.
 
-The builder validates the object first (`smallrna_mudata.validate`) and stops on any broken rule. It then checks, for
-every parent and sample, that the components add up to the parent's total, within the validator's tolerance (1e-6
-absolute plus 1e-9 relative), and stops otherwise, naming the first parents that do not. A row given no component, or a
-component that is not one of the categories, therefore stops the build instead of disappearing. It follows that:
+The builder validates the object first (`smallrna_mudata.validate`) and stops on any broken rule. Before it sums
+anything, it stops on a row of the universe that is on no parent (above), and on a row given no component or a
+component that is not one of the categories, naming the rows, however small their counts. A representation's labels
+are paired with the rows by their IDs (`<read>|<miRNA>`), never by position, and must name every row once. Last, it
+checks for every parent and sample that the components add up to the parent's total, within the validator's tolerance
+(1e-6 absolute plus 1e-9 relative), and stops otherwise, naming the first parents that do not. It follows that:
 
 - components are non-negative and add up to their parent's count in the layer, in every sample;
-- the components of all parents add up, per sample, to the layer summed over the parents; in the routes' objects, where
-  no row of the universe lies on a feature that is no parent, that is the whole layer (under the `templated_tails`
-  default, the delivered miRNA counts' column sums);
+- the components of all parents add up, per sample, to the whole layer (under the `templated_tails` default, the
+  delivered miRNA counts' column sums);
 - the parents' totals are the object's layer values exactly;
 - the object itself is never changed: the representation's counts, tables and `uns` are copies.
 

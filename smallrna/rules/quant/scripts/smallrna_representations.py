@@ -51,23 +51,31 @@ def eligible(var, layer):
 
 def universe(mdata, layer):
     """(parents, rows) of `layer` in a valid object: the parents' names, sorted, and whether each isomiR row counts in
-    the layer on a parent. A row the layer counts on a feature that is no parent is left out."""
+    the layer. Stops on a row the layer counts on a feature that is no parent: its counts would be lost unseen, as the
+    sum check covers the parents only."""
     counted = mdata.mod['mirna'].var['counted_in'].astype(str)
     parents = sorted(map(str, counted.index[counted.isin(PARENTS[layer]).to_numpy()]))
     var = mdata.mod['isomir'].var
-    return parents, eligible(var, layer) & var['mirna'].astype(str).isin(parents).to_numpy()
+    rows = eligible(var, layer)
+    stray = rows & ~var['mirna'].astype(str).isin(parents).to_numpy()
+    if stray.any():
+        raise RepresentationError("layer {!r} counts isomiR rows on features that are no parent under it (counted_in not {}): "
+                                  "{} on {}".format(layer, ' or '.join(PARENTS[layer]), list(var.index[stray][:5]),
+                                                    sorted(set(var['mirna'].astype(str)[stray]))[:5]))
+    return parents, rows
 
 
 def compose(mdata, layer, name, component, categories=None, feature_id='{parent}|{component}'):
     """The representation `name` of a valid object under `layer`: the rows of the universe divided into components of
     their parent and summed per sample, as X holds them (a shared read's share; `weight` is never applied again).
 
-    `component(rows)` gets the rows (of mod['isomir'].var) and gives each its component: a Series of text, or a frame
-    with a `component` column and annotations, the same in every row of a component. With `categories`, every parent has
-    each of them, in that order, zeros kept; without, the components observed, sorted. A feature is named `feature_id`
-    of its parent and component, and the features are ordered by parent, then component. Stops unless every parent's
-    components add up to its count in the layer, in every sample: a row given no component, or a component that is not
-    one of `categories`, is missing there."""
+    `component(rows)` gets the rows (of mod['isomir'].var) and gives each its component, indexed by the row's ID: a
+    Series of text, or a frame with a `component` column and annotations, the same in every row of a component. It
+    is paired with the rows by ID, never by position, and stops unless it names every row once and no other. With
+    `categories`, every parent has each of them, in that order, zeros kept; without, the components observed, sorted.
+    A feature is named `feature_id` of its parent and component, and the features are ordered by parent, then
+    component. A row without a component, or with one that is not one of `categories`, stops it; and every parent's
+    components must add up to its count in the layer, in every sample."""
     if layer not in mirgff3.LAYER_RULES:
         raise RepresentationError('{}: no layer rule {!r}; the rules are {}'.format(name, layer, ', '.join(mirgff3.LAYER_RULES)))
     smallrna_mudata.validate(mdata)
@@ -75,10 +83,22 @@ def compose(mdata, layer, name, component, categories=None, feature_id='{parent}
     parents, rows = universe(mdata, layer)
     var = isomir.var[rows]
     given = component(var)
-    labels = (given.to_frame('component') if isinstance(given, pd.Series) else given.copy()).reset_index(drop=True)
+    labels = given.to_frame('component') if isinstance(given, pd.Series) else given.copy()
+    ids = pd.Index(labels.index)
+    twice, missing, unknown = ids[ids.duplicated()], var.index.difference(ids), ids.difference(var.index)
+    if len(twice) or len(missing) or len(unknown):
+        raise RepresentationError('{}: the components must be given by row ID, once for each row of the universe; named twice {}, '
+                                  'missing {}, not rows of it {}'.format(name, list(twice[:3]), list(missing[:3]), list(unknown[:3])))
+    labels = labels.loc[var.index].reset_index(drop=True)
     labels['component'] = labels['component'].astype(object)  # text, not a written object's categories, to sort
     labels.insert(0, 'parent', var['mirna'].astype(str).to_numpy())
-    annotation = labels[labels['component'].notna()].drop_duplicates()
+    unlabelled = labels['component'].isna().to_numpy()
+    if unlabelled.any():
+        raise RepresentationError('{}: rows without a component: {}'.format(name, list(var.index[unlabelled][:5])))
+    outside = np.zeros(len(labels), dtype=bool) if categories is None else ~labels['component'].isin(list(categories)).to_numpy()
+    if outside.any():
+        raise RepresentationError('{}: rows whose component is not one of {}: {}'.format(name, list(categories), list(var.index[outside][:5])))
+    annotation = labels.drop_duplicates()
     if annotation.duplicated(['parent', 'component']).any():
         raise RepresentationError('{}: a component whose rows have different annotations'.format(name))
     if categories is None:
@@ -92,10 +112,12 @@ def compose(mdata, layer, name, component, categories=None, feature_id='{parent}
         raise RepresentationError('{}: feature IDs named twice: {}'.format(name, sorted(set(features.index[features.index.duplicated()]))[:5]))
     position = {key: j for j, key in enumerate(zip(features['parent'], features['component']))}
     codes = np.full(isomir.n_vars, -1)
-    codes[np.flatnonzero(rows)] = [position.get(key, -1) for key in zip(labels['parent'], labels['component'])]
+    codes[np.flatnonzero(rows)] = [position[key] for key in zip(labels['parent'], labels['component'])]
     X = sp.csr_matrix(sp.csr_matrix(isomir.X) @ grouping(codes, len(features)), dtype='float64')
     totals = np.array(smallrna_mudata._dense(mirna.layers[layer])[:, mirna.var_names.get_indexer(parents)], dtype='float64')
     sums = smallrna_mudata._dense(X @ grouping(pd.Index(parents).get_indexer(features['parent']), len(parents)))
+    # Every row of the universe is in one component by now; the check guards the sums against the layer the validator
+    # compared with the rows.
     wrong = [p for j, p in enumerate(parents) if not smallrna_mudata.close(sums[:, j], totals[:, j])]
     if wrong:
         raise RepresentationError("{}: the components of {} parent(s) do not add up to their count in layers[{!r}]: {}".format(

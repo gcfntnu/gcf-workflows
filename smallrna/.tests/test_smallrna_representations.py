@@ -12,7 +12,7 @@ import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
 from test_smallrna_mudata import build_object, inputs  # noqa: E402
-from unitas_fixture import EVIDENCE_9001, H1, SCRIPTS, SWITCH_LABELS, SWITCH_READ, switch_rows  # noqa: E402
+from unitas_fixture import EVIDENCE_9001, H1, H9001, LET7, SCRIPTS, SWITCH_LABELS, SWITCH_READ, switch_rows  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import mirgff3  # noqa: E402
@@ -239,21 +239,87 @@ def test_the_object_is_not_changed(objects):
     assert_same(before, state(mdata))
 
 
-def test_the_sum_check_stops_a_composition_that_loses_rows(objects):
-    """compose() checks the components against the layer: a row given no component, or a component that is not one of
-    the categories, stops it with the first parents named."""
+def by_offset(rows):
+    """Components by 5' offset, indexed by the rows' IDs as compose() requires."""
+    return rows['iso_5p'].astype(str)
+
+
+OFFSETS = ['-1', '0', '1']
+
+
+def test_a_row_without_a_component_or_outside_the_categories_stops_the_build(objects):
+    """However small its count: a lost row is named before anything is summed, not left to the sum check's tolerance."""
+    mdata, trimmed = objects['plain'], '{}|let-7z-5p'.format(LET7[1:])
+    whole = rep.compose(mdata, 'templated', 'test', by_offset, categories=OFFSETS)
+    assert list(whole.mod['components'].var_names[:3]) == ['let-7z-5p|-1', 'let-7z-5p|0', 'let-7z-5p|1']
+    for lost in (None, np.nan, pd.NA):
+        with pytest.raises(rep.RepresentationError, match=r"test: rows without a component: \['{}'\]".format(trimmed)):
+            rep.compose(mdata, 'templated', 'test', lambda rows: by_offset(rows).where(rows.index != trimmed, lost))
+    with pytest.raises(rep.RepresentationError, match=r"test: rows whose component is not one of \['1', '-1'\]: \['{}\|let-7z-5p'".format(LET7)):
+        rep.compose(mdata, 'templated', 'test', by_offset, categories=['1', '-1'])
+
+
+def test_the_components_are_paired_with_their_rows_by_id(objects):
+    """A callback may return its rows in another order; one that loses their IDs, misses a row, names one twice or names
+    another stops the build."""
     mdata = objects['plain']
+    expected = rep.compose(mdata, 'templated', 'test', by_offset, categories=OFFSETS)
+    for reorder in (lambda labels: labels[::-1], lambda labels: labels.sort_values()):
+        result = rep.compose(mdata, 'templated', 'test', lambda rows: reorder(by_offset(rows)), categories=OFFSETS)
+        pd.testing.assert_frame_equal(result.mod['components'].var, expected.mod['components'].var)
+        np.testing.assert_array_equal(result.mod['components'].X.toarray(), expected.mod['components'].X.toarray())
+    assert result.mod['components'][:, 'let-7z-5p|1'].X.toarray().ravel().tolist() == [4, 8]  # the trimmed read's, not a sorted neighbour's
+    broken = {'positions': lambda labels: labels.reset_index(drop=True), 'missing': lambda labels: labels.iloc[1:],
+              'named twice': lambda labels: pd.concat([labels, labels.iloc[:1]]),
+              'not rows of it': lambda labels: pd.concat([labels, pd.Series(['0'], index=['ACGT|let-7z-5p'])])}
+    for what, change in broken.items():
+        with pytest.raises(rep.RepresentationError, match='test: the components must be given by row ID') as error:
+            rep.compose(mdata, 'templated', 'test', lambda rows: change(by_offset(rows)), categories=OFFSETS)
+        assert {'positions': 'not rows of it [0, 1, 2]', 'missing': 'missing [', 'named twice': 'named twice [',
+                'not rows of it': "not rows of it ['ACGT|let-7z-5p']"}[what] in str(error.value), what
 
-    def lose_let7_trim(rows):
-        return pd.Series([None if (m == 'let-7z-5p' and p == 1) else 'all' for m, p in zip(rows['mirna'], rows['iso_5p'])], index=rows.index)
 
+def test_the_sum_check_stops_sums_that_differ_from_the_layer(objects, monkeypatch):
+    """The last guard, behind the validator, which already compares the layers with the rows: here it is switched off
+    and a layer value changed."""
+    mdata = objects['plain'].copy()
+    layer = np.asarray(mdata.mod['mirna'].layers['templated']).copy()
+    layer[0, mdata.mod['mirna'].var_names.get_loc('let-7z-5p')] += 0.5
+    mdata.mod['mirna'].layers['templated'] = layer
+    monkeypatch.setattr(smallrna_mudata, 'validate', lambda mdata: None)
     with pytest.raises(rep.RepresentationError, match=r"test: the components of 1 parent\(s\) do not add up to their count in "
                                                       r"layers\['templated'\]: \['let-7z-5p'\]"):
-        rep.compose(mdata, 'templated', 'test', lose_let7_trim)
-    with pytest.raises(rep.RepresentationError, match=r"\['let-7z-5p', 'miR-9002-3p', 'miR-9003b-3p', 'miR-9004-5p'\]"):
-        rep.compose(mdata, 'templated', 'test', lambda rows: rows['iso_5p'].astype(str), categories=['1', '-1'])
-    whole = rep.compose(mdata, 'templated', 'test', lambda rows: rows['iso_5p'].astype(str), categories=['-1', '0', '1'])
-    assert list(whole.mod['components'].var_names[:3]) == ['let-7z-5p|-1', 'let-7z-5p|0', 'let-7z-5p|1']
+        rep.compose(mdata, 'templated', 'test', by_offset, categories=OFFSETS)
+
+
+def placed_on_an_arm(mdata):
+    """A copy whose read on the arm feature miR-9001-3p (counted_in all_forms) is marked placed as that arm's exact
+    sequence, its layers summed again: the validator does not compare placement with the feature's kind."""
+    mdata = mdata.copy()
+    var = mdata.mod['isomir'].var.copy()
+    row = var.index[(var['placement'] == 'no_mature').to_numpy()][0]
+    var.loc[row, ['placement', 'variant', 'iso_add3p_nt', 'iso_snv_region', 'iso_snv_ref', 'iso_snv_alt']] = ['placed', 'NA', '', '', '', '']
+    var.loc[row, ['iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv', 'iso_snv_pos']] = 0
+    mdata.mod['isomir'].var = var
+    layers = smallrna_mudata.layer_sums(mdata.mod['isomir'], mdata.mod['mirna'].var_names)
+    for name, values in layers.items():
+        mdata.mod['mirna'].layers[name] = values
+    mdata.mod['mirna'].X = layers[mirgff3.DEFAULT_LAYER].copy()
+    return mdata, row
+
+
+def test_a_row_the_layer_counts_on_a_feature_that_is_no_parent_stops_the_build(objects):
+    """Leaving it out would lose its counts unseen: the sum check covers the parents only."""
+    mdata, row = placed_on_an_arm(objects['extended'])
+    assert row == '{}|miR-9001-3p'.format(H9001[60:81]) and smallrna_mudata.check(mdata) == []
+    assert _dense(mdata.mod['mirna'][:, 'miR-9001-3p'].layers['templated_tails']).ravel().tolist() == [2, 2]
+    for builder, layer in cases():
+        if layer == 'all_forms':  # the arm is a parent there
+            assert row in BUILDERS[builder](mdata, layer).mod['components'].var_names
+            continue
+        with pytest.raises(rep.RepresentationError, match=r"layer '{}' counts isomiR rows on features that are no parent under it "
+                                                          r"\(counted_in not all\): \['{}'\] on \['miR-9001-3p'\]".format(layer, row.replace('|', r'\|'))):
+            BUILDERS[builder](mdata, layer)
 
 
 def test_a_component_has_one_annotation(objects):
