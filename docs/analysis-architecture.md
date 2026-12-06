@@ -24,12 +24,13 @@ The small-RNA benchmark's own design is in [its README](../smallrna/benchmark/RE
 
   They are not code or repository boundaries. A product's level does not decide where its code lives or which context
   runs it (requirement 10). What standard delivery covers can change, and an analysis can be a Level 2 product, such as
-  small RNA's PCA. Each workflow's delivery rules group its products by level, in `rules/bfq/bfq_level<N>.smk`; the
-  Level 3 groups exist and are empty.
+  small RNA's PCA. A workflow's delivery rules group the products it stages by level, in `rules/bfq/bfq_level<N>.smk`:
+  default has Level 1 only; metagenome, microbiome and wgs stop at Level 2; rnaseq, smallrna and singlecell (apart from
+  its TCR route) have a Level 3 group, which is empty.
 - **"Analysis"** names three things:
   - the gcf-bfq stage named analysis, which runs a project's production target `multiqc_report` ([suite.md](suite.md));
-  - the workflow stage `rules/analysis` and its `ANALYSIS_INTERIM` directory ([architecture.md](architecture.md#stages)),
-    which holds rules that singlecell and microbiome include in production (#600);
+  - workflow rules in `rules/analysis/`, with outputs conventionally under `ANALYSIS_INTERIM`
+    ([architecture.md](architecture.md#stages)), which singlecell and microbiome include in production (#600);
   - work on production's outputs outside production: independent analyses, run from entry files
     (`<workflow>/analysis/<name>.smk`, [models.md](models.md)), and one-off research.
 
@@ -196,10 +197,11 @@ How things are done now. Paths stay as they are until the issue named changes th
   - The small-RNA benchmark is in `smallrna/benchmark/`.
 - **Running an analysis** follows [models.md](models.md#running-an-analysis): an entry includes the project's own
   `Snakefile` (for small RNA, #656 changes this).
-- **The small-RNA benchmark** meets production only through a project's files: its filtered reads, filter reports,
-  count tables and records.
+- **The small-RNA benchmark** meets production only through a project's files: its configuration (`config.yaml`),
+  filtered reads, filter reports, count tables and records.
   - It runs in benchmark projects, whose production run is part of the benchmark.
-  - It shares reference modules with production (#659).
+  - It includes the gcfdb modules of the references it shares with production, so it can build a missing shared
+    reference under the same reference root (#659).
 - **Tests.** Each workflow family has one CI workflow file ([development.md](development.md#ci)). Small RNA's runs
   production, analysis and benchmark tests together on every push (#657). Benchmark datasets are not run in CI.
 - **Small RNA is the pilot.** Its objects, analysis entry and benchmark are where these principles are tried first.
@@ -217,9 +219,9 @@ How things are done now. Paths stay as they are until the issue named changes th
 | Readers | Python; R tested against Python in CI for small RNA's MuData (`common/scripts/read_h5mu.R`) and single-cell's filtered AnnData (`anndataR::read_h5ad`); single-cell's preprocessed object untested in R | tested readers in both (#604, gcf-docker#69) |
 | Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
 | Production boundary, small RNA | the DE entry includes the project's production `Snakefile`, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first); its results go under the project's `ANALYSIS_INTERIM` | an analysis DAG that reads existing measurements and fails on a missing one (#656) |
-| Production boundary, singlecell and microbiome | production includes their analysis rules; singlecell's automatic-QC mask feeds a production object | moved to entry files, or named production QC (#600) |
-| Benchmark boundary | its own workflow, reading a project's files; its routes write beside production's under `QUANT_INTERIM`; some filter settings are read from the current workflow defaults | benchmark-owned outputs and recorded effective inputs (#659) |
-| Tests and CI | one small-RNA CI workflow runs production, analysis and benchmark tests on every push | test responsibilities and CI selection per context (#657) |
+| Production boundary, singlecell and microbiome | production includes their analysis rules; singlecell's automatic-QC mask, written under `QUANT_INTERIM`, is an input of the aggregated object that Level 2 delivers | moved to entry files, or named production QC (#600) |
+| Benchmark boundary | its own workflow, reading a project's configuration and files; its routes write beside production's under `QUANT_INTERIM`; some filter settings are read from the current workflow defaults; its reference modules can build a missing shared reference | benchmark-owned outputs, recorded effective inputs, and recorded identity and write ownership of shared references (#659) |
+| Tests and CI | one small-RNA CI workflow runs production, analysis and benchmark tests on every push; there the DE entry's tests run, but the engine's numerical R tests are skipped (no `DE_RSCRIPT`) | test responsibilities and CI selection per context (#657) |
 | Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
 | Small-RNA differential expression | reads the delivered tables | reworked on the object (#564) |
 | Shared analytical code | the small-RNA DE engine (`smallrna/analysis/scripts/de.R`); the benchmark has its own | common differential-mean functions, extracted from the small-RNA engine (#658) |
@@ -228,7 +230,7 @@ How things are done now. Paths stay as they are until the issue named changes th
 
 | Decision | Decided in |
 | --- | --- |
-| How an independent analysis is invoked and where it writes: in the project, or in a separate workspace reading delivered data | #656 |
+| The invocation and output layout of an independent analysis, both in the project and in a separate workspace reading delivered data | #656 |
 | CI test selection and required checks per context | #657, agreed before CI changes |
 | The benchmark's output namespace and its records of effective inputs | #659 |
 | Location and interface of shared analytical code, and when to extract it | #658 |
@@ -244,9 +246,9 @@ These are categories for organizing issues, not a framework. Each area moves for
 | --- | --- | --- |
 | Data contracts and metadata | shared core, typed ingestion, joins, semantics, readers | #604, #549 (small RNA), #605 (bulk) |
 | Research environments | R and Python environments with the readers | [gcf-docker#69](https://github.com/gcfntnu/gcf-docker/issues/69); reader tests in #604 |
-| Recurring statistical analyses | model specification, analysis entries, shared differential-mean code | #548, #564, #658 |
+| Recurring statistical analyses | model specification and routing (#548), small-RNA DE on the object (#564), shared differential-mean functions (#658) | #548, #564, #658 |
 | Representations and downstream methods | small-RNA representations, differential usage, enrichment and signatures, pseudobulk | #578, #565–#567, #606 |
-| Execution boundaries | production, independent analyses, benchmarks and their tests | #656, #657, #659, #600 |
+| Execution boundaries | small-RNA analysis entry orchestration (#656), test responsibilities (#657), the benchmark boundary (#659), analyses included in production (#600) | #656, #657, #659, #600 |
 
 Dependencies that genuinely exist:
 
