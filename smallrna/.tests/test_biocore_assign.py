@@ -402,6 +402,10 @@ def test_the_assignment_reader_takes_one_row_a_line_and_no_quoting(tmp_path):
                  + 'CCC\t2\tunaligned\t\t0\t\t\t\t0\n')
     rows = list(biocore_tables.rows(path))
     assert [(r['sequence'], r['priority_records']) for r in rows] == [('AAA', '"0'), ('CCC', '0')]
+    with gzip.open(path, 'wt') as fh:  # a field over the csv module's size limit: a stop naming the file and line
+        fh.write('\t'.join(biocore_assign.COLUMNS) + '\n' + 'A' * (csv.field_size_limit() + 1) + '\t3\tassigned\ttemplated\t1\tMIMAT1\tmiRNA\t\t0\n')
+    with pytest.raises(SystemExit, match='a.tsv.gz: line 2: field larger than field limit'):
+        list(biocore_tables.rows(path))
 
 
 def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_path):

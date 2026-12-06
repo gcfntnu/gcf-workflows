@@ -68,7 +68,7 @@ ASSIGNED_COLUMNS = ('sequence', 'reads', 'status', 'form', 'candidates', 'candid
 
 def rows(path):
     """The rows of an assignment table (biocore_assign.py). Stops on a missing column, a row of another width than the
-    header, or a truncated or damaged file."""
+    header, a row the csv module cannot read, or a truncated or damaged file."""
     try:
         with gzip.open(path, 'rt', newline='') as fh:
             reader = csv.DictReader(fh, delimiter='\t', quoting=csv.QUOTE_NONE)  # as written: tab-joined, unquoted, one row a line
@@ -81,6 +81,8 @@ def rows(path):
                 yield row
     except (EOFError, zlib.error, gzip.BadGzipFile) as error:
         fail('{}: truncated or damaged ({}: {})'.format(path, type(error).__name__, error))
+    except csv.Error as error:  # e.g. a field over the csv module's size limit, on the line after the last one read
+        fail('{}: line {}: {}'.format(path, reader.line_num + 1, error))
 
 
 def number(value):
