@@ -623,6 +623,8 @@ genome-wide synthetic set has three, with the same seed, data folder, decoys and
   change) and `log_odds` (delta, signed; 0 without a change), `precision`, `group_a` and `group_b` (the first and second
   declared group), and `share_a_<class>` and `share_b_<class>`, the mean share of each read class in each group (0 for a
   class the miRNA does not have; the per-sample shares are not written, the truth's counts per class show their draw).
+  A site miRNA's canonical share includes its reads `truth.tsv` labels `edited`, which are taken from its canonical
+  reads after the split.
 
 The project uses the standard references (no `db.mirflowz.custom`). `--reads N` sets the mean reads of a mixed sample.
 
