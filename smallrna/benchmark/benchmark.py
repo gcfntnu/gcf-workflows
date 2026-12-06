@@ -1247,6 +1247,14 @@ def check_methods(project, spec, config):
             problems.append('table samples differ from the benchmark\'s{}{}{}'.format(
                 '; missing ' + ', '.join(missing) if missing else '', '; extra ' + ', '.join(extra) if extra else '',
                 '; repeated columns' if len(set(found)) != len(found) else ''))
+        if method in adapters.EXPORTED:  # scored from the export: bound to the records through the object (#646 review)
+            try:
+                order = adapters.export_order(method, quant)
+            except FileNotFoundError as e:
+                stopped[method] = '{} missing; {}'.format(Path(e.filename).relative_to(quant), rerun(method))
+                continue
+            if order:
+                problems.append('{}, as a run stopped between them leaves it; {}'.format(order, rerun(method)))
         if 'mirbase' in spec:
             try:
                 database, release = adapters.method_mirbase(method, quant)

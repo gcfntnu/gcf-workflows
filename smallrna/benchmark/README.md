@@ -98,7 +98,9 @@ analysis.
    reference's release; `quant_reference` records it for mirflowz, TEsmall, tiny-count and biocore_htseq (`db.mirbase.release`,
    or `NA` for a `db.mirflowz.custom` reference) and nf-core/smrnaseq and biocore_miraligner (`db.mirbase.release`), with the
    SHA-256 of the count
-   table it was written after, which must match the table.
+   table it was written after, which must match the table. UNITAS and biocore 2.0 are scored from their exports, so
+   their export must be no older than their object, and the object no older than that count table, the order a complete
+   run writes them in; a run stopped between them leaves them out of order.
    **RNA classes and read lengths** (#504, classes.py), for every dataset kind: each evaluated route's own class
    assignment, read from the files it writes per read sequence, mapped to common classes (miRNA, miRNA of other
    species, hairpin, tRNA, rRNA, snoRNA, snRNA, misc ncRNA, piRNA, lncRNA, mRNA, intron, pseudogene, TE, low

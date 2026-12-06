@@ -82,6 +82,26 @@ def read_matrix(path, sep):
 # The official routes (#628, #641) are read from their MuData objects as a project receives them: the tables
 # `smallrna_mudata.py export` writes from the object under quant/<route>/export/, the same code that writes bfq/exprs.
 EXPORTED = ('unitas', 'biocore')
+# The exported tables the miRNA and isomiR readers score an official route from (one export job writes them with the
+# rest, and Snakemake removes a failed job's outputs), and its object under quant/
+EXPORT_FILES = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv')
+OBJECTS = {'unitas': 'unitas/unitas.h5mu', 'biocore': 'biocore/biocore.h5mu'}
+
+
+def export_order(method, quant_dir):
+    """'' when an official route's scored export is no older than its object, and the object no older than the route's
+    count table (TABLES), which the records bind by SHA-256; else what is out of that order. A complete run writes them in
+    it: the object reads the table (UNITAS, through unitas_mirgff3) or files the same job writes (biocore_tables), and the
+    export reads the object. A run stopped between them leaves files out of order, which Snakemake reruns, and an export
+    that would otherwise be scored under the new records (#646 review)."""
+    quant = Path(quant_dir)
+    table, obj = quant / TABLES[method][0], quant / OBJECTS[method]
+    export = min((quant / method / 'export' / name for name in EXPORT_FILES), key=lambda p: p.stat().st_mtime_ns)
+    if obj.stat().st_mtime_ns < table.stat().st_mtime_ns:
+        return '{} is older than {}'.format(obj.relative_to(quant), table.relative_to(quant))
+    if export.stat().st_mtime_ns < obj.stat().st_mtime_ns:
+        return '{} is older than {}'.format(export.relative_to(quant), obj.relative_to(quant))
+    return ''
 
 
 def export_features(method, quant_dir):

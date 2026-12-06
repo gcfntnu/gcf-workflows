@@ -202,6 +202,20 @@ def test_biocore_shares_a_read_by_the_routes_rule_and_gives_its_class_counts(tmp
     assert all(classes.common(c) == c for c in classes.STATES['biocore'])  # the route's classes are the common ones
 
 
+def test_a_truncated_biocore_assignment_file_leaves_the_route_out_with_its_path(tmp_path):
+    """#646 review: a cut gzip raises EOFError in the route's own reader; the summary notes biocore and goes on."""
+    mirge3_tables(tmp_path)
+    folder = tmp_path / 'biocore'
+    biocore_assigned(folder / 'S1/assigned.tsv.gz', [(MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA')] * 200)
+    biocore_assigned(folder / 'S2/assigned.tsv.gz', [(TRNA, 2, 'assigned', 'tRNA-Gly', 'tRNA')])
+    write(folder / 'class_counts.tsv', 'class\tS1\tS2\nmiRNA\t2000\t0\ntRNA\t0\t2\n')
+    data = (folder / 'S1/assigned.tsv.gz').read_bytes()
+    (folder / 'S1/assigned.tsv.gz').write_bytes(data[:len(data) // 2])
+    rows, states, counts, base, notes = classes.summarize(tmp_path, ['mirge3', 'biocore'], ['S1', 'S2'])
+    assert 'biocore' not in counts and 'mirge3' in counts
+    assert any(n.startswith('biocore: not read (ValueError: {}: truncated or damaged (EOFError'.format(folder / 'S1/assigned.tsv.gz')) for n in notes), notes
+
+
 def test_summary_unassigned_states_and_a_route_that_cannot_be_read(tmp_path):
     mirge3_tables(tmp_path)
     write(tmp_path / 'tinyrna/S1/assigned_nt_len_dist.csv', 'Length,A,T,G,C\n22,0,10,0,0\n')

@@ -143,6 +143,8 @@ rule biocore_priority_reference:
         mem_mb = 4000
     log:
         join(BIOCORE_DIR, 'logs', 'priority.log')
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_priority_reference.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -159,6 +161,8 @@ rule biocore_priority_index:
         index = BIOCORE_PRIORITY_INDEX
     log:
         join(BIOCORE_DIR, 'logs', 'priority.bowtie2-build.log')
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_priority_index.tsv')
     container:
         'docker://' + config['docker']['smallrna_bowtie2']
     shell:

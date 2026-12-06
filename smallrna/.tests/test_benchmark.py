@@ -151,6 +151,7 @@ def official_outputs(quant, sequences=None, prefix=None):
         lines = [line.split('\t') for line in table.read_text().splitlines() if line]
         rows = [[row[0].strip()] + row[1:] for row in lines[1:]]
         names = list(dict.fromkeys(row[0] for row in rows))
+        write(quant / adapters.OBJECTS[route], 'object')  # after the route's table, before its export, as a run writes them
         export = quant / route / 'export'
         write(export / 'mir_counts.tsv', '\t'.join(['mirna_id'] + lines[0][1:]) + '\n' + ''.join('\t'.join(row) + '\n' for row in rows))
         write(export / 'mir_features.tsv', 'mirna_id\tkind\tmirbase_accession\tcounted_in\n' + ''.join(
@@ -1296,6 +1297,7 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     published = {name: (project / 'benchmark' / name).read_bytes() for name in ('common.tsv', 'report.md', 'evaluation.json')}
     # a malformed benchmark file stops a new evaluation before any scoring table is rewritten
     write(quant / 'unitas/mir_counts.tsv', '\tGSM1_L1\tGSM1_L2\nmiR-16-5p\t1\t2\n')
+    official_outputs(quant)  # the object and export a run makes from it
     write(quant / 'benchmarks/unitas_mirtable.tsv', 's\tmax_rss\tcpu_time\n1\tx\t1\n')
     result = subprocess.run(cmd + ['evaluate', '--project', str(project)], capture_output=True, text=True, timeout=60)
     assert result.returncode != 0 and 'unitas_mirtable.tsv: max_rss is' in result.stderr
@@ -2749,6 +2751,27 @@ def test_evaluate_compares_configured_samples_and_literal_columns_with_the_score
     write(quant / 'unitas/mir_counts.tsv', '\tS1 \tS2\nmiR-1-3p\t1\t2\n')  # a padded column name scores under 'S1 '
     official_outputs(quant)
     assert re.search("unitas: table samples differ from the benchmark's; missing S1; extra S1 ", stopped_text(project, spec, config))
+
+
+def test_an_official_route_is_stopped_when_its_export_or_object_is_older_than_what_it_reads(tmp_path):
+    """#646 review: the records bind the route's table; the export is scored only when the run wrote table, object and
+    export in that order, so a run stopped between them is not scored under the new records."""
+    project, spec, config = check_project(tmp_path, 'pool', ['S1', 'S2'], ['unitas', 'biocore'])
+    quant = project / 'data/tmp/smallrna/quant'
+    for route in ('unitas', 'biocore'):
+        write(quant / route / 'mir_counts.tsv', '\tS1\tS2\nmiR-1-3p\t1\t2\n')
+    official_outputs(quant)
+    write_records(quant, ['unitas', 'biocore'])
+    assert benchmark.check_methods(project, spec, config) == {}
+    os.utime(quant / 'unitas/export/isomir_counts.tsv', ns=(0, 0))  # the object rebuilt, the export not
+    table = quant / 'biocore/mir_counts.tsv'  # the table rewritten, the object not
+    os.utime(table, ns=(table.stat().st_mtime_ns + 10**9,) * 2)
+    stopped = benchmark.check_methods(project, spec, config)
+    assert stopped['unitas'].startswith('unitas/export/isomir_counts.tsv is older than unitas/unitas.h5mu, as a run stopped')
+    assert stopped['biocore'].startswith('biocore/biocore.h5mu is older than biocore/mir_counts.tsv, as a run stopped')
+    assert all('quant_all unitas_export biocore_export' in reason for reason in stopped.values())
+    (quant / 'unitas/unitas.h5mu').unlink()
+    assert benchmark.check_methods(project, spec, config)['unitas'].startswith('unitas/unitas.h5mu missing; run')
 
 
 def test_synthetic_projects_check_samples_only(tmp_path):
