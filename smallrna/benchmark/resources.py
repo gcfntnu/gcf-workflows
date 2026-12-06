@@ -30,7 +30,9 @@ from pathlib import Path
 STEPS = {
     # the official routes (#598): their counts are the MuData objects' exported tables
     'unitas': [('unitas', True, 'quant'), ('unitas_mirtable', False, 'quant'), ('unitas_mirgff3', False, 'quant'),
-               ('unitas_ncrna', False, 'quant'), ('mirna_loci_unitas', False, 'quant'), ('unitas_mudata', False, 'quant'),
+               ('unitas_ncrna', False, 'quant'), ('unitas_low_complexity_fastq', False, 'reference'),
+               ('unitas_low_complexity_matures', False, 'reference'), ('unitas_low_complexity', False, 'quant'),
+               ('mirna_loci_unitas', False, 'quant'), ('unitas_mudata', False, 'quant'),
                ('unitas_export', False, 'quant')],
     'biocore': [('biocore_priority_reference', False, 'reference'), ('biocore_priority_index', False, 'reference'),
                 ('biocore_collapse', True, 'quant'), ('biocore_align', True, 'quant'), ('biocore_priority_align', True, 'quant'),

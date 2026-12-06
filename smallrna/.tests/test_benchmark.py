@@ -1285,7 +1285,7 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     for lane, seconds in (('GSM1_L1', 30), ('GSM1_L2', 50)):   # UNITAS measured; miRge3 run before #386
         write_benchmark(quant / 'benchmarks/unitas/{}.tsv'.format(lane), seconds, 2 * seconds, 900 + seconds)
     write_benchmark(quant / 'benchmarks/unitas_mirtable.tsv', 1, 'NA', 'NA')
-    for step in ('unitas_mirgff3', 'unitas_ncrna', 'mirna_loci_unitas', 'unitas_mudata', 'unitas_export'):  # the object, its tables
+    for step in ('unitas_mirgff3', 'unitas_ncrna', 'unitas_low_complexity', 'mirna_loci_unitas', 'unitas_mudata', 'unitas_export'):  # the object, its tables
         write_benchmark(quant / 'benchmarks/{}.tsv'.format(step), 1, 'NA', 'NA')
     result = subprocess.run(cmd + ['evaluate', '--project', str(project)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
@@ -1294,7 +1294,7 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     assert '`median_abs_log2_ratio` by abundance (#519)' in report   # per stratum in a table of its own
     agreement = (project / 'benchmark/agreement.tsv').read_text().splitlines()
     assert 'median_abs_log2_ratio.cpm_100+' in agreement[0].split('\t') and 'both.cpm_0-1' in agreement[0].split('\t')
-    assert '| unitas | 8 | 86 | 160 | 950 (unitas) | 2.33 |' in report    # 200 input reads over 86 s
+    assert '| unitas | 9 | 87 | 160 | 950 (unitas) | 2.3 |' in report    # 200 input reads over 87 s
     assert '| mirge3 | not measured |' in report and 'mirge3 (2 missing, e.g. `mirge3_quant.tsv`)' in report
     record = json.loads((project / 'benchmark/evaluation.json').read_text())
     published = {name: (project / 'benchmark' / name).read_bytes() for name in ('common.tsv', 'report.md', 'evaluation.json')}
@@ -1308,7 +1308,7 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     assert record['resources.tsv'] and (project / 'benchmark/resources.tsv').read_text().splitlines()[1:] == [
         'unitas\tquant\tunitas\tGSM1_L1\t30\t60\t930', 'unitas\tquant\tunitas\tGSM1_L2\t50\t100\t950',
         'unitas\tquant\tunitas_mirtable\t\t1\t\t', 'unitas\tquant\tunitas_mirgff3\t\t1\t\t', 'unitas\tquant\tunitas_ncrna\t\t1\t\t',
-        'unitas\tquant\tmirna_loci_unitas\t\t1\t\t', 'unitas\tquant\tunitas_mudata\t\t1\t\t', 'unitas\tquant\tunitas_export\t\t1\t\t']
+        'unitas\tquant\tunitas_low_complexity\t\t1\t\t', 'unitas\tquant\tmirna_loci_unitas\t\t1\t\t', 'unitas\tquant\tunitas_mudata\t\t1\t\t', 'unitas\tquant\tunitas_export\t\t1\t\t']
     assert '| unplaced | 0.0025 | 0.0 |' in report and 'unitas: `miR-325-3p` (5)' in report      # median of 5/1006 and 0/1000
     assert '| isomir_share |' in report and '## isomiRs' in report and '| unitas / mirge3 |' in report.split('## isomiRs')[1]
     ci = {(r[0], r[1]): r[2:] for r in (line.split('\t') for line in (project / 'benchmark/metrics_ci.tsv').read_text().splitlines())}

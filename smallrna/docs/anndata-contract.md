@@ -43,7 +43,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | Part | Content |
 | --- | --- |
 | `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
-| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences; `uns['mirna_loci']` (from miRBase): the matures' genome loci and genes |
+| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences; `uns['mirna_loci']` (from miRBase): the matures' genome loci and genes; `uns['low_complexity']` (UNITAS): the reads its low-complexity filter removed that fit a mature |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
@@ -141,6 +141,38 @@ Later levels (e.g. `isotrf`) are added after them.
   How the route treats miRNAs with identical mature sequences is recorded in `same_sequence` and `counted_in`. UNITAS:
   they count as one, all their reads on one member (the name UNITAS keeps for the sequence); the others have no reads
   (`counted_in` `none`).
+
+  A route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559) adds one column, after these:
+
+  | Column | Type | Content |
+  | --- | --- | --- |
+  | `low_complexity` | bool | the filter removes the mature's own sequence, so its exact reads are counted in the `low_complexity` class, not here; `False` for an arm |
+
+  UNITAS's filter (DUST, on by default) runs on every read before any annotation. Which matures it removes is UNITAS's
+  own decision on the mature sequences, run with the route's options; it removes a few matures of each reference, e.g.
+  miR-574-5p and miR-483-5p. The filter judges each read by its own sequence, so it also removes some isomiRs of
+  repeat-rich matures it keeps; the common forms among them are trimmed ones (e.g. miR-214-3p one base shorter at each
+  end). It keeps many isomiRs of the matures it removes, which are counted as usual. The counts are UNITAS's, unchanged;
+  `uns['low_complexity']` holds the reads it removed that fit a mature.
+- **`uns['low_complexity']`** (#559, with `var['low_complexity']`): the reads the route's low-complexity filter removed
+  that fit a mature, removed or not, one row per read, feature and sample with reads.
+
+  | Column | Type | Content |
+  | --- | --- | --- |
+  | `read` | str | the read (DNA) |
+  | `mirna` | str | the feature it fits: a mature, the member of its sequence whose `counted_in` is `all` (UNITAS's name for the sequence) |
+  | `hairpin`, `start`, `end` | str, int64, int64 | its placement on the feature's hairpins, as an isomiR's (section 3); one per read and feature, the same in every sample |
+  | `iso_5p` ... `variant` | as in section 3 | its variant fields (never missing: every row is placed) |
+  | `hits` | int64 | the features the read fits; a read that fits several has a row on each, in every sample with its reads, with the same count |
+  | `sample`, `count` | str, float64 | its reads in that sample |
+
+  "Fits" is the object's placement window (`uns['placement_window']`), not UNITAS's miRNA search, which never saw these
+  reads: a repeat read can fit a repeat-rich mature without coming from it. The rows are candidates, not counts to add
+  to X: a read that fits several matures (`hits` above 1) has a row on each, with all its reads. A sample's reads (each
+  read once) add up to at most its `low_complexity` class row.
+  `rules/quant/scripts/unitas_low_complexity.py` writes the matures and the reads (rules `unitas_low_complexity*`), and
+  `smallrna_mudata.py build --low-complexity-matures --low-complexity-reads` reads them. Delivered as
+  `exprs/mirna_low_complexity.tsv`, a column per sample ([implementation](#unitas-implementation-and-status)).
 - **`uns['hairpins']`** (#556): the hairpins the route places its reads on, one row for each hairpin that
   `var['hairpins']` names and no other, so the template beyond a mature's ends is in the object (which 5' and 3'
   offsets a hairpin allows, the seed of an offset without reads). All columns are text; an empty value is an empty
@@ -382,7 +414,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 8, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
-  the placed isomiRs, the loci table against the features and hairpins, no sparse `obsm`, the
+  the placed isomiRs, the loci table against the features and hairpins, the low-complexity flag and reads against the
+  features, the samples and the `low_complexity` class row, no sparse `obsm`, the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 8), and the spike-ins:
   at least one spike-in, `__ambiguous` last and only there (zero with one spike-in), every spike-in with its set and
   sequence, `uns['counted_by']`;
@@ -440,6 +473,8 @@ modalities sharing `obs`.
 
   - `mirna_loci.tsv` (`mod['mirna'].uns['mirna_loci']` as stored, #556), from a miRBase dump only.
   - `spikein_counts.tsv` (`mod['spikein']`, #574), with spike-in sets only, for both routes.
+  - `mirna_low_complexity.tsv` (`mod['mirna'].uns['low_complexity']`, #559): a row per read and feature, its placement,
+    then a column per sample; `mir_features.tsv` then ends with `low_complexity`.
 
   biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
   (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The
