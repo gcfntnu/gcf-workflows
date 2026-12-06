@@ -56,6 +56,21 @@ def test_counts_reject_unexpected_alignments(line, message):
         spikein.count(['S1'], io.StringIO(line))
 
 
+@pytest.mark.parametrize('log, returncode, message', [
+    ('# reads processed: 3\n# reads with at least one reported alignment: 2 (66.67%)\n', 0, ''),
+    ('# reads processed: 3\n# reads with at least one reported alignment: 3 (100.00%)\n', 1, '2 reads counted, but bowtie reports 3'),
+    ('Warning: something\n', 1, 'not a bowtie log')])
+def test_counts_must_add_up_to_bowties_aligned_reads(tmp_path, log, returncode, message):
+    """#647 review: reads are told apart by name, so a FASTQ that repeats a name (r1 twice) would count one read for
+    two that bowtie removed; the counts stop unless they add up to bowtie's aligned reads."""
+    (tmp_path / 'spikein.fa').write_text('>S1\nACGT\n>S2\nTTGG\n')
+    (tmp_path / 'x.hits').write_text('r1\t+\tS1\t0\tACGT\tIIII\t0\t\nr1\t+\tS1\t0\tACGT\tIIII\t0\t\nr2\t+\tS2\t0\tTTGG\tIIII\t0\t\n')
+    (tmp_path / 'x.log').write_text(log)
+    result = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits',
+                             str(tmp_path / 'x.hits'), '--log', str(tmp_path / 'x.log')], capture_output=True, text=True, timeout=60)
+    assert result.returncode == returncode and message in result.stderr, result.stderr
+
+
 def test_matrix_puts_samples_side_by_side(tmp_path):
     (tmp_path / 'SR01.tsv').write_text('spikein\tcount\nS1\t3\nS2\t0\n__ambiguous\t1\n')
     (tmp_path / 'SR02.tsv').write_text('spikein\tcount\nS1\t0\nS2\t5\n__ambiguous\t0\n')
@@ -188,8 +203,8 @@ def test_a_sample_without_reads_gets_empty_outputs_without_bowtie(tmp_path):
     assert (out / 'SR01_R1.fastq').read_text() == '' and (out / 'SR01.hits').read_text() == ''
     assert '# reads processed: 0' in (out / 'SR01.log').read_text().splitlines()
     (tmp_path / 'spikein.fa').write_text('>spikeIn|Cal01\n{}\n>spikeIn|Cal02\n{}\n'.format(CAL01, CAL02))
-    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits', str(out / 'SR01.hits')],
-                           capture_output=True, text=True, timeout=60)
+    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits', str(out / 'SR01.hits'),
+                            '--log', str(out / 'SR01.log')], capture_output=True, text=True, timeout=60)
     assert table.stdout == 'spikein\tcount\nspikeIn|Cal01\t0\nspikeIn|Cal02\t0\n__ambiguous\t0\n', table.stderr
 
 
@@ -291,8 +306,9 @@ def test_bowtie_counts_exact_forward_pieces_only(tmp_path):
         result = subprocess.run([tools[0], '-q', '-v', '0', '--norc', '-a', '-p', '1', '--un', str(tmp_path / 'un.fastq'),
                                  str(tmp_path / 'idx'), str(fastq)], stdout=out, stderr=subprocess.PIPE, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(reference), '--hits', str(hits)],
-                           capture_output=True, text=True, timeout=60)
+    (tmp_path / 'reads.log').write_text(result.stderr)
+    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(reference), '--hits', str(hits),
+                            '--log', str(tmp_path / 'reads.log')], capture_output=True, text=True, timeout=60)
     assert table.returncode == 0, table.stderr
     assert table.stdout == ('spikein\tcount\nspikeIn|Cal01\t2\nspikeIn|Cal02\t1\nSyn1\t0\nSyn2\t0\nRep1\t0\nRep2\t0\n'
                             '__ambiguous\t2\n')

@@ -87,7 +87,8 @@ if SPIKEIN_ACTIVE:
     rule spikein_bowtie_counts:
         input:
             fasta = rules.spikein_bowtie_fasta.output,
-            hits = rules.spikein_bowtie.output.hits
+            hits = rules.spikein_bowtie.output.hits,
+            log = join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.log')  # the counts must add up to its aligned reads
         output:
             join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.tsv')
         params:
@@ -95,7 +96,7 @@ if SPIKEIN_ACTIVE:
         wildcard_constraints:
             sample = r'[^/]+'
         shell:
-            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} > {output:q}'
+            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} --log {input.log:q} > {output:q}'
 
     rule spikein_bowtie_matrix:
         input:

@@ -377,6 +377,17 @@ def test_a_spikein_modality_with_ambiguous_elsewhere_fails(fresh, tmp_path):
     assert 'at least one spike-in, then __ambiguous as the last feature and only there' in ' | '.join(smallrna_mudata.check(fresh))
 
 
+def test_a_sample_may_be_called_spikein(tmp_path):
+    """#647 review: the spike-in table's first column is read by position, so a sample named like its header is a
+    sample."""
+    (tmp_path / 'set.fa').write_text('>S1 one\nacgu\n>S2\nTTGG\n')
+    (tmp_path / 'spikeins.tsv').write_text('spikein\tspikein\tB\nS1\t2\t0\nS2\t1\t4\n__ambiguous\t0\t1\n')
+    sets = smallrna_mudata.read_spikein_sets([('mine', str(tmp_path / 'set.fa'))])
+    var, x = smallrna_mudata.read_spikeins(str(tmp_path / 'spikeins.tsv'), sets, ['B', 'spikein'])
+    assert list(var.index) == ['S1', 'S2', '__ambiguous'] and list(var['sequence']) == ['ACGT', 'TTGG', '']
+    assert x.tolist() == [[0, 4, 1], [2, 1, 0]]
+
+
 def test_a_spikein_modality_needs_a_spikein_and_one_cannot_be_ambiguous(fresh):
     """#647 review: __ambiguous alone is no spike-in table; with one spike-in no read lies on several."""
     spikein = fresh.mod['spikein']

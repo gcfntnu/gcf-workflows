@@ -272,15 +272,28 @@ def read_spikein_sets(sets):
 
 def read_spikeins(path, sets, samples):
     """mod['spikein'] from a table of spike-in reads (spikein_bowtie.py's matrix, unitas_ncrna.py --spikeins): a row
-    per spike-in of `sets` (read_spikein_sets()) in their order, then AMBIGUOUS; a column per sample of the object."""
-    table = read_v1(path, ('spikein',) + tuple(samples))
-    names = list(sets) + [AMBIGUOUS]
-    if list(table['spikein']) != names:
-        fail('{}: the rows must be the spike-ins of the sets in their order, then {}; got {}'.format(
-            path, AMBIGUOUS, list(table['spikein'])[:5]))
-    extra = [c for c in table.columns[1:] if c not in samples]
+    per spike-in of `sets` (read_spikein_sets()) in their order, then AMBIGUOUS; a column per sample of the object.
+    The first column is the spike-ins by position, so a sample may be called `spikein` (#647 review)."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    if not rows or rows[0][:1] != ['spikein']:
+        fail('{}: not a spike-in table (a header of spikein, then the samples)'.format(path))
+    header = rows[0][1:]
+    twice = sorted({c for c in header if header.count(c) > 1})
+    if twice:
+        fail('{}: samples named twice: {}'.format(path, twice))
+    ragged = next((n for n, row in enumerate(rows[1:], 2) if len(row) != len(rows[0])), None)
+    if ragged:
+        fail('{}: line {} has {} fields, the header has {}'.format(path, ragged, len(rows[ragged - 1]), len(rows[0])))
+    names, listed = list(sets) + [AMBIGUOUS], [row[0] for row in rows[1:]]
+    if listed != names:
+        fail('{}: the rows must be the spike-ins of the sets in their order, then {}; got {}'.format(path, AMBIGUOUS, listed[:5]))
+    extra, absent = [c for c in header if c not in samples], [s for s in samples if s not in header]
     if extra:
         fail('{}: samples the mirGFF3 lacks: {}'.format(path, extra[:5]))
+    if absent:
+        fail('{}: no column for samples {}'.format(path, absent[:5]))
+    table = pd.DataFrame([row[1:] for row in rows[1:]], columns=header, dtype=str)
     var = pd.DataFrame({'set': [sets[n][0] for n in sets] + [''], 'sequence': [sets[n][1] for n in sets] + ['']}, index=names)
     return var, np.vstack([counts_of(table, sample, path) for sample in samples])
 
