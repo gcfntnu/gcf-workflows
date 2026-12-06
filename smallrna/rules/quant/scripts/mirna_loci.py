@@ -115,8 +115,6 @@ def read_gtf(path, assembly):
                 continue
             attributes = dict(GTF_ATTRIBUTE.findall(fields[8]))
             name = attributes.get('gene_name') or attributes['gene_id']
-            if ',' in name:
-                fail('{}: gene name {!r} has a comma'.format(path, name))
             genes[fields[0]].append((int(fields[3]), int(fields[4]), fields[6], attributes['gene_id'], attributes.get('gene_biotype', ''), name))
     if version != assembly:
         fail('{}: genome-version {!r}, not the genome assembly {!r}'.format(path, version, assembly))
@@ -202,6 +200,8 @@ def genes_at(genes, chromosome, locus):
         if biotype == 'miRNA':
             mirna.append(gene_id)
         elif start <= locus['start'] and locus['end'] <= end:
+            if ',' in name:  # the column's separator; checked on the hosts only, so an unused name does not stop the table
+                fail('host gene {}: its name {!r} has a comma'.format(gene_id, name))
             hosts.append((gene_id, name))
     hosts.sort()
     return ','.join(sorted(mirna)), ','.join(g for g, _ in hosts), ','.join(n for _, n in hosts)

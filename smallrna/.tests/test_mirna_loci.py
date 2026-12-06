@@ -185,6 +185,17 @@ def test_matures_whose_hairpins_have_no_locus_are_listed(route):
     assert 'miR-9001-5p' not in {r['mirna'] for r in read_loci(route / 'mirna_loci.tsv')}
 
 
+def test_a_comma_in_a_gene_name_outside_every_locus_does_not_stop(route):
+    """#642 review: only the host names written to host_gene_names must be free of the column's separator."""
+    assert run_loci(route).returncode == 0
+    before = (route / 'mirna_loci.tsv').read_text()
+    with open(route / 'genes.gtf', 'a') as fh:
+        fh.write('1\tensembl\tgene\t900000\t901000\t.\t+\t.\tgene_id "ENSMUSG8000009"; gene_name "Far,away"; gene_biotype "protein_coding";\n')
+    result = run_loci(route)
+    assert result.returncode == 0, result.stderr
+    assert (route / 'mirna_loci.tsv').read_text() == before
+
+
 @pytest.mark.parametrize('change, message', [
     (lambda base: (base / 'genome.gff3').write_text((base / 'genome.gff3').read_text().replace('GRCm39', 'GRCm38')),
      "genome-build-id 'GRCm38', not the genome assembly 'GRCm39'"),
@@ -195,7 +206,7 @@ def test_matures_whose_hairpins_have_no_locus_are_listed(route):
     (lambda base: (base / 'unitas_hairpins.tsv').write_text((base / 'unitas_hairpins.tsv').read_text().replace('\tmmu-let-7z-1\tMI9000001', '\t\t')),
      'let-7z-5p: hairpin let-7z-1 has no miRBase hairpins (a MirGeneDB reference?)'),
     (lambda base: (base / 'genes.gtf').write_text((base / 'genes.gtf').read_text().replace('"Hostgene"', '"Host,gene"')),
-     "gene name 'Host,gene' has a comma"),
+     "host gene ENSMUSG8000001: its name 'Host,gene' has a comma"),
 ])
 def test_it_stops(route, change, message):
     change(route)
