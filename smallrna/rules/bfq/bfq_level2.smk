@@ -77,7 +77,7 @@ else:
         kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
         if kept:
             raise ValueError('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can '
-                             'remove: {}; delete them'.format(', '.join(kept)))
+                             'remove: {}; move them out of bfq/'.format(', '.join(kept)))
         return []
 
     # The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).

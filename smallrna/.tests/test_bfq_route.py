@@ -100,7 +100,7 @@ def test_an_earlier_runs_spikein_custom_content_stops_delivery_not_quantificatio
     for target in ('bfq_all', 'multiqc_report'):
         returncode, output = dry_run(tmp_path, route, target=target)
         assert returncode != 0, target
-        assert 'which are not links it can remove: data/tmp/smallrna/bfq/figs/spikein_mqc.yaml; delete them' in output, target
+        assert 'which are not links it can remove: data/tmp/smallrna/bfq/figs/spikein_mqc.yaml; move them out of bfq/' in output, target
     returncode, output = dry_run(tmp_path, route)
     assert returncode == 0, output
     assert path.read_text() == 'id: gcf_spikein\n'
@@ -170,7 +170,7 @@ def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_re
     returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
     assert returncode != 0
     assert ('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can remove: '
-            'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv; delete them') in output
+            'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv; move them out of bfq/') in output
     assert (exprs / 'isotrf_counts.tsv').read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
