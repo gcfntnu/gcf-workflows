@@ -1379,6 +1379,7 @@ def evaluate(args):
     if args.de:
         check_de_results(project, bench, spec)
     run_resources(project, bench, spec, None)  # benchmark files checked before any scoring table is written
+    project_files.spikein_settings(project, fail)  # and the run's spike-in context (#659), which later steps read again
     if spec['kind'] == 'pool':
         return evaluate_pool(args, project, bench, spec, ext_dir)
     if spec['kind'] == 'biological':

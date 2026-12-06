@@ -31,7 +31,9 @@ The benchmark workflow never includes `smallrna.smk` or its rules: it takes from
   bound to its count table) names the spike-in FASTA in its `refseq` row only when UNITAS estimated the spike-ins
   itself. A `filter.spikein.quantifier` in `config.yaml` must agree with it; without the record, `config.yaml`'s is
   taken. A project listing sets with neither stops: the workflow's default at the time of evaluation may not be the
-  one its run had.
+  one its run had. So does a record written for another count table or older than it (a recount with the other
+  quantifier can leave the miRNA table unchanged), and one showing native spike-ins when `config.yaml` lists no sets.
+  `evaluate` checks all this before it writes any table.
 - **the minimum read length** miRge3, mirflowz and TEsmall apply again themselves, from the filter pass's report
   (cutadapt's `-m`, fastp's `-l`), the same for every sample. A project with `filter.trim.quantifier: skip` has no
   such report, so the benchmark stops.

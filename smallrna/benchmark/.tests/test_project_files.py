@@ -6,6 +6,7 @@ the end cuts: each sample's oracle reads are the ones its UNITAS job reads, the 
 production target that makes them, evaluate finds the reads after every filter pass, and the reports give the configured
 settings. A change on either side (a folder, a report, an option moved to another pass) fails them."""
 import json
+import os
 from pathlib import Path
 import re
 import shlex
@@ -181,7 +182,18 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
             project_files.spikein_settings(tmp_path)
         del config['filter']['spikein']['quantifier']
         config_path.write_text(yaml.safe_dump(config))
-        (tmp_path / job['input'][0]).write_text('miRNA\tSR01\nhsa-miR-1\t1\n')  # counted again without a new record
+        table = tmp_path / job['input'][0]
+        if quantifier == 'native':  # sets removed from config.yaml after the run: the record shows UNITAS estimated them
+            config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': None}))))
+            with pytest.raises(ValueError, match='lists no sets, but UNITAS estimated spike-ins'):
+                project_files.spikein_settings(tmp_path)
+            config_path.write_text(yaml.safe_dump(config))
+        record_time = (tmp_path / record).stat().st_mtime
+        table.write_text(table.read_text())  # counted again, the same miRNA counts, the record not yet rewritten
+        os.utime(table, (record_time + 10, record_time + 10))
+        with pytest.raises(ValueError, match='older than .*counted again'):
+            project_files.spikein_settings(tmp_path)
+        table.write_text('miRNA\tSR01\nhsa-miR-1\t1\n')  # counted again without a new record
         with pytest.raises(ValueError, match='written for another count table'):
             project_files.spikein_settings(tmp_path)
         (tmp_path / record).unlink()

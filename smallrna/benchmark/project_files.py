@@ -58,7 +58,8 @@ def _raise(message):
 
 def recorded_spikein_quantifier(project, fail=_raise):
     """'native' when UNITAS estimated the spike-ins itself in the project's run, otherwise 'bowtie', from its settings
-    record; None when the project has none. A record written for another count table fails."""
+    record; None when the project has none. A record written for another count table fails, and so does one older than
+    the table: a recount with the other quantifier can leave the miRNA table byte for byte the same (#661 review)."""
     quant = Path(project) / QUANT_DIR
     path, table = quant / UNITAS_SETTINGS, quant / UNITAS_TABLE
     if not path.is_file():
@@ -69,6 +70,8 @@ def recorded_spikein_quantifier(project, fail=_raise):
         fail('{}: not a settings record with refseq and table_sha256 rows'.format(path))
     if not table.is_file() or hashlib.sha256(table.read_bytes()).hexdigest() != fields['table_sha256']:
         fail('{}: written for another count table than {}; run `snakemake quant_all --notemp` in the project'.format(path, table))
+    if path.stat().st_mtime < table.stat().st_mtime:
+        fail('{}: older than {}, which was counted again; run `snakemake quant_all --notemp` in the project'.format(path, table))
     return 'native' if UNITAS_SPIKEIN_FASTA in fields['refseq'].split(',') else 'bowtie'
 
 
@@ -76,13 +79,16 @@ def spikein_settings(project, fail=_raise):
     """(sets, quantifier, source): the spike-in sets filter.spikein.ref lists in the project's config.yaml, in order, and
     the filter.spikein.quantifier its run used, with where it was read (#659): UNITAS's settings record, which a quantifier
     in config.yaml must match, otherwise config.yaml. Sets with neither fail: the workflow's default now may not be the
-    one the run had. Without sets, ([], None, None)."""
+    one the run had. Without sets, ([], None, None); a record showing that UNITAS estimated spike-ins then fails."""
     config = yaml.safe_load((Path(project) / 'config.yaml').read_text()) or {}
     spikein = (config.get('filter') or {}).get('spikein') or {}
     sets = [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()]
-    if not sets:
-        return sets, None, None
     configured, recorded = spikein.get('quantifier'), recorded_spikein_quantifier(project, fail)
+    if not sets:
+        if recorded == 'native':
+            fail('filter.spikein.ref lists no sets, but UNITAS estimated spike-ins in the project\'s run ({}); the project\'s '
+                 'files come from another configuration'.format(Path(project) / QUANT_DIR / UNITAS_SETTINGS))
+        return sets, None, None
     if recorded is None and configured is None:
         fail('filter.spikein.ref lists {}, but neither config.yaml (filter.spikein.quantifier) nor a UNITAS settings record '
              '({}) says which quantifier the project\'s run used; set it in config.yaml as the run had it'.format(
