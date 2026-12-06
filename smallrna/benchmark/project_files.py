@@ -96,17 +96,15 @@ def spikein_settings(project, fail=_raise):
     """(sets, quantifier, source): the spike-in sets filter.spikein.ref lists in the project's config.yaml, in order, and
     the filter.spikein.quantifier its run used, with where it was read (#659): the routes' settings records
     (recorded_spikeins), which a quantifier in config.yaml must match, otherwise config.yaml. Sets with neither fail: the
-    workflow's default now may not be the one the run had; so do sets the records say the run did not have, and records
-    of spike-ins when no sets are listed. Without sets, ([], None, None)."""
+    workflow's default now may not be the one the run had; so do sets the records say the run did not have. Without
+    sets, as in most projects, ([], None, None): no spike-in setting to resolve, so the records are not read."""
     config = yaml.safe_load((Path(project) / 'config.yaml').read_text()) or {}
     spikein = (config.get('filter') or {}).get('spikein') or {}
     sets = [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()]
+    if not sets:
+        return sets, None, None
     configured, (recorded, source) = spikein.get('quantifier'), recorded_spikeins(project, fail)
     other = 'the project\'s files come from another configuration'
-    if not sets:
-        if recorded in ('native', 'bowtie'):
-            fail('filter.spikein.ref lists no sets, but the project\'s run had {} spike-ins ({}); {}'.format(recorded, source, other))
-        return sets, None, None
     if recorded == 'none':
         fail('filter.spikein.ref lists {}, but the project\'s run had no spike-ins ({}); {}'.format(', '.join(sets), source, other))
     if recorded is None and configured is None:

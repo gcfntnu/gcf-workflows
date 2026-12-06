@@ -27,13 +27,14 @@ The benchmark workflow never includes `smallrna.smk` or its rules: it takes from
   reads the trimmed reads and estimates the spike-ins itself, as UNITAS does in the project. The filter's reads are
   temporary in the workflow, hence `--notemp`; without them the benchmark stops and says so. With native spike-ins the
   prefilter's reads are kept only when asked for (the message names the file).
-- **the spike-in setting** the project's run used (#659), from its production routes' settings records
+- **the spike-in setting** the project's run used (#659), when `config.yaml` lists spike-in sets (most projects list
+  none: then there is nothing to resolve and nothing below applies), from its production routes' settings records
   (`quant/<route>/settings.tsv`, bound to their count tables; every benchmark project runs both): UNITAS's `refseq` row
   names the spike-in FASTA only when UNITAS estimated the spike-ins itself (native), and biocore 2.0's `spike-ins` row
   says whether the run had spike-ins at all (so not native means bowtie). A `filter.spikein.quantifier` in
   `config.yaml` must agree with them; where the records don't show it, `config.yaml`'s is taken. The benchmark stops on:
   - sets listed with neither: the workflow's default at the time of evaluation may not be the one the run had;
-  - sets the records say the run did not have, or records of spike-ins when `config.yaml` lists no sets;
+  - sets the records say the run did not have;
   - a record written for another count table or older than it (a recount with another spike-in setting can leave the
     miRNA table unchanged).
 

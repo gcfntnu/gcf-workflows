@@ -195,9 +195,6 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
         with pytest.raises(ValueError, match="config.yaml says {}, but the project's run had {}".format(spikein['quantifier'], quantifier)):
             project_files.spikein_settings(tmp_path)
         del spikein['quantifier']
-        config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': None}))))  # sets removed
-        with pytest.raises(ValueError, match="lists no sets, but the project's run had {} spike-ins".format(quantifier)):
-            project_files.spikein_settings(tmp_path)
         config_path.write_text(yaml.safe_dump(config))
         table = tmp_path / unitas['input'][0]
         record_ns = (tmp_path / records[0]).stat().st_mtime_ns
@@ -205,6 +202,11 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
         os.utime(table, ns=(record_ns + 1, record_ns + 1))  # 1 ns newer: the same time as a float
         with pytest.raises(ValueError, match='older than .*counted again'):
             project_files.spikein_settings(tmp_path)
+        # Without sets, as in most projects, there is no spike-in setting to resolve: the records are not read, so not
+        # even a stale one stops the benchmark (a stale record stops only its route, in evaluate's route checks)
+        config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': None}))))
+        assert project_files.spikein_settings(tmp_path) == ([], None, None)
+        config_path.write_text(yaml.safe_dump(config))
         table.write_text('miRNA\tSR01\nhsa-miR-1\t1\n')  # counted again without a new record
         with pytest.raises(ValueError, match='written for another count table'):
             project_files.spikein_settings(tmp_path)
