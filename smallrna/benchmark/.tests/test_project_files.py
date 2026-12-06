@@ -9,6 +9,7 @@ import json
 from pathlib import Path
 import re
 import shlex
+import subprocess
 import sys
 
 import pytest
@@ -140,6 +141,15 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
         for sample in samples:
             assert [relative(tmp_path, project_files.route_reads(tmp_path, sample))] == unitas_reads[sample]
 
+    # The project's filter as the evaluation records it (#659, settings.tsv's `filter` rows)
+    expected = {'trimming route': {'fastp': 'fastp', 'skip': 'fastq'}.get(case, 'cutadapt'),
+                'end cuts': 'front {} tail {}'.format(*cuts) if cuts else 'none (not trimmed)',
+                'minimum length': str(min_length) if min_length else 'not found',
+                'spike-in sets': 'ERCC92' if case.endswith('spikeins') else 'none'}
+    if case.endswith('spikeins'):
+        expected['spike-in quantifier'] = case.split('-')[0]
+    assert {field: value for field, value, _ in benchmark.filter_context(tmp_path)} == expected
+
     # The minimum length and end cuts, from the filter pass's report
     if min_length is None:
         with pytest.raises(ValueError, match='filter.trim.quantifier: skip'):
@@ -148,3 +158,32 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
     assert project_files.minimum_length(tmp_path, samples) == min_length
     for sample in samples:
         assert project_files.end_cuts(tmp_path, project_files.trim_route(tmp_path, sample), sample) == cuts
+
+    # The spike-in quantifier the run used is UNITAS's, from its settings record as production's quant_settings writes it,
+    # which a quantifier in config.yaml must match; with neither, project_files stops rather than take a default (#659)
+    if case.endswith('spikeins'):
+        quantifier, other = case.split('-')[0], {'bowtie': 'native', 'native': 'bowtie'}[case.split('-')[0]]
+        job = next(job for job in jobs if job['rule'] == 'quant_settings' and job['wildcards'] == {'route': 'unitas'})
+        for name in job['input']:
+            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / name).write_text('miRNA\tSR01\n')
+        subprocess.run([sys.executable] + shlex.split(job['shell'])[1:], cwd=tmp_path, check=True)
+        record = '{}/{}'.format(project_files.QUANT_DIR, project_files.UNITAS_SETTINGS)
+        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, record)
+        config_path = tmp_path / 'config.yaml'
+        config = yaml.safe_load(config_path.read_text())
+        del config['filter']['spikein']['quantifier']  # the record decides, whatever the workflow's default
+        config_path.write_text(yaml.safe_dump(config))
+        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, record)
+        config['filter']['spikein']['quantifier'] = other
+        config_path.write_text(yaml.safe_dump(config))
+        with pytest.raises(ValueError, match='config.yaml says {}, but UNITAS counted with {}'.format(other, quantifier)):
+            project_files.spikein_settings(tmp_path)
+        del config['filter']['spikein']['quantifier']
+        config_path.write_text(yaml.safe_dump(config))
+        (tmp_path / job['input'][0]).write_text('miRNA\tSR01\nhsa-miR-1\t1\n')  # counted again without a new record
+        with pytest.raises(ValueError, match='written for another count table'):
+            project_files.spikein_settings(tmp_path)
+        (tmp_path / record).unlink()
+        with pytest.raises(ValueError, match='neither config.yaml'):
+            project_files.spikein_settings(tmp_path)

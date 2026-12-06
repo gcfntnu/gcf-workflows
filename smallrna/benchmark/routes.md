@@ -27,6 +27,11 @@ The benchmark workflow never includes `smallrna.smk` or its rules: it takes from
   reads the trimmed reads and estimates the spike-ins itself, as UNITAS does in the project. The filter's reads are
   temporary in the workflow, hence `--notemp`; without them the benchmark stops and says so. With native spike-ins the
   prefilter's reads are kept only when asked for (the message names the file).
+- **the spike-in quantifier** the project's run used (#659): UNITAS's settings record (`quant/unitas/settings.tsv`,
+  bound to its count table) names the spike-in FASTA in its `refseq` row only when UNITAS estimated the spike-ins
+  itself. A `filter.spikein.quantifier` in `config.yaml` must agree with it; without the record, `config.yaml`'s is
+  taken. A project listing sets with neither stops: the workflow's default at the time of evaluation may not be the
+  one its run had.
 - **the minimum read length** miRge3, mirflowz and TEsmall apply again themselves, from the filter pass's report
   (cutadapt's `-m`, fastp's `-l`), the same for every sample. A project with `filter.trim.quantifier: skip` has no
   such report, so the benchmark stops.

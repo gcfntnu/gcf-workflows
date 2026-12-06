@@ -160,6 +160,11 @@ analysis.
    arguments and project rule, mirflowz's run configuration. The report's Routes section lists them per evaluated
    route (`fixed` ones set in the rule or script), and `settings.tsv` holds them all. A record written for another
    table stops the route; a project quantified before #417 has none ("not recorded").
+   **The project's filter** (#659): `settings.tsv`'s `filter` rows and a line of the Routes section record the filter
+   as the evaluation read it, each with its source: the trimming route (the filtered reads' folder), the end cuts and
+   the minimum length (the filter reports), the spike-in sets (`config.yaml`) and, with sets, the spike-in quantifier
+   (UNITAS's settings record, otherwise `config.yaml`; [routes.md](routes.md)). A value the files do not give is
+   `not found`, with the reason as its source.
    The last section of `report.md` is each method's runtime and memory (#386, `resources.py`), from the Snakemake
    benchmark files its rules write under `quant/benchmarks/`. Per method:
    - the wall time and CPU time of its quantification jobs, summed;

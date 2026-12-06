@@ -1,5 +1,5 @@
 """What a smallrna project's own run left for the benchmark (#598): the reads after each filter pass, the filter
-reports and the project's spike-in settings, found by their place in the project's directory.
+reports, the project's spike-in settings and the records its run wrote, found by their place in the project's directory.
 
 The benchmark meets the production workflow only through these files: `benchmark.py evaluate` reads them for the
 oracle and the filter losses, and the benchmark workflow (benchmark.smk) runs its routes on the reads the project's
@@ -8,6 +8,7 @@ own routes read. The filter's reads are temporary in the workflow, so the projec
 Every function takes `fail(message)`, which must not return: by default it raises ValueError (the benchmark workflow),
 benchmark.py passes its own, which exits with the message.
 """
+import hashlib
 import json
 from pathlib import Path
 import re
@@ -17,7 +18,13 @@ import yaml
 
 # The filter's folder in a project (the workflow's interim directory, data/tmp, and its name, smallrna).
 FILTER_DIR = 'data/tmp/smallrna/filter'
-WORKFLOW_CONFIG = Path(__file__).resolve().parents[1] / 'smallrna.config'
+# The spike-in quantifier a project's run used (#659) is UNITAS's, as its settings record shows (quant/unitas/settings.tsv,
+# written by quant_settings after the count table, with that table's SHA-256, #417): its refseq row names the spike-in
+# FASTA (rules/quant/unitas.smk, spikein_unitas) only when UNITAS estimated the spike-ins itself (native). Every benchmark
+# project runs UNITAS. Not the workflow's default: the evaluating checkout's may differ from the one the run had.
+QUANT_DIR = 'data/tmp/smallrna/quant'
+UNITAS_SETTINGS, UNITAS_TABLE = 'unitas/settings.tsv', 'unitas/mir_counts.tsv'
+UNITAS_SPIKEIN_FASTA = '_spikein_unitas_formatted.fa'
 
 # The reads the oracle counts (rules/filter/cliptrim.smk): with Bowtie spike-ins (filter.spikein.ref lists sets, a
 # project setting the workflow defaults to none, and filter.spikein.quantifier is bowtie) the prefilter's reads,
@@ -49,19 +56,49 @@ def _raise(message):
     raise ValueError(message)
 
 
-def spikein_settings(project):
-    """(sets, quantifier): the spike-in sets filter.spikein.ref lists, in order, and filter.spikein.quantifier, from the
-    project's config.yaml with the workflow's default for the quantifier."""
+def recorded_spikein_quantifier(project, fail=_raise):
+    """'native' when UNITAS estimated the spike-ins itself in the project's run, otherwise 'bowtie', from its settings
+    record; None when the project has none. A record written for another count table fails."""
+    quant = Path(project) / QUANT_DIR
+    path, table = quant / UNITAS_SETTINGS, quant / UNITAS_TABLE
+    if not path.is_file():
+        return None
+    rows = [line.split('\t') for line in path.read_text().splitlines()]
+    fields = {row[0]: row[1] for row in rows[1:] if len(row) == 3}
+    if not rows or rows[0] != ['field', 'value', 'source'] or 'refseq' not in fields or 'table_sha256' not in fields:
+        fail('{}: not a settings record with refseq and table_sha256 rows'.format(path))
+    if not table.is_file() or hashlib.sha256(table.read_bytes()).hexdigest() != fields['table_sha256']:
+        fail('{}: written for another count table than {}; run `snakemake quant_all --notemp` in the project'.format(path, table))
+    return 'native' if UNITAS_SPIKEIN_FASTA in fields['refseq'].split(',') else 'bowtie'
+
+
+def spikein_settings(project, fail=_raise):
+    """(sets, quantifier, source): the spike-in sets filter.spikein.ref lists in the project's config.yaml, in order, and
+    the filter.spikein.quantifier its run used, with where it was read (#659): UNITAS's settings record, which a quantifier
+    in config.yaml must match, otherwise config.yaml. Sets with neither fail: the workflow's default now may not be the
+    one the run had. Without sets, ([], None, None)."""
     config = yaml.safe_load((Path(project) / 'config.yaml').read_text()) or {}
     spikein = (config.get('filter') or {}).get('spikein') or {}
-    default = yaml.safe_load(WORKFLOW_CONFIG.read_text())['filter']['spikein']['quantifier']
-    return [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()], spikein.get('quantifier', default)
+    sets = [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()]
+    if not sets:
+        return sets, None, None
+    configured, recorded = spikein.get('quantifier'), recorded_spikein_quantifier(project, fail)
+    if recorded is None and configured is None:
+        fail('filter.spikein.ref lists {}, but neither config.yaml (filter.spikein.quantifier) nor a UNITAS settings record '
+             '({}) says which quantifier the project\'s run used; set it in config.yaml as the run had it'.format(
+                 ', '.join(sets), Path(project) / QUANT_DIR / UNITAS_SETTINGS))
+    if recorded is not None and configured is not None and configured != recorded:
+        fail('filter.spikein.quantifier: config.yaml says {}, but UNITAS counted with {} ({}); the project\'s files come from '
+             'another configuration'.format(configured, recorded, Path(project) / QUANT_DIR / UNITAS_SETTINGS))
+    if recorded is not None:
+        return sets, recorded, '{}/{}'.format(QUANT_DIR, UNITAS_SETTINGS)
+    return sets, configured, 'config.yaml'
 
 
-def bowtie_spikeins(project):
-    """Whether the project removes spike-ins with the Bowtie prefilter: filter.spikein.ref lists sets (as
-    rules/quant/spikein.smk reads it) and filter.spikein.quantifier, from the project or the workflow default, is bowtie."""
-    sets, quantifier = spikein_settings(project)
+def bowtie_spikeins(project, fail=_raise):
+    """Whether the project's run removed spike-ins with the Bowtie prefilter: filter.spikein.ref lists sets (as
+    rules/quant/spikein.smk reads it) and its quantifier (spikein_settings) is bowtie."""
+    sets, quantifier, _ = spikein_settings(project, fail)
     return bool(sets) and quantifier == 'bowtie'
 
 
@@ -84,7 +121,7 @@ def filtered_fastq(project, sample, fail=_raise):
     prefilter's with Bowtie spike-ins, otherwise those of the trimming route (trim_route)."""
     filtered = Path(project) / FILTER_DIR
     name = '{}_R1.fastq'.format(sample)
-    if bowtie_spikeins(project):
+    if bowtie_spikeins(project, fail):
         if not (filtered / SPIKEIN_STAGE / name).is_file():
             fail('no filtered reads for {} under {}; run `snakemake quant_all --notemp`'.format(sample, filtered / SPIKEIN_STAGE))
         return filtered / SPIKEIN_STAGE / name
@@ -98,7 +135,7 @@ def route_reads(project, sample, fail=_raise):
     biocore 2.0 reads the prefilter's reads, so a run without it leaves them only when asked for."""
     filtered = Path(project) / FILTER_DIR
     name = '{}_R1.fastq'.format(sample)
-    sets, quantifier = spikein_settings(project)
+    sets, quantifier, _ = spikein_settings(project, fail)
     if not sets:
         return filtered / trim_route(project, sample, fail) / name
     path = filtered / SPIKEIN_STAGE / name
