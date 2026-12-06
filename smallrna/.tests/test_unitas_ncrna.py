@@ -195,10 +195,18 @@ def test_empty_rows_under_a_row_without_reads_are_none(tmp_path, reads, types):
     assert unitas_ncrna.summary(path) == ({'miRNA': 5, 'tRNA': reads, 'no annotation': 3}, 1)
 
 
+def test_a_sample_without_unannotated_reads_has_no_pirna_row(tmp_path):
+    """As UNITAS writes it for a sample of only miRNA and low-complexity reads (#644)."""
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text('low_complexity\t2\nmiRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(0, '') + 'no annotation\t0\n')
+    assert unitas_ncrna.summary(path) == ({'low_complexity': 2, 'miRNA': 5, 'tRNA': 0, 'no annotation': 0}, 0)
+
+
 @pytest.mark.parametrize('text, line', [
     ("tRNA\t4\n   genomic_tRNA\t4\n      5'tR-halves\t\n", 3),  # under a row with reads
     ('miRNA\t\n   miRNA:mus_musculus\t\n', 1),  # a class
-    ('no annotation\t3\n   mapped to piRNA producing loci\t\n', 2)])
+    ('no annotation\t3\n   mapped to piRNA producing loci\t\n', 2),
+    ('no annotation\t0\n   mapped to piRNA producing loci\t\n', 2)])  # checked, so never read as 0 (#645 review)
 def test_an_empty_row_elsewhere_stops(tmp_path, text, line):
     path = tmp_path / 'unitas.annotation_summary.txt'
     path.write_text(text)

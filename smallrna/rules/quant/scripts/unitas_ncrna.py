@@ -259,13 +259,16 @@ def summary(path):
             indent = len(name) - len(name.lstrip(' '))
             while parents and parents[-1][0] >= indent:
                 parents.pop()
-            count = 0.0 if value == '' and parents and parents[-1][1] == 0 else number(value, '{}:{}'.format(path, line))
+            pirna_row = indent and current == NO_ANNOTATION and name.strip() == 'mapped to piRNA producing loci'
+            # the piRNA-cluster row is checked, so it needs its count (UNITAS leaves it out when no annotation has 0 reads)
+            empty = value == '' and parents and parents[-1][1] == 0 and not pirna_row
+            count = 0.0 if empty else number(value, '{}:{}'.format(path, line))
             parents.append((indent, count))
             if not name.startswith(' '):
                 if name in top:
                     fail('{}:{}: {} twice'.format(path, line, name))
                 top[name], current = count, name
-            elif current == NO_ANNOTATION and name.strip() == 'mapped to piRNA producing loci':
+            elif pirna_row:
                 pirna = count
     return top, pirna
 
