@@ -90,6 +90,22 @@ def test_an_earlier_runs_alignment_stops_delivery_not_quantification(tmp_path, r
     assert returncode == 0, output
 
 
+# The spike-in custom content (#667): gcf_smallrna shows the spike-in columns now, and an earlier run wrote the file
+@pytest.mark.parametrize('route', ['unitas', 'biocore'])
+def test_an_earlier_runs_spikein_custom_content_stops_delivery_not_quantification(tmp_path, route):
+    configure(tmp_path, route)
+    path = tmp_path / 'data/tmp/smallrna/bfq/figs/spikein_mqc.yaml'
+    path.parent.mkdir(parents=True)
+    path.write_text('id: gcf_spikein\n')
+    for target in ('bfq_all', 'multiqc_report'):
+        returncode, output = dry_run(tmp_path, route, target=target)
+        assert returncode != 0, target
+        assert 'which are not links it can remove: data/tmp/smallrna/bfq/figs/spikein_mqc.yaml; delete them' in output, target
+    returncode, output = dry_run(tmp_path, route)
+    assert returncode == 0, output
+    assert path.read_text() == 'id: gcf_spikein\n'
+
+
 def mirgenedb(settings, db='mirgenedb'):
     settings.setdefault('db', {}).setdefault('unitas', {})['mirna_db'] = db
 
@@ -153,8 +169,8 @@ def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_re
     (exprs / 'annotations.tsv').symlink_to('../../quant/unitas/annotations.tsv')
     returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
     assert returncode != 0
-    assert ('data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv is no longer delivered (#555), but not a link the workflow made; '
-            'move it out of bfq/') in output
+    assert ('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can remove: '
+            'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv; delete them') in output
     assert (exprs / 'isotrf_counts.tsv').read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output

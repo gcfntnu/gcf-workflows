@@ -107,10 +107,7 @@ def test_route_counts_every_spikein(tmp_path):
     assert '--spikein-counts data/tmp/smallrna/quant/unitas/export/spikein_counts.tsv' in rule_block(output, 'unitas_export')
     assert 'output: data/tmp/smallrna/bfq/exprs/mir_counts.tsv' in rule_block(output, 'bfq_level2_exprs') and \
         'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
-    assert 'rule bfq_level2_spikein:' not in output
-    mqc = rule_block(output, 'bfq_level2_spikein_mqc')
-    assert 'output: data/tmp/smallrna/bfq/figs/spikein_mqc.yaml' in mqc
-    assert 'spikein_mqc.py bowtie data/tmp/smallrna/quant/unitas/export/class_counts.tsv > ' in mqc
+    assert 'rule bfq_level2_spikein:' not in output and 'spikein_mqc' not in output  # the report's spike-in columns: gcf_smallrna (#667)
 
 
 def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them(tmp_path):
@@ -140,7 +137,6 @@ def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
     mudata = rule_block(output, 'unitas_mudata')
     assert '--spikein-counts data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv' in mudata and '--spikein-prefiltered' not in mudata
     assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
-    assert 'spikein_mqc.py unitas data/tmp/smallrna/quant/unitas/export/class_counts.tsv' in rule_block(output, 'bfq_level2_spikein_mqc')
 
 
 def test_project_fasta_reaches_every_route_in_dna_letters(tmp_path):
@@ -173,14 +169,13 @@ def test_biocore_delivers_the_filters_spikeins_from_its_object(tmp_path):
             '--spikein-set-names smallrna_calibrators --spikein-prefiltered') in mudata
     assert '--spikein-counts data/tmp/smallrna/quant/biocore/export/spikein_counts.tsv' in rule_block(output, 'biocore_export')
     assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
-    assert 'spikein_mqc.py bowtie data/tmp/smallrna/quant/biocore/export/class_counts.tsv' in rule_block(output, 'bfq_level2_spikein_mqc')
 
 
 def test_without_spikeins_no_spikein_step_or_argument(tmp_path):
     for method in ('unitas', 'biocore'):
         returncode, output = dry_run(tmp_path / method, method, spikein_settings(ref=None), printshell=True, target='multiqc_report')
         assert returncode == 0, output
-        assert 'spikein_mqc' not in output and 'spikein_bowtie' not in output and '--spikein' not in output
+        assert 'spikein_bowtie' not in output and '--spikein' not in output
 
 
 def test_a_sample_without_reads_gets_empty_outputs_without_bowtie(tmp_path):
@@ -211,7 +206,7 @@ def test_a_sample_without_reads_gets_empty_outputs_without_bowtie(tmp_path):
 def test_disabling_spikeins_with_earlier_outputs_stops_at_load(tmp_path):
     """A rerun with spike-ins switched off stops while the earlier run's spike-in outputs would still be reported
     (the report reads all of bfq/figs) and delivered."""
-    outputs = [tmp_path / 'data/tmp/smallrna/bfq/figs/spikein_mqc.yaml', tmp_path / 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv']
+    outputs = [tmp_path / 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv']
     returncode, output = dry_run(tmp_path, 'unitas', spikein_settings(ref='ERCC92'), target='multiqc_report')
     assert returncode == 0, output
     for path in outputs:
@@ -226,7 +221,7 @@ def test_disabling_spikeins_with_earlier_outputs_stops_at_load(tmp_path):
         path.unlink()
     returncode, output = dry_run(tmp_path, 'unitas', spikein_settings(ref=None), target='multiqc_report')
     assert returncode == 0, output
-    assert 'spikein_bowtie' not in output and 'spikein_mqc' not in output
+    assert 'spikein_bowtie' not in output
 
 # Six of the checks (#657): a retired name, the retired filter key even when false, a quantifier without sets, a set that
 # is neither gcfdb's nor a file, and the two checks of a FASTA record (bases other than a sequence's, no sequence). Each
@@ -243,34 +238,6 @@ def test_invalid_spikein_settings_stop_at_load(tmp_path, spikein_config, message
     (tmp_path / 'empty.fa').write_text('>Syn1\nACGT\n>Syn2\n')
     returncode, output = dry_run(tmp_path, 'unitas', spikein_settings(**spikein_config))
     assert returncode != 0 and message in output, output[-2000:]
-
-
-# MultiQC General Statistics
-
-MQC = importlib.util.spec_from_file_location('spikein_mqc', ROOT / 'smallrna/rules/bfq/scripts/spikein_mqc.py')
-spikein_mqc = importlib.util.module_from_spec(MQC)
-MQC.loader.exec_module(spikein_mqc)
-
-
-def test_mqc_totals_from_the_exported_class_counts(tmp_path):
-    """#574: the spike-in row of the class counts of the route's object, of each sample's column."""
-    (tmp_path / 'class_counts.tsv').write_text('class_id\tSR01\tSR02\tSR03\nmiRNA\t150\t0\t0\nspike-in\t24\t0.5\t0\n'
-                                               'no annotation|unannotated\t26\t0\t0\n')
-    totals = spikein_mqc.class_totals(str(tmp_path / 'class_counts.tsv'))
-    assert totals == {'SR01': (24, 200), 'SR02': (0.5, 0.5), 'SR03': (0, 0)}
-    assert '"SR03": {"spikein_reads": 0.0, "spikein_percent": 0.0}' in spikein_mqc.mqc('bowtie', totals)  # no reads (#637)
-    text = spikein_mqc.mqc('bowtie', {'SR01': totals['SR01']})
-    assert 'plot_type: generalstats' in text and '"SR01": {"spikein_reads": 24.0, "spikein_percent": 12.0}' in text
-    import yaml
-    parsed = yaml.safe_load(text)
-    assert parsed["data"] == {"SR01": {"spikein_reads": 24, "spikein_percent": 12.0}}
-    assert [list(c)[0] for c in parsed['pconfig']] == ['spikein_reads', 'spikein_percent']
-
-
-def test_mqc_stops_without_a_spikein_row(tmp_path):
-    (tmp_path / 'class_counts.tsv').write_text('class_id\tSR01\nmiRNA\t150\n')
-    with pytest.raises(ValueError, match='no spike-in row'):
-        spikein_mqc.class_totals(str(tmp_path / 'class_counts.tsv'))
 
 
 # Read outcomes with bowtie 1.x

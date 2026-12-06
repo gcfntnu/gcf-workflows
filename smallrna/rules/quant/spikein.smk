@@ -90,9 +90,10 @@ if 'filter' in config['filter']['spikein']:
 SPIKEIN_ACTIVE = bool(SPIKEIN_REF_SETS)
 SPIKEIN_NATIVE = SPIKEIN_ACTIVE and SPIKEIN_QUANTIFIER == 'native'
 
-# Switching spike-ins off in a project that had them: the report reads all of bfq/figs and delivery takes bfq/exprs, so
-# outputs of an earlier run would still be reported and delivered. Stop rather than delete delivery files silently.
-SPIKEIN_BFQ_OUTPUTS = (join(BFQ_INTERIM, 'figs', 'spikein_mqc.yaml'), join(BFQ_INTERIM, 'exprs', 'spikein_counts.tsv'))
+# Switching spike-ins off in a project that had them: delivery takes bfq/exprs, so the table of an earlier run would still
+# be delivered. Stop rather than delete delivery files silently. (An earlier run's figs/spikein_mqc.yaml is a retired
+# file, BFQ_RETIRED, #667.)
+SPIKEIN_BFQ_OUTPUTS = (join(BFQ_INTERIM, 'exprs', 'spikein_counts.tsv'),)
 if not SPIKEIN_ACTIVE:
     SPIKEIN_STALE = [path for path in SPIKEIN_BFQ_OUTPUTS if os.path.lexists(path)]
     if SPIKEIN_STALE:

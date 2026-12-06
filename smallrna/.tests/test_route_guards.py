@@ -213,11 +213,20 @@ def test_extra_unitas_reference_only_when_configured(tmp_path, spikein, contamin
 
 def test_report_template_orders_sections_and_tables_for_smallrna():
     """#358: section order by the IDs MultiQC reports, cutadapt columns placed as fastp's, its comment, and the
-    General Statistics hide and rename."""
+    General Statistics hide. #667: gcf_smallrna after miRTrace, its columns after the filter's, UNITAS's class plot and
+    columns hidden; no STAR or Picard (#670)."""
     template = yaml.safe_load((ROOT / 'misc/multiqc/multiqc_config-smallrna.yaml').read_text())
     order = {key: value['order'] for key, value in template['report_section_order'].items()}
-    assert order['cutadapt'] == order['fastp'] > order['fastqc_rnaseq'] > order['mirtrace'] > order['star']
-    assert order['star'] > order['unitas'] > order['gene_high'] > order['exploratory']
+    assert order['cutadapt'] == order['fastp'] > order['fastqc_rnaseq'] > order['mirtrace'] > order['gcf_smallrna']
+    assert order['gcf_smallrna'] > order['unitas'] > order['gene_high'] > order['exploratory']
+    assert not {'star', 'picard'} & set(order) and not {'STAR', 'Picard', 'star'} & set(template['table_columns_placement'])
+    small_rna = template['table_columns_placement']['Small RNA']
+    assert min(small_rna.values()) > max(template['table_columns_placement']['cutadapt'].values())
+    assert list(small_rna) == ['mirna_reads', 'percent_mirna', 'percent_no_annotation', 'mirna_detected_10', 'mirna_detected_3',
+                               'percent_top10', 'spikein_reads', 'percent_spikein']
+    assert sorted(small_rna.values()) == list(small_rna.values())
+    assert template['table_columns_visible']['unitas'] is False and 'annotations' in template['remove_sections']
+    assert 'star_spliced_reads' not in template['remove_sections']
     assert 'unitas_misc_rna' not in order  # retired with the UNITAS family table (#555)
     assert 'pca' not in order and 'umap' not in order  # the PCA's parent section is `exploratory`
     assert template['table_columns_placement']['cutadapt'] == {k: v for k, v in template['table_columns_placement']['fastp'].items()
@@ -226,7 +235,7 @@ def test_report_template_orders_sections_and_tables_for_smallrna():
     assert 'three passes' in template['section_comments']['cutadapt'] and 'Illumina primer' in template['section_comments']['cutadapt'] \
         and 'reagent oligos' in template['section_comments']['cutadapt']
     assert template['table_columns_visible']['Custom content: gcf'] == {'paired_end': False}
-    assert template['table_columns_name'] == {'unitas': {'miRNA_Detected': '# miRNAs'}}
+    assert 'table_columns_name' not in template
 
 
 def test_unitas_does_not_require_the_conditional_pirna_file(tmp_path):
