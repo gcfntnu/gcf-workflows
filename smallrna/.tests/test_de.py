@@ -1,4 +1,4 @@
-"""Differential expression (#564): the analysis entry smallrna/analysis/de.smk (dry runs on the fixture) and its engine
+"""Differential expression (#564): the analysis entry smallrna/analysis/de.smk (dry runs in a bare workspace, #656) and its engine
 smallrna/analysis/scripts/de.R on synthetic counts (with DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite, as in
 the sartools image the entry runs)."""
 import csv
@@ -20,28 +20,43 @@ ENGINE = ROOT / 'smallrna' / 'analysis' / 'scripts' / 'de.R'
 IO = ('name', 'counts', 'features', 'samples', 'results', 'volcano', 'record')
 
 
-# --- the entry --------------------------------------------------------------------------------------------------------
+# --- the entry ---------------------------------------------------------------------------------------------------------
 
-def project(tmp_path, models=None, update=None):
-    """The fixture as a project directory whose Snakefile includes the workflow, with `models` as its models file."""
+INPUTS = ('data/tmp/smallrna/bfq/exprs/mir_counts.tsv', 'data/tmp/smallrna/bfq/exprs/mir_features.tsv', 'data/tmp/sample_info.tsv')
+OUT = 'data/tmp/smallrna/analysis/de'
+
+
+def workspace(tmp_path, models=None, settings=None, files=INPUTS):
+    """A directory holding only a configuration, the models and the analysis's input files: no Snakefile, PEP or reads
+    (#656). A dry run reads none of the files' content."""
+    for name in files:
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).write_text('x\n')
+    configuration = dict(settings or {})
+    if models is not None:
+        (tmp_path / 'models.yaml').write_text(models)
+        configuration['models_file'] = 'models.yaml'
+    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(configuration))
+    return tmp_path
+
+
+def production_project(tmp_path, update=None):
+    """The fixture as a project directory whose Snakefile includes the workflow."""
     shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
     (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
                                       f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
-    if models is not None:
-        (tmp_path / 'models.yaml').write_text(models)
-        settings['models_file'] = 'models.yaml'
     if update:
         update(settings)
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(settings))
     return tmp_path
 
 
-def snakemake(work, *args, entry=True):
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / '.cache'))
-    command = [str(Path(sys.executable).with_name('snakemake')), '--cores', '1', '-n', '-p'] + (['-s', str(ENTRY)] if entry else []) + list(args)
-    result = subprocess.run(command, cwd=work, env=env, capture_output=True, text=True, timeout=180)
+def snakemake(work, *args, entry=True, env=None):
+    clean = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
+    clean.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work / '.cache'), **(env or {}))
+    command = [str(Path(sys.executable).with_name('snakemake'))] + (['-s', str(ENTRY), '--configfile', 'config.yaml'] if entry else [])
+    result = subprocess.run(command + ['--cores', '1', '-n', '-p'] + list(args), cwd=work, env=clean, capture_output=True, text=True, timeout=180)
     return result.returncode, result.stdout + result.stderr
 
 
@@ -50,48 +65,108 @@ def engine_commands(output):
     return sorted(line.strip()[len(prefix):] for line in output.splitlines() if line.strip().startswith(prefix))
 
 
+def planned_jobs(output):
+    """{rule: count} from the first job table of a dry run."""
+    lines = output.split('Job stats:', 1)[1].splitlines()[3:]
+    jobs = {}
+    for line in lines:
+        name, _, count = line.strip().rpartition(' ')
+        if name.strip() == 'total' or not count.isdigit():
+            break
+        jobs[name.strip()] = int(count)
+    return jobs
+
+
 def test_each_model_runs_the_engine_with_its_arguments_over_the_defaults(tmp_path):
+    """The model arguments are those the entry passed before #656; only the input and output paths changed."""
     models = ('groups:\n  ref_level: CTRL/G1/StrainX\n  covariates: [Sample_Biosource]\n'
               'strain:\n  condition: Sample_Group\n  ref_level: "100/2/G1/A/StrainY"\n  lfc: 0.5\n  exclude: [SR01]\n')
-    code, output = snakemake(project(tmp_path, models), 'de_all')
+    code, output = snakemake(workspace(tmp_path, models), 'de_all')
     assert code == 0, output
-    out = 'data/tmp/smallrna/analysis/de/unitas'
-    io = ("{engine} --name={m} --counts=data/tmp/smallrna/quant/unitas/export/mir_counts.tsv "
-          "--features=data/tmp/smallrna/quant/unitas/export/mir_features.tsv --samples=data/tmp/sample_info.tsv "
+    io = ("{engine} --name={m} --counts=data/tmp/smallrna/bfq/exprs/mir_counts.tsv "
+          "--features=data/tmp/smallrna/bfq/exprs/mir_features.tsv --samples=data/tmp/sample_info.tsv "
           "--results={out}/{m}/results.tsv --volcano={out}/{m}/volcano.pdf --record={out}/{m}/record.json ")
     assert engine_commands(output) == [
-        io.format(engine=ENGINE, m='groups', out=out) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --covariates=Sample_Biosource '
+        io.format(engine=ENGINE, m='groups', out=OUT) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --covariates=Sample_Biosource '
         '--filter=filterByExpr --lfc=0 --method=limma-voom --normalization=tmmwsp --ref_level=CTRL/G1/StrainX '
-        f'> {out}/groups/de.log 2>&1',
-        io.format(engine=ENGINE, m='strain', out=out) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --exclude=SR01 '
+        f'> {OUT}/groups/de.log 2>&1',
+        io.format(engine=ENGINE, m='strain', out=OUT) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --exclude=SR01 '
         '--filter=filterByExpr --lfc=0.5 --method=limma-voom --normalization=tmmwsp --ref_level=100/2/G1/A/StrainY '
-        f'> {out}/strain/de.log 2>&1']
+        f'> {OUT}/strain/de.log 2>&1']
+
+
+def test_the_analysis_plans_its_own_jobs_only(tmp_path):
+    """No production Snakefile, PEP or reads in the directory, and nothing but the analysis's jobs in the plan."""
+    work = workspace(tmp_path, 'a:\n  ref_level: x\nb:\n  ref_level: y\n')
+    code, output = snakemake(work, 'de_all')
+    assert code == 0, output
+    assert not any((work / name).exists() for name in ('Snakefile', 'pep', 'data/raw'))
+    assert planned_jobs(output) == {'de_all': 1, 'smallrna_de': 2}
+
+
+@pytest.mark.parametrize('missing', INPUTS)
+def test_a_missing_input_stops_the_call_and_plans_no_producer(tmp_path, missing):
+    work = workspace(tmp_path, 'a:\n  ref_level: x\n', files=[name for name in INPUTS if name != missing])
+    code, output = snakemake(work, 'de_all')
+    assert code != 0
+    assert 'Missing input files for rule smallrna_de' in output and missing in output, output
+    assert 'Job stats' not in output
+
+
+def test_named_files_and_output_folder(tmp_path):
+    """A workspace outside a project, reading a delivery's tables and a sample table of its own."""
+    files = ('delivery/exprs/mir_counts.tsv', 'delivery/exprs/mir_features.tsv', 'design.tsv')
+    settings = dict(zip(('de_counts', 'de_features', 'de_samples'), files), de_dir='results/de')
+    code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings, files=files), 'de_all')
+    assert code == 0, output
+    assert engine_commands(output) == [
+        f'{ENGINE} --name=a --counts=delivery/exprs/mir_counts.tsv --features=delivery/exprs/mir_features.tsv --samples=design.tsv '
+        '--results=results/de/a/results.tsv --volcano=results/de/a/volcano.pdf --record=results/de/a/record.json '
+        '--adjust=BH --alpha=0.05 --condition=Sample_Group --filter=filterByExpr --lfc=0 --method=limma-voom '
+        '--normalization=tmmwsp --ref_level=x > results/de/a/de.log 2>&1']
+
+
+@pytest.mark.parametrize('settings, env, interim', [
+    ({'interim_dir': 'tmp1'}, {}, 'tmp1'),
+    ({}, {'GCF_INTERIM': 'tmp2'}, 'tmp2'),
+    ({'interim_dir': 'tmp1'}, {'GCF_INTERIM': 'tmp2'}, 'tmp1'),
+])
+def test_the_defaults_follow_the_interim_folder_as_production_resolves_it(tmp_path, settings, env, interim):
+    files = [name.replace('data/tmp', interim, 1) for name in INPUTS]
+    code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings, files=files), 'de_all', env=env)
+    assert code == 0, output
+    (command,) = engine_commands(output)
+    assert f'--counts={interim}/smallrna/bfq/exprs/mir_counts.tsv --features={interim}/smallrna/bfq/exprs/mir_features.tsv ' in command
+    assert f'--samples={interim}/sample_info.tsv --results={interim}/smallrna/analysis/de/a/results.tsv ' in command
+
+
+def test_the_image_is_productions_choice(tmp_path):
+    """docker.config's sartools image, under the configuration's own docker: entries, as production merges them."""
+    work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'docker': {'sartools': 'example/sartools:0'}})
+    code, output = snakemake(work, 'de_all', '--use-apptainer')
+    assert code == 0, output
+    assert 'docker://example/sartools:0' in output
 
 
 def test_production_neither_reads_models_nor_plans_an_analysis(tmp_path):
-    work = project(tmp_path, update=lambda s: s.update(models_file='missing.yaml', models=['not', 'a', 'mapping']))
+    work = production_project(tmp_path, update=lambda s: s.update(models_file='missing.yaml', models=['not', 'a', 'mapping']))
     code, output = snakemake(work, 'multiqc_report', entry=False)
     assert code == 0, output
     assert 'smallrna_de' not in output
 
 
-@pytest.mark.parametrize('models, update, message', [
-    ('a:\n  ref_level: x\n', lambda s: s.update(models={'a': {'ref_level': 'y'}}),
+@pytest.mark.parametrize('models, settings, message', [
+    ('a:\n  ref_level: x\n', {'models': {'a': {'ref_level': 'y'}}},
      'model a defined both in models: of the configuration and in models.yaml (models_file): keep one'),
     ('a:\n  ref_level: x\n  results: elsewhere.tsv\n', None, 'model a: results is set by the rule itself, not by a model'),
-    ('a:\n  ref_level: x\n', lambda s: s['quant'].update(method='mirge3'),
-     'de: quant.method mirge3 selects 0 routes with delivered miRNA tables (an <route>_export rule; none): the analysis needs exactly one'),
+    (None, None, 'de_all: no models; give them in models: or in the file models_file: names (in a project: --configfile config.yaml)'),
+    ('a:\n  ref_level: x\n', {'de_samples': None}, "de_samples: give a file or folder name, not None"),
+    ('a:\n  ref_level: x\n', {'de_dir': 5}, 'de_dir: give a file or folder name, not 5'),
 ])
-def test_a_model_error_stops_the_analysis_call(tmp_path, models, update, message):
-    code, output = snakemake(project(tmp_path, models, update), 'de_all')
+def test_a_setting_error_stops_the_analysis_call(tmp_path, models, settings, message):
+    code, output = snakemake(workspace(tmp_path, models, settings), 'de_all')
     assert code != 0
     assert message in output
-
-
-def test_the_route_comes_from_the_parsed_selection(tmp_path):
-    code, output = snakemake(project(tmp_path, 'a:\n  ref_level: x\n', lambda s: s['quant'].update(method=' mirge3 , unitas')), 'de_all')
-    assert code == 0, output
-    assert '--counts=data/tmp/smallrna/quant/unitas/export/mir_counts.tsv' in output
 
 
 # --- the engine -------------------------------------------------------------------------------------------------------

@@ -22,25 +22,26 @@ Two older analyses are still part of production, until they move to entry files:
 
 ## Running an analysis
 
-Each analysis is its own entry file, `<workflow>/analysis/<name>.smk`, run from the project directory after
-production:
+Each analysis is its own entry file, `<workflow>/analysis/<name>.smk`, run with the project's configuration from the
+project directory after production, or from a workspace of its own:
 
 ```bash
-snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --cores 8 de_all
+snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 8 de_all
 ```
 
 ```python
 # smallrna/analysis/de.smk
-import os
-include: os.path.join(os.getcwd(), 'Snakefile')   # the project's own: same configuration, samples and outputs
-include: '../../common/models.smk'
+include: '../../common/models.smk'                 # nothing of production
 
-DE_DEFAULTS = src_gcf('de.defaults.yaml')          # this analysis's defaults, next to it
+DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
+DE_COUNTS = de_setting('de_counts', <the project's delivered table>)   # each input a key
 
 rule de:
+    input:
+        counts=DE_COUNTS,
     ...
     params:
-        script=src_gcf('scripts/de.R'),
+        script=join(str(workflow.current_basedir), 'scripts', 'de.R'),
         args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=['counts', 'output'])
     shell:
         'Rscript {params.script} --counts={input.counts} --output={output} {params.args:q}'
@@ -49,11 +50,10 @@ rule de_all:
     input: lambda wildcards: expand(..., model=get_models())
 ```
 
-- **The project's own `Snakefile`** gives the analysis the production run's configuration, samples and outputs.
-  Up-to-date production outputs are reused.
-  A production output that is missing, or older than its inputs, is rebuilt in the analysis call, with that call's
-  settings.
-  So run an analysis after a complete production run, and check with a dry run (`-n`) that it plans only analysis jobs.
+- **Nothing of production is included** (#656). The analysis reads existing files: its inputs and output folder are
+  keys, whose defaults are the project's files. A missing input stops the call; it never plans the production job that
+  would make it, and it never rebuilds a production output.
+  So run it after a complete production run, or point its keys at a delivery.
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.
