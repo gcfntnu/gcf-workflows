@@ -2,6 +2,7 @@
 class precedence, the #554 sharing, the mitochondrial flank rule, the 45S rDNA unit, the outputs and the checks against
 UNITAS's summary. Synthetic UNITAS-style files only; the gene IDs are made up."""
 import csv
+import re
 import subprocess
 import sys
 
@@ -210,7 +211,7 @@ def test_a_sample_without_unannotated_reads_has_no_pirna_row(tmp_path):
 def test_an_empty_row_elsewhere_stops(tmp_path, text, line):
     path = tmp_path / 'unitas.annotation_summary.txt'
     path.write_text(text)
-    with pytest.raises(SystemExit, match="{}:{}: '' is not a read count".format(path, line)):
+    with pytest.raises(SystemExit, match=re.escape("{}:{}: '' is not a read count".format(path, line))):
         unitas_ncrna.summary(path)
 
 
