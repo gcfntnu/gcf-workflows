@@ -336,26 +336,30 @@ rule biocore_mudata:
         ncrna_features = rules.biocore_tables.output.ncrna_features,
         ncrna_counts = rules.biocore_tables.output.ncrna_counts,
         loci = rules.biocore_mirgff3.output.isomir_loci,
-        reference = rules.biocore_mirgff3.output.reference
+        reference = rules.biocore_mirgff3.output.reference,
+        # spike-ins (#574): counted and removed by the bowtie spike-in filter before the route, which adds their class row
+        **({'spikein_counts': rules.spikein_bowtie_matrix.output[0], 'spikein_sets': spikein_fasta()} if SPIKEIN_ACTIVE else {})
     output:
         join(BIOCORE_DIR, 'biocore.h5mu')
     params:
         script = src_gcf('scripts/smallrna_mudata.py'),
         # the object's contract revision (unitas.smk): a change rebuilds an object written under an earlier draft
         contract_revision = smallrna_mudata_revision,
-        mirna_loci = mirna_loci_args
+        mirna_loci = mirna_loci_args,
+        **({'spikein_set_names': SPIKEIN_REF_SETS} if SPIKEIN_ACTIVE else {})
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}'
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}' + \
+        (spikein_writer_args(True) if SPIKEIN_ACTIVE else '')
 
 
 # The tables exported from the object, as for UNITAS (unitas_export, #560, #555): miRNA counts per feature (the default
 # rule), the feature table, and the isomiRs with their placement and their loci; the matures' genome loci (#556); the RNA
-# classes, the ncRNA features with their counts and the misc ncRNA families. No tRNA fragment tables: the route has no
-# trf modality.
+# classes, the ncRNA features with their counts and the misc ncRNA families; with spike-ins the reads per spike-in
+# (#574). No tRNA fragment tables: the route has no trf modality.
 rule biocore_export:
     input:
         rules.biocore_mudata.output
@@ -369,7 +373,8 @@ rule biocore_export:
         class_counts = join(BIOCORE_DIR, 'export', 'class_counts.tsv'),
         ncrna_counts = join(BIOCORE_DIR, 'export', 'ncrna_counts.tsv'),
         ncrna_features = join(BIOCORE_DIR, 'export', 'ncrna_features.tsv'),
-        misc_rna_families = join(BIOCORE_DIR, 'export', 'misc_rna_families.tsv')
+        misc_rna_families = join(BIOCORE_DIR, 'export', 'misc_rna_families.tsv'),
+        **({'spikein_counts': join(BIOCORE_DIR, 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {})
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
     container:
@@ -379,7 +384,7 @@ rule biocore_export:
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} --isomir-loci {output.isomir_loci:q} '
         '--mirna-loci {output.mirna_loci:q} '
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
-        '--misc-rna-families {output.misc_rna_families:q}'
+        '--misc-rna-families {output.misc_rna_families:q}' + (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '')
 
 
 # The route's outputs and its object, as unitas_all (the exported tables are reached through delivery, #628 step 3)

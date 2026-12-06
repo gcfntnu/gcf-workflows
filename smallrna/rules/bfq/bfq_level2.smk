@@ -18,6 +18,8 @@ BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'cla
 # The matures' genome loci (#556) with a miRBase reference: always for biocore 2.0, for UNITAS with a miRBase dump.
 BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute') + tuple(UNITAS_EXPORT_LOCI),
                     'biocore': ('isomir_loci', 'mirna_loci')}
+# and with spike-ins, the reads per spike-in (#574)
+BFQ_SPIKEIN_TABLES = ('spikein_counts',) if SPIKEIN_ACTIVE else ()
 
 if BFQ_ROUTE is None:
     def bfq_one_route(wildcards):
@@ -37,7 +39,7 @@ else:
     BFQ_EXPORT = getattr(rules, BFQ_ROUTE + '_export').output
     BFQ_MUDATA = getattr(rules, BFQ_ROUTE + '_mudata').output[0]
     # name: what is delivered, as <route>_export names it; with the object and the route's counting settings (#417)
-    BFQ_DELIVERED = {name: getattr(BFQ_EXPORT, name) for name in BFQ_TABLES + BFQ_ROUTE_TABLES[BFQ_ROUTE]}
+    BFQ_DELIVERED = {name: getattr(BFQ_EXPORT, name) for name in BFQ_TABLES + BFQ_ROUTE_TABLES[BFQ_ROUTE] + BFQ_SPIKEIN_TABLES}
     BFQ_DELIVERED.update(mudata=BFQ_MUDATA, settings=join(QUANT_INTERIM, BFQ_ROUTE, 'settings.tsv'))
 
     def bfq_leftovers(wildcards):
@@ -95,9 +97,10 @@ else:
             '{input.exprs} '
             '--output {output} '
 
-    # The route's tables exported from its MuData object and the object itself (#549, #560, #555), and its settings
-    # (#417), linked into exprs/. The links of retired tables (BFQ_RETIRED) are removed; another route's files
-    # (BFQ_ROUTE_ONLY) and a retired file that is not a link stop the job when it is planned (bfq_leftovers).
+    # The route's tables exported from its MuData object and the object itself (#549, #560, #555), with spike-ins their
+    # reads per spike-in (#574), and its settings (#417), linked into exprs/. The links of retired tables (BFQ_RETIRED)
+    # are removed; another route's files (BFQ_ROUTE_ONLY) and a retired file that is not a link stop the job when it is
+    # planned (bfq_leftovers).
     rule bfq_level2_exprs:
         input:
             leftovers = bfq_leftovers,
@@ -188,38 +191,20 @@ if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB == 'mirbase':
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
 
-if SPIKEIN_ACTIVE:
-    rule bfq_level2_spikein:
-        input:
-            rules.spikein_bowtie_matrix.output
-        output:
-            join(BFQ_INTERIM, 'exprs', 'spikein_counts.tsv')
-        shell:
-            'ln -srf {input:q} {output:q}'
-
-    BFQ_ALL.extend(rules.bfq_level2_spikein.output)
-
-# Spike-in reads per sample in MultiQC's General Statistics, from the configured spike-in route (#336)
-if SPIKEIN_ACTIVE:
-    def spikein_mqc_args(wildcards, input):
-        if SPIKEIN_QUANTIFIER == 'bowtie':
-            return 'bowtie --counts {} --logs {}'.format(' '.join(map(shlex.quote, input.counts)), ' '.join(map(shlex.quote, input.logs)))
-        return 'unitas ' + ' '.join(map(shlex.quote, input.summaries))
-
+# Spike-in reads per sample in MultiQC's General Statistics (#336): the spike-in row of the class counts exported from
+# the route's object (#574), so the report agrees with the delivered tables; who counted them names the column's method.
+if SPIKEIN_ACTIVE and BFQ_ROUTE is not None:
     rule bfq_level2_spikein_mqc:
         input:
-            **({'counts': expand(join(FILTER_INTERIM, 'spikein', 'bowtie', '{sample}.tsv'), sample=SAMPLES),
-                'logs': expand(join(FILTER_INTERIM, 'spikein', 'bowtie', '{sample}.log'), sample=SAMPLES)}
-               if SPIKEIN_QUANTIFIER == 'bowtie' else
-               {'summaries': expand(rules.unitas.output.annotation, sample=SAMPLES)})
+            BFQ_EXPORT.class_counts
         output:
             join(BFQ_INTERIM, 'figs', 'spikein_mqc.yaml')
         params:
             script = src_gcf('scripts/spikein_mqc.py'),
-            args = spikein_mqc_args
+            counted_by = 'unitas' if BFQ_ROUTE == 'unitas' and SPIKEIN_NATIVE else 'bowtie'
         container:
             'docker://' + config['docker']['default']
         shell:
-            'python {params.script:q} {params.args} > {output:q}'
+            'python {params.script:q} {params.counted_by} {input:q} > {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_spikein_mqc.output)

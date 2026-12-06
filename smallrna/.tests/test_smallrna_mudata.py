@@ -55,6 +55,22 @@ FRAGMENTS = [('tRNA|tRNA-Glu-CTC-1-1', '5p-tR-half', 8.5, 12), ('tRNA|tRNA-Glu-C
 OTHER_CLASSES = {'unitas': [('spike-in', '', 4), ('no annotation', 'piRNA cluster', 2), ('no annotation', 'unannotated', 20),
                             ('low_complexity', '', 10)],
                  'biocore': [('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1), ('no annotation', 'unaligned', 7)]}
+# The project's spike-in sets and the reads on each (#574), adding up to UNITAS's spike-in row: a calibrator's name has
+# `|`, as gcfdb's do, and U letters, read as DNA; a read on two spike-ins is __ambiguous.
+SPIKEIN_SETS = (('ERCC92', '>ERCC-00002 a description\nACGTACGTAC\nGTACGT\n>ERCC-00003\nTTGGTTGG\n'),
+                ('calibrators.fa', '>spikeIn|Cal01 spikeIn 01\nGUCCCACUCCGUAGAUCUGUUC\n'))
+SPIKEINS = [('ERCC-00002', 1), ('ERCC-00003', 0), ('spikeIn|Cal01', 2.5), ('__ambiguous', 0.5)]
+
+
+def write_spikeins(base, samples=SAMPLES, rows=SPIKEINS):
+    """The spike-in sets as (set, FASTA) and the table of their reads, the same in every sample."""
+    sets = []
+    for i, (label, text) in enumerate(SPIKEIN_SETS):
+        sets.append((label, base / 'set{}.fa'.format(i)))
+        sets[-1][1].write_text(text)
+    (base / 'spikeins.tsv').write_text('\n'.join(['\t'.join(['spikein'] + list(samples))] + [
+        '\t'.join([name] + [mirgff3.number(n)] * len(samples)) for name, n in rows]) + '\n')
+    return dict(spikein_counts=base / 'spikeins.tsv', spikein_set=sets)
 
 
 def write_v1(base, route='unitas', samples=SAMPLES, features=FEATURES):
@@ -81,7 +97,8 @@ def write_v1(base, route='unitas', samples=SAMPLES, features=FEATURES):
         trf.write_text('\n'.join(['sample\tfeature_id\tfragment_type\tcount\tabsolute'] + [
             '{}\t{}\t{}\t{}\t{}'.format(s, f, t, mirgff3.number(n + (i if k == 0 else 0)), mirgff3.number(a + (i if k == 0 else 0)))
             for i, s in enumerate(samples) for k, (f, t, n, a) in enumerate(FRAGMENTS)]) + '\n')
-    return dict(totals=base / 'totals.tsv', ncrna_features=base / 'features.tsv', ncrna_counts=base / 'counts.tsv', trf=trf)
+    spikeins = write_spikeins(base, samples) if route == 'unitas' else {}
+    return dict(totals=base / 'totals.tsv', ncrna_features=base / 'features.tsv', ncrna_counts=base / 'counts.tsv', trf=trf, **spikeins)
 
 
 def inputs(base, extra=(), per_sample=None, labels=None, route='unitas', features=FEATURES):
@@ -103,7 +120,9 @@ GENE_ANNOTATION = 'Ensembl 116'
 
 def build_object(files, route='unitas'):
     return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route, hairpins=str(files['hairpin_table']),
-                                 mirna_loci=str(files['mirna_loci']), genome=(files['genome_assembly'], files['gene_annotation']))
+                                 mirna_loci=str(files['mirna_loci']), genome=(files['genome_assembly'], files['gene_annotation']),
+                                 spikein_counts=files.get('spikein_counts'), spikein_sets=[(k, str(v)) for k, v in files.get('spikein_set', [])],
+                                 spikein_prefiltered=files.get('spikein_prefiltered', False))
 
 
 def build_cli(files, output, **override):
@@ -111,7 +130,12 @@ def build_cli(files, output, **override):
     args.update(override)
     cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'build']
     for k, v in args.items():
-        cmd += ['--' + k] + ([str(x) for x in v] if isinstance(v, list) else [str(v)])
+        if k == 'spikein-set':  # [(name, FASTA)]
+            cmd += ['--spikein-sets'] + [str(path) for _, path in v] + ['--spikein-set-names'] + [name for name, _ in v]
+        elif k == 'spikein-prefiltered':
+            cmd += ['--spikein-prefiltered'] if v else []
+        else:
+            cmd += ['--' + k] + ([str(x) for x in v] if isinstance(v, list) else [str(v)])
     return subprocess.run(cmd, capture_output=True, text=True)
 
 
@@ -134,7 +158,7 @@ def fresh(tmp_path):
 
 def test_the_object_has_its_modalities_over_one_sample_table(built):
     base, mdata = built
-    assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf'] and list(mdata.obs_names) == SAMPLES
+    assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf', 'spikein'] and list(mdata.obs_names) == SAMPLES
     mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
     assert mirna.X.dtype == np.float64 and isomir.X.dtype == np.float64 and sp.issparse(isomir.X)
     assert list(mirna.var_names) == pd.read_csv(base / 'unitas_mirna_features.tsv', sep='\t')['mirna_id'].tolist()
@@ -275,6 +299,82 @@ def test_a_biocore_shaped_route_has_no_trf_and_its_own_parts(tmp_path):
     assert 'exactly one counted member' not in ' | '.join(smallrna_mudata.check(mdata))
     mdata.uns['route'] = 'unitas'
     assert 'exactly one counted member' in ' | '.join(smallrna_mudata.check(mdata))
+
+
+def test_the_spikein_modality_is_the_routes_spikein_reads(built, tmp_path):
+    """#574: a feature per spike-in of the sets, named as the bowtie filter names them, with its set and its sequence in
+    DNA letters, then __ambiguous; counted by the route (UNITAS), adding up to its spike-in row; exported as
+    spikein_counts.tsv in the bowtie filter's layout."""
+    base, mdata = built
+    spikein = mdata.mod['spikein']
+    assert list(spikein.var_names) == [n for n, _ in SPIKEINS] and spikein.uns['counted_by'] == 'route'
+    assert spikein.var['set'].astype(str).tolist() == ['ERCC92', 'ERCC92', 'calibrators.fa', '']
+    assert spikein.var['sequence'].astype(str).tolist() == ['ACGTACGTACGTACGT', 'TTGGTTGG', 'GTCCCACTCCGTAGATCTGTTC', '']
+    assert _dense(spikein.X).tolist() == [[n for _, n in SPIKEINS]] * len(SAMPLES)
+    assert _dense(mdata.mod['classes'][:, 'spike-in'].X).ravel().tolist() == [4] * len(SAMPLES)
+    result, out = export_cli(base / 'unitas.h5mu', tmp_path, spikein_counts=True)
+    assert result.returncode == 0, result.stderr
+    assert out['spikein_counts'].read_text() == '\n'.join(['spikein\t' + '\t'.join(SAMPLES)] + [
+        '\t'.join([n] + [mirgff3.number(c)] * len(SAMPLES)) for n, c in SPIKEINS]) + '\n'
+
+
+def test_spikeins_removed_before_the_route_add_their_class_row(tmp_path):
+    """#574: biocore 2.0 reads the reads after the bowtie spike-in filter, so its totals lack the spike-ins; with
+    --spikein-prefiltered the writer adds their row before no annotation, from the filter's table, and the object has
+    the spikein modality without trf. Totals that have the row already stop it."""
+    files = dict(inputs(tmp_path, route='biocore'), **write_spikeins(tmp_path), spikein_prefiltered=True)
+    result = build_cli(files, tmp_path / 'biocore.h5mu', route='biocore')
+    assert result.returncode == 0, result.stderr
+    mdata = mudata.read_h5mu(tmp_path / 'biocore.h5mu')
+    assert list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'spikein'] and smallrna_mudata.check(mdata) == []
+    names = list(mdata.mod['classes'].var_names)
+    assert names[names.index('spike-in') + 1] == 'no annotation|no feature' and mdata.mod['spikein'].uns['counted_by'] == 'spike-in filter'
+    assert _dense(mdata.mod['classes'][:, 'spike-in'].X).ravel().tolist() == [4] * len(SAMPLES)
+    unitas = dict(inputs(tmp_path / 'u'), spikein_prefiltered=True)
+    result = build_cli(unitas, tmp_path / 'u.h5mu')
+    assert result.returncode != 0 and 'a spike-in row, but the spike-ins were counted before the route' in result.stderr
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda files, base: files.pop('spikein_set'), '--spikein-counts needs --spikein-sets'),
+    (lambda files, base: files.update(spikein_set=files['spikein_set'][::-1]), 'the rows must be the spike-ins of the sets in their order'),
+    (lambda files, base: (base / 'spikeins.tsv').write_text((base / 'spikeins.tsv').read_text().replace('__ambiguous', '__other')),
+     'the rows must be the spike-ins of the sets in their order, then __ambiguous'),
+    (lambda files, base: (base / 'spikeins.tsv').write_text((base / 'spikeins.tsv').read_text().replace('spikein\t', 'spikein\tS0\t', 1)
+                                                            .replace('\n', '\t0\n').replace('\t0\n', '\n', 1)), "samples the mirGFF3 lacks: ['S0']"),
+    (lambda files, base: (base / 'set1.fa').write_text('>ERCC-00002\nACGT\n'), "spike-in 'ERCC-00002' is in the sets twice"),
+])
+def test_spikein_inputs_that_stop_the_build(tmp_path, change, message):
+    files = inputs(tmp_path)
+    change(files, tmp_path)
+    result = build_cli(files, tmp_path / 'unitas.h5mu')
+    assert result.returncode != 0 and message in result.stderr, result.stderr
+
+
+def spikein_counts(mdata, column, value):
+    x = _dense(mdata.mod['spikein'].X).copy()
+    x[:, column] = value
+    mdata.mod['spikein'].X = x
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda m: m.mod.pop('spikein'), "classes: a spike-in row needs mod['spikein']"),
+    (lambda m: spikein_counts(m, 0, 2), "the spike-ins must add up to the spike-in row of mod['classes']"),
+    (lambda m: set_var(m, 'classes', 'class', ['spike-in' if c == 'low_complexity' else c for c in m.mod['classes'].var['class']]),
+     "classes: with mod['spikein'], one spike-in row, without a part"),
+    (lambda m: set_var(m, 'spikein', 'set', ['ERCC92', '', 'calibrators.fa', '']), 'every spike-in must have its set and a DNA sequence'),
+    (lambda m: set_var(m, 'spikein', 'sequence', ['ACGU', 'TTGG', 'GTCC', '']), 'every spike-in must have its set and a DNA sequence'),
+    (lambda m: set_var(m, 'spikein', 'sequence', ['ACGT', 'TTGG', 'GTCC', 'A']), 'and __ambiguous neither'),
+    (lambda m: m.mod['spikein'].uns.update(counted_by='bowtie'), "uns['counted_by'] must be route or spike-in filter"),
+])
+def test_each_spikein_rule_fails(fresh, change, message):
+    assert message in errors_after(fresh, change)
+
+
+def test_a_spikein_modality_with_ambiguous_elsewhere_fails(fresh, tmp_path):
+    spikein = fresh.mod['spikein']
+    fresh.mod['spikein'] = spikein[:, [3, 0, 1, 2]].copy()
+    assert 'the last feature, and only it, must be __ambiguous' in ' | '.join(smallrna_mudata.check(fresh))
 
 
 def loci_of(mdata):
@@ -718,7 +818,8 @@ def test_a_table_the_object_cannot_give_stops_the_export_before_it_writes(tmp_pa
     files = inputs(tmp_path, route='biocore')
     build_object(files, route='biocore').write(tmp_path / 'biocore.h5mu')
     for asked, lacking in (({'trf_counts': True}, 'no trf modality for trf_counts.tsv'),
-                           ({'isomir_loci': True}, "no mod['isomir'].uns['loci'] for isomir_loci.tsv")):
+                           ({'isomir_loci': True}, "no mod['isomir'].uns['loci'] for isomir_loci.tsv"),
+                           ({'spikein_counts': True}, 'no spikein modality for spikein_counts.tsv')):
         out = tmp_path / next(iter(asked))
         out.mkdir()
         result, _ = export_cli(tmp_path / 'biocore.h5mu', out, class_counts=True, **asked)
@@ -1040,9 +1141,10 @@ def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
 
 def test_modality_order_and_a_mature_without_sequence_fail(fresh):
     reordered = mudata.MuData({'isomir': fresh.mod['isomir'], 'mirna': fresh.mod['mirna']})
-    assert smallrna_mudata.check(reordered) == ["modalities must be mirna, isomir, classes, ncrna, then trf if present; got ['isomir', 'mirna']"]
-    trf_first = mudata.MuData({n: fresh.mod[n] for n in ('mirna', 'isomir', 'classes', 'trf', 'ncrna')})
-    assert smallrna_mudata.check(trf_first)[0].startswith('modalities must be')
+    assert smallrna_mudata.check(reordered) == ["modalities must be mirna, isomir, classes, ncrna, then those of trf, spikein present, "
+                                                "in that order; got ['isomir', 'mirna']"]
+    for order in (('mirna', 'isomir', 'classes', 'trf', 'ncrna'), ('mirna', 'isomir', 'classes', 'ncrna', 'spikein', 'trf')):
+        assert smallrna_mudata.check(mudata.MuData({n: fresh.mod[n] for n in order}))[0].startswith('modalities must be')
     var = fresh.mod['mirna'].var
     set_var(fresh, 'mirna', 'sequence', np.where(var.index == var.index[var['kind'] == 'mature'][0], '', var['sequence']))
     assert 'a mature feature without sequence or accession' in ' | '.join(smallrna_mudata.check(fresh))

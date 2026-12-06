@@ -36,7 +36,8 @@ are recorded outside it; the route's mirGFF3 header keeps its tools and referenc
 ## The object
 
 `quant/<route>/<route>.h5mu`, with the modalities `mirna`, `isomir`, `classes`, `ncrna`, in that order, then `trf`
-when the route counts tRNA fragments (UNITAS does, biocore 2.0 does not).
+when the route counts tRNA fragments (UNITAS does, biocore 2.0 does not), then `spikein` when the project lists
+spike-in sets.
 Later levels (e.g. `isotrf`) are added after them.
 
 | Part | Content |
@@ -47,6 +48,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
 | `mod['trf']` | `X`: raw counts per tRNA feature and fragment type, sparse; `layers['absolute']`: each read in full; `var`: the feature and type |
+| `mod['spikein']` | `X`: reads per spike-in of the project's sets, and reads on several; `var`: the set and sequence; `uns['counted_by']`: the route or the spike-in filter before it |
 | `uns` | contract version, route, the miRNA database and release, the layer rules, the placement window |
 
 ## 1. Observations
@@ -157,7 +159,7 @@ Later levels (e.g. `isotrf`) are added after them.
 - **`uns['mirna_loci']`** (#556, an object from miRBase): where the matures lie on the genome, to join them to genomic
   resources (variants, QTLs, host genes, promoters). One row per mature feature, miRBase hairpin and locus of that
   hairpin; a table, not `var` columns, because a mature can lie in several hairpins and a read cannot say which locus
-  made it. The genome and the gene annotation are in `uns['reference']` (section 9). Positions are int64, 1-based and
+  made it. The genome and the gene annotation are in `uns['reference']` (section 10). Positions are int64, 1-based and
   inclusive; the other columns are text, gene lists comma-separated and empty for none.
 
   | Column | Content |
@@ -280,7 +282,9 @@ every line, and `mirtop export --format isomir` (with the release's `hairpin.fa`
 - **Features:** the route's classes, each sample's reads all in exactly one row: `<class>`, or `<class>|<part>` for a
   class divided into parts. The rows are the same in every sample, zeros included, in the route's order.
   - A class of ncRNA features has a row per compartment (`tRNA|nuclear`, `tRNA|mitochondrial`).
-  - `miRNA` is one row; so are `spike-in` and `contaminant`, where the project adds such sequences.
+  - `miRNA` is one row; so are `spike-in` and `contaminant`, where the project adds such sequences. With spike-in sets
+    the `spike-in` row is always there, zeros included: the reads the route counted as spike-ins, or those the spike-in
+    filter removed before the route (section 7).
   - `no annotation` has the route's parts: UNITAS `piRNA cluster` (unannotated reads inside a piRNA cluster) and
     `unannotated`; biocore 2.0 `no feature`, `unusable` and `unaligned`.
   - `low_complexity` (UNITAS) is one row.
@@ -325,7 +329,26 @@ Only for a route that counts tRNA fragments (UNITAS).
   never below `X` and does not add up.
 - **`var`:** `ncrna` (the parent, a `var_name` of `mod['ncrna']`) and `fragment_type`.
 
-## 7. Consistency between levels
+## 7. The `spikein` modality
+
+Only when the project lists spike-in sets (`filter.spikein.ref`, #574).
+
+- **Features:** the spike-ins of the sets, in the order the sets are listed and the records within each, by the FASTA
+  record's name (the header up to the first whitespace), then `__ambiguous`: the reads on more than one spike-in. Every
+  spike-in is a feature, zeros included.
+- **`X`:** reads, float64, unnormalized. Who counted them is `uns['counted_by']`:
+  - `route`: UNITAS with `filter.spikein.quantifier: native`, from its annotation matrices, which it gets with the
+    spike-ins in its reference. A read labelled both spike-in and contaminant counts half for each, as in
+    `mod['classes']`, so values can be fractional. The route's own classes have the `spike-in` row.
+  - `spike-in filter`: the bowtie filter before the route (`rules/filter/spikein_bowtie.smk`), from exact,
+    forward-strand matches over the whole read; it removed those reads, so the route never saw them and the writer adds
+    the `spike-in` class row, their sum. biocore 2.0 always, and UNITAS with `bowtie` (the default).
+- **`var`:** `set` (the set as `filter.spikein.ref` lists it: a gcfdb name or the project FASTA's path) and `sequence`
+  (DNA letters, U read as T), as text; both empty for `__ambiguous`.
+- Each sample's spike-ins add up to its `spike-in` row of `mod['classes']`. Spike-in amounts (e.g. the ERCC mixes'
+  concentrations) are not part of the object.
+
+## 8. Consistency between levels
 
 The validator checks, for every miRNA and sample, that each `mirna` layer equals the sum of `mod['isomir'].X` over the
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
@@ -341,12 +364,14 @@ The classes, for every sample:
 - each class and compartment of the ncRNA features is a `mod['classes']` row, which their counts add up to (a row with a
   compartment as its part and no features is zero);
 - with `mod['trf']`, every tRNA feature's fragments add up to its count in `mod['ncrna']` (a feature without
-  fragments: zero), and every fragment's parent is a tRNA feature.
+  fragments: zero), and every fragment's parent is a tRNA feature;
+- `mod['spikein']` and a `spike-in` row of `mod['classes']` come both or neither, and the spike-ins add up to that row
+  (one row, without a part).
 
 UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA, low-complexity and unannotated reads and
 its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only between the other classes.
 
-## 8. Integrity
+## 9. Integrity
 
 These stop the rule; nothing becomes zero or empty silently:
 
@@ -355,16 +380,20 @@ These stop the rule; nothing becomes zero or empty silently:
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
-  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 7, `hits`
+  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 8, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
-  the placed isomiRs, the loci table against the features and hairpins, no sparse `obsm`, and the
-  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 7);
+  the placed isomiRs, the loci table against the features and hairpins, no sparse `obsm`, the
+  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 8), and the spike-ins:
+  `__ambiguous` last and only there, every spike-in with its set and sequence, `uns['counted_by']`;
+- a spike-in table whose rows are not the spike-ins of the listed sets in their order, then `__ambiguous`, or that
+  names a sample the mirGFF3 lacks or misses one; a record without a name, or a name twice across the sets; with
+  `--spikein-prefiltered`, route totals that already have a `spike-in` row;
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
   should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples
   different class rows, names a column twice or has a row with more or fewer fields than its header;
 - a mirGFF3 file whose header does not record the placement window.
 
-## 9. `uns`
+## 10. `uns`
 
 | Key | Content |
 | --- | --- |
@@ -391,7 +420,9 @@ modalities sharing `obs`.
 - `unitas_mirgff3` (`rules/quant/scripts/unitas_mirgff3.py`): UNITAS's species miR tables and its reference dump to
   `unitas.mirgff3.gff` and the feature table `unitas_mirna_features.tsv`.
 - `unitas_ncrna` (`rules/quant/scripts/unitas_ncrna.py`, #555): UNITAS's annotation matrices and summaries and the
-  reference dump to the classes, ncRNA features and tRNA fragments (`quant/unitas/ncrna/`, the writer's input format v1).
+  reference dump to the classes, ncRNA features and tRNA fragments (`quant/unitas/ncrna/`, the writer's input format v1);
+  with `native` spike-ins also UNITAS's reads per spike-in (`spikeins.tsv`, #574). UNITAS's labels carry its own form of
+  the FASTA header; the step maps them back to the record names and stops when two records would share a label.
 - `unitas_mudata` (`rules/quant/scripts/smallrna_mudata.py build`): those, the sample sheet and `reference.tsv` to
   `unitas.h5mu`, written only when it passes the validator.
 - Built by `unitas_all`, so by `quant_all` (the `scanpy` image has `mudata` from 1.12.3-1), and delivered as
@@ -407,6 +438,7 @@ modalities sharing `obs`.
     tRNA class. `trf_fragment_counts.tsv` and `trf_fragment_absolute.tsv`: `mod['trf']`'s X and `layers['absolute']`.
 
   - `mirna_loci.tsv` (`mod['mirna'].uns['mirna_loci']` as stored, #556), from a miRBase dump only.
+  - `spikein_counts.tsv` (`mod['spikein']`, #574), with spike-in sets only, for both routes.
 
   biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
   (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The

@@ -1,60 +1,40 @@
 #!/usr/bin/env python
-"""Spike-in reads per sample for MultiQC's General Statistics (#336): reads matching a spike-in and their percentage of
-the filtered reads, from the configured spike-in route.
+"""Spike-in reads per sample for MultiQC's General Statistics (#336): the reads counted as spike-in and their percentage
+of the sample's reads, from the class counts exported from the route's object (#574), so the report agrees with the
+delivered tables.
 
-    spikein_mqc.py bowtie --counts SAMPLE.tsv [...] --logs SAMPLE.log [...] > spikein_mqc.yaml
-        Bowtie route: the sum of each sample's count table (every spike-in and __ambiguous), of the reads bowtie
-        processed (`# reads processed: N` in its log), sample names from the file names.
-    spikein_mqc.py unitas SAMPLE/unitas.annotation_summary.txt [...] > spikein_mqc.yaml
-        Native route (filter.spikein.quantifier: native), from UNITAS, which delivery uses: the `Spikein` class of each summary, of the sum of its top-level classes (every read UNITAS
-        annotated or not), sample names from the summaries' directories.
+    spikein_mqc.py bowtie|unitas class_counts.tsv > spikein_mqc.yaml
+        The `spike-in` row of each sample's column, of the column's sum: every read the route counted, with the
+        spike-in reads removed before it. `bowtie` or `unitas` names who counted them, for the column's description: the
+        bowtie spike-in filter before the route, or UNITAS itself (filter.spikein.quantifier: native).
 
 Writes MultiQC custom content (plot_type: generalstats) as YAML; values are plain numbers, names quoted.
 """
 import argparse
+import csv
 import json
-from pathlib import Path
-import re
 import sys
 
+SPIKEIN_CLASS = 'spike-in'
 COLUMNS = {
     'bowtie': 'Filtered reads matching a spike-in exactly, forward strand (bowtie)',
     'unitas': 'Filtered reads UNITAS annotated as spike-in (mismatches and 3\' tails allowed)',
 }
 
 
-def bowtie_totals(counts, logs):
-    processed = {}
-    for path in logs:
-        match = re.search(r'^# reads processed: (\d+)$', Path(path).read_text(), re.M)
-        if not match:
-            raise ValueError('{}: no "# reads processed" line'.format(path))
-        processed[Path(path).name[:-len('.log')]] = int(match.group(1))
-    totals = {}
-    for path in counts:
-        sample = Path(path).name[:-len('.tsv')]
-        lines = Path(path).read_text().splitlines()
-        if not lines or lines[0] != 'spikein\tcount':
-            raise ValueError('{}: not a spike-in count table'.format(path))
-        if sample not in processed:
-            raise ValueError('{}: no bowtie log for sample {}'.format(path, sample))
-        totals[sample] = (sum(int(line.split('\t')[1]) for line in lines[1:]), processed[sample])
-    return totals
-
-
-def unitas_totals(summaries):
-    totals = {}
-    for path in summaries:
-        spikein, total = None, 0.0
-        for line in Path(path).read_text().splitlines():
-            if not line.strip() or line[0].isspace():
-                continue
-            name, value = line.rsplit('\t', 1)
-            total += float(value)
-            if name == 'Spikein':
-                spikein = float(value)
-        totals[Path(path).parent.name] = (spikein or 0.0, total)
-    return totals
+def class_totals(path):
+    """{sample: (spike-in reads, all reads)} of an exported class_counts.tsv (a row per class, a column per sample)."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    if not rows or rows[0][:1] != ['class_id'] or len(rows[0]) < 2:
+        raise ValueError('{}: not a class count table'.format(path))
+    samples = rows[0][1:]
+    values = {row[0]: [float(v) for v in row[1:]] for row in rows[1:] if row}
+    if any(len(v) != len(samples) for v in values.values()):
+        raise ValueError('{}: a row with more or fewer values than samples'.format(path))
+    if SPIKEIN_CLASS not in values:
+        raise ValueError('{}: no {} row'.format(path, SPIKEIN_CLASS))
+    return {sample: (values[SPIKEIN_CLASS][i], sum(v[i] for v in values.values())) for i, sample in enumerate(samples)}
 
 
 def mqc(route, totals):
@@ -72,17 +52,14 @@ def mqc(route, totals):
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
-    sub = parser.add_subparsers(dest='route', required=True)
-    bowtie = sub.add_parser('bowtie')
-    bowtie.add_argument('--counts', nargs='+', required=True)
-    bowtie.add_argument('--logs', nargs='+', required=True)
-    sub.add_parser('unitas').add_argument('summaries', nargs='+')
+    parser.add_argument('counted_by', choices=sorted(COLUMNS))
+    parser.add_argument('class_counts')
     args = parser.parse_args()
     try:
-        totals = bowtie_totals(args.counts, args.logs) if args.route == 'bowtie' else unitas_totals(args.summaries)
+        totals = class_totals(args.class_counts)
     except (OSError, ValueError) as error:
         sys.exit('spikein_mqc.py: {}'.format(error))
-    sys.stdout.write(mqc(args.route, totals))
+    sys.stdout.write(mqc(args.counted_by, totals))
 
 
 if __name__ == '__main__':
