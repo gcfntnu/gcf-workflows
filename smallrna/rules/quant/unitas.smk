@@ -448,12 +448,14 @@ rule unitas_mudata:
 # ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
 # The reads UNITAS's low-complexity filter removed that fit a mature (#559). UNITAS's own tables
 # (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output. With a miRBase dump also
-# the matures' genome loci (#556); a MirGeneDB object has none. With spike-ins the reads per spike-in (#574).
+# the matures' genome loci (#556); a MirGeneDB object has none. With spike-ins the reads per spike-in (#574). And a report
+# log per sample for the report (#664), checked against the reads the trim route passed on (its reports).
 UNITAS_EXPORT_LOCI = {'mirna_loci': join(QUANT_INTERIM, 'unitas', 'export', 'mirna_loci.tsv')} if UNITAS_MIRNA_DB == 'mirbase' else {}
 
 rule unitas_export:
     input:
-        rules.unitas_mudata.output
+        mudata = rules.unitas_mudata.output,
+        trim_reports = expand(trim_report_pattern(), sample=SAMPLES)
     output:
         mir_counts = join(QUANT_INTERIM, 'unitas', 'export', 'mir_counts.tsv'),
         mir_features = join(QUANT_INTERIM, 'unitas', 'export', 'mir_features.tsv'),
@@ -468,21 +470,27 @@ rule unitas_export:
         trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv'),
         mirna_low_complexity = join(QUANT_INTERIM, 'unitas', 'export', 'mirna_low_complexity.tsv'),
         **UNITAS_EXPORT_LOCI,
-        **({'spikein_counts': join(QUANT_INTERIM, 'unitas', 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {})
+        **({'spikein_counts': join(QUANT_INTERIM, 'unitas', 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {}),
+        report_logs = expand(join(QUANT_INTERIM, 'unitas', 'export', 'multiqc', '{sample}.smallrna.json'), sample=SAMPLES)
     params:
-        script = src_gcf('scripts/smallrna_mudata.py')
+        script = src_gcf('scripts/smallrna_mudata.py'),
+        report_logs = join(QUANT_INTERIM, 'unitas', 'export', 'multiqc'),
+        trim_route = config['filter']['trim']['quantifier'],
+        samples = SAMPLES
     benchmark:
         join(QUANT_BENCHMARKS, 'unitas_export.tsv')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
-        'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
+        'python {params.script:q} export {input.mudata:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} '
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q} '
         '--trf-counts {output.trf_counts:q} --trf-fragment-counts {output.trf_fragment_counts:q} '
         '--trf-fragment-absolute {output.trf_fragment_absolute:q} --mirna-low-complexity {output.mirna_low_complexity:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '') + \
-        (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '')
+        (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '') + \
+        ' --report-logs {params.report_logs:q} --trim-route {params.trim_route} --trim-reports {input.trim_reports:q} '
+        '--report-samples {params.samples:q}'
 
 # The route's mirGFF3 as mirtop reads it (#549, scripts/unitas_mirtop.py), for a miRBase dump: miRBase Name and Parent
 # (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on

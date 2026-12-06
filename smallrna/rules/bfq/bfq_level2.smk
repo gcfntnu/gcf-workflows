@@ -128,6 +128,18 @@ else:
             for name in BFQ_DELIVERED:
                 shell('ln -srf {} {}'.format(shlex.quote(getattr(input, name)), shlex.quote(getattr(output, name))))
 
+    # The report logs written by the route's export (#664), next to each sample's trim report in logs/, where the
+    # report's gcf_smallrna module finds them by name (*.smallrna.json). Both routes write the same names, so another
+    # route's logs are replaced.
+    rule bfq_level2_report_logs:
+        input:
+            BFQ_EXPORT.report_logs
+        output:
+            expand(join(BFQ_INTERIM, 'logs', '{sample}', '{sample}.smallrna.json'), sample=SAMPLES)
+        run:
+            for src, dst in zip(input, output):
+                shell('ln -srf {src:q} {dst:q}')
+
 if BFQ_ROUTE == 'unitas':
     rule bfq_level2_unitas:
         input:
@@ -165,7 +177,7 @@ if BFQ_ROUTE is None:
 else:
     # The PCA section is always rewritten; with too few samples or miRNAs for two components it is a short note.
     BFQ_LEVEL2_ALL += [join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml'), join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml'),
-                       rules.bfq_level2_exprs.output]
+                       rules.bfq_level2_exprs.output, rules.bfq_level2_report_logs.output]
 if BFQ_ROUTE == 'unitas':
     BFQ_LEVEL2_ALL.append(rules.bfq_level2_unitas.output)
 BFQ_ALL.extend(BFQ_LEVEL2_ALL)

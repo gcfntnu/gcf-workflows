@@ -475,6 +475,12 @@ modalities sharing `obs`.
   - `spikein_counts.tsv` (`mod['spikein']`, #574), with spike-in sets only, for both routes.
   - `mirna_low_complexity.tsv` (`mod['mirna'].uns['low_complexity']`, #559): a row per read and feature, its placement,
     then a column per sample; `mir_features.tsv` then ends with `low_complexity`.
+  - The report logs (#664), `export/multiqc/<sample>.smallrna.json`, for gcf-multiqc's `gcf_smallrna` module (log
+    version 1, gcfntnu/gcf-multiqc#13): the sample's `classes` (as `class_counts.tsv`), `misc_rna_families`,
+    `mirna_table_reads`, `mirna_detected` (miRNAs with at least 3 and 10 reads) and `mirna_top10_reads` (from
+    `mir_counts.tsv`), `spikein_counted_by` with a spike-in class, and `filtered_reads`, the reads the trim route passed
+    on, from its report (cutadapt's or fastp's merged report; with `skip` the count of the reads). A sample whose classes
+    do not add up to them stops the export. Delivery links them into `bfq/logs/<sample>/`.
 
   biocore 2.0's `biocore_export` writes the same without the tRNA tables (no `trf`), and `isomir_loci.tsv`
   (`mod['isomir'].uns['loci']`). A table the object cannot give stops the export before it writes anything. The

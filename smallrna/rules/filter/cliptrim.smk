@@ -94,6 +94,26 @@ rule smallrna_untrimmed_fastq:
     shell:
         'gzip -dc {input} > {output}'
 
+rule smallrna_untrimmed_read_count:
+    """With filter.trim.quantifier: skip, the number of reads the quantifiers read (the merged reads, unchanged): the
+    reads after filtering in the report logs (#664), as the merged cutadapt or fastp report gives them otherwise."""
+    input:
+        rules.merged_fastq_R1.output
+    output:
+        join(FILTER_INTERIM, 'fastq', '{sample}.reads')
+    wildcard_constraints:
+        sample = r'[^/]+'
+    shell:
+        "gzip -dc {input:q} | awk 'END {{ if (NR % 4) exit 1; print NR / 4 }}' > {output:q}"
+
+def trim_report_pattern():
+    """The trim route's report of the reads it passes on, with a {sample} wildcard: the merged cutadapt or fastp report,
+    or with skip their number (smallrna_untrimmed_read_count); smallrna_mudata.py export reads it (TRIM_ROUTES)."""
+    trim = config['filter']['trim']['quantifier']
+    if trim == 'skip':
+        return join(FILTER_INTERIM, 'fastq', '{sample}.reads')
+    return join(FILTER_INTERIM, trim, '{sample}.json')
+
 def trimmed_fastq_pattern():
     """The reads after adapter removal and filtering by the trim route, with a {sample} wildcard."""
     stage = {'skip': 'fastq', 'cutadapt': 'cutadapt'}.get(config['filter']['trim']['quantifier'], 'fastp')

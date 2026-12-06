@@ -5,6 +5,7 @@ import os
 from pathlib import Path
 
 import pytest
+import yaml
 
 from test_quant_methods import configure, dry_run, rule_block, snakemake
 
@@ -157,3 +158,30 @@ def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_re
     assert (exprs / 'isotrf_counts.tsv').read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
+
+
+# The report logs (#664): the route's export writes one per sample from the trim route's reports, and delivery links them
+# next to each sample's trim report in logs/; with filter.trim.quantifier skip, the reads passed on are counted.
+TRIM_REPORT = {'cutadapt': 'cutadapt/{}.json', 'fastp': 'fastp/{}.json', 'skip': 'fastq/{}.reads'}
+
+
+@pytest.mark.parametrize('route, trim', [('unitas', 'cutadapt'), ('biocore', 'fastp'), ('biocore', 'skip')])
+def test_the_export_writes_report_logs_from_the_trim_reports_and_delivery_links_them(tmp_path, route, trim):
+    def update(settings):
+        settings.setdefault('filter', {}).setdefault('trim', {})['quantifier'] = trim
+        if trim == 'fastp':
+            settings['filter']['trim']['fastp'] = {'args': '-l 15 -q 15'}
+    returncode, output = dry_run(tmp_path, route, update, printshell=True, target='multiqc_report')
+    assert returncode == 0, output
+    samples = list(yaml.safe_load((tmp_path / 'config.yaml').read_text())['samples'])
+    reports = ' '.join('data/tmp/smallrna/filter/' + TRIM_REPORT[trim].format(s) for s in samples)
+    logs = [QUANT + route + '/export/multiqc/{}.smallrna.json'.format(s) for s in samples]
+    export = rule_block(output, route + '_export')
+    assert '--report-logs {}{}/export/multiqc --trim-route {} --trim-reports {} --report-samples {}'.format(
+        QUANT, route, trim, reports, ' '.join(samples)) in export
+    assert all(log in export.split('output:', 1)[1] for log in logs)
+    inputs, outputs = rule_block(output, 'bfq_level2_report_logs').split('output:', 1)
+    assert inputs.split('input:', 1)[1].split() == [log + ',' for log in logs[:-1]] + logs[-1:]
+    assert outputs.split('\n', 1)[0].split() == ['data/tmp/smallrna/bfq/logs/{0}/{0}.smallrna.json'.format(s) + ',' for s in samples[:-1]] + \
+        ['data/tmp/smallrna/bfq/logs/{0}/{0}.smallrna.json'.format(samples[-1])]
+    assert ('rule smallrna_untrimmed_read_count:' in output) == (trim == 'skip')
