@@ -5,7 +5,7 @@ after production. Production never includes it, and it includes nothing of produ
 
 - Entry: [`analysis/de.smk`](../analysis/de.smk); defaults: [`analysis/de.defaults.yaml`](../analysis/de.defaults.yaml);
   engine: [`analysis/scripts/de.R`](../analysis/scripts/de.R), run in the `sartools` image (`docker.config`).
-- Tests: [`.tests/test_de.py`](../.tests/test_de.py).
+- Tests: [`analysis/.tests/test_de.py`](../analysis/.tests/test_de.py).
 
 ## Running it
 
@@ -156,6 +156,6 @@ It stops with a message on:
 
 ## Tests
 
-`test_de.py` dry-runs the entry on the smallrna fixture and runs the engine on simulated counts with known differences.
+`analysis/.tests/test_de.py` dry-runs the entry on the smallrna fixture and runs the engine on simulated counts with known differences.
 The engine tests need `DE_RSCRIPT`, an `Rscript` with edgeR, limma and jsonlite (such as the `sartools` image's), and
 are skipped without it.

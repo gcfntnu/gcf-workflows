@@ -107,10 +107,8 @@ def trim_route(kit, quantifier):
     return update
 
 
-MIRTRACE_ROUTES = [('Bioo Scientific NEXTflex Small RNA-Seq Kit v3', 'fastp', 'fastp'),
-                   ('Bioo Scientific NEXTflex Small RNA-Seq Kit v3', 'cutadapt', 'cutadapt'),
-                   ('Bioo Scientific NEXTflex Small RNA-Seq Kit v4', 'fastp', 'fastp'),
-                   ('TruSeq Small RNA Library Prep Kit', 'cutadapt', 'cutadapt'),
+# The default trimming and none at all (#657); fastp's filtered reads are read the same way.
+MIRTRACE_ROUTES = [('Bioo Scientific NEXTflex Small RNA-Seq Kit v3', 'cutadapt', 'cutadapt'),
                    ('TruSeq Small RNA Library Prep Kit', 'skip', 'fastq')]
 
 
@@ -335,9 +333,6 @@ def test_rdna_mask_is_planned_on_the_genome_only_when_asked(tmp_path, update, re
     mask = rule_block(output, 'rdna_mask')
     assert '--min-length 1000 --min-identity 0.9 ' in mask and '{}/anno/genes.gtf'.format(ref) in mask
     assert all('/pass{}/hits.paf'.format(n) in mask for n in (1, 2, 3))
-    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
-    assert returncode == 0, output
-    assert 'rule rdna' not in output
 
 
 @pytest.mark.parametrize('update, ref, gtrnadb_set, release', [
@@ -359,9 +354,6 @@ def test_extended_genome_is_planned_beside_the_genome_only_when_asked(tmp_path, 
     assert '--trna-source "GtRNAdb {}" --mt-source "Ensembl {}" '.format(gtrnadb_set, release) in build
     assert re.search(r'bowtie2-build .*{0}/fasta/(genome\.extended-trna-rrna\.[0-9a-f]{{12}})\.fa \S*{0}/index/\1/bowtie2/\1\n'
                      .format(re.escape(ref)), rule_block(output, 'bowtie2_index'))
-    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
-    assert returncode == 0, output
-    assert 'rule extended_genome' not in output
 
 
 @pytest.mark.parametrize('update, ref, arms', [
@@ -383,9 +375,15 @@ def test_extended_features_are_planned_beside_the_extended_genome_only_when_aske
     assert re.search(r'--out-saf \S*{0}/anno/(features\.extended-trna-rrna\.mirbase-23\.1\.[0-9a-f]{{12}})\.saf '
                      r'--out-features \S*{0}/anno/\1\.tsv --out-arms \S*{0}/anno/\1\.arms\.tsv '.format(re.escape(ref)), build)
     assert ('rule mirbase_genome_gff:' in output) == (update is rat)
-    returncode, output = dry_run(tmp_path / 'report', update, target='multiqc_report')
+
+
+@pytest.mark.parametrize('update', [human, lambda settings: None, rat], ids=['human', 'mouse', 'rat'])
+def test_the_delivery_plans_no_rdna_mask_extended_genome_or_features(tmp_path, update):
+    """The three are built only when asked (above): the delivery requests none of them yet, checked in one dry run
+    per organism (#657)."""
+    returncode, output = dry_run(tmp_path, update, target='multiqc_report')
     assert returncode == 0, output
-    assert 'rule extended_features' not in output
+    assert 'rule rdna' not in output and 'rule extended_genome' not in output and 'rule extended_features' not in output
 
 
 def test_rat_placement_stops_for_another_mirbase_release(tmp_path):

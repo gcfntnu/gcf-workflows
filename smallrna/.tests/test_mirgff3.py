@@ -8,10 +8,8 @@ import pytest
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / 'smallrna/rules/quant/scripts'))
-sys.path.insert(0, str(ROOT / 'smallrna/benchmark'))
 
 import mirgff3  # noqa: E402
-import isomirs  # noqa: E402  (the benchmark's variant(), which placement starts from)
 
 RNG = random.Random(549)
 HAIRPIN = ''.join(RNG.choice('ACGT') for _ in range(90))
@@ -58,11 +56,16 @@ def test_synthetic_matures_are_unique_on_the_hairpin():
 ARMS = pytest.mark.parametrize('arm', ['5p', '3p'])
 
 
-@ARMS
-@pytest.mark.parametrize('shift, end, added, kind', [
+# Each variant class with its offsets and added bases; the benchmark's isomirs.kind() gives the same class
+# (smallrna/benchmark/.tests/test_production_agreement.py)
+VARIANT_CLASSES = [
     (0, 0, 0, 'canonical'), (-1, 0, 0, '5p'), (1, 0, 0, '5p'), (-3, 0, 0, '5p'), (3, 0, 0, '5p'),
     (0, 1, 0, '3p_templated'), (0, 3, 0, '3p_templated'), (0, -2, 0, '3p_trim'), (0, -3, 0, '3p_trim'),
-    (0, 0, 1, '3p_add'), (0, 0, 3, '3p_add'), (0, 1, 2, '3p_add'), (0, -1, 1, '3p_add'), (-2, 2, 1, '5p')])
+    (0, 0, 1, '3p_add'), (0, 0, 3, '3p_add'), (0, 1, 2, '3p_add'), (0, -1, 1, '3p_add'), (-2, 2, 1, '5p')]
+
+
+@ARMS
+@pytest.mark.parametrize('shift, end, added, kind', VARIANT_CLASSES)
 def test_each_class_is_placed_with_its_offsets_and_added_bases(arm, shift, end, added, kind):
     read = window(arm, shift, end) + tail(arm, end, added)
     p = placed(read, arm)
@@ -70,7 +73,6 @@ def test_each_class_is_placed_with_its_offsets_and_added_bases(arm, shift, end, 
     at = MATURES[arm][0]
     assert (p.hairpin, p.start, p.end) == ('hp', at + shift + 1, at + shift + len(read))
     row = mirgff3.fields(read, p, mirgff3.PLACED)
-    assert isomirs.kind(isomirs.Variant(shift, end, tail(arm, end, added), 0)) == kind
     assert row['variant'] == ('NA' if kind == 'canonical' else row['variant'])
     expected = sorted(t for t in ['iso_5p:{:+d}'.format(shift) if shift else '', 'iso_3p:{:+d}'.format(end) if end else '',
                                   'iso_add3p:{}'.format(added) if added else ''] if t)
@@ -149,17 +151,10 @@ def test_a_mature_in_two_hairpins_is_placed_where_it_fits_best():
     assert mirgff3.place(seq, seq, {'b': second, 'a': first}).hairpin == 'a'  # a tie goes to the first by name
 
 
+# Reads inside the window, placed alike by the benchmark's isomirs.variant() (smallrna/benchmark/.tests/test_production_agreement.py)
 INSIDE = [(0, 0, 0, 0), (-1, 0, 0, 0), (2, -1, 0, 0), (0, 2, 0, 0), (0, 0, 2, 0), (0, 1, 1, 0), (0, 0, 0, 6), (1, 0, 0, 11)]
 
 
-@ARMS
-@pytest.mark.parametrize('shift, end, added, position', INSIDE)
-def test_placement_agrees_with_the_benchmark_variant_inside_the_window(arm, shift, end, added, position):
-    read = window(arm, shift, end)
-    read = (substitute(read, position) if position else read) + tail(arm, end, added)
-    p = placed(read, arm)
-    v = isomirs.variant(read, mature(arm), HAIRPIN)
-    assert (p.iso_5p, p.iso_3p, p.add, 1 if p.snv_pos else 0) == tuple(v)
 
 
 def features():

@@ -1,8 +1,8 @@
 """The RNA class map shared by the quantification routes (#555, #526; smallrna/rules/quant/rna_classes.tsv and
-scripts/rna_classes.py): its levels, its agreement with the benchmark's classes and the Y RNA and mitochondrial rules."""
+scripts/rna_classes.py): its levels and the Y RNA and mitochondrial rules. Its agreement with the benchmark's classes is
+a benchmark test (smallrna/benchmark/.tests/test_production_agreement.py, #657)."""
 import importlib.util
 from pathlib import Path
-import sys
 
 import pytest
 
@@ -10,8 +10,6 @@ ROOT = Path(__file__).resolve().parents[2]
 spec = importlib.util.spec_from_file_location('rna_classes', ROOT / 'smallrna/rules/quant/scripts/rna_classes.py')
 rna_classes = importlib.util.module_from_spec(spec)
 spec.loader.exec_module(rna_classes)
-sys.path.insert(0, str(ROOT / 'smallrna/benchmark'))
-import classes  # noqa: E402
 
 # The precedence decided for biocore 2.0 (#526) and UNITAS (#555): lower levels win, one level shares.
 LEVELS = {'miRNA': 1, 'hairpin': 1, 'tRNA': 2, 'rRNA': 3, 'snoRNA': 4, 'snRNA': 4, 'misc ncRNA': 4, 'mRNA': 5, 'lncRNA': 6,
@@ -45,18 +43,6 @@ def test_levels_are_the_agreed_precedence():
     table = rna_classes.load()
     assert {name: level for name, level in table.values()} == LEVELS
     assert rna_classes.level('misc ncRNA') == 4
-
-
-# The benchmark's `miRNA` is the routes' own mature label; Ensembl's miRNA biotype (the hairpin gene) is the class
-# hairpin here, as the benchmark files RNAcentral/Ensembl hairpins under other keys.
-NOT_NATIVE = {'miRNA': 'hairpin'}
-
-
-@pytest.mark.parametrize('biotype', sorted(rna_classes.load()))
-def test_benchmark_classes_agree(biotype):
-    expected = NOT_NATIVE.get(biotype, classes.common(biotype))
-    assert rna_classes.lookup(biotype)[0] == expected
-    assert expected in classes.CLASSES
 
 
 def test_unknown_biotype_stops():

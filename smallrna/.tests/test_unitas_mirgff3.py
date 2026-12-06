@@ -406,10 +406,11 @@ def test_a_fresh_checkout_plans_no_unitas_ncrna_or_object(tmp_path):
     assert 'rule unitas_ncrna:' not in output and 'rule unitas_mudata:' not in output, output
 
 
-@pytest.mark.parametrize('edited', CLASS_FILES)
-def test_an_edit_of_the_class_map_or_its_reader_reruns_unitas_ncrna(tmp_path, edited):
+def test_an_edit_of_the_class_maps_reader_reruns_unitas_ncrna(tmp_path):
     """In a copy of the repository, a project recorded as done plans unitas_ncrna again for its changed params.classes_id
-    (test_biocore_route.py's test of #634 for the UNITAS route); its own plan, as an upstream rerun would hide the reason."""
+    (test_biocore_route.py's test of #634 for the UNITAS route); its own plan, as an upstream rerun would hide the reason.
+    One edit (#657): of the reader here, of the table in test_biocore_route.py."""
+    edited = CLASS_FILES[1]
     repo, project = tmp_path / 'repo', tmp_path / 'project'
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
     dry_run(project, 'unitas')

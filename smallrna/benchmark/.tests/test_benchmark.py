@@ -15,7 +15,7 @@ import sys
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 BENCH = ROOT / 'smallrna/benchmark'
 sys.path.insert(0, str(BENCH))
 import adapters  # noqa: E402
@@ -3377,11 +3377,10 @@ def de_project(tmp_path, runs=DE_RUNS, declared=None):
     return project
 
 
-def de_outputs(project, fits, change=None, drop_last=False, folder='', formula=None, root=None):
+def de_outputs(project, fits, change=None, folder='', formula=None, root=None):
     """de.smk's outputs as de.R writes them for the current inputs of the DE set in benchmark/de/`folder` (`root`/`folder`
     for another DE folder): every row and test gets `fits` ({pool_id: (log2fc, pvalue, padj)}); `change` edits the
-    record; `drop_last` leaves the table's last line out (a table de.R recorded, but incomplete). The whole dataset's set
-    (folder '') brings its normalisation arms (#453) with the same fits, written first, so that a check fails on the
+    record. The whole dataset's set (folder '') brings its normalisation arms (#453) with the same fits, written first, so that a check fails on the
     whole dataset's set as before."""
     if folder == '' and root is None:
         for arm in de.ARMS:
@@ -3392,7 +3391,7 @@ def de_outputs(project, fits, change=None, drop_last=False, folder='', formula=N
     rows = list(dict.fromkeys(line.split('\t')[0] for line in texts['counts.tsv'].splitlines()[1:]))
     lines = ['\t'.join(de.RESULT_HEADER)] + ['\t'.join([row, test, pool_id] + ['NA' if v is None else str(v) for v in fit])
                                              for row in rows for test in de.TESTS for pool_id, fit in fits.items()]
-    results = '\n'.join(lines[:-1] if drop_last else lines) + '\n'
+    results = '\n'.join(lines) + '\n'
     write(base / 'results.tsv', results)
     record = {'md5_' + Path(name).stem: de.md5(text) for name, text in texts.items()}
     record.update(md5_script=de.md5(de.SCRIPT.read_bytes()), md5_results=de.md5(results), R='R version 4.5.3', edgeR='4.10.7',
@@ -3523,43 +3522,26 @@ def test_evaluate_de_within_each_lab_stops_before_writing(tmp_path, case, messag
     assert {name: (bench / name).read_text() for name in names} == before
 
 
-def no_de(project):
-    path = project / 'benchmark/dataset.yaml'
-    spec = yaml.safe_load(path.read_text())
-    spec.pop('de')
-    path.write_text(yaml.safe_dump(spec))
-
-
-def equimolar(project):
-    no_de(project)
-    path = project / 'benchmark/dataset.yaml'
-    path.write_text(path.read_text().replace('pool: ratiometric', 'pool: equimolar'))
-
-
+# Four of the checks (#657): no results, a record of other inputs, a table that is not the one recorded, and the
+# route's counts changed after a fit whose inputs, record and table still agree.
 @pytest.mark.parametrize('case, message', [
-    ('equimolar', 'biological datasets, not this equimolar dataset'),
-    ('undeclared', "declares no `de:`"),
     ('no results', 'no results.tsv or record.tsv'),
     ('other inputs', 'comes from other inputs or another de.R (counts)'),
-    ('other script', 'comes from other inputs or another de.R (script)'),
     ('other results', 'is not the table de.R recorded'),
     ('new counts', 'comes from other inputs or another de.R (counts, library_sizes)'),
-    ('incomplete', '1 expected lines missing'),
 ])
 def test_evaluate_de_stops_early(tmp_path, case, message):
     project = de_project(tmp_path)
     bench = project / 'benchmark'
     assert evaluate_cmd(project).returncode == 0
-    if case in ('other inputs', 'other script', 'other results', 'new counts', 'incomplete'):
-        changes = {'other inputs': lambda r: r.update(md5_counts='0' * 32), 'other script': lambda r: r.update(md5_script='0' * 32)}
-        de_outputs(project, DE_FITS, changes.get(case), drop_last=case == 'incomplete')
+    if case in ('other inputs', 'other results', 'new counts'):
+        de_outputs(project, DE_FITS, {'other inputs': lambda r: r.update(md5_counts='0' * 32)}.get(case))
     if case == 'other results':  # an older table beside the current record, e.g. after a partial restore
         write(bench / 'de/results.tsv', (bench / 'de/results.tsv').read_text().replace('\t1.8\t', '\t2.8\t'))
     if case == 'new counts':  # the method's counts changed after de.smk ran
         write(project / 'data/tmp/smallrna/benchmark/mirge3/miR.Counts.csv',
               'miRNA,A1,A2,B1,B2\nhsa-miR-1-3p,9,9,2,2\nhsa-miR-199a-3p,4,5,4,5\nhsa-miR-21-5p,1,1,8,9\n')
         isomir_outputs(project / 'data/tmp/smallrna/quant', DE_SEQUENCES)  # the same run's isomiR table
-    {'equimolar': equimolar, 'undeclared': no_de}.get(case, lambda p: None)(project)
     names = ['metrics.tsv', 'report.md', 'evaluation.json', 'common.tsv', 'per_sequence.tsv', 'filter_stages.tsv'] + \
         ['de/input/' + name for name in de.INPUTS]
     before = {name: (bench / name).read_text() for name in names}

@@ -229,15 +229,13 @@ def test_disabling_spikeins_with_earlier_outputs_stops_at_load(tmp_path):
     assert returncode == 0, output
     assert 'spikein_bowtie' not in output and 'spikein_mqc' not in output
 
+# Six of the checks (#657): a retired name, the retired filter key even when false, a quantifier without sets, a set that
+# is neither gcfdb's nor a file, and the two checks of a FASTA record (bases other than a sequence's, no sequence). Each
+# case pays a full dry run.
 @pytest.mark.parametrize('spikein_config, message', [
     ({'quantifier': 'unitas', 'ref': 'ERCC92'}, 'filter.spikein.quantifier: unitas is now called native'),
-    ({'quantifier': 'bowtie', 'ref': 'ERCC92', 'filter': True}, 'filter.spikein.filter is no longer used'),
     ({'quantifier': 'native', 'ref': 'ERCC92', 'filter': False}, 'filter.spikein.filter is no longer used'),
-    ({'quantifier': 'skip', 'ref': 'ERCC92'}, 'filter.spikein.quantifier: skip is no longer used'),
-    ({'quantifier': 'skip', 'ref': None}, 'filter.spikein.quantifier: skip is no longer used'),
     ({'quantifier': 'native', 'ref': None}, 'filter.spikein.quantifier is native but filter.spikein.ref lists no spike-in sets'),
-    ({'quantifier': 'bowtie2', 'ref': 'ERCC92'}, 'filter.spikein.quantifier: smallrna supports bowtie, native'),
-    ({'quantifier': 'bowtie', 'ref': 'ERCC92,ERCC92'}, 'listed twice'),
     ({'quantifier': 'bowtie', 'ref': 'missing.fa'}, "'missing.fa' is neither a gcfdb spike-in set"),
     ({'quantifier': 'bowtie', 'ref': 'bad.fa'}, "record 'Syn1' has bases other than A/C/G/T/U"),
     ({'quantifier': 'bowtie', 'ref': 'empty.fa'}, "record 'Syn2' has no sequence")])

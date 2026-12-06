@@ -235,7 +235,7 @@ Local checks need no facility data, containers or reference downloads. They are 
 
 - `bash test-all.sh` dry-runs `multiqc_report` in the seven CI workflow fixtures, and exits nonzero and names the failures if any fails.
 - Focused `unittest` and `pytest` suites cover the reporting configuration, reference roots, metagenome references, WGS delivery, single-cell, small-RNA AnnData and QIAseq demultiplexing.
-- CI (`.github/workflows/`) runs them on every push and pull request. Every job that uses Snakemake pins 9.7.1.
+- CI (`.github/workflows/`) runs them once per pull-request commit and on pushes to `bfq-dev` and `main`; the small-RNA files run only for the changes they cover ([development guide](docs/development.md#ci)). Every job that uses Snakemake pins 9.7.1.
 
 The [development guide](docs/development.md) has the environments, the exact commands, the CI job matrix and what the checks do and do not prove.
 [CONTRIBUTING.md](CONTRIBUTING.md) describes how to take an issue to a PR.

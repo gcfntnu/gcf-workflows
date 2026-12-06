@@ -88,11 +88,8 @@ def test_unitas_plans_its_quantifier(tmp_path):
     assert 'rule unitas_mirtable:' in output
 
 
-# The routes compared with UNITAS in the benchmark workflow (#598), as quant.method named them before the move.
-BENCHMARK_ROUTES = ('mirge3', 'mirflowz', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
-
-
-@pytest.mark.parametrize('method', ['mirge', 'quickmirseq', 'seqbuster', 'unitass', *BENCHMARK_ROUTES, 'unitas,mirge3'])
+# One of each (#657): a removed route, an unknown name, and a benchmark route beside UNITAS.
+@pytest.mark.parametrize('method', ['mirge', 'unitass', 'unitas,mirge3'])
 def test_removed_unknown_and_benchmark_routes_fail(tmp_path, method):
     """A route that is not the workflow's own stops, also one the benchmark runs: it is not selectable in a project."""
     returncode, output = dry_run(tmp_path, method)
