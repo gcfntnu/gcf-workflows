@@ -1,9 +1,46 @@
 # Downstream analysis architecture
 
 Direction and principles for analysing the quantified measurements of the RNA workflows (bulk RNA-seq, small RNA,
-single-cell) after production.
+single-cell) after production, and how such analyses relate to production and to benchmarking.
 This page is not a design for every implementation, and existing implementations are not templates: each moves
 towards these principles when it is next reworked.
+
+Its statements are of three kinds, in separate sections:
+
+- [**Requirements**](#requirements) are stable. Where the code does not meet one yet, the
+  [status table](#where-things-stand) names the issue that brings it there.
+- [**Current conventions**](#current-conventions) describe how things are done now. Each may change through the issue
+  it names.
+- [**Open decisions**](#open-decisions) name the issue that decides them, if there is one.
+
+The small-RNA benchmark's own design is in [its README](../smallrna/benchmark/README.md).
+
+## Service levels and terms
+
+- **Service levels** describe what a project gets delivered:
+  - L1: the FASTQ files;
+  - L2: standard QC and quantification or alignment;
+  - L3: downstream work.
+
+  They are not code or repository boundaries. A product's level does not decide where its code lives or which context
+  runs it (requirement 10). What standard delivery covers can change, and an analysis can be a Level 2 product, such as
+  small RNA's PCA. A workflow's delivery rules group the products it stages by level, in `rules/bfq/bfq_level<N>.smk`:
+  default has Level 1 only; metagenome, microbiome and wgs stop at Level 2; rnaseq, smallrna and singlecell (apart from
+  its TCR route) have a Level 3 group, which is empty.
+- **"Analysis"** names three things:
+  - the gcf-bfq stage named analysis, which runs a project's production target `multiqc_report` ([suite.md](suite.md));
+  - workflow rules in `rules/analysis/`, with outputs conventionally under `ANALYSIS_INTERIM`
+    ([architecture.md](architecture.md#stages)), which singlecell and microbiome include in production (#600);
+  - work on production's outputs outside production: independent analyses, run from entry files
+    (`<workflow>/analysis/<name>.smk`, [models.md](models.md)), and one-off research.
+
+  On this page, an analysis is the last kind.
+- **Repositories.** [suite.md](suite.md#ownership) gives each repository's ownership. For analyses:
+  - gcf-bfq runs production targets and no independent analyses;
+  - gcf-tools initializes projects;
+  - gcf-docker publishes the images analyses run in, including research environments with the readers
+    ([gcf-docker#69](https://github.com/gcfntnu/gcf-docker/issues/69));
+  - gcf-workflows holds the scientific code of production, analyses and benchmarks.
 
 ## Requirements
 
@@ -51,15 +88,39 @@ towards these principles when it is next reworked.
 7. **Native R and Python access.** Each object type has a named, tested reader in both languages (#604,
    [gcf-docker#69](https://github.com/gcfntnu/gcf-docker/issues/69)).
 8. **Production measurements are protected.**
-   - Research never rebuilds or modifies completed production outputs, and production never depends on research.
-   - Within research, analyses resolve their own dependencies freely.
-9. **Three tiers.**
+   - Research never rebuilds or modifies completed production outputs, and production never depends on research or
+     on experimental code.
+   - Production and independent analyses do not write the same outputs, and neither needs the other to succeed.
+     An analysis whose input is missing fails; it does not schedule the input's producer.
+   - A benchmark may run production code explicitly, in projects it owns, never in a production project.
+   - Within research, analyses resolve their own dependencies freely, apart from production outputs, which they only
+     read.
+9. **Three tiers.** Tiers are maintenance and test obligations, not places in the code.
    - **Production:** strict contracts, full validation, conservative change.
    - **Recurring analyses:** light shared configuration, Snakemake integration and documented outputs, where
      recurring use justifies them.
    - **One-off research:** read the object and use any R or Python library. Nothing more is required.
 
    Shared code is extracted when a second implementation shows the same need.
+   Benchmarks and other expensive scientific validation run explicitly, not in routine CI, which tests their code on
+   synthetic data.
+   Experimental work may be archived without indefinite support. An approach kept after it was not chosen has a stated
+   status and is not presented as a validated method, as the routes the small-RNA benchmark compares with the
+   workflow's own are kept in the benchmark, not in the workflow (#598).
+10. **Capabilities and execution contexts.**
+    - A capability is maintained code with explicit inputs and outputs: a script or a set of functions.
+      Several execution contexts can call it: production, independent analyses, benchmarks and one-off research.
+    - Each context owns its DAG, its configuration and its outputs.
+    - A capability takes the semantics it needs as inputs; it does not infer them from the workflow or context that
+      calls it. Code that production calls meets production's obligations, whoever else calls it.
+    - Whether a step runs automatically in production (internal QC included), whether it is production-ready and
+      whether it is delivered are separate decisions; its service level decides none of them.
+11. **Shared code follows shared semantics.**
+    - Code is common where the statistical or measurement semantics are the same, not because two workflows do
+      something similar. What differs per workflow, such as which layer is counted or how exposure is defined, stays
+      with that workflow.
+    - Common code is extracted from working implementations (requirement 9), with explicit inputs, outputs and
+      contracts.
 
 ## Scientific constraints
 
@@ -124,6 +185,59 @@ What is common is the data contract and the metadata model. A model vocabulary i
 - AnnData for every product.
 - Persisting every representation.
 
+## Current conventions
+
+How things are done now. Paths stay as they are until the issue named changes them.
+
+- **One repository.** Production, analyses and benchmarks are all in gcf-workflows. Explicit interfaces (files, entry
+  points, contracts) keep them portable.
+- **Locations.**
+  - Independent analyses are entry files in `<workflow>/analysis/`, with their defaults files beside them.
+  - Their shared Snakemake helpers are in `common/models.smk`.
+  - The small-RNA benchmark is in `smallrna/benchmark/`.
+- **Running an analysis** follows [models.md](models.md#running-an-analysis): an entry includes the project's own
+  `Snakefile` (for small RNA, #656 changes this).
+- **The small-RNA benchmark** meets production only through a project's files: its configuration (`config.yaml`),
+  filtered reads, filter reports, count tables and records.
+  - It runs in benchmark projects, whose production run is part of the benchmark.
+  - It includes the gcfdb modules of the references it shares with production, so it can build a missing shared
+    reference under the same reference root (#659).
+- **Tests.** Each workflow family has one CI workflow file ([development.md](development.md#ci)). Small RNA's runs
+  production, analysis and benchmark tests together on every push (#657). Benchmark datasets are not run in CI.
+- **Small RNA is the pilot.** Its objects, analysis entry and benchmark are where these principles are tried first.
+  - Bulk RNA-seq follows, with its object (#605) and its models (#548), then single-cell pseudobulk.
+  - The analyses that singlecell and microbiome include in production move to entry files or become production QC
+    (#600).
+
+### Where things stand
+
+| Area | Now | Direction |
+| --- | --- | --- |
+| Metadata model | single-cell contract; small RNA has reserved columns; bulk has none | shared core (#604) |
+| Types | small RNA's and single-cell's objects keep the sheet as written (#549, #604); rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610; microbiome #616) |
+| Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
+| Readers | Python; R tested against Python in CI for small RNA's MuData (`common/scripts/read_h5mu.R`) and single-cell's filtered AnnData (`anndataR::read_h5ad`); single-cell's preprocessed object untested in R | tested readers in both (#604, gcf-docker#69) |
+| Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
+| Production boundary, small RNA | the DE entry includes the project's production `Snakefile`, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first); its results go under the project's `ANALYSIS_INTERIM` | an analysis DAG that reads existing measurements and fails on a missing one (#656) |
+| Production boundary, singlecell and microbiome | production includes their analysis rules; singlecell's automatic-QC mask, written under `QUANT_INTERIM`, is an input of the aggregated object, which Level 2 delivers in a project with aggregation | moved to entry files, or named production QC (#600) |
+| Benchmark boundary | its own workflow, reading a project's configuration and files; its routes write beside production's under `QUANT_INTERIM`; some filter settings are read from the current workflow defaults; its reference modules can build a missing shared reference | benchmark-owned outputs, recorded effective inputs, and recorded identity and write ownership of shared references (#659) |
+| Tests and CI | one small-RNA CI workflow runs production, analysis and benchmark tests on every push; there the DE entry's tests run, but the engine's numerical R tests are skipped (no `DE_RSCRIPT`) | test responsibilities and CI selection per context (#657) |
+| Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
+| Small-RNA differential expression | reads the delivered tables | reworked on the object (#564) |
+| Shared analytical code | the small-RNA DE engine (`smallrna/analysis/scripts/de.R`); the benchmark has its own | common differential-mean functions, extracted from the small-RNA engine (#658) |
+
+## Open decisions
+
+| Decision | Decided in |
+| --- | --- |
+| The invocation and output layout of an independent analysis, both in the project and in a separate workspace reading delivered data | #656 |
+| CI test selection and required checks per context | #657, agreed before CI changes |
+| The benchmark's output namespace and its records of effective inputs | #659 |
+| Location and interface of shared analytical code, and when to extract it | #658 |
+| Whether singlecell's automatic QC is production QC or an independent analysis | #600 |
+| Where one-off and experimental research lives | no issue yet |
+| Whether the repository is split | no issue; not now |
+
 ## Work areas
 
 These are categories for organizing issues, not a framework. Each area moves forward on its own.
@@ -132,8 +246,9 @@ These are categories for organizing issues, not a framework. Each area moves for
 | --- | --- | --- |
 | Data contracts and metadata | shared core, typed ingestion, joins, semantics, readers | #604, #549 (small RNA), #605 (bulk) |
 | Research environments | R and Python environments with the readers | [gcf-docker#69](https://github.com/gcfntnu/gcf-docker/issues/69); reader tests in #604 |
-| Recurring statistical analyses | model specification, analysis entries | #548, #564 |
+| Recurring statistical analyses | model specification and routing (#548), small-RNA DE on the object (#564), shared differential-mean functions (#658) | #548, #564, #658 |
 | Representations and downstream methods | small-RNA representations, differential usage, enrichment and signatures, pseudobulk | #578, #565–#567, #606 |
+| Execution boundaries | small-RNA analysis entry orchestration (#656), test responsibilities (#657), the benchmark boundary (#659), analyses included in production (#600) | #656, #657, #659, #600 |
 
 Dependencies that genuinely exist:
 
@@ -143,19 +258,6 @@ Dependencies that genuinely exist:
   treats metadata as text.
 - Bulk differential expression on the object needs the bulk object; the two can be developed together.
 - A composition analysis needs its parent totals defined in its representation.
-
-## Where things stand
-
-| Area | Now | Direction |
-| --- | --- | --- |
-| Metadata model | single-cell contract; small RNA has reserved columns; bulk has none | shared core (#604) |
-| Types | small RNA's and single-cell's objects keep the sheet as written (#549, #604); rnaseq and microbiome readers infer types; the configuration's `samples:` path types values through YAML | values as written at ingestion and in every reader (#604, #610; microbiome #616) |
-| Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
-| Readers | Python; R tested against Python in CI for small RNA's MuData (`common/scripts/read_h5mu.R`) and single-cell's filtered AnnData (`anndataR::read_h5ad`); single-cell's preprocessed object untested in R | tested readers in both (#604, gcf-docker#69) |
-| Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
-| Production boundary | an analysis entry includes the project's production Snakefile, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first) | production outputs protected (#548) |
-| Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
-| Small-RNA differential expression | reads the delivered tables | reworked on the object (#564) |
 
 ## Validation
 

@@ -7,7 +7,8 @@ This is a convenience for recurring analyses, not a framework for research code.
 implementation, small-RNA differential expression (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
-Models drive Level 3 analyses: research on the delivered data, run on request after production.
+Models drive independent analyses: research on the delivered data, run on request after production
+([terms](analysis-architecture.md#service-levels-and-terms)).
 `multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
 may have errors or be out of date, which is handled during the analysis.
 The two never share a run: production never includes an analysis entry file or `common/models.smk`, so a wrong model,

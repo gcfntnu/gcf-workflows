@@ -52,7 +52,7 @@ A generated project `Snakefile` loads `config.yaml` and the PEP, then includes `
 
 ### Exceptions to know
 
-- **singlecell includes `rules/analysis.smk` after `postprocess.smk`.** Its analysis rules do not add to `BFQ_ALL`, so `multiqc_report` and BFQ delivery do not depend on them.
+- **singlecell includes `rules/analysis.smk` after `postprocess.smk`.** Its analysis rules add nothing to `BFQ_ALL` themselves, but the automatic-QC mask they write (under `QUANT_INTERIM`) is an input of the aggregated scanpy object. Where Level 2 stages that object (a project with aggregation), `multiqc_report` and BFQ delivery depend on the mask (#600).
 - **The singlecell TCR route has no `multiqc_report`.** With `quant.assay: tcr` it includes neither `common.smk` nor `postprocess.smk`. Its target is `tcr_all`, equivalent to `bfq_all` in that route. It is run as described in [singlecell/docs/tcr.md](../singlecell/docs/tcr.md), not through BFQ's standard `multiqc_report` invocation.
 - **metagenome omits the qc and analysis stages.** Their includes are commented out.
 - **Not every rule file is loaded.** Some files under `rules/<stage>/` are not included by any stage file, for example rnaseq's analysis rules (its `analysis.smk` includes nothing), several singlecell quantifiers. Configuration cannot select them. Each workflow README lists its inactive source.
@@ -69,7 +69,7 @@ Each stage is a file `rules/<stage>.smk`, which includes rule files from `rules/
 | filter | Merging, subsampling, trimming and contaminant filtering of FASTQs | `FILTER_INTERIM` |
 | align | Alignment to a reference | `ALIGN_INTERIM` |
 | quant | Quantification (expression, taxonomy, single-cell counts) | `QUANT_INTERIM` |
-| analysis | Downstream analysis (exploratory, differential, clustering) | `ANALYSIS_INTERIM` |
+| analysis | Downstream analysis rules a workflow includes (exploratory, differential, clustering); independent analyses are entry files of their own ([terms](analysis-architecture.md#service-levels-and-terms)) | `ANALYSIS_INTERIM` |
 | qc | Workflow-specific QC metrics | `QC_INTERIM` |
 | bfq | Collect delivery products into `BFQ_INTERIM` and append them to `BFQ_ALL` | `BFQ_INTERIM` |
 | gcfdb / reference_db | Select and include the reference getters the workflow needs | under `EXT_DIR` |
@@ -128,7 +128,7 @@ Where to look first for a change, and which tests cover it.
 | Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/test_langmead_release.py`, `metagenome/.tests/test_bracken_database.py` ([gcfdb/README.md](../gcfdb/README.md)) |
 | Reporting and provenance | `postprocess.smk`, `misc/multiqc/` | `misc/multiqc/.tests/` ([misc/multiqc/README.md](../misc/multiqc/README.md)) |
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
-| Statistical models and analyses (Level 3) | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/.tests/test_de.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
+| Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/.tests/test_de.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
 | singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py` (the R reader in `test_anndata_r.py`), dry run |
