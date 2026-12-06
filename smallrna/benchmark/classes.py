@@ -326,9 +326,11 @@ def unitas_feature(annotation, vocabulary, mirna):
 MIRNA_LABELS = {}  # (dump, organism): its miRNA-label test; the depth series reads one dump for all its samples
 
 
+@route_code
 def mirna_labels(dump, organism):
     """Whether a UNITAS label names a miRNA of the dump: a mature or an arm of one of its hairpins, as the route itself
-    tests it (unitas_mirgff3.is_mirna_label, unitas_ncrna.Labels)."""
+    tests it (unitas_mirgff3.is_mirna_label, unitas_ncrna.Labels). A dump the route's code cannot read is a ValueError
+    (route_code), not a SystemExit, which would leave a worker pool of the depth series waiting."""
     key = (str(dump), organism)
     if key not in MIRNA_LABELS:
         _, hairpins = unitas_mirgff3.dump_hairpins(dump)
@@ -343,7 +345,8 @@ def unitas_sequences(quant, sample):
     annotation matrix: each annotated sequence's reads with the share each feature gets under UNITAS's equal split over
     its annotations (one feature's records together). A sequence without annotation is ('unassigned', 'unassigned'),
     so the reads of all rows are UNITAS's input reads. miRNA labels are those of the dump the run recorded
-    (unitas_reference, mirna_labels; #648)."""
+    (unitas_reference, mirna_labels; #648). The sample's run takes that record as input, so a matrix older than it is
+    from an earlier run, possibly on another dump: an error."""
     folder = Path(quant) / 'unitas' / 'unitas' / sample
     vocabulary = set()
     with open(folder / 'unitas.annotation_summary.txt') as fh:
@@ -354,6 +357,10 @@ def unitas_sequences(quant, sample):
     with open(folder / 'unitas.full_annotation_matrix.txt') as fh:
         if 'annotation(s)' not in next(fh, ''):  # as the workflow's parser (unitas_feature_counts.py): empty or not a matrix
             raise ValueError('{}: no UNITAS full annotation matrix header'.format(folder / 'unitas.full_annotation_matrix.txt'))
+        record = Path(quant) / 'unitas' / 'reference.tsv'
+        if (folder / 'unitas.full_annotation_matrix.txt').stat().st_mtime_ns < record.stat().st_mtime_ns:
+            raise ValueError('{} is older than {}, the record of the dump it was made with, as a run stopped between them '
+                             'leaves it; rerun UNITAS'.format(folder / 'unitas.full_annotation_matrix.txt', record))
         mirna = mirna_labels(*unitas_reference(quant))
         for line in fh:
             fields = line.rstrip('\n').split('\t')

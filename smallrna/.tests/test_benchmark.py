@@ -4588,6 +4588,26 @@ def test_unitas_sequences_take_mirna_labels_from_the_dump(tmp_path):
         (2, {('other', 'ERCC-00002'): 1.0}), (1, {('other', 'phiX174'): 1.0})]
 
 
+def test_unitas_sequences_stop_on_a_stale_matrix_or_an_unreadable_dump(tmp_path):
+    """#653 review: a matrix older than the run's reference record is from an earlier run, maybe on another dump; a dump
+    the route's code cannot read is a ValueError, not a SystemExit (which a worker pool of the depth series would not
+    return)."""
+    import classes
+    folder = unitas_quant(tmp_path) / 'unitas/unitas/S1'
+    folder.mkdir(parents=True)
+    (folder / 'unitas.annotation_summary.txt').write_text('rRNA\t1\n')
+    matrix = folder / 'unitas.full_annotation_matrix.txt'
+    matrix.write_text('sequence\treads\tannotation(s)\nACGT\t1\trRNA|SSU:X1.1.9 (3-18)\n')
+    record = tmp_path / 'unitas/reference.tsv'
+    os.utime(matrix, ns=(record.stat().st_mtime_ns - 10**9,) * 2)
+    with pytest.raises(ValueError, match='is older than .*reference.tsv.*rerun UNITAS'):
+        list(classes.unitas_sequences(tmp_path, 'S1'))
+    dump = tmp_path / 'ext' / 'UNITAS_refdump_mus_musculus'
+    (dump / 'miRBase_hairpin_Mouse.fas').unlink()
+    with pytest.raises(ValueError, match='expected one miRBase_hairpin_<Species>.fas'):
+        classes.mirna_labels(dump, 'mus_musculus')
+
+
 def test_unitas_sequences_divide_once_per_feature_and_need_a_matrix(tmp_path):
     """#409: six annotations of one feature give it the whole read (1.0, not six sixths summed); a file that is no UNITAS
     matrix is an error, not a sample without reads."""
