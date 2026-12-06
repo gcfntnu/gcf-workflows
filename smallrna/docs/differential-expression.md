@@ -124,7 +124,7 @@ Per model, in `<de_dir>/<model>/` (in a project: `<interim>/smallrna/analysis/de
 - `results.tsv`: every tested miRNA of every contrast, sorted by p-value within a contrast: `contrast`, `mirna_id`,
   `logFC`, `AveExpr`, `t`, `P.Value`, `adj.P.Val`, `significant`.
 - `volcano.pdf`: a page per contrast.
-- `record.json`: the arguments, the input files, the samples used and left out (not counted, excluded, removed by `subset`), the design
+- `record.json`: the arguments, the input files (as given, as read with links resolved, and their MD5), the samples used and left out (not counted, excluded, removed by `subset`), the design
   formula and columns, the block handling and
   correlation, the feature counts (in the table, countable, tested, significant), the library sizes, the
   normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.

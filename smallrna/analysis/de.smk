@@ -25,15 +25,29 @@ DE_SCRIPT = join(DE_HERE, 'scripts', 'de.R')
 # Snakemake's params trigger reruns a model's job when the engine changes (a path alone would not)
 DE_ENGINE_MD5 = hashlib.md5(open(DE_SCRIPT, 'rb').read()).hexdigest()
 DE_IO = ['name', 'counts', 'features', 'samples', 'results', 'volcano', 'record']
-# The image as production chooses it: docker.config, under the configuration's own docker: entries
-with open(join(DE_HERE, '..', '..', 'docker.config')) as fh:
-    DE_IMAGE = {**yaml.safe_load(fh)['docker'], **(config.get('docker') or {})}['sartools']
+
+
+def de_image():
+    """The sartools image in production's order (docs/configuration.md): the configuration's docker: entries, then the
+    GCF_SECRET file's, main.config's and docker.config's. libprep.config's kit entries set no images
+    (smallrna/.tests/test_de.py checks), so the analysis selects no kit."""
+    secret = os.environ.get('GCF_SECRET')
+    layers = [config.get('docker') or {}]
+    for path in ([secret] if secret else []) + [join(DE_HERE, '..', '..', name) for name in ('main.config', 'docker.config')]:
+        with open(path) as fh:
+            layers.append((yaml.safe_load(fh) or {}).get('docker') or {})
+    return next(layer['sartools'] for layer in layers if 'sartools' in layer)
+
+
+DE_IMAGE = de_image()
 
 
 def de_setting(key, default):
     value = config.get(key, default)
     if not isinstance(value, str) or not value:
         raise ValueError('{}: give a file or folder name, not {!r}'.format(key, value))
+    if '{' in value or '}' in value:  # Snakemake would read a wildcard in it
+        raise ValueError('{}: {!r}: give a literal name, without {{ or }}'.format(key, value))
     return value
 
 

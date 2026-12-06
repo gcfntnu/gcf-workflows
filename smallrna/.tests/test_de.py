@@ -140,16 +140,38 @@ def test_the_defaults_follow_the_interim_folder_as_production_resolves_it(tmp_pa
     assert f'--samples={interim}/sample_info.tsv --results={interim}/smallrna/analysis/de/a/results.tsv ' in command
 
 
-def test_the_image_is_productions_choice(tmp_path):
-    """docker.config's sartools image, under the configuration's own docker: entries, as production merges them."""
-    work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'docker': {'sartools': 'example/sartools:0'}})
-    code, output = snakemake(work, 'de_all', '--use-apptainer')
+@pytest.mark.parametrize('project, secret, image', [
+    (None, None, 'docker://' + yaml.safe_load((ROOT / 'docker.config').read_text())['docker']['sartools']),
+    ('example/sartools:project', None, 'docker://example/sartools:project'),
+    (None, 'example/sartools:secret', 'docker://example/sartools:secret'),
+    ('example/sartools:project', 'example/sartools:secret', 'docker://example/sartools:project'),
+])
+def test_the_image_is_chosen_in_productions_order(tmp_path, project, secret, image):
+    """The configuration's docker: entries, then the GCF_SECRET file's, main.config's and docker.config's
+    (docs/configuration.md)."""
+    work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'docker': {'sartools': project}} if project else None)
+    env = {}
+    if secret:
+        (tmp_path / 'secret.yaml').write_text(yaml.safe_dump({'docker': {'sartools': secret}, 'token': 'x'}))
+        env['GCF_SECRET'] = str(tmp_path / 'secret.yaml')
+    (work / 'probe.smk').write_text(f'include: {str(ENTRY)!r}\nprint("image: docker://" + DE_IMAGE)\n')  # no Apptainer needed
+    code, output = snakemake(work, 'de_all', '-s', 'probe.smk', '--configfile', 'config.yaml', entry=False, env=env)
     assert code == 0, output
-    assert 'docker://example/sartools:0' in output
+    assert f'image: {image}\n' in output
+
+
+def test_kit_entries_and_shared_defaults_set_no_image():
+    """The entry selects no kit: an image in a libprep.config entry would be missed. main.config is read."""
+    def images(value):
+        if isinstance(value, dict):
+            return ('docker' in value) + sum(images(v) for v in value.values())
+        return sum(images(v) for v in value) if isinstance(value, list) else 0
+    assert images(yaml.safe_load((ROOT / 'libprep.config').read_text())) == 0
 
 
 def test_production_neither_reads_models_nor_plans_an_analysis(tmp_path):
-    work = production_project(tmp_path, update=lambda s: s.update(models_file='missing.yaml', models=['not', 'a', 'mapping']))
+    work = production_project(tmp_path, update=lambda s: s.update(models_file='missing.yaml', models=['not', 'a', 'mapping'],
+                                                                 de_samples=None, de_dir='{x}'))
     code, output = snakemake(work, 'multiqc_report', entry=False)
     assert code == 0, output
     assert 'smallrna_de' not in output
@@ -162,6 +184,7 @@ def test_production_neither_reads_models_nor_plans_an_analysis(tmp_path):
     (None, None, 'de_all: no models; give them in models: or in the file models_file: names (in a project: --configfile config.yaml)'),
     ('a:\n  ref_level: x\n', {'de_samples': None}, "de_samples: give a file or folder name, not None"),
     ('a:\n  ref_level: x\n', {'de_dir': 5}, 'de_dir: give a file or folder name, not 5'),
+    ('a:\n  ref_level: x\n', {'de_samples': 'sheets/{model}.tsv'}, "de_samples: 'sheets/{model}.tsv': give a literal name, without { or }"),
 ])
 def test_a_setting_error_stops_the_analysis_call(tmp_path, models, settings, message):
     code, output = snakemake(workspace(tmp_path, models, settings), 'de_all')
@@ -233,6 +256,25 @@ def outputs(data, out='out'):
         rows = list(csv.DictReader(fh, delimiter='\t'))
     with open(data / out / 'record.json') as fh:
         return rows, json.load(fh)
+
+
+@needs_r
+def test_the_record_names_each_input_as_given_as_read_and_by_content(tmp_path):
+    """A project's delivered tables are links to the route's export (#656): the record keeps the route through the
+    resolved path, and the content through its MD5."""
+    data = write_data(tmp_path / 'd', paired())
+    export = data / 'quant' / 'unitas' / 'export'
+    export.mkdir(parents=True)
+    (data / 'mir_counts.tsv').rename(export / 'mir_counts.tsv')
+    (data / 'mir_counts.tsv').symlink_to(Path('quant', 'unitas', 'export', 'mir_counts.tsv'))
+    code, err = engine(data, ref_level='control', block='subject')
+    assert code == 0, err
+    _, record = outputs(data)
+    for name in ('counts', 'features', 'samples'):
+        given = record['inputs'][name]['path']
+        assert record['inputs'][name]['md5'] == hashlib.md5((data / given).read_bytes()).hexdigest()
+        assert record['inputs'][name]['resolved'] == str((data / given).resolve())
+    assert record['inputs']['counts']['resolved'] == str(export.resolve() / 'mir_counts.tsv')
 
 
 @needs_r
