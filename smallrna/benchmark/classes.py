@@ -56,8 +56,6 @@ import biocore_tables
 import unitas_mirgff3
 import unitas_ncrna
 
-import project_files
-
 CLASS_MAP = Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'rna_classes.tsv'
 
 CLASSES = ('miRNA', 'miRNA (other species)', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA',
@@ -599,23 +597,19 @@ FILTER_SPIKEIN_ROUTES = ('biocore',)
 
 
 def filter_spikeins(quant, samples):
-    """{sample: {length: reads}} of the reads the bowtie spike-in filter removed, when the project's spike-ins are native
-    (the project's config, from which the baseline's reads are chosen too); None otherwise. One read per name from
-    bowtie's alignments (filter/spikein/bowtie/<sample>.hits, a line per spike-in a read matches; temporary in the
-    workflow: kept by --notemp); each sample's reads must be the filter's own count (filter/spikein/spikein_counts.tsv)."""
+    """{sample: {length: reads}} of the reads the bowtie spike-in filter removed, for a project with native spike-ins.
+    One read per name from bowtie's alignments (filter/spikein/bowtie/<sample>.hits, a line per spike-in a read matches;
+    temporary in the workflow); each sample's reads must be the filter's own count (filter/spikein/spikein_counts.tsv, an
+    input of biocore 2.0's object, so the freshness check covers it; the alignments are bound to it by that count)."""
     folder = Path(quant).parent / 'filter' / 'spikein'
     matrix = folder / 'spikein_counts.tsv'
-    if not matrix.is_file():  # no spike-in sets: the filter did not run
-        return None
-    sets, quantifier = project_files.spikein_settings(Path(quant).parents[3])
-    if not sets or quantifier != 'native':
-        return None
     recorded = adapters.read_matrix(matrix, '\t')
     out = {}
     for sample in samples:
         path = folder / 'bowtie' / '{}.hits'.format(sample)
         if not path.is_file():
-            raise ValueError('{}: missing (temporary in the workflow); run `snakemake quant_all --notemp`'.format(path))
+            raise ValueError('{}: missing (temporary in the workflow); run `snakemake --notemp {}` in the project'.format(
+                path, path.relative_to(Path(quant).parents[3])))
         seen, lengths = set(), collections.Counter()
         with open(path) as fh:
             for line in fh:
@@ -632,9 +626,11 @@ def filter_spikeins(quant, samples):
     return out
 
 
-def summarize(quant, methods, samples, fastq=None):
+def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
     """(rows of classes.tsv, rows of class_states.tsv, {method: Counts}, baseline, notes). A route whose files cannot
-    be read is left out with a note; the evaluation goes on."""
+    be read is left out with a note; the evaluation goes on. `native_spikeins`: the project's spike-ins are native
+    (filter.spikein.quantifier: native with sets listed, the caller's reading of its config, from which the baseline's
+    reads are chosen too): FILTER_SPIKEIN_ROUTES then get the filter's spike-in reads (filter_spikeins)."""
     tables = mirge3_tables(quant)  # the baseline too, also where miRge3 is not scored: its tables hold every filtered read
     counts, notes = {}, []
     for method in methods:
@@ -644,11 +640,11 @@ def summarize(quant, methods, samples, fastq=None):
             counts[method] = mirge3(quant, samples, tables) if method == 'mirge3' else PARSERS[method](quant, samples)
         except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
-    routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts]
+    routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts] if native_spikeins else []
     if routes:
         try:
             spikeins = filter_spikeins(quant, samples)
-        except (OSError, ValueError, IndexError, KeyError) as e:  # their spike-in reads would look unassigned
+        except (OSError, ValueError, IndexError, KeyError, csv.Error) as e:  # their spike-in reads would look unassigned
             spikeins = None
             notes.append('spike-in filter: not read ({}: {}); no unassigned reads for {}'.format(type(e).__name__, e, ', '.join(routes)))
             for method in routes:

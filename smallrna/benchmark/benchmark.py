@@ -1119,7 +1119,9 @@ def class_summary(project, bench, spec):
             fastq[sample] = filtered_fastq(project, sample)
         except SystemExit:  # no filtered reads where they are expected: the baseline comes from miRge3's tables or is left out
             pass
-    rows, states, counts, base, notes = classes.summarize(project / 'data/tmp/smallrna/quant', methods, samples, fastq)
+    sets, quantifier = project_files.spikein_settings(project)  # native: the baseline holds the spike-in reads (#649)
+    rows, states, counts, base, notes = classes.summarize(project / 'data/tmp/smallrna/quant', methods, samples, fastq,
+                                                          native_spikeins=bool(sets) and quantifier == 'native')
     shown = [m for m in methods if m in counts]
     files = {'classes.tsv': classes.table_text(('method', 'sample', 'class', 'native', 'length', 'reads'), rows),
              'class_states.tsv': classes.table_text(('method', 'class', 'state'), states)}

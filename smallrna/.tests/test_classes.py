@@ -224,8 +224,9 @@ def test_biocore_shares_a_read_by_the_routes_rule_and_gives_its_class_counts(tmp
 def test_biocore_takes_the_spikein_filters_reads_by_length_with_native_spikeins(tmp_path, quantifier):
     """#649 review: with native spike-ins the baseline holds the spike-in reads, which the bowtie filter removed before
     biocore 2.0; they are its spike-in class (the filter's counts), by length from bowtie's alignments (one read per
-    name), not unassigned. With bowtie spike-ins the baseline has none of them either; nothing is added."""
-    write(tmp_path / 'config.yaml', 'filter:\n  spikein:\n    ref: ERCC92\n    quantifier: {}\n'.format(quantifier))
+    name), not unassigned. With bowtie spike-ins the baseline has none of them either; nothing is added. Files that
+    cannot be read leave biocore's unassigned reads out, with a note (#649 review)."""
+    native = quantifier == 'native'  # the caller's reading of the project's config (benchmark.class_summary)
     quant, spike = tmp_path / 'data/tmp/smallrna/quant', 'ACGT' * 6
     biocore_assigned(quant / 'biocore/S1/assigned.tsv.gz', [(MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA')])
     write(quant / 'biocore/class_counts.tsv', 'class\tS1\nmiRNA\t10\n')
@@ -236,22 +237,29 @@ def test_biocore_takes_the_spikein_filters_reads_by_length_with_native_spikeins(
     line = '{}\t+\t{}\t0\t{}\tIIII\t0\t\n'
     write(filtered / 'bowtie/S1.hits', line.format('r10', 'ERCC-00002', spike + 'AAAAAA') + line.format('r11', 'ERCC-00002', spike + 'AAAAAA')
           + line.format('r12', 'ERCC-00002', spike) + line.format('r12', 'ERCC-00003', spike))  # r12 on both: one read
-    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq})
-    spikeins = {(native, length): r for m, s, cls, native, length, r in rows if native == 'spike-in'}
+    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+    spikeins = {(n, length): r for m, s, cls, n, length, r in rows if n == 'spike-in'}
     unassigned = [row for row in rows if row[2] == 'unassigned']
-    if quantifier == 'bowtie':
+    if not native:
         assert not spikeins and len(unassigned) == 2  # this test's baseline keeps them; a bowtie project's has none
         return
     assert spikeins == {('spike-in', 30): 2, ('spike-in', 24): 1} and not unassigned
     assert ('biocore', 'S1', 'other', 'spike-in', 30, 2) in rows and ('biocore', 'other', 'reported') in states
-    write(matrix, 'spikein\tS1\nERCC-00002\t3\n__ambiguous\t1\n')  # not this run's alignments
-    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq})
-    assert any('spike-in filter: not read' in n and '3 reads, 4 in' in n for n in notes)
-    assert not [row for row in rows if row[2] == 'unassigned' or row[3] == 'spike-in'] and ('miRNA', 22) in counts['biocore'].classes['S1']
-    assert dict(((m, c), s) for m, c, s in states)[('biocore', 'unassigned')].startswith('not available')
-    (filtered / 'bowtie/S1.hits').unlink()  # temporary in the workflow
-    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq})
-    assert any('S1.hits: missing' in n and '--notemp' in n for n in notes)
+    good = matrix.read_text()
+    for text, message in (('spikein\tS1\nERCC-00002\t3\n__ambiguous\t1\n', '3 reads, 4 in'),  # not this run's alignments
+                          ('spikein\tS1\nERCC-00002\t' + '1' * (csv.field_size_limit() + 1) + '\n', 'field larger than field limit'),
+                          (None, 'spikein_counts.tsv')):  # missing: an error, not a project without spike-ins
+        matrix.unlink()
+        if text:
+            write(matrix, text)
+        rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+        assert any('spike-in filter: not read' in n and message in n for n in notes), notes
+        assert not [row for row in rows if row[2] == 'unassigned' or row[3] == 'spike-in'] and ('miRNA', 22) in counts['biocore'].classes['S1']
+        assert dict(((m, c), s) for m, c, s in states)[('biocore', 'unassigned')].startswith('not available')
+    write(matrix, good)
+    (filtered / 'bowtie/S1.hits').unlink()  # temporary in the workflow: made again by naming it
+    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+    assert any('S1.hits: missing' in n and '`snakemake --notemp data/tmp/smallrna/filter/spikein/bowtie/S1.hits`' in n for n in notes), notes
 
 
 def test_a_class_table_the_csv_module_cannot_read_leaves_the_route_out(tmp_path):
