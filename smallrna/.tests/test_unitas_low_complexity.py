@@ -116,14 +116,19 @@ def test_a_run_on_other_reads_than_the_matures_stops(tmp_path):
 
 
 def test_a_full_cache_of_unplaced_reads_changes_nothing(tmp_path, monkeypatch):
-    """The reads placed on no mature are forgotten when the cache is full (UNPLACED_CACHE): the tables stay the same."""
+    """The reads placed on no mature are forgotten when the cache is full (UNPLACED_CACHE): the tables stay the same.
+    Three unplaced reads in both samples, so a cache of one is cleared again and again."""
     unitas_fixture.write_dump(tmp_path / 'dump')
-    filtered, matrices = write_low_complexity(tmp_path)
+    reads = dict(unitas_fixture.LOW_COMPLEXITY_READS, **{'CA' * 11: {'S1': 1, 'S2': 2}, 'A' * 20: {'S1': 3, 'S2': 1}})
+    filtered, matrices = write_low_complexity(tmp_path, reads=reads)
     assert run_low_complexity(tmp_path, filtered, matrices).returncode == 0
     expected = rows(tmp_path / 'lc/reads.tsv')
     monkeypatch.setattr(unitas_low_complexity, 'UNPLACED_CACHE', 1)
+    tried = []
+    monkeypatch.setattr(unitas_low_complexity, 'fits', lambda read, index, real=unitas_low_complexity.fits: tried.append(read) or real(read, index))
     unitas_low_complexity.table(tmp_path / 'dump', 'mus_musculus', filtered, matrices, tmp_path / 'lc/m.tsv', tmp_path / 'lc/r.tsv')
     assert rows(tmp_path / 'lc/r.tsv') == expected
+    assert tried.count('TG' * 11) == 2  # placed again in S2: the cache was cleared
 
 
 def test_a_low_complexity_read_with_other_labels_stops(tmp_path):
