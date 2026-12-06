@@ -9,6 +9,7 @@ synthetic:
   usage:                    # synthetic_genome.Usage
     fraction: 0.15          # of the truth miRNAs: one class (not the largest) changes its odds in the second group
     log_odds: [0.7, 1.1, 1.6]   # natural log odds ratios (about 2-, 3- and 5-fold odds), each with a random sign
-    precision: 300          # Dirichlet precision of a sample's shares around its group's: about 100-500 in public cell-line
-                            # datasets, about 30 in plasma
+    alpha: 300              # median Dirichlet precision of a sample's shares around its group's, over the miRNAs: about 300
+                            # in public cell-line datasets, about 30 in plasma
+    alpha_sd_log: 1.0       # SD of log alpha over the miRNAs (each miRNA its own): about 1.1 in cell lines, 0.8 in plasma
     min_share: 0.05         # a class that changes has a share of at least this in the first group

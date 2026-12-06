@@ -1485,7 +1485,7 @@ def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirb
 
 
 # Differential isomiR usage (#567)
-USAGE = {'fraction': 0.3, 'log_odds': [1.1, 1.6], 'precision': 50, 'min_share': 0.03}
+USAGE = {'fraction': 0.3, 'log_odds': [1.1, 1.6], 'alpha': 50, 'min_share': 0.03}
 
 
 def usage_design(files, usage=USAGE, mirnas=80):
@@ -1503,7 +1503,8 @@ def test_usage_changes_one_class_odds_independently_of_the_abundance_design(tmp_
     """#567: a share `fraction` of the truth miRNAs, drawn apart from the group design's changes (all four categories
     occur), change one class's odds in the second group by exp(delta): a class other than the largest with a share of at
     least min_share; the other classes keep their ratios; the other miRNAs keep their shares. usage.tsv's rows are the
-    draws; the design does not depend on the precision; too few miRNAs with an eligible class stop."""
+    draws; the design does not depend on the precision; each miRNA's precision is alpha x exp(alpha_sd_log x z), one z
+    per miRNA whatever alpha_sd_log, 0 giving one precision for all; too few miRNAs with an eligible class stop."""
     files, _ = fake_mirbase(tmp_path / 'mirbase', n=120)
     u, chosen, loadings, reads, usage = usage_design(files)
     assert len(usage.changed) == round(USAGE['fraction'] * len(chosen)) == 24
@@ -1525,24 +1526,30 @@ def test_usage_changes_one_class_odds_independently_of_the_abundance_design(tmp_
     assert set(categories) == {'neither', 'abundance', 'usage', 'both'} and categories['usage'] + categories['both'] == 24
     for row in rows:
         r = row['mature_id']
-        assert row['log2fc'] == loadings[r][0] and row['usage'] == int(r in usage.changed) and row['precision'] == 50
+        assert row['log2fc'] == loadings[r][0] and row['usage'] == int(r in usage.changed) and row['alpha'] == usage.alpha[r] == 50
         assert row['category'] == {(0, 0): 'neither', (1, 0): 'abundance', (0, 1): 'usage', (1, 1): 'both'}[(int(row['log2fc'] != 0), row['usage'])]
         assert (row['class'], row['log_odds']) == ((sg.READ_CLASSES[usage.changed[r][0]], usage.changed[r][1]) if row['usage'] else ('', 0.0))
         assert (row['group_a'], row['group_b']) == ('control', 'case')
         for c, (sa, sb) in zip(sg.READ_CLASSES, zip(usage.a[r], usage.b[r])):
             assert row['share_a_' + c] == pytest.approx(sa, rel=1e-5) and row['share_b_' + c] == pytest.approx(sb, rel=1e-5)
     # a scenario that changes the precision keeps the design (another stream); fraction 0 changes none
-    assert usage_design(files, dict(USAGE, precision=500))[4].changed == usage.changed
+    spread, half = (usage_design(files, dict(USAGE, alpha=500, alpha_sd_log=sd))[4] for sd in (1.0, 0.5))
+    assert spread.changed == half.changed == usage.changed
+    z = np.array([math.log(spread.alpha[r] / 500) for r in chosen])   # lognormal around the median, the same z at each SD
+    assert 0.75 < z.std() < 1.25 and abs(float(np.median(z))) < 0.35 and np.allclose(z / 2, [math.log(half.alpha[r] / 500) for r in chosen])
+    rows = {row[0]: dict(zip(sg.USAGE_COLUMNS, row)) for row in spread.table({r: m['name'] for r, m in u.mirnas.items()}, loadings, ['a', 'b'])}
+    assert all(rows[r]['alpha'] == pytest.approx(spread.alpha[r], rel=1e-5) for r in chosen)
     assert usage_design(files, dict(USAGE, fraction=0))[4].changed == {}
     with pytest.raises(ValueError, match='fewer than the 24 that fraction 0.3 asks for'):
         usage_design(files, dict(USAGE, min_share=0.5))
 
 
-def test_per_sample_shares_vary_around_the_group_shares_with_the_declared_precision(tmp_path):
+def test_per_sample_shares_vary_around_the_group_shares_with_each_mirnas_precision(tmp_path):
     """#567: a mixed sample's class shares are Dirichlet around its group's mean shares: over many draws their mean is
-    the group's shares and their variance share (1 - share) / (precision + 1); a class the miRNA lacks stays empty."""
+    the group's shares and their variance share (1 - share) / (alpha_i + 1), alpha_i the miRNA's precision; a class the
+    miRNA lacks stays empty."""
     files, _ = fake_mirbase(tmp_path / 'mirbase', n=120)
-    _, chosen, _, _, usage = usage_design(files, dict(USAGE, precision=30))
+    _, chosen, _, _, usage = usage_design(files, dict(USAGE, alpha=30, alpha_sd_log=0.5))
     picked = sorted(usage.changed)[:4] + [r for r in chosen if r not in usage.changed][:4]
     ratios = []
     for r in picked:
@@ -1551,7 +1558,7 @@ def test_per_sample_shares_vary_around_the_group_shares_with_the_declared_precis
             assert np.allclose(draws.sum(axis=1), 1) and not draws[:, mean == 0].any()
             assert np.allclose(draws.mean(axis=0), mean, atol=0.008)
             for c in np.nonzero(mean >= 0.02)[0]:
-                ratios.append(draws[:, c].var() / (mean[c] * (1 - mean[c]) / 31))
+                ratios.append(draws[:, c].var() / (mean[c] * (1 - mean[c]) / (usage.alpha[r] + 1)))
     assert len(ratios) > 20 and 0.9 < float(np.mean(ratios)) < 1.1 and 0.75 < min(ratios) and max(ratios) < 1.3
 
 
@@ -1623,16 +1630,18 @@ def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
         path.write_text(yaml.safe_dump(spec))
         return benchmark.load_dataset(path)
     assert load({'fraction': 0.1, 'log_odds': [1]})['synthetic']['usage'] == {'fraction': 0.1, 'log_odds': [1]}   # defaults at use
-    assert sg.usage_settings({'fraction': 0.1, 'log_odds': [1]}) == {'fraction': 0.1, 'log_odds': [1], 'precision': 300, 'min_share': 0.05}
+    assert sg.usage_settings({'fraction': 0.1, 'log_odds': [1]}) == {'fraction': 0.1, 'log_odds': [1], 'alpha': 300, 'alpha_sd_log': 0, 'min_share': 0.05}
     good = {'fraction': 0.1, 'log_odds': [0.7, 1.1]}
     for usage, message in ((None, 'synthetic.usage takes fraction and log_odds'), ({'log_odds': [1]}, 'synthetic.usage takes'),
-                           (dict(good, alpha=30), 'synthetic.usage takes'), (dict(good, fraction=1.5), 'usage.fraction must be a share'),
+                           (dict(good, sigma=1), 'synthetic.usage takes'), (dict(good, fraction=1.5), 'usage.fraction must be a share'),
                            (dict(good, fraction=-0.1), 'usage.fraction'), (dict(good, fraction=True), 'usage.fraction'),
                            (dict(good, log_odds=[]), 'usage.log_odds must list'), (dict(good, log_odds=1.1), 'usage.log_odds'),
                            (dict(good, log_odds=['big']), 'usage.log_odds'), (dict(good, log_odds=[0.7, 0]), 'usage.log_odds'),
-                           (dict(good, log_odds=[-1]), 'usage.log_odds'), (dict(good, precision=0), 'usage.precision must be a number above 0'),
-                           (dict(good, precision=-5), 'usage.precision'), (dict(good, precision=float('inf')), 'usage.precision'),
-                           (dict(good, precision='high'), 'usage.precision'), (dict(good, min_share=1), 'usage.min_share must be a share'),
+                           (dict(good, log_odds=[-1]), 'usage.log_odds'), (dict(good, alpha=0), 'usage.alpha must be a number above 0'),
+                           (dict(good, alpha=-5), 'usage.alpha'), (dict(good, alpha=float('inf')), 'usage.alpha'), (dict(good, alpha='high'), 'usage.alpha'),
+                           (dict(good, alpha_sd_log=-0.1), 'usage.alpha_sd_log must be a number of at least 0'),
+                           (dict(good, alpha_sd_log=float('nan')), 'usage.alpha_sd_log'), (dict(good, alpha_sd_log=None), 'usage.alpha_sd_log'),
+                           (dict(good, precision=300), 'synthetic.usage takes'), (dict(good, min_share=1), 'usage.min_share must be a share'),
                            (dict(good, min_share=-0.1), 'usage.min_share')):
         with pytest.raises(SystemExit, match=re.escape(message)):
             load(usage)
@@ -1641,7 +1650,7 @@ def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
     with pytest.raises(SystemExit, match='synthetic.usage is for the genome-wide synthetic dataset'):
         load(good, mode='reduced')
     base, scenario = (benchmark.load_dataset(BENCH / 'datasets/{}.yaml'.format(n)) for n in ('synthetic_hsa_genome', 'synthetic_hsa_genome_usage'))
-    assert scenario['synthetic']['usage'] == {'fraction': 0.15, 'log_odds': [0.7, 1.1, 1.6], 'precision': 300, 'min_share': 0.05}
+    assert scenario['synthetic']['usage'] == {'fraction': 0.15, 'log_odds': [0.7, 1.1, 1.6], 'alpha': 300, 'alpha_sd_log': 1.0, 'min_share': 0.05}
     assert {k: v for k, v in scenario['synthetic'].items() if k != 'usage'} == base['synthetic'] and 'usage' not in base['synthetic']
     project, _ = genome_project(tmp_path / 'p', usage=dict(USAGE, fraction=0.25))
     bench = project / 'benchmark'

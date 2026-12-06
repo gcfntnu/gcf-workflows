@@ -24,13 +24,14 @@ What it draws (all from the declaration's fixed seed):
   the hairpin cannot give, is left out for that miRNA. A tail whose first base any of the miRNA's hairpins has next
   (or might have: the mature ends its hairpin) is templated, so that class is left out too.
 - **Differential usage** (`usage`, #567; Usage): in the mixed samples each drawn truth miRNA splits its reads in each
-  sample by shares of the sample's own, Dirichlet around its shares in the sample's group with precision `precision`
-  (variation between samples beyond multinomial sampling). Its shares in the first group are those it drew; in the
-  second they are the same, except for a fraction `fraction` of the miRNAs, drawn independently of the group design's
-  changes, in which one class (not the dominant one, with a share of at least `min_share`) has its odds multiplied by
-  exp(delta) (delta from `log_odds`, with a random sign) and the shares are renormalised. From two streams of their
-  own, so the miRNAs, abundances, counts and isomiR reads are the same with or without it, as is every sample but the
-  mixed ones; the truth goes to `usage.tsv`.
+  sample by shares of the sample's own, Dirichlet around its shares in the sample's group with a precision alpha_i of
+  its own (variation between samples beyond multinomial sampling), lognormal over the miRNAs with median `alpha` and
+  log SD `alpha_sd_log`. Its shares in the first group are those it drew; in the second they are the same, except for a
+  fraction `fraction` of the miRNAs, drawn independently of the group design's changes, in which one class (not the
+  dominant one, with a share of at least `min_share`) has its odds multiplied by exp(delta) (delta from `log_odds`,
+  with a random sign) and the shares are renormalised. From three streams of their own, so the miRNAs, abundances,
+  counts and isomiR reads are the same with or without it, as is every sample but the mixed ones; the truth goes to
+  `usage.tsv`.
 - **Sequencing errors** (`errors`): substitutions at a per-base rate, raised at the first sequenced base (the insert's
   first base; with UMIs a UMI base, whose errors are not modelled); a substitution that would give another mature or a
   read any miRNA could give is drawn again. Base qualities (`qualities`) are binned NextSeq values, low on substituted
@@ -460,27 +461,31 @@ class Reads:
         return q
 
 
-USAGE_DEFAULTS = {'precision': 300, 'min_share': 0.05}
-USAGE_COLUMNS = (('mature_id', 'mature_name', 'log2fc', 'usage', 'category', 'class', 'log_odds', 'precision', 'group_a', 'group_b') +
+USAGE_DEFAULTS = {'alpha': 300, 'alpha_sd_log': 0, 'min_share': 0.05}
+USAGE_COLUMNS = (('mature_id', 'mature_name', 'log2fc', 'usage', 'category', 'class', 'log_odds', 'alpha', 'group_a', 'group_b') +
                  tuple('share_a_' + c for c in READ_CLASSES) + tuple('share_b_' + c for c in READ_CLASSES))
 
 
 def usage_settings(declared):
     """`synthetic.usage` (#567) with its defaults (USAGE_DEFAULTS), or ValueError: `fraction`, the share of the truth
     miRNAs whose isomiR usage changes; `log_odds`, the sizes of the changes (natural log odds ratios above 0, each given a
-    random sign); `precision`, of the per-sample Dirichlet shares; `min_share`, the smallest share of a class that may
-    change."""
+    random sign); `alpha`, the median over the miRNAs of the per-sample Dirichlet shares' precision, and `alpha_sd_log`,
+    the standard deviation of its log over the miRNAs (0: one precision for all); `min_share`, the smallest share of a
+    class that may change."""
     number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
     if not isinstance(declared, dict) or set(declared) - {'fraction', 'log_odds'} - set(USAGE_DEFAULTS) or not {'fraction', 'log_odds'} <= set(declared):
-        raise ValueError('synthetic.usage takes fraction and log_odds, and precision (default {precision}) and min_share (default '
-                         '{min_share}), got {declared!r}'.format(declared=declared, **USAGE_DEFAULTS))
+        raise ValueError('synthetic.usage takes fraction and log_odds, and alpha (default {alpha}), alpha_sd_log (default {alpha_sd_log}) '
+                         'and min_share (default {min_share}), got {declared!r}'.format(declared=declared, **USAGE_DEFAULTS))
     d = dict(USAGE_DEFAULTS, **declared)
     if not number(d['fraction']) or not 0 <= d['fraction'] <= 1:
         raise ValueError('synthetic.usage.fraction must be a share of the truth miRNAs from 0 to 1, got {!r}'.format(d['fraction']))
     if not isinstance(d['log_odds'], list) or not d['log_odds'] or not all(number(v) and v > 0 for v in d['log_odds']):
         raise ValueError('synthetic.usage.log_odds must list log odds ratios above 0 (each change takes a random sign), got {!r}'.format(d['log_odds']))
-    if not number(d['precision']) or d['precision'] <= 0:
-        raise ValueError('synthetic.usage.precision must be a number above 0, got {!r}'.format(d['precision']))
+    if not number(d['alpha']) or d['alpha'] <= 0:
+        raise ValueError('synthetic.usage.alpha must be a number above 0 (the median precision), got {!r}'.format(d['alpha']))
+    if not number(d['alpha_sd_log']) or d['alpha_sd_log'] < 0:
+        raise ValueError('synthetic.usage.alpha_sd_log must be a number of at least 0 (the SD of log alpha over the miRNAs), got {!r}'.format(
+            d['alpha_sd_log']))
     if not number(d['min_share']) or not 0 <= d['min_share'] < 1:
         raise ValueError('synthetic.usage.min_share must be a share from 0 to below 1, got {!r}'.format(d['min_share']))
     return d
@@ -495,16 +500,20 @@ class Usage:
     share of at least `min_share` other than the largest is drawn, and in the second group (b) its odds are multiplied by
     exp(delta), delta one of `log_odds` with a random sign, the shares renormalised. So b differs from a in k*'s odds
     alone, and a positive delta raises k* in the second group, as a positive log2 fold change raises a miRNA. In a mixed
-    sample of group g a miRNA's reads split by shares of the sample's own, drawn (draw) from Dirichlet(precision x its
-    mean shares in g) over the classes it has, from another stream, so a scenario that changes the precision keeps the
-    design."""
+    sample of group g a miRNA's reads split by shares of the sample's own, drawn (draw) from Dirichlet(alpha_i x its
+    mean shares in g) over the classes it has, from another stream. Each miRNA's precision alpha_i is `alpha` x
+    exp(`alpha_sd_log` x z_i), z_i standard normal from a third stream, drawn for every miRNA whatever the declaration, so
+    a scenario that changes the precision keeps the usage design, and one that changes alpha_sd_log keeps each miRNA's
+    place in the spread."""
 
     def __init__(self, declared, chosen, reads, seed):
         d = usage_settings(declared)
-        self.precision, self.min_share = float(d['precision']), float(d['min_share'])
+        self.min_share = float(d['min_share'])
         design = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(10,)))
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(11,)))
         self.chosen = list(chosen)
+        z = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(12,))).standard_normal(len(self.chosen))
+        self.alpha = {r: float(d['alpha']) * math.exp(float(d['alpha_sd_log']) * float(zi)) for r, zi in zip(self.chosen, z)}
         self.a = {r: reads.shares[r] for r in chosen}
         n = int(round(float(d['fraction']) * len(chosen)))
         self.changed = {}   # rep -> (index of k* in READ_CLASSES, delta)
@@ -530,21 +539,26 @@ class Usage:
         mean = (self.b if second else self.a)[r]
         present = np.nonzero(mean > 0)[0]
         out = np.zeros(len(mean))
-        out[present] = self.rng.dirichlet(self.precision * mean[present])
+        out[present] = self.rng.dirichlet(self.alpha[r] * mean[present])
         return out
 
     def table(self, names, loadings, groups):
         """usage.tsv's rows (USAGE_COLUMNS), one per drawn truth miRNA: its log2 fold change (the group design's), whether
-        its usage changes, the category (neither, abundance, usage, both), k* and delta, the precision, the two groups
-        (a the first, b the second) and the mean shares of every class in each."""
+        its usage changes, the category (neither, abundance, usage, both), k* and delta, its precision alpha_i, the two
+        groups (a the first, b the second) and the mean shares of every class in each."""
         rows = []
         for r in sorted(self.chosen, key=lambda x: names[x]):
             fold = loadings[r][0]
             k, delta = self.changed.get(r, (None, 0.0))
             category = ('both' if fold else 'usage') if r in self.changed else ('abundance' if fold else 'neither')
-            rows.append((r, names[r], fold, int(r in self.changed), category, READ_CLASSES[k] if k is not None else '', delta,
-                         self.precision, groups[0], groups[1]) + tuple(float('{:.6g}'.format(s)) for s in list(self.a[r]) + list(self.b[r])))
+            rows.append((r, names[r], fold, int(r in self.changed), category, READ_CLASSES[k] if k is not None else '', delta, rounded(self.alpha[r]),
+                         groups[0], groups[1]) + tuple(rounded(s) for s in list(self.a[r]) + list(self.b[r])))
         return rows
+
+
+def rounded(value):
+    """A float to six significant digits, as usage.tsv writes them."""
+    return float('{:.6g}'.format(value))
 
 
 def odds_changed(shares, k, delta):

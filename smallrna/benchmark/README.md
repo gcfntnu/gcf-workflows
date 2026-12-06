@@ -507,9 +507,11 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   hairpins has next. Each class has its probe samples.
 - **Differential usage** (#567, `synthetic.usage`, `synthetic_genome.Usage`; optional, declared by the
   `synthetic_hsa_genome_usage` scenario): in the mixed samples each drawn truth miRNA splits its reads in a sample by
-  shares of the sample's own, drawn from a Dirichlet around the miRNA's shares in the sample's group with precision
-  `precision` (default 300; sample-to-sample variation of the shares beyond multinomial sampling, measured at about
-  100–500 in public cell-line datasets and about 30 in plasma). The first group's shares are those the miRNA drew. A
+  shares of the sample's own, drawn from a Dirichlet around the miRNA's shares in the sample's group with a precision
+  alpha_i of the miRNA's own (sample-to-sample variation of the shares beyond multinomial sampling): `alpha` x
+  exp(`alpha_sd_log` x z_i), z_i standard normal, so lognormal over the miRNAs with median `alpha` (default 300) and log
+  SD `alpha_sd_log` (default 0, one precision for all). Measured in public datasets, the median is about 300 in cell
+  lines and about 30 in plasma, and the log SD about 1.1 and 0.8. The first group's shares are those the miRNA drew. A
   share `fraction` of the miRNAs, drawn independently of the group design's changes, change their usage: one class
   other than the largest, with a share of at least `min_share` (default 0.05), has its odds multiplied by exp(delta) in
   the second group, delta one of `log_odds` (natural log odds ratios above 0) with a random sign, and the shares are
@@ -517,13 +519,14 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   positive log2 fold change raises a miRNA. The miRNAs are taken in random order, passing over those without such a
   class; too few with one stop `prepare`. So the miRNAs fall into four categories: neither change, abundance only,
   usage only, both. `fraction` and `log_odds` are required, and the values are checked when the declaration loads.
-  The design and the per-sample shares draw from two streams of their own, so with `usage` the miRNAs, abundances,
-  fold changes, counts (each miRNA's total in each mixed sample), isomiR reads, random reads, decoys and look-alikes
-  (their FASTQ records too), the extra site miRNAs of `edited` (which keep fixed shares), and every sample but the mixed
-  ones are as without it; the drawn truth miRNAs' class splits in the mixed samples change, and with them their reads'
-  errors, qualities and UMIs, the random reads' qualities and UMIs, and which canonical reads of site miRNAs are
-  edited. Without `usage` the draw is the one before #567. The truth is `usage.tsv`; scoring the DE module's usage
-  models on it follows with #566 and #567's second part.
+  The design, the precisions (z_i, drawn for every miRNA whatever `alpha_sd_log`) and the per-sample shares draw from
+  three streams of their own, so a scenario that changes `alpha` or `alpha_sd_log` keeps the usage design, and with
+  `usage` the miRNAs, abundances, fold changes, counts (each miRNA's total in each mixed sample), isomiR reads, random
+  reads, decoys and look-alikes (their FASTQ records too), the extra site miRNAs of `edited` (which keep fixed shares),
+  and every sample but the mixed ones are as without it; the drawn truth miRNAs' class splits in the mixed samples
+  change, and with them their reads' errors, qualities and UMIs, the random reads' qualities and UMIs, and which
+  canonical reads of site miRNAs are edited. Without `usage` the draw is the one before #567. The truth is
+  `usage.tsv`; scoring the DE module's usage models on it follows with #566 and #567's second part.
 - **Sequencing errors:** substitutions at 0.1% per base and 2% at the first base, with binned NextSeq qualities, low on
   the substituted bases; a few random reads.
 - **Probe samples:** one canonical carrier set of miRNAs outside the truth, plus one read class of truth miRNAs (each
@@ -608,7 +611,8 @@ genome-wide synthetic set has three, with the same seed, data folder, decoys and
     such a mature without being a read any miRNA could give (`P_overlap_<class>_<n>`, kind `overlap`).
 - `synthetic_hsa_genome_usage` (#567): the base set's abundance design with differential usage (`synthetic.usage`):
   15% of the miRNAs change one class's odds by a log odds ratio of 0.7, 1.1 or 1.6 (about 2-, 3- and 5-fold) either
-  way, and every miRNA's shares vary between samples with precision 300; `usage.tsv` has the truth.
+  way, and every miRNA's shares vary between samples with a precision of its own (median 300, log SD 1.0); `usage.tsv`
+  has the truth.
 
 `prepare` writes:
 - the reads;
@@ -620,9 +624,10 @@ genome-wide synthetic set has three, with the same seed, data folder, decoys and
 - with `usage` (#567), `usage.tsv`: a row per drawn truth miRNA (not the extra site miRNAs of `edited`), sorted by name:
   `mature_id`, `mature_name`, `log2fc` (the abundance change, as in `mirnas.tsv`), `usage` (1 when its usage changes),
   `category` (`neither`, `abundance`, `usage` or `both`), `class` (the class whose odds change, k*; empty without a
-  change) and `log_odds` (delta, signed; 0 without a change), `precision`, `group_a` and `group_b` (the first and second
-  declared group), and `share_a_<class>` and `share_b_<class>`, the mean share of each read class in each group (0 for a
-  class the miRNA does not have; the per-sample shares are not written, the truth's counts per class show their draw).
+  change) and `log_odds` (delta, signed; 0 without a change), `alpha` (the miRNA's precision alpha_i), `group_a` and
+  `group_b` (the first and second declared group), and `share_a_<class>` and `share_b_<class>`, the mean share of
+  each read class in each group (0 for a class the miRNA does not have; the per-sample shares are not written, the
+  truth's counts per class show their draw).
   A site miRNA's canonical share includes its reads `truth.tsv` labels `edited`, which are taken from its canonical
   reads after the split.
 
