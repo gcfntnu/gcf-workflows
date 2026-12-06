@@ -363,6 +363,30 @@ def test_the_object_flags_the_matures_the_filter_removes_and_holds_their_reads(b
     assert out['mir_features'].read_text().splitlines()[0].endswith('\tcounted_in\tlow_complexity')
 
 
+@pytest.mark.parametrize('flagged, reads', [((), None), (None, {})], ids=['no-mature-removed', 'no-read-fits'])
+def test_low_complexity_tables_without_rows_give_an_empty_table(tmp_path, flagged, reads):
+    """A reference whose matures the filter keeps, or samples without removed reads that fit: the object has the flag
+    (all False, or set) and an empty table with its columns, valid when read back; the export writes the header."""
+    files = inputs(tmp_path)
+    args = {k: v for k, v in (('flagged', flagged), ('reads', reads)) if v is not None}
+    filtered, matrices = write_low_complexity(tmp_path / 'empty', **args)
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'unitas_low_complexity.py'), 'table', '--dump', str(tmp_path / 'dump'),
+                             '--organism', 'mus_musculus', '--filtered', str(filtered), '--annotation-matrices', *map(str, matrices),
+                             '--matures', str(tmp_path / 'm.tsv'), '--reads', str(tmp_path / 'r.tsv')], capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    files.update(low_complexity_matures=tmp_path / 'm.tsv', low_complexity_reads=tmp_path / 'r.tsv')
+    result = build_cli(files, tmp_path / 'unitas.h5mu')
+    assert result.returncode == 0, result.stderr
+    mdata = mudata.read_h5mu(tmp_path / 'unitas.h5mu')
+    assert smallrna_mudata.check(mdata) == []
+    table = mdata.mod['mirna'].uns['low_complexity']
+    assert len(table) == 0 and list(table.columns) == list(smallrna_mudata.LOW_COMPLEXITY_COLUMNS)
+    assert int(mdata.mod['mirna'].var['low_complexity'].sum()) == (0 if flagged == () else 3)
+    result, out = export_cli(tmp_path / 'unitas.h5mu', tmp_path, mirna_low_complexity=True)
+    assert result.returncode == 0, result.stderr
+    assert out['mirna_low_complexity'].read_text() == (tmp_path / 'r.tsv').read_text()
+
+
 def test_low_complexity_inputs_that_stop_the_build(tmp_path):
     files = inputs(tmp_path)
     matures, reads = files['low_complexity_matures'], files['low_complexity_reads']

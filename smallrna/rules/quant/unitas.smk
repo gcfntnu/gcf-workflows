@@ -361,7 +361,8 @@ rule unitas_low_complexity_matures:
     resources:
         mem_mb = 2000
     log:
-        join(QUANT_INTERIM, 'unitas', 'logs', 'low_complexity.log')
+        # beside its run, not in logs/ (named by sample)
+        join(QUANT_INTERIM, 'unitas', 'low_complexity', 'unitas.log')
     benchmark:
         join(QUANT_BENCHMARKS, 'unitas_low_complexity_matures.tsv')
     container:

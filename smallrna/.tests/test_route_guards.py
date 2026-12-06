@@ -181,8 +181,9 @@ def test_unitas_uses_the_container_seqmap_and_writes_nothing_in_the_project_root
     assert returncode == 0, output
     assert 'seqmap' not in output and '.unitas_dummy' not in output
     unitas = shell_lines(output, 'run_unitas.sh')
-    assert len(unitas) == 5 and all('--log data/tmp/smallrna/quant/unitas/logs/' in line for line in unitas)
-    assert sum('--log data/tmp/smallrna/quant/unitas/logs/SR0' in line for line in unitas) == 4   # and the matures' run (#559)
+    assert len(unitas) == 5 and sum('--log data/tmp/smallrna/quant/unitas/logs/SR0' in line for line in unitas) == 4
+    # and the run on the dump's matures (#559), its log beside it so no sample's log can share its name
+    assert sum('--log data/tmp/smallrna/quant/unitas/low_complexity/unitas.log' in line for line in unitas) == 1
 
 
 def set_unitas_refseq(spikein, contaminants):
