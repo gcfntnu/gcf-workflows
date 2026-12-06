@@ -1,6 +1,6 @@
 """Differential expression (#564): the analysis entry smallrna/analysis/de.smk (dry runs in a bare workspace, #656) and its engine
 smallrna/analysis/scripts/de.R on synthetic counts (with DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite, as in
-the sartools image the entry runs)."""
+the r-analysis image the entry runs)."""
 import csv
 import hashlib
 import json
@@ -141,18 +141,18 @@ def test_the_defaults_follow_the_interim_folder_as_production_resolves_it(tmp_pa
 
 
 @pytest.mark.parametrize('project, secret, image', [
-    (None, None, 'docker://' + yaml.safe_load((ROOT / 'docker.config').read_text())['docker']['sartools']),
-    ('example/sartools:project', None, 'docker://example/sartools:project'),
-    (None, 'example/sartools:secret', 'docker://example/sartools:secret'),
-    ('example/sartools:project', 'example/sartools:secret', 'docker://example/sartools:project'),
+    (None, None, 'docker://' + yaml.safe_load((ROOT / 'docker.config').read_text())['docker']['r-analysis']),
+    ('example/r-analysis:project', None, 'docker://example/r-analysis:project'),
+    (None, 'example/r-analysis:secret', 'docker://example/r-analysis:secret'),
+    ('example/r-analysis:project', 'example/r-analysis:secret', 'docker://example/r-analysis:project'),
 ])
 def test_the_image_is_chosen_in_productions_order(tmp_path, project, secret, image):
     """The configuration's docker: entries, then the GCF_SECRET file's, main.config's and docker.config's
     (docs/configuration.md)."""
-    work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'docker': {'sartools': project}} if project else None)
+    work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'docker': {'r-analysis': project}} if project else None)
     env = {}
     if secret:
-        (tmp_path / 'secret.yaml').write_text(yaml.safe_dump({'docker': {'sartools': secret}, 'token': 'x'}))
+        (tmp_path / 'secret.yaml').write_text(yaml.safe_dump({'docker': {'r-analysis': secret}, 'token': 'x'}))
         env['GCF_SECRET'] = str(tmp_path / 'secret.yaml')
     (work / 'probe.smk').write_text(f'include: {str(ENTRY)!r}\nprint("image: docker://" + DE_IMAGE)\n')  # no Apptainer needed
     code, output = snakemake(work, 'de_all', '-s', 'probe.smk', '--configfile', 'config.yaml', entry=False, env=env)
@@ -194,7 +194,7 @@ def test_a_setting_error_stops_the_analysis_call(tmp_path, models, settings, mes
 
 # --- the engine -------------------------------------------------------------------------------------------------------
 
-needs_r = pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite (the sartools image)')
+needs_r = pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript with edgeR, limma and jsonlite (the r-analysis image)')
 N, DIFFERENT = 120, 12
 
 
