@@ -18,7 +18,7 @@ sys.path.insert(0, str(BENCH))
 import benchmark  # noqa: E402
 import de  # noqa: E402
 import mixture  # noqa: E402
-from test_benchmark import unitas_dump, write, write_cutadapt_reports, write_records  # noqa: E402
+from test_benchmark import official_outputs, unitas_dump, write, write_cutadapt_reports, write_records  # noqa: E402
 
 FRACTIONS = (0, 0.25, 0.5, 0.75, 1)
 # miRNA: (proportion in the pure first tissue, in the pure second), before scaling to 1
@@ -235,6 +235,7 @@ def test_prepare_and_evaluate_a_mixture(tmp_path):
         '{}\t{}\n'.format(NAMES[m], '\t'.join('{:g}'.format(counts['unitas'][s][m]) for s in names)) for m in sorted(PROFILE)))
     write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
         'mmu-{},{}\n'.format(NAMES[m], ','.join('{:g}'.format(counts['mirge3'][s][m]) for s in names)) for m in sorted(PROFILE)))
+    official_outputs(quant)  # the objects' exported tables the benchmark reads
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'mus_musculus', 'Mouse', {}))
     evaluate = lambda *args: subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '50', *args],
                                             capture_output=True, text=True, timeout=120)
@@ -331,6 +332,7 @@ def evaluated_mixture(tmp_path):
         '{}\t{}\n'.format(NAMES[m], '\t'.join('{:g}'.format(counts[s][m]) for s in names)) for m in sorted(PROFILE)))
     write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
         'mmu-{},{}\n'.format(NAMES[m], ','.join('{:g}'.format(counts[s][m]) for s in names)) for m in sorted(PROFILE)))
+    official_outputs(quant)  # the objects' exported tables the benchmark reads
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'mus_musculus', 'Mouse', {}))
     for name in names:
         write_cutadapt_reports(project / 'data/tmp/smallrna/filter/cutadapt_stages', name, 100)

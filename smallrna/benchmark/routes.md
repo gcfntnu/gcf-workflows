@@ -1,17 +1,17 @@
 # The benchmark workflow's routes
 
-The quantification routes the benchmark compares with UNITAS, the smallrna workflow's own route: miRge3, mirflowz,
+The quantification routes the benchmark compares with the smallrna workflow's official routes, UNITAS and biocore 2.0: miRge3, mirflowz,
 TEsmall, tiny-count, nf-core/smrnaseq and the two routes of an earlier in-house pipeline, biocore_htseq and
 biocore_miraligner. They run in the benchmark's own workflow, [`benchmark.smk`](benchmark.smk)
 ([#598](https://github.com/gcfntnu/gcf-workflows/issues/598)), not in the smallrna workflow, and are not delivered.
 
 ## Running them
 
-`benchmark.py prepare` writes a project's `config.yaml` with UNITAS as `quant.method` and `benchmark/config.yaml` with
-the other routes the dataset declares (`benchmark.routes`). In the project:
+`benchmark.py prepare` writes a project's `config.yaml` with both official routes as `quant.method` (`unitas,biocore`)
+and `benchmark/config.yaml` with the other routes (`benchmark.routes`). In the project:
 
 ```bash
-snakemake quant_all --notemp
+snakemake quant_all unitas_export biocore_export --notemp
 snakemake -s <repo>/smallrna/benchmark/benchmark.smk -d <project> benchmark_all
 ```
 

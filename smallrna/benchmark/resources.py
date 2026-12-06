@@ -28,7 +28,15 @@ from pathlib import Path
 # method: [(rule, per sample, kind)]; kind `quant` is required and summed, `reference` (built in the project) and
 # `classes` (biocore_htseq's ncRNA tables, #503) are listed when present
 STEPS = {
-    'unitas': [('unitas', True, 'quant'), ('unitas_mirtable', False, 'quant')],
+    # the official routes (#598): their counts are the MuData objects' exported tables
+    'unitas': [('unitas', True, 'quant'), ('unitas_mirtable', False, 'quant'), ('unitas_mirgff3', False, 'quant'),
+               ('unitas_ncrna', False, 'quant'), ('mirna_loci_unitas', False, 'quant'), ('unitas_mudata', False, 'quant'),
+               ('unitas_export', False, 'quant')],
+    'biocore': [('biocore_priority_reference', False, 'reference'), ('biocore_priority_index', False, 'reference'),
+                ('biocore_collapse', True, 'quant'), ('biocore_align', True, 'quant'), ('biocore_priority_align', True, 'quant'),
+                ('biocore_featurecounts', True, 'quant'), ('biocore_assign', True, 'quant'), ('biocore_tables', False, 'quant'),
+                ('biocore_mirgff3', False, 'quant'), ('mirna_loci_biocore', False, 'quant'), ('biocore_mudata', False, 'quant'),
+                ('biocore_export', False, 'quant')],
     'mirge3': [('mirge3_project_library', False, 'reference'), ('mirge3_quant', False, 'quant'), ('mirge3_counts', False, 'quant')],
     'mirflowz': [('mirflowz_quant', False, 'quant')],
     'tesmall': [('tesmall_quant', True, 'quant'), ('tesmall_counts', False, 'quant')],

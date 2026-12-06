@@ -31,7 +31,7 @@ NULL_LEVEL = 0.05  # the nominal level of the null comparisons: only calls above
 
 # the one label map of the summary's tables and figures (#534): reader-facing names of routes and dataset kinds; the
 # machine keys stay in the data
-ROUTE_NAMES = {'unitas': 'UNITAS', 'mirge3': 'miRge3', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count', 'smrnaseq': 'nf-core/smrnaseq',
+ROUTE_NAMES = {'unitas': 'UNITAS', 'biocore': 'biocore 2.0', 'mirge3': 'miRge3', 'tesmall': 'TEsmall', 'tinyrna': 'tiny-count', 'smrnaseq': 'nf-core/smrnaseq',
                'biocore_htseq': 'biocore HTSeq', 'biocore_miraligner': 'biocore miraligner', 'mirflowz': 'mirflowz'}
 KIND_NAMES = {'synthetic': 'Synthetic', 'equimolar': 'Equal-amount pools', 'ratiometric': 'Set-ratio pools', 'mixture': 'Tissue mixture',
               'knockout': 'Knockout', 'decoys': 'Other RNA (decoys)'}

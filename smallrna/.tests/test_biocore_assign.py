@@ -377,7 +377,7 @@ def write_assigned(path, rows):
         fh.write('\t'.join(biocore_assign.COLUMNS) + '\n')
         for sequence, reads, status, candidates, classes in rows:
             form = 'templated' if status in ('assigned', 'no feature') else ''
-            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '']) + '\n')
+            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '', '0']) + '\n')  # every column
 
 
 def v1_outputs(path):
@@ -392,6 +392,20 @@ def read_tsv(path):
 def read_table(path):
     lines = [line.split('\t') for line in path.read_text().splitlines()]
     return lines[0], {tuple(row[:-2]) if len(row) > 3 else row[0]: row[-2:] for row in lines[1:]}
+
+
+def test_the_assignment_reader_takes_one_row_a_line_and_no_quoting(tmp_path):
+    """#646 review: biocore_assign.py joins its fields with tabs, unquoted; a quote in a field must not join lines."""
+    path = tmp_path / 'a.tsv.gz'
+    with gzip.open(path, 'wt') as fh:
+        fh.write('\t'.join(biocore_assign.COLUMNS) + '\n' + 'AAA\t3\tassigned\ttemplated\t1\tMIMAT1\tmiRNA\t\t"0\n'
+                 + 'CCC\t2\tunaligned\t\t0\t\t\t\t0\n')
+    rows = list(biocore_tables.rows(path))
+    assert [(r['sequence'], r['priority_records']) for r in rows] == [('AAA', '"0'), ('CCC', '0')]
+    with gzip.open(path, 'wt') as fh:  # a field over the csv module's size limit: a stop naming the file and line
+        fh.write('\t'.join(biocore_assign.COLUMNS) + '\n' + 'A' * (csv.field_size_limit() + 1) + '\t3\tassigned\ttemplated\t1\tMIMAT1\tmiRNA\t\t0\n')
+    with pytest.raises(SystemExit, match='a.tsv.gz: line 2: field larger than field limit'):
+        list(biocore_tables.rows(path))
 
 
 def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_path):

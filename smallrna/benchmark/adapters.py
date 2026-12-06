@@ -5,9 +5,12 @@ name cannot be placed) and count, one row per method, sample and reported miRNA.
 the mature miRNA, canonical reads and isomiRs together. Matching between methods and the truth is by accession, never
 by name, because the methods name miRNAs differently:
 
-- UNITAS drops the species prefix (`miR-192-5p`) and names reads it placed on a precursor rather than on a mature
-  miRNA (with a modification, e.g. a substituted first base) after the hairpin and arm (`miR-16-1-5p`); such a name
-  gets the organism's mature miRNA on that arm of the hairpin in the UNITAS reference (unitas_hairpins);
+- the official routes, UNITAS and biocore 2.0 (EXPORTED), are read from their MuData objects as a project receives
+  them: the tables `smallrna_mudata.py export` writes under `quant/<route>/export/` (the same code writes bfq/exprs).
+  `mir_counts.tsv` is the object's `X`, the default layer (templated forms and non-templated 3' tails, without
+  substitutions), by feature ID; `mir_features.tsv` gives each mature feature's miRBase accession. Features whose reads
+  the route counts under another name of the same sequence (`counted_in` none) are not in the table. The route places
+  reads itself (mirgff3.py), so no name needs placing here;
 - miRge3 reports merge groups of identical sequences as `name1/name2`; such a count is given to the first member and
   the group is kept in `mature_name`;
 - mirflowz names a miRNA after its locus (`mmu-miR-194-2-5p`) and reports isomiRs as separate rows
@@ -24,17 +27,16 @@ by name, because the methods name miRNAs differently:
   isomiRs summed; a sequence annotated to several mature miRNAs is divided between them.
 
 Adding a method means adding one function to ADAPTERS that reads its output directory, and its count table to TABLES:
-before scoring, benchmark.py checks that table's samples and the miRBase release in the method's reference.tsv (#407).
+before scoring, benchmark.py checks that table's samples (an official route's export) and the miRBase release in the method's reference.tsv (#407).
 
 isomiR table (#454): for the methods that report read sequences, one row per method, sample, reported miRNA and read
 sequence (ISOMIR_COLUMNS), counted by the method's own rule, so that a miRNA's rows add up to its count in the common
-table (check_isomirs). `label` is the method's own call, canonical or isomiR (empty for UNITAS and biocore_htseq, which
-have none):
+table (check_isomirs). `label` is the method's own call, canonical or isomiR (empty for the official routes and
+biocore_htseq):
 
-- UNITAS: each sample's unitas.miR-table_<organism>.txt (not the non-<organism> one), whose sequence is the read without its non-templated 3' tail,
-  with the reads split by tail (`+N0-3'` none, `A-tailed_reads`, `AA-tailed_reads`, ...): each read is rebuilt as the
-  sequence plus its tail. The name is taken without the modification UNITAS appends to a read with a substitution
-  (`miR-548x-3p(1T->A)`), as mir_counts.tsv counts it, and placed as in the common table;
+- UNITAS and biocore 2.0: the exported `isomir_counts.tsv` (rows `read|mirna`) with `isomir_counts_anno.tsv`, the rows
+  the default layer counts (mirgff3.in_layer). Their canonical call is the read against the miRBase mature, which the
+  synthetic scores would find always right, so they carry no label;
 - miRge3: mapped.csv, as rules/scripts/mirge3_counts.py counts miR.Counts.csv: names folded by the project
   library's merge file, a merge group's reads on its first member, and only miRNAs with at least MIRGE3_MIN_EXACT exact
   reads in the project; a read under `exact miRNA` is labelled canonical, though miRge3's exact class holds reads
@@ -60,6 +62,10 @@ import hashlib
 import math
 from pathlib import Path
 import re
+import sys
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'scripts'))
+import mirgff3  # noqa: E402  (the official routes' layer rules)
 
 COMMON_COLUMNS = ('method', 'sample', 'mature_name', 'mature_id', 'count')
 
@@ -73,53 +79,73 @@ def read_matrix(path, sep):
     return {row[0].strip(): {s: 0.0 if v in ('', 'NA') else float(v) for s, v in zip(samples, row[1:])} for row in rows[1:] if row}
 
 
-def unitas_hairpins(refdump):
-    """The organism's hairpins in a UNITAS miRBase reference dump (`miRBase_hairpin_<Species>.fas`, names without the
-    species prefix plus `_stem-loop`): {hairpin name: DNA sequence}."""
-    found = [p for p in Path(refdump).glob('miRBase_hairpin_*.fas') if not p.name.startswith('miRBase_hairpin_non-')]
-    if len(found) != 1:
-        raise ValueError('{}: expected one miRBase_hairpin_<Species>.fas, found {}'.format(refdump, len(found)))
-    hairpins, name = {}, None
-    with open(found[0]) as fh:
-        for line in fh:
-            if line.startswith('>'):
-                name = line[1:].split()[0].replace('_stem-loop', '')
-                hairpins[name] = ''
-            elif name:
-                hairpins[name] += line.strip().upper().replace('U', 'T')
-    return hairpins
+# The official routes (#628, #641) are read from their MuData objects as a project receives them: the tables
+# `smallrna_mudata.py export` writes from the object under quant/<route>/export/, the same code that writes bfq/exprs.
+EXPORTED = ('unitas', 'biocore')
+# The exported tables the miRNA and isomiR readers score an official route from (one export job writes them with the
+# rest, and Snakemake removes a failed job's outputs), and its object under quant/
+EXPORT_FILES = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv')
+OBJECTS = {'unitas': 'unitas/unitas.h5mu', 'biocore': 'biocore/biocore.h5mu'}
 
 
-def unitas_place(feature, name_to_id, prefix, hairpins, mature):
-    """(accession, step) for a UNITAS miRNA name: step `name` when it is a mature miRNA of the organism, `hairpin`
-    when it is a hairpin and arm (`miR-16-1-5p`) and one of the organism's mature miRNAs ({name: (accession, DNA
-    sequence)}) on that arm of the hairpin is the hairpin family's (hsa-miR-16-5p for miR-16-1) or the only one,
-    otherwise ('', ''): no such hairpin, no mature miRNA on that arm, or several of other families."""
-    name = feature if feature.startswith(prefix) else prefix + feature
-    if name in name_to_id:
-        return name_to_id[name], 'name'
-    m = re.fullmatch(r'(?:{})?(.+)-([35]p)'.format(re.escape(prefix)), feature)
-    hairpin = hairpins.get(m.group(1)) if m else None
-    if not hairpin:
-        return '', ''
-    on_arm = {}
-    for mature_name, (accession, seq) in mature.items():
-        start = hairpin.find(seq)
-        if start >= 0 and ('5p' if start + len(seq) / 2 < len(hairpin) / 2 else '3p') == m.group(2):
-            on_arm[mature_name] = accession
-    family = '{}{}-{}'.format(prefix, re.sub(r'-\d+$', '', m.group(1)), m.group(2))
-    if family in on_arm:
-        return on_arm[family], 'hairpin'
-    return (next(iter(on_arm.values())), 'hairpin') if len(set(on_arm.values())) == 1 else ('', '')
+# Besides its count table (TABLES), what an official route's object is built from that the evaluation also reads: the
+# reference record (check_methods) and the class reader's per-sample files (classes.py); globs under quant/
+OBJECT_SOURCES = {'unitas': ('unitas/reference.tsv', 'unitas/unitas/*/unitas.full_annotation_matrix.txt'),
+                  'biocore': ('biocore/reference.tsv', 'biocore/class_counts.tsv', 'biocore/*/assigned.tsv.gz')}
 
 
-def unitas(quant_dir, name_to_id, prefix, unitas_hairpins=None, mature=None, **_):
-    """UNITAS's mir_counts.tsv; without hairpins (unitas_hairpins) and mature sequences, names are matched directly only."""
+def export_order(method, quant_dir):
+    """'' when an official route's scored export is no older than its object, and the object no older than anything else
+    the evaluation reads from the route: its count table (TABLES), which the records bind by SHA-256, and OBJECT_SOURCES.
+    Else what is out of that order. A complete run writes them in it: the object is built from all of them, directly or
+    through the jobs that read them, and the export from the object. A run stopped between them leaves files out of order,
+    which Snakemake reruns, and the export would otherwise be scored with newer records or class inputs (#646 reviews)."""
+    quant = Path(quant_dir)
+    obj = quant / OBJECTS[method]
+    built = obj.stat().st_mtime_ns
+    sources = [quant / TABLES[method][0]] + [p for pattern in OBJECT_SOURCES[method] for p in sorted(quant.glob(pattern))]
+    newer = [p for p in sources if p.stat().st_mtime_ns > built]
+    if newer:
+        return '{} is older than {}{}'.format(obj.relative_to(quant), newer[0].relative_to(quant),
+                                             ' and {} more files'.format(len(newer) - 1) if len(newer) > 1 else '')
+    export = min((quant / method / 'export' / name for name in EXPORT_FILES), key=lambda p: p.stat().st_mtime_ns)
+    if export.stat().st_mtime_ns < obj.stat().st_mtime_ns:
+        return '{} is older than {}'.format(export.relative_to(quant), obj.relative_to(quant))
+    return ''
+
+
+def export_features(method, quant_dir):
+    """{feature ID: miRBase accession} of a route's exported mir_features.tsv (mod['mirna'].var): the mature features'
+    `mirbase_accession`; arm features have none."""
+    path = Path(quant_dir) / method / 'export' / 'mir_features.tsv'
+    with open(path, newline='') as fh:
+        reader = csv.DictReader(fh, delimiter='\t')
+        missing = {'mirna_id', 'kind', 'mirbase_accession'} - set(reader.fieldnames or ())
+        if missing:
+            raise ValueError('{}: no {} column'.format(path, ', '.join(sorted(missing))))
+        return {row['mirna_id']: row['mirbase_accession'] if row['kind'] == 'mature' else '' for row in reader}
+
+
+def exported(method, quant_dir):
+    """A route's delivered miRNA counts: its object's `X` (mirgff3.DEFAULT_LAYER), as export writes mir_counts.tsv,
+    under the feature IDs, matched by their miRBase accession."""
+    accession = export_features(method, quant_dir)
     rows = []
-    for feature, counts in read_matrix(Path(quant_dir) / 'unitas' / 'mir_counts.tsv', '\t').items():
-        accession, _ = unitas_place(feature, name_to_id, prefix, unitas_hairpins or {}, mature or {})
-        rows += [('unitas', s, feature, accession, c) for s, c in counts.items()]
+    for feature, counts in read_matrix(Path(quant_dir) / method / 'export' / 'mir_counts.tsv', '\t').items():
+        if feature not in accession:
+            raise ValueError('{}: feature {} is not in mir_features.tsv'.format(Path(quant_dir) / method / 'export' / 'mir_counts.tsv', feature))
+        rows += [(method, s, feature, accession[feature], c) for s, c in counts.items()]
     return rows
+
+
+def unitas(quant_dir, name_to_id, **_):
+    """The UNITAS route's object (exported)."""
+    return exported('unitas', quant_dir)
+
+
+def biocore(quant_dir, name_to_id, **_):
+    """The biocore 2.0 route's object (exported)."""
+    return exported('biocore', quant_dir)
 
 
 def mirge3(quant_dir, name_to_id, **_):
@@ -218,11 +244,13 @@ def named_counts(method, path, name_to_id):
     return rows
 
 
-ADAPTERS = {'unitas': unitas, 'mirge3': mirge3, 'mirflowz': mirflowz, 'tesmall': tesmall, 'tinyrna': tinyrna, 'smrnaseq': smrnaseq,
+ADAPTERS = {'unitas': unitas, 'biocore': biocore, 'mirge3': mirge3, 'mirflowz': mirflowz, 'tesmall': tesmall, 'tinyrna': tinyrna, 'smrnaseq': smrnaseq,
             'biocore_htseq': biocore_htseq, 'biocore_miraligner': biocore_miraligner}
 
-# Each method's count table under the project's quant directory: (path, delimiter, columns before the samples).
-TABLES = {'unitas': ('unitas/mir_counts.tsv', '\t', 1), 'mirge3': ('mirge3/miR.Counts.csv', ',', 1),
+# Each method's count table under the project's quant directory: (path, delimiter, columns before the samples). The
+# records bind to it (table_sha256 in reference.tsv or settings.tsv); an official route is scored from its export
+# (EXPORTED), whose samples table_samples() reads.
+TABLES = {'unitas': ('unitas/mir_counts.tsv', '\t', 1), 'biocore': ('biocore/mir_counts.tsv', '\t', 1), 'mirge3': ('mirge3/miR.Counts.csv', ',', 1),
           'mirflowz': ('mirflowz/all_mirna_counts.tab', '\t', 1), 'tesmall': ('tesmall/tesmall_counts.tsv', '\t', 2),
           'tinyrna': ('tinyrna/tinyrna_counts.tsv', '\t', 3), 'smrnaseq': ('smrnaseq/mirna.tsv', '\t', 1),
           'biocore_htseq': ('biocore_htseq/htseq_counts.tsv', '\t', 1), 'biocore_miraligner': ('biocore_miraligner/mirna.tsv', '\t', 1)}
@@ -234,8 +262,9 @@ RENAMED = {'htseq': 'biocore_htseq', 'miraligner': 'biocore_miraligner'}
 
 
 def table_samples(method, quant_dir):
-    """The sample columns of a method's count table, in their order."""
-    path, sep, skip = TABLES[method]
+    """The sample columns of the count table a method is scored from, in their order: an official route's exported
+    mir_counts.tsv, another method's TABLES entry."""
+    path, sep, skip = ('{}/export/mir_counts.tsv'.format(method), '\t', 1) if method in EXPORTED else TABLES[method]
     with open(Path(quant_dir) / path, newline='') as fh:
         header = next(csv.reader(fh, delimiter=sep), [])
     return header[skip:]  # as written: the adapters score under the literal column names
@@ -276,20 +305,19 @@ def table_sha256(method, quant_dir):
         return hashlib.sha256(fh.read()).hexdigest()
 
 
-def common_table(methods, quant_dir, name_to_id, prefix, mirflowz_gff=None, unitas_hairpins=None, mature=None):
+def common_table(methods, quant_dir, name_to_id, prefix, mirflowz_gff=None, mature=None):
     unknown = [m for m in methods if m not in ADAPTERS]
     if unknown:
         raise ValueError('no benchmark adapter for method(s) {}; available: {}'.format(', '.join(unknown), ', '.join(ADAPTERS)))
     rows = []
     for method in methods:
-        rows += ADAPTERS[method](quant_dir, name_to_id, prefix=prefix, mirflowz_gff=mirflowz_gff, unitas_hairpins=unitas_hairpins, mature=mature)
+        rows += ADAPTERS[method](quant_dir, name_to_id, prefix=prefix, mirflowz_gff=mirflowz_gff, mature=mature)
     return [row for row in rows if row[4]]
 
 
 # isomiR table (#454)
 ISOMIR_COLUMNS = ('method', 'sample', 'mature_name', 'mature_id', 'sequence', 'label', 'count')
 CANONICAL, ISOMIR = 'canonical', 'isomiR'
-UNITAS_MODIFICATION = re.compile(r'(.*)\(.*\)\s*$')
 MIRGE3_DATABASES = {'mirbase': 'miRBase', 'mirgenedb': 'MirGeneDB'}  # the merge files' names (rules/mirge3.smk)
 MIRGE3_MIN_EXACT = 2  # MIN_PROJECT_EXACT of rules/scripts/mirge3_counts.py
 MIRGE3_ANNOTATION = {'Sequence', 'annotFlag', 'exact miRNA', 'hairpin miRNA', 'mature tRNA', 'primary tRNA', 'snoRNA', 'rRNA',
@@ -298,35 +326,41 @@ MIRTOP_ANNOTATION = ('UID', 'Read', 'miRNA', 'Variant', 'iso_5p', 'iso_3p', 'iso
                      'iso_add3p_nt', 'iso_snp_nt')
 
 
-def unitas_isomirs(quant_dir, name_to_id, prefix, unitas_hairpins=None, mature=None, **_):
-    rows, placed = [], {}
-    for sample in table_samples('unitas', quant_dir):
-        found = [path for path in sorted((Path(quant_dir) / 'unitas' / 'unitas' / sample).glob('unitas.miR-table_*.txt'))
-                 if not path.name.startswith('unitas.miR-table_non-')]  # other species' miRNAs, not counted by the route
-        if len(found) != 1:
-            raise ValueError('{}: expected one unitas.miR-table_<organism>.txt (besides the non-<organism> one), found {}'.format(
-                Path(quant_dir) / 'unitas' / 'unitas' / sample, len(found)))
-        with open(found[0], newline='') as fh:
-            reader = csv.reader(fh, delimiter='\t')
-            header = next(reader, [])
-            tails = [(c, c[:-len('-tailed_reads')]) for c in header if c.endswith('-tailed_reads')]
-            if header[:4] != ['miR-name', 'sequence', 'total_reads', "+N0-3'"] or not tails:
-                raise ValueError("{}: expected miR-name, sequence, total_reads, +N0-3' and the tail columns, got {}".format(found[0], header))
-            col = {c: i for i, c in enumerate(header)}
-            for i, row in enumerate(reader, 2):
-                if not row:
-                    continue
-                values = {c: float(row[col[c]] or 0) for c in ['total_reads', "+N0-3'"] + [c for c, _ in tails]}
-                reads = [(row[1], values["+N0-3'"])] + [(row[1] + tail, values[c]) for c, tail in tails]
-                if not math.isclose(sum(c for _, c in reads), values['total_reads'], rel_tol=1e-6, abs_tol=1e-6):
-                    raise ValueError("{}:{}: total_reads {:g}, but +N0-3' and the tails add up to {:g}".format(
-                        found[0], i, values['total_reads'], sum(c for _, c in reads)))
-                modified = UNITAS_MODIFICATION.match(row[0])
-                name = (modified.group(1) if modified else row[0]).strip()
-                if name not in placed:
-                    placed[name] = unitas_place(name, name_to_id, prefix, unitas_hairpins or {}, mature or {})[0]
-                rows += [('unitas', sample, name, placed[name], sequence, '', c) for sequence, c in reads if c]
+def exported_isomirs(method, quant_dir):
+    """An official route's isomiR rows: its object's mod['isomir'] as export writes it (isomir_counts.tsv, rows
+    `read|mirna`, and isomir_counts_anno.tsv), the rows mirgff3.DEFAULT_LAYER counts, which add up to `X` (the object's
+    contract, section 7). No labels: the object's canonical call is the read against the miRBase mature, which the
+    synthetic scores would find always right (as for biocore_htseq)."""
+    base = Path(quant_dir) / method / 'export'
+    accession = export_features(method, quant_dir)
+    counted = {}
+    with open(base / 'isomir_counts_anno.tsv', newline='') as fh:
+        for row in csv.DictReader(fh, delimiter='\t'):
+            variant = {k: int(row[k]) if row[k] not in ('', 'NA') else None for k in ('iso_5p', 'iso_3p', 'iso_add3p', 'iso_snv')}
+            variant['placement'] = row['placement']
+            counted[row['isomir_id']] = (row['mirna'], row['read']) if mirgff3.in_layer(mirgff3.DEFAULT_LAYER, variant) else None
+    rows = []
+    with open(base / 'isomir_counts.tsv', newline='') as fh:
+        reader = csv.reader(fh, delimiter='\t')
+        samples = next(reader)[1:]
+        for i, row in enumerate(reader, 2):
+            if not row:
+                continue
+            if row[0] not in counted or len(row) != len(samples) + 1:
+                raise ValueError('{}:{}: {} is not in isomir_counts_anno.tsv, or the row has {} fields'.format(
+                    base / 'isomir_counts.tsv', i, row[0], len(row)))
+            if counted[row[0]]:
+                mirna, read = counted[row[0]]
+                rows += [(method, s, mirna, accession.get(mirna, ''), read, '', float(c)) for s, c in zip(samples, row[1:]) if float(c)]
     return rows
+
+
+def unitas_isomirs(quant_dir, name_to_id, **_):
+    return exported_isomirs('unitas', quant_dir)
+
+
+def biocore_isomirs(quant_dir, name_to_id, **_):
+    return exported_isomirs('biocore', quant_dir)
 
 
 def mirge3_isomirs(quant_dir, name_to_id, **_):
@@ -464,18 +498,17 @@ def biocore_htseq_isomirs(quant_dir, name_to_id, **_):
     return rows
 
 
-ISOMIR_ADAPTERS = {'unitas': unitas_isomirs, 'mirge3': mirge3_isomirs, 'mirflowz': mirflowz_isomirs, 'smrnaseq': smrnaseq_isomirs,
+ISOMIR_ADAPTERS = {'unitas': unitas_isomirs, 'biocore': biocore_isomirs, 'mirge3': mirge3_isomirs, 'mirflowz': mirflowz_isomirs, 'smrnaseq': smrnaseq_isomirs,
                    'biocore_htseq': biocore_htseq_isomirs, 'biocore_miraligner': biocore_miraligner_isomirs}
 
 
-def isomir_table(methods, quant_dir, name_to_id, prefix, mirflowz_gff=None, unitas_hairpins=None, mature=None):
+def isomir_table(methods, quant_dir, name_to_id, prefix, mirflowz_gff=None, mature=None):
     """(rows of ISOMIR_COLUMNS, methods without isomiR output): the rows of each method in ISOMIR_ADAPTERS, summed per
     method, sample, name, accession, sequence and label, without zero counts."""
     totals = collections.defaultdict(float)
     for method in methods:
         if method in ISOMIR_ADAPTERS:
-            for *key, count in ISOMIR_ADAPTERS[method](quant_dir, name_to_id, prefix=prefix, mirflowz_gff=mirflowz_gff,
-                                                        unitas_hairpins=unitas_hairpins, mature=mature):
+            for *key, count in ISOMIR_ADAPTERS[method](quant_dir, name_to_id, prefix=prefix, mirflowz_gff=mirflowz_gff, mature=mature):
                 totals[tuple(key)] += count
     return [key + (count,) for key, count in totals.items() if count], [m for m in methods if m not in ISOMIR_ADAPTERS]
 

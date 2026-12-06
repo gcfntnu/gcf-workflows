@@ -1,11 +1,12 @@
 # Small-RNA quantification benchmark
 
 Compares small-RNA quantification methods on datasets with a known truth, and makes adding a method or a dataset a
-small change ([#338](https://github.com/gcfntnu/gcf-workflows/issues/338)): UNITAS, the smallrna workflow's route,
-which a project's `quant_all` runs, and the routes compared with it (miRge3, mirflowz, TEsmall, tiny-count,
-nf-core/smrnaseq, biocore_htseq, biocore_miraligner), which run in the benchmark's own workflow on the reads that run
-filtered ([routes.md](routes.md), [#598](https://github.com/gcfntnu/gcf-workflows/issues/598)). Both run as rules,
-never the tools directly, so the benchmark measures what a project would get.
+small change ([#338](https://github.com/gcfntnu/gcf-workflows/issues/338)): the smallrna workflow's official routes,
+UNITAS and biocore 2.0, which a project's `quant_all` runs and which are evaluated from the tables their MuData objects
+export ([#643](https://github.com/gcfntnu/gcf-workflows/issues/643)), and the routes compared with them (miRge3, mirflowz, TEsmall, tiny-count, nf-core/smrnaseq,
+biocore_htseq, biocore_miraligner), which run in the benchmark's own workflow on the reads that run filtered
+([routes.md](routes.md), [#598](https://github.com/gcfntnu/gcf-workflows/issues/598)). Both run as rules, never the
+tools directly, so the benchmark measures what a project would get.
 Its datasets are not run in CI; its code is tested in `smallrna/.tests/test_benchmark.py` and its workflow in
 `smallrna/benchmark/.tests/`.
 
@@ -44,15 +45,17 @@ analysis.
 
    UNITAS and miRge3 match reads by sequence and use their normal references from `EXT_DIR`.
 2. **Project.** `benchmark.py prepare` writes a smallrna project from a declaration: configuration (organism, kit,
-   `quant.method: unitas`), the benchmark workflow's configuration (`benchmark/config.yaml`: the other routes, the
+   `quant.method: unitas,biocore`), the benchmark workflow's configuration (`benchmark/config.yaml`: the other routes, the
    reduced reference as `db.mirflowz.custom`), sample table, reads and the truth table:
 
    ```bash
    python smallrna/benchmark/benchmark.py prepare --dataset smallrna/benchmark/datasets/synthetic_mmu_chr19.yaml \
        --project <project> --ext-dir "$EXT_DIR"
    ```
-3. **Run** `snakemake quant_all --notemp` in the project, as for any project on that machine (containers, cores,
-   resources), then the benchmark workflow with the same settings
+3. **Run** `snakemake quant_all unitas_export biocore_export --notemp` in the project, as for any project on that
+   machine (containers, cores, resources): the two export targets write the tables the evaluation reads from each
+   route's object (`quant/<route>/export/`, the code that writes `bfq/exprs`; `quant_all` does not request them). Then
+   the benchmark workflow with the same settings
    (`snakemake -s smallrna/benchmark/benchmark.smk -d <project> benchmark_all`; [routes.md](routes.md)). Its routes
    read the workflow's temporary filtered reads, as does the evaluation (and, for biological datasets, the cutadapt
    reports; `evaluate` checks those before writing anything). After a complete run without `--notemp`, rerun with
@@ -61,9 +64,7 @@ analysis.
    method's counts in one table), `isomirs.tsv` (the methods with isomiR output: their counts per read sequence, #454),
    `per_mirna.tsv` (pools: `per_sequence.tsv` and `filter_stages.tsv`), `metrics.tsv`,
    `report.md` (the quantification layer, with the DE in short) and, with `evaluate --de`, `de.md` (every test,
-   normalisation arm, level and null comparison; #527); with UNITAS, `unitas_names.tsv` (how each UNITAS name was placed, below). UNITAS names are placed
-   with the reference dump the project's UNITAS run recorded (`quant/unitas/reference.tsv`; read only; `--unitas-ref`
-   names another).
+   normalisation arm, level and null comparison; #527).
    With `--mirgenedb GFF3` (#493; MirGeneDB's annotation of the organism, e.g. miRge3's library file
    `annotation.Libs/<species>_MirGeneDB.gff3`), every miRBase accession gets a stratum: `mirgenedb` (listed), `star`
    (listed as a star arm) or `mirbase_only`. Identical sequences count as one, in the first stratum any of them has.
@@ -93,17 +94,23 @@ analysis.
    project's samples (a missing sample would count as zero), or, for pools and biological datasets, when the method's
    `quant/<method>/reference.tsv` is missing or names another miRNA database or release than the dataset's
    `mirbase.release` (#407); the other methods are scored without it (#448). It stops when the project's configured
-   samples differ from the benchmark's, or when no method can be scored. UNITAS and miRge3 record their
+   samples differ from the benchmark's, or when no method can be scored. UNITAS, biocore 2.0 and miRge3 record their
    reference's release; `quant_reference` records it for mirflowz, TEsmall, tiny-count and biocore_htseq (`db.mirbase.release`,
    or `NA` for a `db.mirflowz.custom` reference) and nf-core/smrnaseq and biocore_miraligner (`db.mirbase.release`), with the
    SHA-256 of the count
-   table it was written after, which must match the table.
+   table it was written after, which must match the table. UNITAS and biocore 2.0 are scored from their exports, so
+   their export must be no older than their object, and the object no older than that count table, the order a complete
+   run writes them in; a run stopped between them leaves them out of order.
    **RNA classes and read lengths** (#504, classes.py), for every dataset kind: each evaluated route's own class
    assignment, read from the files it writes per read sequence, mapped to common classes (miRNA, miRNA of other
    species, hairpin, tRNA, rRNA, snoRNA, snRNA, misc ncRNA, piRNA, lncRNA, mRNA, intron, pseudogene, TE, low
    complexity, other, `unmapped` for a native class the mapping does not know, `unassigned`). Nothing is quantified
-   again: UNITAS's `unitas.full_annotation_matrix.txt` (a sequence divided evenly between its annotations, which
-   reproduces its `annotation_summary.txt`), miRge3's `mapped.csv`, TEsmall's `.anno.rlen.info`, `.rRNA.bam` (the reads
+   again: UNITAS's `unitas.full_annotation_matrix.txt`, read with the route's own class precedence and share (#554,
+   #555; unitas_ncrna.py's code, on the dump the run's reference record names), so the classes are its object's
+   `class_counts.tsv`, which the reader checks, and its `no annotation` piRNA-cluster part is piRNA (UNITAS's own even
+   split over a read's annotations stays in the depth series below), biocore 2.0's `<sample>/assigned.tsv.gz` (a read shared
+   among its candidates by the route's own rule, so the classes are its `class_counts.tsv`, which the reader checks;
+   its candidates' classes are the common ones), miRge3's `mapped.csv`, TEsmall's `.anno.rlen.info`, `.rRNA.bam` (the reads
    its rRNA filter removed) and `count_summary.txt` (structural RNA by type, totals only), tiny-count's
    `assigned_nt_len_dist.csv`, smrnaseq's and miraligner's isomiR tables, and biocore_htseq's `isomir.tsv` and, for
    human, `ncrna.tsv` (#503). The baseline is each sample's filtered reads by length, from miRge3's `mapped.csv` and
@@ -626,7 +633,7 @@ variant is recorded as `variant` in `benchmark/dataset.yaml` and named in the re
 table is rebuilt from miRge3's alignments (exact and isomiR reads of miRNAs with 2 exact reads in the project), which
 the threshold does not reach; mirflowz's multimapper handling is not configurable. `evaluate` scores a variant only when
 its route's settings record (`quant/<route>/settings.tsv`) has the setting at the variant's value. Every declaration lists the
-eight routes (#448); the ones left out at `prepare` are `not run` in the evaluation. Run `quant_all` with
+nine routes (#448; biocore 2.0 since [#643](https://github.com/gcfntnu/gcf-workflows/issues/643)); the ones left out at `prepare` are `not run` in the evaluation. Run `quant_all` with
 `--notemp`: the oracle count reads the workflow's filtered reads, those of the project's filter route (`filter/cutadapt/`
 with the kit default; the spike-in prefilter's when the project's `filter.spikein.ref` lists sets removed by Bowtie,
 although the trimmed reads it starts from remain; the trimmed reads with native spike-ins, which UNITAS and miRge3
@@ -760,9 +767,10 @@ shows.
 
 `adapters.py` turns each method's native output into the common table: method, sample, the method's miRNA name, the
 miRBase accession and the count (canonical reads and isomiRs together). Matching is by accession, because the methods
-name miRNAs differently: UNITAS drops the species prefix and names reads it placed on a precursor rather than on a
-mature miRNA (reads with a modification, e.g. a substituted first base or a shorter 3' end) after the hairpin and arm
-(`miR-16-1-5p`), miRge3 (the workflow's own `miR.Counts.csv`, built from
+name miRNAs differently: UNITAS and biocore 2.0 are read from their objects' exported tables (`export/mir_counts.tsv`,
+the object's default count of templated reads with 3' tails; `export/mir_features.tsv`, each mature feature's miRBase
+accession; UNITAS's feature IDs have no species prefix), so both are scored on what a project delivers, not on the
+tools' own tables; their arm features (reads on a hairpin arm without a mature) have no accession. miRge3 (the workflow's own `miR.Counts.csv`, built from
 miRge3's `mapped.csv` with the project-level exact-read rule, #349) reports merge groups (`name1/name2`, counted on the
 first member), mirflowz names miRNAs after their locus (`mmu-miR-194-2-5p`) and reports isomiRs as separate rows,
 TEsmall reports mature miRNAs by miRBase name (a name at several loci counted once), and tiny-count reports one row per
@@ -775,20 +783,15 @@ as one group, sum to a multiple of their reads. biocore_miraligner's `mirna.tsv`
 substitution-free isomiRs summed, a sequence annotated to several miRNAs divided between them. A new method needs one
 function in `ADAPTERS`, next to its route in the benchmark workflow ([routes.md](routes.md)).
 
-A UNITAS name is placed by name when it is a mature miRNA of the organism, else by hairpin and arm: the hairpin of that
-name in the UNITAS dump (`miRBase_hairpin_<Species>.fas`), and the organism's mature miRNA on that arm, the hairpin
-family's (`miR-16-1-5p`: hsa-miR-16-5p) or the only one. Other names stay unplaced: no mature miRNA on that arm
-(human miRBase has only hsa-miR-325-5p, so `miR-325-3p`), several of other families, or no such hairpin. Stripping
-the locus number is not enough: hsa-miR-181a-2-3p is its own mature miRNA. On the Giraldez equimolar pool (TruSeq) this
-places 4% of UNITAS's miRNA reads that had no accession and leaves 0.2% unplaced; the reads placed are those the other
-methods count on the same miRNAs (often a pool sequence one or two bases shorter).
-
 **isomiR table** (`isomirs.tsv`, #454). For the methods that report read sequences, one row per method, sample, reported
-miRNA and read sequence, with the method's own label (canonical or isomiR, none for UNITAS and biocore_htseq). Each
+miRNA and read sequence, with the method's own label (canonical or isomiR, none for UNITAS, biocore 2.0 and
+biocore_htseq). Each
 reader counts as the method's own route does, so a miRNA's rows add up to its count in the common table; the evaluation
 stops when they do not.
-- **UNITAS:** `isomir_counts.tsv`, the name without the modification UNITAS appends to a read with a substitution, as
-  `mir_counts.tsv` counts it.
+- **UNITAS, biocore 2.0:** the exported `isomir_counts.tsv` with `isomir_counts_anno.tsv`, the reads in the default
+  count (placed on the mature, no substitution), so a miRNA's reads add up to its exported count. No labels: the
+  objects call a read canonical by comparing it with the miRBase mature, as the truth does, so the label would score
+  right by construction.
 - **miRge3:** `mapped.csv`, names folded by the project library's merge file, and only miRNAs with at least 2 exact
   reads in the project (as `miR.Counts.csv`); a read under `exact miRNA` is labelled canonical. miRge3's exact class
   holds reads matching its library's sequences, not only the miRBase mature: 82% are the mature sequence on the
