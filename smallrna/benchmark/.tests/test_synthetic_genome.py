@@ -1619,8 +1619,9 @@ def test_usage_leaves_everything_but_the_mixed_samples_class_splits_as_it_was(tm
 
 
 def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
-    """#567: bad `synthetic.usage` values stop the declaration's load (and the generator); the shipped scenario keeps its
-    base's design; `prepare` writes usage.tsv, a name the benchmark reserves."""
+    """#567: bad `synthetic.usage` values stop the declaration's load (and the generator), an integer beyond the float
+    range and a log odds ratio above 20 among them (#676 review); the shipped scenario keeps its base's design; `prepare`
+    writes usage.tsv, which only a declaration with `usage` writes (reserved there)."""
     def load(usage, mode='genome'):
         synthetic = dict(copy.deepcopy(SPEC), usage=usage, mode=mode)
         spec = {'name': 'g', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'k', 'adapter': ADAPTER, 'methods': ['tinyrna'],
@@ -1642,13 +1643,17 @@ def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
                            (dict(good, alpha_sd_log=-0.1), 'usage.alpha_sd_log must be a number of at least 0'),
                            (dict(good, alpha_sd_log=float('nan')), 'usage.alpha_sd_log'), (dict(good, alpha_sd_log=None), 'usage.alpha_sd_log'),
                            (dict(good, precision=300), 'synthetic.usage takes'), (dict(good, min_share=1), 'usage.min_share must be a share'),
-                           (dict(good, min_share=-0.1), 'usage.min_share')):
+                           (dict(good, min_share=-0.1), 'usage.min_share'), (dict(good, log_odds=[1000]), 'above 0 and at most 20'),
+                           (dict(good, log_odds=[0.7, 20.5]), 'usage.log_odds'), (dict(good, fraction=10 ** 309), 'usage.fraction'),
+                           (dict(good, log_odds=[10 ** 309]), 'usage.log_odds'), (dict(good, alpha=10 ** 309), 'usage.alpha must be'),
+                           (dict(good, alpha_sd_log=10 ** 309), 'usage.alpha_sd_log'), (dict(good, min_share=10 ** 309), 'usage.min_share')):
         with pytest.raises(SystemExit, match=re.escape(message)):
             load(usage)
         with pytest.raises(ValueError, match=re.escape(message)):
             sg.usage_settings(usage)
     with pytest.raises(SystemExit, match='synthetic.usage is for the genome-wide synthetic dataset'):
         load(good, mode='reduced')
+    assert load(dict(good, log_odds=[20]))['synthetic']['usage']['log_odds'] == [20]   # the largest change allowed
     base, scenario = (benchmark.load_dataset(BENCH / 'datasets/{}.yaml'.format(n)) for n in ('synthetic_hsa_genome', 'synthetic_hsa_genome_usage'))
     assert scenario['synthetic']['usage'] == {'fraction': 0.15, 'log_odds': [0.7, 1.1, 1.6], 'alpha': 300, 'alpha_sd_log': 1.0, 'min_share': 0.05}
     assert {k: v for k, v in scenario['synthetic'].items() if k != 'usage'} == base['synthetic'] and 'usage' not in base['synthetic']
@@ -1657,7 +1662,43 @@ def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
     rows = benchmark.read_tsv(bench / 'usage.tsv')
     assert (bench / 'usage.tsv').read_text().split('\n', 1)[0] == '\t'.join(sg.USAGE_COLUMNS) and len(rows) == SPEC['mirnas']
     assert sum(row['usage'] == '1' for row in rows) == 4 and yaml.safe_load((bench / 'dataset.yaml').read_text())['synthetic']['usage']['fraction'] == 0.25
-    assert {p.name for p in bench.iterdir()} <= benchmark.WRITTEN
+    assert {p.name for p in bench.iterdir()} <= benchmark.WRITTEN | {sg.USAGE_FILE} and sg.USAGE_FILE not in benchmark.WRITTEN
+
+
+def test_usage_tsv_is_reserved_only_in_a_declaration_with_usage(tmp_path):
+    """#676 review: an edited-site table named usage.tsv is still a valid input of a declaration (or a project prepared
+    before #567) without `usage`; with `usage`, whose truth takes that name, it stops."""
+    site_table(tmp_path / 'usage.tsv', [('MIMAT9000030', 'hsa-miR-T30-5p', 2, 'CAGT')])
+    def load(**synthetic):
+        spec = {'name': 'g', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'k', 'adapter': ADAPTER, 'methods': ['tinyrna'],
+                'data': 'd', 'synthetic': dict(copy.deepcopy(SPEC), edited={'sites': 'usage.tsv', 'share': 0.1}, **synthetic),
+                'mirbase': {'release': '23.1', 'url': 'u', 'sha256': 'a', 'hairpin': {'url': 'u', 'sha256': 'b'}, 'gff': {'url': 'u', 'sha256': 'c'}}}
+        (tmp_path / 'd.yaml').write_text(yaml.safe_dump(spec))
+        return benchmark.load_dataset(tmp_path / 'd.yaml')
+    assert load()['synthetic']['edited']['sites'] == 'usage.tsv'
+    with pytest.raises(SystemExit, match=re.escape("synthetic.edited.sites is 'usage.tsv', a file the benchmark writes")):
+        load(usage={'fraction': 0.1, 'log_odds': [1]})
+
+
+def test_usage_precisions_and_changes_that_a_draw_cannot_take_stop(tmp_path):
+    """#676 review: a precision above 1e300 (alpha_sd_log 1000), one whose concentrations fall below the smallest normal
+    float (the smallest alpha), and a change that leaves a class without a positive share stop before any share is drawn,
+    each naming its setting; valid settings compute as before (the shares, and the precisions with alpha_sd_log 0)."""
+    files, _ = fake_mirbase(tmp_path / 'mirbase', n=120)
+    with pytest.raises(ValueError, match=r'synthetic.usage.alpha 50 and alpha_sd_log 1000 give MIMAT\d+ a precision of exp\('):
+        usage_design(files, dict(USAGE, alpha_sd_log=1000))
+    with pytest.raises(ValueError, match=r'synthetic.usage.alpha and alpha_sd_log give MIMAT\d+ a precision of 4.94066e-324, .* Dirichlet concentration'):
+        usage_design(files, dict(USAGE, alpha=5e-324))
+    assert sg.precision(1e-300, 1.0, 720.0, 'r') == pytest.approx(math.exp(math.log(1e-300) + 720))   # exp(720) alone overflows
+    shares = np.array([0.5, 0.5, 1e-320])
+    with pytest.raises(ValueError, match='synthetic.usage.log_odds: a change of 20 in class 3p_trim_1 leaves a class of r1 without a positive share'):
+        sg.odds_changed(shares, 1, 20, 'r1')
+    for delta in (-20, -1.1, 0.7, 1.6):   # computed as before the review, bit for bit
+        old = shares.copy()
+        old[1] *= math.exp(delta)
+        assert np.array_equal(sg.odds_changed(shares, 1, delta), old / old.sum())
+    usage = usage_design(files, dict(USAGE, alpha=1e-10, alpha_sd_log=0.5))[4]   # small but drawable
+    assert all(usage.draw(r, True).sum() == pytest.approx(1) for r in usage.chosen)
 
 
 def fake_de_outputs(bench, folder, formula, rows, fit):

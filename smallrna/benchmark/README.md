@@ -514,11 +514,17 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   lines and about 30 in plasma, and the log SD about 1.1 and 0.8. The first group's shares are those the miRNA drew. A
   share `fraction` of the miRNAs, drawn independently of the group design's changes, change their usage: one class
   other than the largest, with a share of at least `min_share` (default 0.05), has its odds multiplied by exp(delta) in
-  the second group, delta one of `log_odds` (natural log odds ratios above 0) with a random sign, and the shares are
-  renormalised, so the groups differ in that class's odds alone; a positive delta raises it in the second group, as a
-  positive log2 fold change raises a miRNA. The miRNAs are taken in random order, passing over those without such a
-  class; too few with one stop `prepare`. So the miRNAs fall into four categories: neither change, abundance only,
-  usage only, both. `fraction` and `log_odds` are required, and the values are checked when the declaration loads.
+  the second group, delta one of `log_odds` (natural log odds ratios above 0 and at most 20) with a random sign, and the
+  shares are renormalised; a positive delta raises it in the second group, as a positive log2 fold change raises a
+  miRNA. That class is the one changed directly: the other classes keep their ratios to one another, but their shares
+  change too, through the renormalisation (a class of 0.80 beside a changed one of 0.15 falls when that one rises), so
+  the usage change is the miRNA's, its parent, and `class` names its directly changed component. The miRNAs are taken
+  in random order, passing over those without such a class; too few with one stop `prepare`. So the miRNAs fall into
+  four categories: neither change, abundance only, usage only, both. `fraction` and `log_odds` are required, and the
+  values are checked when the declaration loads; a precision above 1e300, or one that gives a class of either group a
+  Dirichlet concentration below the smallest normal float, and a change that leaves a class without a positive share
+  stop `prepare` before any share is drawn. `usage.tsv` is a name the benchmark writes only with `usage`, so an input
+  list of a declaration with `usage` may not take it.
   The design, the precisions (z_i, drawn for every miRNA whatever `alpha_sd_log`) and the per-sample shares draw from
   three streams of their own, so a scenario that changes `alpha` or `alpha_sd_log` keeps the usage design, and with
   `usage` the miRNAs, abundances, fold changes, counts (each miRNA's total in each mixed sample), isomiR reads, random
@@ -623,7 +629,7 @@ genome-wide synthetic set has three, with the same seed, data folder, decoys and
   partners, probe classes, and the other-class molecules it lies `inside`;
 - with `usage` (#567), `usage.tsv`: a row per drawn truth miRNA (not the extra site miRNAs of `edited`), sorted by name:
   `mature_id`, `mature_name`, `log2fc` (the abundance change, as in `mirnas.tsv`), `usage` (1 when its usage changes),
-  `category` (`neither`, `abundance`, `usage` or `both`), `class` (the class whose odds change, k*; empty without a
+  `category` (`neither`, `abundance`, `usage` or `both`), `class` (k*, the directly changed class; empty without a
   change) and `log_odds` (delta, signed; 0 without a change), `alpha` (the miRNA's precision alpha_i), `group_a` and
   `group_b` (the first and second declared group), and `share_a_<class>` and `share_b_<class>`, the mean share of
   each read class in each group (0 for a class the miRNA does not have; the per-sample shares are not written, the

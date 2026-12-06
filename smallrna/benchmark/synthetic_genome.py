@@ -462,6 +462,9 @@ class Reads:
 
 
 USAGE_DEFAULTS = {'alpha': 300, 'alpha_sd_log': 0, 'min_share': 0.05}
+USAGE_FILE = 'usage.tsv'   # the usage truth, a benchmark-written name only for a declaration with `usage` (benchmark.check_list_name)
+MAX_LOG_ODDS = 20          # a usage change's log odds ratio at most (about 5e8-fold odds), so exp() keeps every share finite
+PRECISION_RANGE = (np.finfo(float).tiny, 1e300)   # a Dirichlet concentration a draw takes: normal floats, total at most 1e300
 USAGE_COLUMNS = (('mature_id', 'mature_name', 'log2fc', 'usage', 'category', 'class', 'log_odds', 'alpha', 'group_a', 'group_b') +
                  tuple('share_a_' + c for c in READ_CLASSES) + tuple('share_b_' + c for c in READ_CLASSES))
 
@@ -469,18 +472,23 @@ USAGE_COLUMNS = (('mature_id', 'mature_name', 'log2fc', 'usage', 'category', 'cl
 def usage_settings(declared):
     """`synthetic.usage` (#567) with its defaults (USAGE_DEFAULTS), or ValueError: `fraction`, the share of the truth
     miRNAs whose isomiR usage changes; `log_odds`, the sizes of the changes (natural log odds ratios above 0, each given a
-    random sign); `alpha`, the median over the miRNAs of the per-sample Dirichlet shares' precision, and `alpha_sd_log`,
-    the standard deviation of its log over the miRNAs (0: one precision for all); `min_share`, the smallest share of a
-    class that may change."""
-    number = lambda v: isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+    random sign, at most MAX_LOG_ODDS); `alpha`, the median over the miRNAs of the per-sample Dirichlet shares' precision,
+    and `alpha_sd_log`, the standard deviation of its log over the miRNAs (0: one precision for all); `min_share`, the
+    smallest share of a class that may change."""
+    def number(v):   # an integer beyond the float range is no number here (#676 review), as are booleans, inf and nan
+        try:
+            return isinstance(v, (int, float)) and not isinstance(v, bool) and math.isfinite(v)
+        except OverflowError:
+            return False
     if not isinstance(declared, dict) or set(declared) - {'fraction', 'log_odds'} - set(USAGE_DEFAULTS) or not {'fraction', 'log_odds'} <= set(declared):
         raise ValueError('synthetic.usage takes fraction and log_odds, and alpha (default {alpha}), alpha_sd_log (default {alpha_sd_log}) '
                          'and min_share (default {min_share}), got {declared!r}'.format(declared=declared, **USAGE_DEFAULTS))
     d = dict(USAGE_DEFAULTS, **declared)
     if not number(d['fraction']) or not 0 <= d['fraction'] <= 1:
         raise ValueError('synthetic.usage.fraction must be a share of the truth miRNAs from 0 to 1, got {!r}'.format(d['fraction']))
-    if not isinstance(d['log_odds'], list) or not d['log_odds'] or not all(number(v) and v > 0 for v in d['log_odds']):
-        raise ValueError('synthetic.usage.log_odds must list log odds ratios above 0 (each change takes a random sign), got {!r}'.format(d['log_odds']))
+    if not isinstance(d['log_odds'], list) or not d['log_odds'] or not all(number(v) and 0 < v <= MAX_LOG_ODDS for v in d['log_odds']):
+        raise ValueError('synthetic.usage.log_odds must list log odds ratios above 0 and at most {} (each change takes a random sign), '
+                         'got {!r}'.format(MAX_LOG_ODDS, d['log_odds']))
     if not number(d['alpha']) or d['alpha'] <= 0:
         raise ValueError('synthetic.usage.alpha must be a number above 0 (the median precision), got {!r}'.format(d['alpha']))
     if not number(d['alpha_sd_log']) or d['alpha_sd_log'] < 0:
@@ -498,13 +506,15 @@ class Usage:
     change their usage, drawn from a stream of their own, independently of the group design's changes (the miRNAs in
     random order, passing over those without an eligible class; too few with one stop): one class k* among those with a
     share of at least `min_share` other than the largest is drawn, and in the second group (b) its odds are multiplied by
-    exp(delta), delta one of `log_odds` with a random sign, the shares renormalised. So b differs from a in k*'s odds
-    alone, and a positive delta raises k* in the second group, as a positive log2 fold change raises a miRNA. In a mixed
+    exp(delta), delta one of `log_odds` with a random sign, the shares renormalised. k* is the class changed directly: the
+    other classes keep their ratios to one another, but their shares change with the renormalisation, so the change is
+    the miRNA's; a positive delta raises k* in the second group, as a positive log2 fold change raises a miRNA. In a mixed
     sample of group g a miRNA's reads split by shares of the sample's own, drawn (draw) from Dirichlet(alpha_i x its
     mean shares in g) over the classes it has, from another stream. Each miRNA's precision alpha_i is `alpha` x
     exp(`alpha_sd_log` x z_i), z_i standard normal from a third stream, drawn for every miRNA whatever the declaration, so
     a scenario that changes the precision keeps the usage design, and one that changes alpha_sd_log keeps each miRNA's
-    place in the spread."""
+    place in the spread. A precision above PRECISION_RANGE, or one that gives a class of either group a concentration
+    below it, stops before any share is drawn."""
 
     def __init__(self, declared, chosen, reads, seed):
         d = usage_settings(declared)
@@ -513,7 +523,7 @@ class Usage:
         self.rng = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(11,)))
         self.chosen = list(chosen)
         z = np.random.default_rng(np.random.SeedSequence(int(seed), spawn_key=(12,))).standard_normal(len(self.chosen))
-        self.alpha = {r: float(d['alpha']) * math.exp(float(d['alpha_sd_log']) * float(zi)) for r, zi in zip(self.chosen, z)}
+        self.alpha = {r: precision(float(d['alpha']), float(d['alpha_sd_log']), float(zi), r) for r, zi in zip(self.chosen, z)}
         self.a = {r: reads.shares[r] for r in chosen}
         n = int(round(float(d['fraction']) * len(chosen)))
         self.changed = {}   # rep -> (index of k* in READ_CLASSES, delta)
@@ -527,7 +537,14 @@ class Usage:
         if len(self.changed) < n:
             raise ValueError('synthetic.usage: {} of the {} truth miRNAs have a class other than their largest with a share of at least '
                              '{}, fewer than the {} that fraction {} asks for'.format(len(self.changed), len(chosen), self.min_share, n, d['fraction']))
-        self.b = {r: odds_changed(self.a[r], *self.changed[r]) if r in self.changed else self.a[r] for r in self.chosen}
+        self.b = {r: odds_changed(self.a[r], *self.changed[r], r) if r in self.changed else self.a[r] for r in self.chosen}
+        for r in self.chosen:   # every class each draw takes a concentration of at least the smallest normal float
+            for group, shares in (('first', self.a[r]), ('second', self.b[r])):
+                low = float(shares[shares > 0].min()) * self.alpha[r]
+                if not low >= PRECISION_RANGE[0]:
+                    raise ValueError('synthetic.usage.alpha and alpha_sd_log give {} a precision of {:g}, so a class of share {:g} in the {} '
+                                     'group a Dirichlet concentration of {:g}, below {:g}; raise alpha or lower alpha_sd_log'.format(
+                                         r, self.alpha[r], float(shares[shares > 0].min()), group, low, PRECISION_RANGE[0]))
 
     def eligible(self, shares):
         """The classes (indices in READ_CLASSES) whose usage may change: present, at least min_share, not the largest."""
@@ -561,11 +578,30 @@ def rounded(value):
     return float('{:.6g}'.format(value))
 
 
-def odds_changed(shares, k, delta):
-    """Class shares with class k's odds multiplied by exp(delta), renormalised: the others keep their ratios."""
+def precision(alpha, sd_log, z, rep):
+    """A miRNA's Dirichlet precision, alpha x exp(sd_log x z), checked in log space against PRECISION_RANGE's top before
+    it is computed (#676 review): above it stops; one that underflows is caught by the concentrations (Usage)."""
+    log_alpha = math.log(alpha) + sd_log * z
+    if log_alpha > math.log(PRECISION_RANGE[1]):
+        raise ValueError('synthetic.usage.alpha {:g} and alpha_sd_log {:g} give {} a precision of exp({:.1f}), above {:g}; lower alpha or '
+                         'alpha_sd_log'.format(alpha, sd_log, rep, log_alpha, PRECISION_RANGE[1]))
+    try:   # computed as before #676's review, so the draws of valid settings stay the same
+        return alpha * math.exp(sd_log * z)
+    except OverflowError:   # a tiny alpha with a large exponent: the same value, from the log
+        return math.exp(log_alpha)
+
+
+def odds_changed(shares, k, delta, rep=''):
+    """Class shares with class k's odds multiplied by exp(delta), renormalised: the others keep their ratios to one
+    another, their shares change. A class the change would leave without a positive finite share stops (#676 review)."""
     out = np.array(shares, dtype=float)
     out[k] *= math.exp(delta)
-    return out / out.sum()
+    out = out / out.sum()
+    present = np.asarray(shares) > 0
+    if not np.isfinite(out).all() or not (out[present] > 0).all():
+        raise ValueError('synthetic.usage.log_odds: a change of {:g} in class {} leaves a class of {} without a positive share; declare '
+                         'smaller log odds ratios'.format(delta, READ_CLASSES[k], rep or 'a miRNA'))
+    return out
 
 
 SITE_COLUMNS = ('mature_id', 'mirna', 'mature', 'position', 'source')
@@ -923,7 +959,7 @@ def generate(spec, mature_fa, hairpin_fa, gff, prefix, adapter, umi, fastq_path,
                                        for r in sorted(edit.sites) for p, read in edit.sites[r]] +
                                       [('', name, p, '', 'left out: ' + why) for name, p, why in edit.left_out])
     if usage and tables is not None:   # #567: the usage design of the drawn truth miRNAs
-        tables['usage.tsv'] = (USAGE_COLUMNS, usage.table(names, loadings, list(groups)))
+        tables[USAGE_FILE] = (USAGE_COLUMNS, usage.table(names, loadings, list(groups)))
     if edit:
         for r in edit.extras:
             probe_of[r].insert(0, 'extra')   # an extra truth miRNA (#550)

@@ -680,10 +680,12 @@ def check_lookalikes(syn, path):
 
 # Files and folders the benchmark itself writes in a project's benchmark folder (prepare, with the benchmark workflow's
 # config.yaml; evaluate and its writers; de, depth, imbalance): a declared input list (knockout.expected,
-# synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review).
+# synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review); nor, in a
+# declaration with synthetic.usage, the usage truth's (synthetic_genome.USAGE_FILE, #567; reserved there only, so older
+# declarations and projects with a list of that name still load, #676 review).
 # test_synthetic_genome checks that an evaluation writes no other name there.
 WRITTEN = {'dataset.yaml', 'config.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv',
-           'edited_sites.tsv', 'usage.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
+           'edited_sites.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
            'common.tsv', 'unitas_names.tsv', 'isomirs.tsv', 'per_mirna.tsv', 'per_sequence.tsv', 'filter_stages.tsv', 'other_rna.tsv',
            'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
 
@@ -717,9 +719,10 @@ def lookalike_pooled(scored, units, stratum=None):
     return out
 
 
-def check_list_name(name, where):
-    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself."""
-    if name in WRITTEN:
+def check_list_name(name, where, usage=False):
+    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself; with
+    `usage` (the declaration has synthetic.usage), not the usage truth's either."""
+    if name in WRITTEN or (usage and name == synthetic_genome.USAGE_FILE):
         fail('{} is {!r}, a file the benchmark writes in a project\'s benchmark folder; give the list another name'.format(where, name))
 
 
@@ -734,7 +737,7 @@ def check_edited(syn, path):
     sites = Path(path).parent / str(d['sites'])
     if Path(str(d['sites'])).name != str(d['sites']) or not sites.is_file():
         fail('{}.sites must name a site table beside the declaration, got {!r}'.format(where, d['sites']))
-    check_list_name(str(d['sites']), where + '.sites')
+    check_list_name(str(d['sites']), where + '.sites', 'usage' in syn)
     try:
         synthetic_genome.read_sites(sites)
     except (OSError, ValueError) as error:
