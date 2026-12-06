@@ -26,7 +26,9 @@ Routes and their sources (`quant/<route>/`):
   their classes, which are the common ones). A read with several candidates is shared among them by the route's own
   rule (biocore_tables.shares, in proportion to each candidate's reads alone over the samples the route counted), so
   each sample's classes are the route's `class_counts.tsv`; the parser checks that. Reads without a feature, without
-  a usable alignment or without an alignment are unassigned.
+  a usable alignment or without an alignment are unassigned. With native spike-ins the baseline holds the spike-in
+  reads the bowtie filter removed before the route: they are its `spike-in` class, by length from the filter's
+  alignments (filter_spikeins, #649).
 - biocore_htseq: `<sample>/isomir.tsv` (miRBase miRNAs) and, where the route writes them (#503), `<sample>/ncrna.tsv`,
   each sequence's reads divided between the distinct types of its features, as the earlier pipeline's class totals.
   A read can be in both (the pipeline's split per alignment record), so its unassigned reads are those of sequences
@@ -216,6 +218,18 @@ def unitas_reference(quant):
     return (dump if dump.is_absolute() else Path(quant).parents[3] / dump), match.group(1)
 
 
+def unitas_counted_spikeins(quant):
+    """Whether UNITAS counted the spike-ins itself (filter.spikein.quantifier: native): its totals (unitas/ncrna/
+    totals.tsv, an input of its object) have a spike-in row, zero included, exactly then (unitas_ncrna.py --totals).
+    With the bowtie spike-in filter they have none, and the object's spike-in row is the filter's (#574)."""
+    path = Path(quant) / 'unitas' / 'ncrna' / 'totals.tsv'
+    with open(path, newline='') as fh:
+        reader = csv.DictReader(fh, delimiter='\t')
+        if 'class' not in (reader.fieldnames or ()):
+            raise ValueError('{}: no class column'.format(path))
+        return any(row['class'] == unitas_ncrna.SPIKEIN for row in reader)
+
+
 @route_code
 def unitas(quant, samples, skip=frozenset()):
     quant = Path(quant)
@@ -255,10 +269,14 @@ def unitas(quant, samples, skip=frozenset()):
             else:  # miRNA, low_complexity or the piRNA-cluster part
                 out.add(sample, 'piRNA cluster' if kind == unitas_ncrna.PIRNA_PART else kind, len(read), count)
     if not skip:
+        # With the bowtie spike-in filter (filter.spikein.quantifier: bowtie, the default) the spike-in reads were
+        # counted and removed before UNITAS read the rest, and the object's spike-in row is the filter's (#574): UNITAS's
+        # reads hold none of them. The run's own totals tell which (unitas_counted_spikeins).
+        prefiltered = any(c == unitas_ncrna.SPIKEIN for c, _ in table) and not unitas_counted_spikeins(quant)
         expected = collections.defaultdict(lambda: [0.0] * len(counted))
         for class_id, values in table:
             cls, _, part = class_id.partition('|')
-            if cls == unitas_ncrna.NO_ANNOTATION and part != unitas_ncrna.PIRNA_PART:
+            if (cls == unitas_ncrna.NO_ANNOTATION and part != unitas_ncrna.PIRNA_PART) or (cls == unitas_ncrna.SPIKEIN and prefiltered):
                 continue
             native = 'piRNA cluster' if cls == unitas_ncrna.NO_ANNOTATION else cls
             expected[native] = [a + b for a, b in zip(expected[native], values)]
@@ -579,9 +597,47 @@ def baseline(quant, samples, tables=None, fastq=None):
     return None, "neither miRge3's tables nor the filtered reads are there"
 
 
-def summarize(quant, methods, samples, fastq=None):
+# Routes that read the bowtie spike-in filter's reads also with native spike-ins (filter.spikein.quantifier: native),
+# where the baseline holds the spike-in reads (miRge3 and the filtered FASTQ then read the trimmed reads, project_files):
+# their spike-in reads are the filter's (#574). biocore 2.0 only (#649); the benchmark's own routes: #651.
+FILTER_SPIKEIN_ROUTES = ('biocore',)
+
+
+def filter_spikeins(quant, samples):
+    """{sample: {length: reads}} of the reads the bowtie spike-in filter removed, for a project with native spike-ins.
+    One read per name from bowtie's alignments (filter/spikein/bowtie/<sample>.hits, a line per spike-in a read matches;
+    temporary in the workflow); each sample's reads must be the filter's own count (filter/spikein/spikein_counts.tsv, an
+    input of biocore 2.0's object, so the freshness check covers it; the alignments are bound to it by that count)."""
+    folder = Path(quant).parent / 'filter' / 'spikein'
+    matrix = folder / 'spikein_counts.tsv'
+    recorded = adapters.read_matrix(matrix, '\t')
+    out = {}
+    for sample in samples:
+        path = folder / 'bowtie' / '{}.hits'.format(sample)
+        if not path.is_file():
+            raise ValueError('{}: missing (temporary in the workflow); run `snakemake --notemp {}` in the project'.format(
+                path, path.relative_to(Path(quant).parents[3])))
+        seen, lengths = set(), collections.Counter()
+        with open(path) as fh:
+            for line in fh:
+                fields = line.rstrip('\n').split('\t')
+                if len(fields) < 5:
+                    raise ValueError('{}: not a bowtie alignment line: {!r}'.format(path, line[:80]))
+                if fields[0] not in seen:
+                    seen.add(fields[0])
+                    lengths[len(fields[4])] += 1
+        count = sum(row.get(sample, 0.0) for row in recorded.values())
+        if len(seen) != count:
+            raise ValueError('{}: {} reads, {:g} in {}'.format(path, len(seen), count, matrix))
+        out[sample] = lengths
+    return out
+
+
+def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
     """(rows of classes.tsv, rows of class_states.tsv, {method: Counts}, baseline, notes). A route whose files cannot
-    be read is left out with a note; the evaluation goes on."""
+    be read is left out with a note; the evaluation goes on. `native_spikeins`: the project's spike-ins are native
+    (filter.spikein.quantifier: native with sets listed, the caller's reading of its config, from which the baseline's
+    reads are chosen too): FILTER_SPIKEIN_ROUTES then get the filter's spike-in reads (filter_spikeins)."""
     tables = mirge3_tables(quant)  # the baseline too, also where miRge3 is not scored: its tables hold every filtered read
     counts, notes = {}, []
     for method in methods:
@@ -591,6 +647,20 @@ def summarize(quant, methods, samples, fastq=None):
             counts[method] = mirge3(quant, samples, tables) if method == 'mirge3' else PARSERS[method](quant, samples)
         except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
+    routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts] if native_spikeins else []
+    if routes:
+        try:
+            spikeins = filter_spikeins(quant, samples)
+        except (OSError, ValueError, IndexError, KeyError, csv.Error) as e:  # their spike-in reads would look unassigned
+            spikeins = None
+            notes.append('spike-in filter: not read ({}: {}); no unassigned reads for {}'.format(type(e).__name__, e, ', '.join(routes)))
+            for method in routes:
+                counts[method].unavailable['unassigned'] = 'not available (the spike-in filter\'s reads not read)'
+        for method in routes if spikeins else ():
+            for sample in samples:
+                for length, reads in spikeins[sample].items():
+                    counts[method].add(sample, unitas_ncrna.SPIKEIN, length, reads)
+                    counts[method].assigned[sample][length] += reads
     try:
         base, source = baseline(quant, samples, tables, fastq)
     except (OSError, ValueError, IndexError, csv.Error) as e:

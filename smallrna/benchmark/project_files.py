@@ -90,8 +90,8 @@ def filtered_fastq(project, sample, fail=_raise):
 def route_reads(project, sample, fail=_raise):
     """The reads the benchmark's routes read, as every route but UNITAS and miRge3 did in the workflow
     (rules/filter/cliptrim.smk, filtered_fastq_pattern): the spike-in prefilter's whenever filter.spikein.ref lists sets,
-    with either quantifier, otherwise the trimming route's. With native spike-ins the project's own routes do not read
-    the prefilter's reads, so its run leaves them only when asked for."""
+    with either quantifier, otherwise the trimming route's. With native spike-ins, of the project's own routes only
+    biocore 2.0 reads the prefilter's reads, so a run without it leaves them only when asked for."""
     filtered = Path(project) / FILTER_DIR
     name = '{}_R1.fastq'.format(sample)
     sets, quantifier = spikein_settings(project)
@@ -100,7 +100,7 @@ def route_reads(project, sample, fail=_raise):
     path = filtered / SPIKEIN_STAGE / name
     if not path.is_file():
         how = '`snakemake quant_all --notemp`' if quantifier == 'bowtie' else \
-            '`snakemake --notemp {}` (with native spike-ins the project\'s own routes do not read them)'.format(path.relative_to(project))
+            '`snakemake --notemp {}` (with native spike-ins only biocore 2.0 of the project\'s own routes reads them)'.format(path.relative_to(project))
         fail('no spike-in prefilter reads for {}: {}; run {} in the project'.format(sample, path, how))
     return path
 

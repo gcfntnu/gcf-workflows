@@ -27,8 +27,9 @@ delivery still comes from UNITAS.
 
 The reads are the filtered reads every step reads.
 The extended genome has no spike-in sequences, so with spike-in sets listed the spike-in filter counts the spike-in
-reads and removes them before the route (`filter.spikein.quantifier: bowtie`, the default); their counts are the
-filter's, the object's `spikein` modality with a `spike-in` class row (`exprs/spikein_counts.tsv`, #574). With `native` the route stops: it does not estimate spike-ins itself.
+reads and removes them before the route; their counts are the filter's, the object's `spikein` modality with a
+`spike-in` class row (`exprs/spikein_counts.tsv`, #574). That holds with either `filter.spikein.quantifier`: `native`
+only makes UNITAS count spike-ins itself.
 The route does not quantify contaminants: `filter.contaminants.quantifier: unitas` stops it.
 
 ## Counting

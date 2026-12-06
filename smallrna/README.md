@@ -88,7 +88,7 @@ What UNITAS does that the delivered tables inherit, and where the workflow's own
 
 ### Spike-in counts
 
-Spike-ins are a project setting: listing sets in `filter.spikein.ref` (gcfdb sets such as `ERCC92` and `smallrna_calibrators`, or a project FASTA) turns them on. By default (`filter.spikein.quantifier: bowtie`) bowtie counts each spike-in from exact, forward-strand matches over the whole read and removes those reads before every other step ([`spikein_bowtie.smk`](rules/filter/spikein_bowtie.smk)); a sample without reads after trimming gets zeros (#637). With `native`, UNITAS estimates the spike-ins itself from the reads that include them; biocore 2.0 always takes the filter's counts. Either way the counts are the route's object's `spikein` modality, with a `spike-in` class row ([MuData contract](docs/anndata-contract.md#7-the-spikein-modality), #574), delivered as `exprs/spikein_counts.tsv` and shown in MultiQC's General Statistics. Switching spike-ins off stops the workflow at load while an earlier run's spike-in outputs remain in `bfq/`.
+Spike-ins are a project setting: listing sets in `filter.spikein.ref` (gcfdb sets such as `ERCC92` and `smallrna_calibrators`, or a project FASTA) turns them on. By default (`filter.spikein.quantifier: bowtie`) bowtie counts each spike-in from exact, forward-strand matches over the whole read and removes those reads before every other step ([`spikein_bowtie.smk`](rules/filter/spikein_bowtie.smk)); a sample without reads after trimming gets zeros (#637). Both routes then hold the filter's counts, so they estimate spike-ins alike. With `native`, UNITAS estimates the spike-ins itself from the reads that include them; biocore 2.0 always takes the filter's counts. Either way the counts are the route's object's `spikein` modality, with a `spike-in` class row ([MuData contract](docs/anndata-contract.md#7-the-spikein-modality), #574), delivered as `exprs/spikein_counts.tsv` and shown in MultiQC's General Statistics. Switching spike-ins off stops the workflow at load while an earlier run's spike-in outputs remain in `bfq/`.
 
 ## Outputs in `bfq/`
 
@@ -130,7 +130,7 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 | `filter.trim.cutadapt` | Per kit (table above) | Kit entry |
 | `filter.trim.fastp.args` | None; required with the fastp route only | Project |
 | `filter.spikein.ref` | `null` (no spike-ins); spike-in sets or project FASTA paths, comma-separated | `smallrna.config` |
-| `filter.spikein.quantifier` | `bowtie`; or `native` | `smallrna.config` |
+| `filter.spikein.quantifier` | `bowtie` (the filter's counts, alike for both routes); or `native` (UNITAS counts them itself) | `smallrna.config` |
 | `filter.contaminants` | Off; `quantifier: unitas` adds the sequences to the UNITAS reference | `smallrna.config` |
 | `blockers` | `[]`; NEXTflex v4 only | Project |
 | `db.unitas.release`, `db.unitas.mirna_db`, `db.unitas.mirgenedb_release` | `05-12-2026`, `mirbase`, `05-12-2026-mirgenedb` | [main.config](../main.config) |

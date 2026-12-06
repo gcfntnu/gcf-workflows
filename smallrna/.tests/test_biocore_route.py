@@ -124,10 +124,18 @@ def test_biocore_stops_for_contaminants_left_to_unitas(tmp_path):
     assert returncode != 0 and 'quant.method: biocore does not quantify contaminants' in output
 
 
-def test_biocore_stops_for_spikeins_left_to_the_quantifier(tmp_path):
-    # the extended genome has no spike-ins: the route reads the reads after the spike-in filter, which counts them
-    returncode, output = dry_run(tmp_path, 'biocore', spikein(ref='smallrna_calibrators', quantifier='native'))
-    assert returncode != 0 and 'quant.method: biocore does not estimate spike-ins' in output
+def test_native_spikeins_leave_biocore_on_the_filters_reads_and_counts(tmp_path):
+    """#574: native concerns UNITAS alone. The extended genome has no spike-ins, so biocore 2.0 reads the reads after
+    the spike-in filter and its object takes the filter's counts, while UNITAS counts its own; both routes run side by
+    side (quant_all with both, as the benchmark's projects do)."""
+    returncode, output = dry_run(tmp_path, 'unitas,biocore', spikein(ref='smallrna_calibrators', quantifier='native'), printshell=True)
+    assert returncode == 0, output
+    collapse = [b for b in output.split('rule biocore_collapse:')[1:] if '/SR01/' in b.split('\n', 3)[2]]
+    assert collapse and '--fastq data/tmp/smallrna/filter/spikein/bowtie/SR01_R1.fastq ' in collapse[0]
+    biocore = rule_block(output, 'biocore_mudata')
+    assert '--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv' in biocore and '--spikein-prefiltered' in biocore
+    unitas = rule_block(output, 'unitas_mudata')
+    assert '--spikein-counts data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv' in unitas and '--spikein-prefiltered' not in unitas
 
 
 def test_biocore_with_spikeins_has_no_spikein_step_of_its_own(tmp_path):

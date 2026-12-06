@@ -9,10 +9,11 @@ relative to the working directory), e.g. synthetic non-human sequences added to 
 `filter.spikein.quantifier`, optional, says who estimates them, from the same sequences:
 - `bowtie` (default): a prefilter (rules/filter/spikein_bowtie.smk) counts each spike-in in the filtered reads and
   removes those reads, so every later step reads reads without spike-ins and none estimates them: UNITAS gets no
-  spike-in reference; the filter's counts are the route's spike-ins;
-- `native`: every quantifier that supports spike-ins estimates them itself from the reads with the spike-ins: UNITAS
-  adds them to its reference with `-refseq`, and its own counts are the route's spike-ins. The bowtie prefilter still
-  runs for the steps without spike-in support (miRTrace, STAR, FastQC). Setting it without sets stops the workflow.
+  spike-in reference; the filter's counts are the route's spike-ins, so both routes estimate them alike (#574);
+- `native`: UNITAS estimates them itself from the reads with the spike-ins, which it adds to its reference with
+  `-refseq`, and its own counts are its spike-ins. biocore 2.0, whose genome has no spike-in sequences, reads the
+  prefilter's reads and takes its counts either way; the prefilter also runs for the steps without spike-in support
+  (miRTrace, STAR, FastQC). Setting it without sets stops the workflow.
 The route's spike-ins are its MuData object's spikein modality, exported and delivered as exprs/spikein_counts.tsv (#574).
 Former settings stop the workflow: `skip` (no spike-ins is now an empty `filter.spikein.ref`), `unitas` (now `native`)
 and `filter.spikein.filter` (now implied by `bowtie`).

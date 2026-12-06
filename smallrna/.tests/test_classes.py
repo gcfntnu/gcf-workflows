@@ -110,6 +110,23 @@ def test_unitas_counts_classes_as_its_object(tmp_path):
         classes.unitas(tmp_path, ['S1'], skip={'x'})
 
 
+@pytest.mark.parametrize('native', [False, True])
+def test_unitas_spikein_row_of_the_filter_is_not_unitas_own(tmp_path, native):
+    """#574: with the bowtie spike-in filter (the default) the object's spike-in row holds the reads the filter removed
+    before UNITAS read the rest, so UNITAS's reads hold none of them and the check leaves that row out; with native
+    spike-ins the row is UNITAS's own and is checked. The run's totals tell which (#649 review: not the config)."""
+    unitas_project(tmp_path, {'S1': [(unitas_fixture.LET7, 10, ['let-7z-5p'])]}, {'miRNA': {'S1': 10}, 'spike-in': {'S1': 7}})
+    write(tmp_path / 'unitas/ncrna/totals.tsv', 'sample\tclass\tpart\tcount\nS1\tmiRNA\t\t10\n' + ('S1\tspike-in\t\t0\n' if native else ''))
+    if native:
+        with pytest.raises(ValueError, match='S1 spike-in: 0 reads from the read table, 7 in'):
+            classes.unitas(tmp_path, ['S1'])
+    else:
+        assert classes.unitas(tmp_path, ['S1']).classes['S1'] == {('miRNA', 22): 10}
+    (tmp_path / 'unitas/ncrna/totals.tsv').unlink()
+    with pytest.raises(OSError, match='totals.tsv'):  # summarize notes it; the evaluation goes on
+        classes.unitas(tmp_path, ['S1'])
+
+
 def mirge3_tables(tmp_path):
     header = 'Sequence,annotFlag,exact miRNA,hairpin miRNA,mature tRNA,primary tRNA,snoRNA,rRNA,ncrna others,mRNA,isomiR miRNA,S1,S2\n'
     write(tmp_path / 'mirge3/mapped.csv', header + f'{MIR21},1,hsa-miR-21-5p,,,,,,,,,10,4\n'
@@ -202,6 +219,48 @@ def test_biocore_shares_a_read_by_the_routes_rule_and_gives_its_class_counts(tmp
     assert classes.biocore(tmp_path, ['S1'], skip={SHARED}).classes['S1'] == {('miRNA', 22): 10, ('tRNA', 30): 6}  # decoy scoring: no check
     assert {c for (c, _), _ in out.classes['S1'].items()} <= set(classes.STATES['biocore'])
     assert all(classes.common(c) == c for c in classes.STATES['biocore'])  # the route's classes are the common ones
+
+
+@pytest.mark.parametrize('quantifier', ['native', 'bowtie'])
+def test_biocore_takes_the_spikein_filters_reads_by_length_with_native_spikeins(tmp_path, quantifier):
+    """#649 review: with native spike-ins the baseline holds the spike-in reads, which the bowtie filter removed before
+    biocore 2.0; they are its spike-in class (the filter's counts), by length from bowtie's alignments (one read per
+    name), not unassigned. With bowtie spike-ins the baseline has none of them either; nothing is added. Files that
+    cannot be read leave biocore's unassigned reads out, with a note (#649 review)."""
+    native = quantifier == 'native'  # the caller's reading of the project's config (benchmark.class_summary)
+    quant, spike = tmp_path / 'data/tmp/smallrna/quant', 'ACGT' * 6
+    biocore_assigned(quant / 'biocore/S1/assigned.tsv.gz', [(MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA')])
+    write(quant / 'biocore/class_counts.tsv', 'class\tS1\nmiRNA\t10\n')
+    reads = [MIR21] * 10 + [spike + 'AAAAAA'] * 2 + [spike]  # the trimmed reads: two 30 nt spike-in reads, one of 24 nt
+    fastq = write(tmp_path / 'S1.fastq', ''.join('@r{}\n{}\n+\n{}\n'.format(i, r, 'I' * len(r)) for i, r in enumerate(reads)))
+    filtered = tmp_path / 'data/tmp/smallrna/filter/spikein'
+    matrix = write(filtered / 'spikein_counts.tsv', 'spikein\tS1\nERCC-00002\t2\nERCC-00003\t0\n__ambiguous\t1\n')
+    line = '{}\t+\t{}\t0\t{}\tIIII\t0\t\n'
+    write(filtered / 'bowtie/S1.hits', line.format('r10', 'ERCC-00002', spike + 'AAAAAA') + line.format('r11', 'ERCC-00002', spike + 'AAAAAA')
+          + line.format('r12', 'ERCC-00002', spike) + line.format('r12', 'ERCC-00003', spike))  # r12 on both: one read
+    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+    spikeins = {(n, length): r for m, s, cls, n, length, r in rows if n == 'spike-in'}
+    unassigned = [row for row in rows if row[2] == 'unassigned']
+    if not native:
+        assert not spikeins and len(unassigned) == 2  # this test's baseline keeps them; a bowtie project's has none
+        return
+    assert spikeins == {('spike-in', 30): 2, ('spike-in', 24): 1} and not unassigned
+    assert ('biocore', 'S1', 'other', 'spike-in', 30, 2) in rows and ('biocore', 'other', 'reported') in states
+    good = matrix.read_text()
+    for text, message in (('spikein\tS1\nERCC-00002\t3\n__ambiguous\t1\n', '3 reads, 4 in'),  # not this run's alignments
+                          ('spikein\tS1\nERCC-00002\t' + '1' * (csv.field_size_limit() + 1) + '\n', 'field larger than field limit'),
+                          (None, 'spikein_counts.tsv')):  # missing: an error, not a project without spike-ins
+        matrix.unlink()
+        if text:
+            write(matrix, text)
+        rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+        assert any('spike-in filter: not read' in n and message in n for n in notes), notes
+        assert not [row for row in rows if row[2] == 'unassigned' or row[3] == 'spike-in'] and ('miRNA', 22) in counts['biocore'].classes['S1']
+        assert dict(((m, c), s) for m, c, s in states)[('biocore', 'unassigned')].startswith('not available')
+    write(matrix, good)
+    (filtered / 'bowtie/S1.hits').unlink()  # temporary in the workflow: made again by naming it
+    rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
+    assert any('S1.hits: missing' in n and '`snakemake --notemp data/tmp/smallrna/filter/spikein/bowtie/S1.hits`' in n for n in notes), notes
 
 
 def test_a_class_table_the_csv_module_cannot_read_leaves_the_route_out(tmp_path):
