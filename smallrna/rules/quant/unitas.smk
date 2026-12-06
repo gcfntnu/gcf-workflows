@@ -299,6 +299,8 @@ rule unitas_ncrna:
         counts = join(QUANT_INTERIM, 'unitas', 'ncrna', 'counts.tsv'),
         trf = join(QUANT_INTERIM, 'unitas', 'ncrna', 'trf.tsv'),
         totals = join(QUANT_INTERIM, 'unitas', 'ncrna', 'totals.tsv'),
+        # the class rows' and misc ncRNA families' reads by read length (#666)
+        lengths = join(QUANT_INTERIM, 'unitas', 'ncrna', 'lengths.tsv'),
         **({'spikeins': join(QUANT_INTERIM, 'unitas', 'ncrna', 'spikeins.tsv')} if SPIKEIN_NATIVE else {})
     params:
         script = src_gcf('scripts/unitas_ncrna.py'),
@@ -316,7 +318,8 @@ rule unitas_ncrna:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --classes {input.classes:q} '
         '--annotation-matrices {input.matrices:q} --summaries {input.summaries:q} '
-        '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q}' + \
+        '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q} '
+        '--lengths {output.lengths:q}' + \
         (' --spikein-sets {input.spikein_sets:q} --spikeins {output.spikeins:q}' if SPIKEIN_NATIVE else '')
 
 # UNITAS's low-complexity filter runs on every read before any annotation, and some matures are low-complexity sequences

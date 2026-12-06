@@ -289,6 +289,30 @@ rule biocore_tables:
         '--loci {input.loci:q} --loci-table {output.loci:q}'
 
 
+# The class rows' and misc ncRNA families' reads by read length (#666), by biocore_tables.py's sharing rule and checked
+# against its totals. A rule of its own: biocore_tables reads the temporary loci files, so a new output there would rerun
+# every project's assignment and alignments; this reads only the assignments.
+rule biocore_lengths:
+    input:
+        assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
+        features = lambda wildcards: biocore_references()['features'],
+        totals = rules.biocore_tables.output.totals
+    output:
+        join(BIOCORE_DIR, 'ncrna', 'lengths.tsv')
+    params:
+        script = src_gcf('scripts/biocore_lengths.py'),
+        samples = SAMPLES
+    resources:
+        mem_mb = 2000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_lengths.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
+        '--totals {input.totals:q} --lengths {output:q}'
+
+
 # The route's isomiRs as mirGFF3 (#628, scripts/biocore_mirgff3.py): each miRNA read with its shares from the tables'
 # rule (#554), placed on its matures' miRBase hairpins (scripts/mirgff3.py, as the UNITAS route's), with the miRNA
 # features and the miRNA reference of the MuData object. Stops when a sample's placed reads differ from its miRNA reads.

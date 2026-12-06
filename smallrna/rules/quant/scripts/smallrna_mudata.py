@@ -42,6 +42,7 @@ import pandas as pd
 import scipy.sparse as sp
 
 import mirgff3
+from rna_families import FAMILIES, FAMILY_NAMES, family  # noqa: F401 (the routes' copy too, #666)
 
 CONTRACT_VERSION = '0'
 # Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments, then `spikein`
@@ -1141,23 +1142,6 @@ def delivered_trf_counts(mdata):
     position = {n: i for i, n in enumerate(names)}
     group = sp.csr_matrix((np.ones(len(rows)), (np.arange(len(rows)), [position[r] for r in rows])), shape=(len(rows), len(names)))
     return (sp.csr_matrix(trf.X) @ group), pd.Index(names)
-
-
-# misc ncRNA families (#379) by gene name, the first match counting (case ignored): (row, name prefixes). Ensembl names
-# many of its Rfam-derived genes after the family (Y_RNA, 7SK, Metazoa_SRP).
-FAMILIES = (('Y_RNA', ('RNY', 'Y_RNA')), ('7SK', ('RN7SK', '7SK')), ('7SL', ('RN7S', 'Metazoa_SRP')), ('other', ()))
-FAMILY_NAMES = tuple(name for name, _ in FAMILIES)
-
-
-def family(name, gene_id='', y_rna_genes=()):
-    """The family of a misc ncRNA feature: Y RNA when its Ensembl gene (version dropped) is one of `y_rna_genes` (Y RNA
-    genes that Ensembl files under another biotype or without a symbol, which the class map moves to misc ncRNA:
-    rna_classes.Y_RNA_GENES), otherwise by its name's prefix, `other` without a match."""
-    if (gene_id or '').split('.', 1)[0] in y_rna_genes:
-        return FAMILY_NAMES[0]
-    upper = (name or '').upper()
-    return next((row for row, prefixes in FAMILIES if prefixes and upper.startswith(tuple(p.upper() for p in prefixes))),
-                FAMILY_NAMES[-1])
 
 
 def delivered_misc_rna_families(mdata):

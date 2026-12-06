@@ -7,23 +7,32 @@
     spikein_bowtie.py fasta SET.fa [SET.fa ...] > spikein.fa
         The configured sets as one bowtie reference: names cut at the first whitespace, sequences in upper case DNA
         (U to T). Fails on a name used twice, within or across sets.
-    spikein_bowtie.py counts --fasta spikein.fa --hits SAMPLE.hits --log SAMPLE.log > SAMPLE.tsv
+    spikein_bowtie.py counts --fasta spikein.fa --hits SAMPLE.hits --log SAMPLE.log [--lengths lengths/SAMPLE.tsv] > SAMPLE.tsv
         One table per sample: every spike-in of the reference in its order, with the reads matching it (0 if none),
         then `__ambiguous`, reads matching more than one spike-in. HITS is bowtie's default output with -a (every
         alignment; -k would cap alignment positions, not distinct spike-ins): one line per alignment (read name,
         strand, reference name, ...). Reads are told apart by name, so the table must add up to the reads bowtie's
         LOG reports with an alignment; it stops otherwise (e.g. a FASTQ that repeats a read name, #647 review). A
         sample bowtie did not run on (no reads, #637) has a log reporting 0 reads processed.
+        --lengths (#666): the same reads by their length (length, reads; lengths with reads, ascending), each read once,
+        at the length of its sequence in HITS; they add up to the table.
+    spikein_bowtie.py lengths lengths/SAMPLE.tsv [lengths/SAMPLE.tsv ...] > spikein_lengths.tsv
+        The samples' spike-in reads by length (named by the file name without .tsv) as the spike-in row of the
+        MuData writer's length input (#666, as unitas_ncrna.py --lengths): sample, kind (`class`), row (`spike-in`),
+        length, reads.
     spikein_bowtie.py matrix SAMPLE.tsv [SAMPLE.tsv ...] > spikein_counts.tsv
         The per-sample tables side by side, one column per sample (named by the file name without .tsv); fails when
         the tables do not list the same spike-ins.
 """
 import argparse
 import collections
+import os
 from pathlib import Path
 import sys
 
 AMBIGUOUS = '__ambiguous'
+SPIKEIN_ROW = 'spike-in'  # the spike-in class row of the routes' totals (unitas_ncrna.SPIKEIN)
+LENGTH_COLUMNS = ['sample', 'kind', 'row', 'length', 'reads']  # unitas_ncrna.LENGTH_COLUMNS
 
 
 def read_fasta(path):
@@ -57,14 +66,26 @@ def combine(paths):
     return records
 
 
-def count(names, hits):
-    """Reads per spike-in from bowtie's default output; a read matching several spike-ins counts as ambiguous."""
-    targets = collections.defaultdict(set)
+def alignments(hits):
+    """({read: {spike-in}}, {read: length}) of bowtie's default output (read name, strand, reference name, offset, read
+    sequence, ...); a read's length is that of its sequence."""
+    targets, lengths = collections.defaultdict(set), {}
     for line in hits:
         fields = line.rstrip('\n').split('\t')
-        if len(fields) < 4 or fields[1] != '+':
+        if len(fields) < 5 or fields[1] != '+':
             raise ValueError('not a forward-strand bowtie alignment line: {!r}'.format(line))
         targets[fields[0]].add(fields[2])
+        if lengths.setdefault(fields[0], len(fields[4])) != len(fields[4]):
+            raise ValueError('read {} has sequences of two lengths'.format(fields[0]))
+    return targets, lengths
+
+
+def count(names, hits):
+    """Reads per spike-in from bowtie's default output; a read matching several spike-ins counts as ambiguous."""
+    return tally(names, alignments(hits)[0])
+
+
+def tally(names, targets):
     counts = collections.Counter()
     for read, spikeins in targets.items():
         if len(spikeins) > 1:
@@ -75,6 +96,34 @@ def count(names, hits):
             raise ValueError('read {} matches {!r}, which is not in the spike-in reference'.format(read, name))
         counts[name] += 1
     return [(name, counts[name]) for name in list(names) + [AMBIGUOUS]]
+
+
+def length_counts(lengths):
+    """[(length, reads)] of {read: length}, ascending."""
+    return sorted(collections.Counter(lengths.values()).items())
+
+
+def read_lengths(path):
+    with open(path) as fh:
+        if fh.readline().rstrip('\n').split('\t') != ['length', 'reads']:
+            raise ValueError('{}: not a spike-in length table'.format(path))
+        return [(int(length), int(reads)) for length, reads in (line.rstrip('\n').split('\t') for line in fh)]
+
+
+def length_table(paths):
+    """The samples' length tables (named by file name without .tsv) as rows of LENGTH_COLUMNS."""
+    lines = ['\t'.join(LENGTH_COLUMNS)]
+    seen = set()
+    for path in paths:
+        name = Path(path).name
+        if not name.endswith('.tsv'):
+            raise ValueError('{}: a length table is named <sample>.tsv'.format(path))
+        sample = name[:-len('.tsv')]
+        if sample in seen:
+            raise ValueError('sample {} twice'.format(sample))
+        seen.add(sample)
+        lines += ['\t'.join([sample, 'class', SPIKEIN_ROW, str(length), str(reads)]) for length, reads in read_lengths(path) if reads]
+    return '\n'.join(lines) + '\n'
 
 
 def aligned_reads(path):
@@ -119,7 +168,9 @@ def main():
     counts_parser.add_argument('--fasta', required=True)
     counts_parser.add_argument('--hits', required=True)
     counts_parser.add_argument('--log', required=True, help="bowtie's log, for the reads it reports with an alignment")
+    counts_parser.add_argument('--lengths', help='the same reads by length (#666)')
     sub.add_parser('matrix').add_argument('tables', nargs='+')
+    sub.add_parser('lengths').add_argument('tables', nargs='+')
     args = parser.parse_args()
     try:
         if args.command == 'dna':
@@ -129,12 +180,19 @@ def main():
         elif args.command == 'counts':
             names = [name for name, _ in read_fasta(args.fasta)]
             with open(args.hits) as fh:
-                rows = count(names, fh)
+                targets, lengths = alignments(fh)
+            rows = tally(names, targets)
             counted, aligned = sum(n for _, n in rows), aligned_reads(args.log)
             if counted != aligned:
                 raise ValueError('{}: {} reads counted, but bowtie reports {} with an alignment ({}); does the FASTQ repeat '
                                  'a read name?'.format(args.hits, counted, aligned, args.log))
+            if args.lengths:
+                with open(args.lengths + '.tmp', 'w') as out:
+                    out.write('length\treads\n' + ''.join('{}\t{}\n'.format(length, n) for length, n in length_counts(lengths)))
+                os.replace(args.lengths + '.tmp', args.lengths)
             sys.stdout.write('spikein\tcount\n' + ''.join('{}\t{}\n'.format(name, n) for name, n in rows))
+        elif args.command == 'lengths':
+            sys.stdout.write(length_table(args.tables))
         else:
             sys.stdout.write(matrix(args.tables))
     except (OSError, ValueError, IndexError) as error:

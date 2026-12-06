@@ -1184,6 +1184,15 @@ def test_misc_ncrna_family_by_y_rna_gene_then_name_prefix(name, gene_id, expecte
     assert smallrna_mudata.family(name, gene_id, rna_classes.Y_RNA_GENES) == expected
 
 
+def test_the_export_and_the_routes_file_families_by_one_rule():
+    """#666: misc_rna_families.tsv and the routes' read lengths by family (unitas_ncrna.family_lengths, which
+    biocore_lengths.py uses too) take the one copy in rna_families.py, so their families agree at every length."""
+    import rna_families
+    import unitas_ncrna
+    assert smallrna_mudata.family is rna_families.family and smallrna_mudata.FAMILY_NAMES is rna_families.FAMILY_NAMES
+    assert unitas_ncrna.rna_families is rna_families
+
+
 # sheet values a reader could type: numbers, booleans, a missing-value word, a comparison, an exponent and a gap
 WRITTEN = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
 
