@@ -113,7 +113,7 @@ def test_route_outputs_of_the_earlier_layout_stop_the_benchmark(tmp_path, left, 
         if name != left:
             assert returncode == 0, output
     assert returncode != 0 and 'where they were before #659: {}.'.format(moved) in output, output
-    assert '`mv data/tmp/smallrna/quant/<route> data/tmp/smallrna/benchmark/<route>`' in output
+    assert '`mkdir -p data/tmp/smallrna/benchmark/benchmarks`' in output and '`mv data/tmp/smallrna/quant/<route> data/tmp/smallrna/benchmark/`' in output
 
 
 def test_the_spikein_quantifier_is_the_runs_from_unitas_settings_record(tmp_path):

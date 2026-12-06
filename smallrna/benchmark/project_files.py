@@ -82,11 +82,13 @@ def check_layout(project, fail=_raise):
     left += sorted(path for path in (quant / 'benchmarks').glob('*') if path.name.startswith(tuple(r + '_' for r in BENCHMARK_ROUTES)))
     if left:
         fail('benchmark route outputs under the production workflow\'s quant folder, where they were before #659: {}. '
-             'The benchmark reads and writes them under {} since: move them there (`mv {}/<route> {}/<route>`, and '
-             '`mv {}/benchmarks/<route>_* {}/benchmarks/`), or remove them and run benchmark_all again, after a dry run '
-             '(smallrna/benchmark/routes.md); evaluations written before stay as they are'.format(
+             'The benchmark reads and writes them under {} since. Remove them and run benchmark_all again (after a dry '
+             'run); or, only to evaluate them again as they are, move them there: `mkdir -p {}/benchmarks`, then '
+             '`mv {}/<route> {}/` and `mv {}/benchmarks/<route>_* {}/benchmarks/`, none onto a path already there. '
+             'Snakemake keeps no records of moved outputs, so it does not rerun them when a setting changes later '
+             '(smallrna/benchmark/routes.md). Evaluations written before stay as they are'.format(
                  ', '.join(str(path.relative_to(project)) for path in left[:4]) + (' and {} more'.format(len(left) - 4) if len(left) > 4 else ''),
-                 BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR))
+                 BENCHMARK_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR))
 
 
 def settings_record(project, route, fail=_raise):

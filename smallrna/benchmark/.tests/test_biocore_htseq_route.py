@@ -239,6 +239,10 @@ def test_human_route_annotates_with_the_pipelines_annotation_and_writes_ncrna_ta
     ncrna = rule_block(output, 'biocore_htseq_ncrna')
     assert 'ncrna --species hsa --annotated ' in ncrna and '/ncrna_types.tsv --features ' in ncrna
     assert f'join --key type --samples SR01 SR02 SR03 SR04 --tables {out}/SR01/ncrna_types.tsv' in rule_block(output, 'biocore_htseq_ncrna_types')
+    # their runtime files are the benchmark's own too (#659), as the mouse fixture of the ownership test can't show
+    bench = 'data/tmp/smallrna/benchmark/benchmarks'
+    assert f'benchmark: {bench}/biocore_htseq_ncrna/SR01.tsv' in output and f'benchmark: {bench}/biocore_htseq_ncrna_types.tsv' in output
+    assert 'data/tmp/smallrna/quant/' not in output
 
 
 def test_custom_reference_keeps_the_mirna_annotation_and_writes_no_ncrna_tables(tmp_path):

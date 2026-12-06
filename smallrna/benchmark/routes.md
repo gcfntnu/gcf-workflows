@@ -54,12 +54,17 @@ references are built in `EXT_DIR` by the benchmark's own gcfdb modules ([`gcfdb/
 gcfdb modules for Ensembl, miRBase and the UNITAS dumps.
 
 **Projects from before #659** have the routes' outputs under `data/tmp/smallrna/quant/<route>/` and their benchmark
-files under `quant/benchmarks/<route>_*`. The benchmark workflow and `evaluate` stop on them, naming the move, and read
-nothing from there. Move them (`mv data/tmp/smallrna/quant/<route> data/tmp/smallrna/benchmark/<route>` for each
-route, `mv data/tmp/smallrna/quant/benchmarks/<route>_* data/tmp/smallrna/benchmark/benchmarks/`) and dry-run
-`benchmark_all` before running it: Snakemake's records name the old paths, so check what it plans. Or remove them and
-run `benchmark_all` again. Evaluations written before stay as they are; only `evaluate` run again reads the moved
-outputs.
+files under `quant/benchmarks/<route>_*`. The benchmark workflow and `evaluate` stop on them, naming them, and read
+nothing from there. Evaluations written before stay as they are. Two ways on:
+
+- **Run the routes again** (the default): remove those outputs, dry-run `benchmark_all`, then run it.
+- **Move them**, only to evaluate the existing results again as they are:
+  `mkdir -p data/tmp/smallrna/benchmark/benchmarks`, then `mv data/tmp/smallrna/quant/<route> data/tmp/smallrna/benchmark/`
+  for each route and `mv data/tmp/smallrna/quant/benchmarks/<route>_* data/tmp/smallrna/benchmark/benchmarks/`, none
+  onto a path already there (a route folder moved onto an existing one ends up inside it).
+  Snakemake keeps its records of a job's settings by output path, so it has none for the moved outputs and does not
+  rerun them when a setting changes later; run the routes again before changing a setting. Each route's `settings.tsv`
+  and `reference.tsv` move with its counts, so `evaluate` still reports what they were counted with.
 
 **Shared references.** A missing reference is built into the project's `EXT_DIR`, the store the production workflow
 reads too: Ensembl, miRBase and the UNITAS dumps through the shared gcfdb modules, the routes' own references through
