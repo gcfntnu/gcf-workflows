@@ -1,9 +1,10 @@
 #!/usr/bin/env python
-"""The matures UNITAS's low-complexity filter removes, and the removed reads that fit them (#559).
+"""The matures UNITAS's low-complexity filter removes, and the removed reads that fit a mature (#559).
 
 UNITAS runs its low-complexity filter on every read before any annotation: a read it flags is counted as
 `low_complexity` and never reaches the miRNA search. Some matures are low-complexity sequences themselves (e.g.
-miR-574-5p, UGAGUGUGUGUGUGUGAGUGUGU), so their exact reads are missing from UNITAS's miRNA counts. The route keeps the
+miR-574-5p, UGAGUGUGUGUGUGUGAGUGUGU), so their exact reads are missing from UNITAS's miRNA counts; and some isomiRs of
+matures it keeps are removed (e.g. miR-214-3p trimmed by a base at each end, CAGCAGGCACAGACAGGCAG). The route keeps the
 filter, as UNITAS's defaults have it, and records what it removes instead; the counts are unchanged.
 
     unitas_low_complexity.py fastq --dump UNITAS_refdump_<organism> --organism <genus_species> > matures.fastq
@@ -16,14 +17,13 @@ filter, as UNITAS's defaults have it, and records what it removes instead; the c
 - table, from that run's annotation matrix (--filtered) and the samples' (--annotation-matrices, a sample per folder):
   - --matures: sequence, mirna_ids: the mature sequences UNITAS labelled low_complexity, with the mature features
     (unitas_mirgff3.features) of each sequence, comma-separated. Stops unless every mature sequence is in the matrix.
-  - --reads: the reads a sample's matrix labels low_complexity that fit one of those matures: placed on its hairpins
-    within the object's window (mirgff3.place), on the feature UNITAS would count the sequence's reads under
+  - --reads: the reads a sample's matrix labels low_complexity that fit a mature, removed or not: placed on its
+    hairpins within the object's window (mirgff3.place), on the feature UNITAS counts the mature's sequence under
     (`route_reads`). Columns READ_COLUMNS (the read, the feature, its placement and variant fields, mirgff3.fields;
     `hits`: the features the read fits), then the read's count per sample, in the order of --annotation-matrices.
     A read that fits several features has a row on each. The window is the object's, not UNITAS's miRNA search: a
-    repeat read can fit a repeat-rich mature without being its read, and an isomiR of a mature that is not itself
-    removed is not listed. Each distinct read is placed once; a substring test that every placed read passes (`pieces`)
-    spares the placement of the many that cannot fit.
+    repeat read can fit a repeat-rich mature without being its read. Each distinct read is placed once, only on the
+    matures it holds a piece of (`pieces`, an index of them): every read the placement places passes that test.
 """
 import argparse
 import collections
@@ -35,6 +35,7 @@ import mirgff3
 import unitas_mirgff3
 import unitas_ncrna
 
+UNPLACED_CACHE = 1 << 19  # reads placed on no mature, remembered across samples; cleared when full, to bound memory
 READ_COLUMNS = ('read', 'mirna', 'hairpin', 'start', 'end', 'iso_5p', 'iso_3p', 'iso_add3p', 'iso_add3p_nt', 'iso_snv',
                 'iso_snv_pos', 'iso_snv_region', 'iso_snv_ref', 'iso_snv_alt', 'variant', 'hits')
 MATURE_COLUMNS = ('sequence', 'mirna_ids')
@@ -76,14 +77,32 @@ def pieces(mature):
     return [core[a:b] for a, b in zip(cuts, cuts[1:])]
 
 
-def fits(read, targets):
-    """[(feature, Placement)] of the targets (feature, mature, {hairpin: sequence}, pieces) the read places on."""
+class Index:
+    """The targets, [(feature, mature, {hairpin: sequence})], by their pieces: the targets a read holds a piece of."""
+
+    def __init__(self, targets):
+        self.targets, self.by_piece = list(targets), collections.defaultdict(set)
+        for i, (_, mature, _) in enumerate(self.targets):
+            for part in pieces(mature):
+                self.by_piece[part].add(i)
+        self.lengths = sorted({len(p) for p in self.by_piece})
+
+    def candidates(self, read):
+        found = set()
+        for n in self.lengths:
+            for i in range(len(read) - n + 1):
+                found |= self.by_piece.get(read[i:i + n], set())
+        return sorted(found)
+
+
+def fits(read, index):
+    """[(feature, Placement)] of the index's targets the read places on, in the targets' order."""
     out = []
-    for key, mature, holders, parts in targets:
-        if any(part in read for part in parts):
-            placed = mirgff3.place(read, mature, holders)
-            if placed is not None:
-                out.append((key, placed))
+    for i in index.candidates(read):
+        key, mature, holders = index.targets[i]
+        placed = mirgff3.place(read, mature, holders)
+        if placed is not None:
+            out.append((key, placed))
     return out
 
 
@@ -94,7 +113,8 @@ def table(dump, organism, filtered, matrices, matures_out, reads_out):
     if missing:
         fail('{}: {} of the {} mature sequences are not in the matrix (e.g. {}); not a UNITAS run on the dump\'s matures'.format(
             filtered, len(missing), len(sequences), missing[0]))
-    flagged = [s for s, _ in low_complexity(filtered) if s in sequences]
+    removed = {s for s, _ in low_complexity(filtered)}
+    flagged = [s for s in sequences if s in removed]  # in the dump's order: the run's rows are tied at one read each
     _, hairpins = unitas_mirgff3.dump_hairpins(dump)
     feats, _ = unitas_mirgff3.features(unitas_mirgff3.dump_matures(dump, organism), hairpins)
     by_sequence = collections.defaultdict(list)
@@ -106,22 +126,26 @@ def table(dump, organism, filtered, matrices, matures_out, reads_out):
         writer.writerow(MATURE_COLUMNS)
         for seq in flagged:
             writer.writerow([seq, ','.join(by_sequence[seq])])
-    # the feature UNITAS counts each removed sequence's reads under (unitas.pl keeps the last name of a sequence)
-    targets = [(key, feats[key]['sequence'], {h: hairpins[h] for h in feats[key]['hairpins']}, pieces(feats[key]['sequence']))
-               for seq in flagged for key in by_sequence[seq] if feats[key]['route_reads']]
+    # every mature sequence, on the feature UNITAS counts its reads under (unitas.pl keeps the last name of a sequence)
+    index = Index((key, f['sequence'], {h: hairpins[h] for h in f['hairpins']})
+                  for key, f in feats.items() if f['kind'] == 'mature' and f['route_reads'])
     samples = [Path(m).parent.name for m in matrices]
     if len(set(samples)) != len(samples):
         fail('two annotation matrices of one sample folder: {}'.format(samples))
-    placements, unplaced, counts = {}, set(), collections.defaultdict(dict)  # each distinct read placed once
+    placements, unplaced, counts = {}, set(), collections.defaultdict(dict)  # each distinct read placed once, mostly
     for sample, path in zip(samples, matrices):
         for read, count in low_complexity(path):
             if read not in placements and read not in unplaced:
-                placed = fits(read, targets)
+                placed = fits(read, index)
                 if placed:
                     placements[read] = placed
                 else:
+                    if len(unplaced) >= UNPLACED_CACHE:
+                        unplaced.clear()
                     unplaced.add(read)
             if read in placements:
+                if sample in counts[read]:
+                    fail('{}: {} is on two rows; UNITAS collapses reads to one'.format(path, read))
                 counts[read][sample] = count
     rows = []
     for read in sorted(counts):

@@ -272,9 +272,11 @@ def run(base, tables, hairpin_table=None):
 
 # UNITAS's low-complexity filter (#559): the matures it removes, as UNITAS's run on one read per mature sequence labels
 # them (SAME, two matures' sequence, and miR-9001-5p's), and the reads it removed in each sample: SAME's own reads, SAME
-# with one more hairpin base, miR-9001-5p's in S2 only, and a repeat that fits no mature.
+# with one more hairpin base, miR-9001-5p's in S2 only, let-7z-5p one base shorter (an isomiR of a mature it keeps) in
+# S2, and a repeat that fits no mature.
 LOW_COMPLEXITY_MATURES = (SAME, H9001[12:34])
-LOW_COMPLEXITY_READS = {SAME: {'S1': 3, 'S2': 1}, SAME + H9003B[76]: {'S1': 2}, H9001[12:34]: {'S2': 2}, 'TG' * 11: {'S1': 4, 'S2': 4}}
+LOW_COMPLEXITY_READS = {SAME: {'S1': 3, 'S2': 1}, SAME + H9003B[76]: {'S1': 2}, H9001[12:34]: {'S2': 2}, LET7[:-1]: {'S2': 1},
+                        'TG' * 11: {'S1': 4, 'S2': 4}}
 
 
 def write_low_complexity(base, flagged=LOW_COMPLEXITY_MATURES, reads=None, samples=SAMPLES):

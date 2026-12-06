@@ -17,7 +17,7 @@ BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 
 BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
               'misc_rna_families')
 # The matures' genome loci (#556) with a miRBase reference: always for biocore 2.0, for UNITAS with a miRBase dump.
-# UNITAS: the reads its low-complexity filter removed that fit a mature it removes (#559).
+# UNITAS: the reads its low-complexity filter removed that fit a mature (#559).
 BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute', 'mirna_low_complexity') + tuple(UNITAS_EXPORT_LOCI),
                     'biocore': ('isomir_loci', 'mirna_loci')}
 # and with spike-ins, the reads per spike-in (#574)

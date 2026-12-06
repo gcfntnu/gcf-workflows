@@ -355,7 +355,8 @@ def test_the_object_flags_the_matures_the_filter_removes_and_holds_their_reads(b
     assert list(table.columns) == list(smallrna_mudata.LOW_COMPLEXITY_COLUMNS)
     assert sorted(table[['read', 'mirna', 'sample', 'count']].to_numpy().tolist()) == sorted([
         [H9001[12:34], 'miR-9001-5p', 'S2', 2.0], [SAME, 'miR-9003b-3p', 'S1', 3.0], [SAME, 'miR-9003b-3p', 'S2', 1.0],
-        [SAME + H9003B[76], 'miR-9003b-3p', 'S1', 2.0]])
+        [SAME + H9003B[76], 'miR-9003b-3p', 'S1', 2.0], [LET7[:-1], 'let-7z-5p', 'S2', 1.0]])
+    assert not flag['let-7z-5p']  # an isomiR the filter removed, of a mature it keeps
     assert table['start'].dtype == np.int64 and table['count'].dtype == np.float64
     result, out = export_cli(base / 'unitas.h5mu', tmp_path, mirna_low_complexity=True)
     assert result.returncode == 0, result.stderr
@@ -363,10 +364,12 @@ def test_the_object_flags_the_matures_the_filter_removes_and_holds_their_reads(b
     assert out['mir_features'].read_text().splitlines()[0].endswith('\tcounted_in\tlow_complexity')
 
 
-@pytest.mark.parametrize('flagged, reads', [((), None), (None, {})], ids=['no-mature-removed', 'no-read-fits'])
-def test_low_complexity_tables_without_rows_give_an_empty_table(tmp_path, flagged, reads):
+@pytest.mark.parametrize('flagged, reads, removed, rows', [((), {}, 0, 0), (None, {}, 3, 0), ((), None, 0, 5)],
+                         ids=['nothing-removed', 'no-read-fits', 'no-mature-removed'])
+def test_low_complexity_tables_without_rows_give_an_empty_table(tmp_path, flagged, reads, removed, rows):
     """A reference whose matures the filter keeps, or samples without removed reads that fit: the object has the flag
-    (all False, or set) and an empty table with its columns, valid when read back; the export writes the header."""
+    (all False, or set) and an empty table with its columns, valid when read back; the export writes the header. With
+    no mature removed, the reads that fit a mature are still listed."""
     files = inputs(tmp_path)
     args = {k: v for k, v in (('flagged', flagged), ('reads', reads)) if v is not None}
     filtered, matrices = write_low_complexity(tmp_path / 'empty', **args)
@@ -380,8 +383,8 @@ def test_low_complexity_tables_without_rows_give_an_empty_table(tmp_path, flagge
     mdata = mudata.read_h5mu(tmp_path / 'unitas.h5mu')
     assert smallrna_mudata.check(mdata) == []
     table = mdata.mod['mirna'].uns['low_complexity']
-    assert len(table) == 0 and list(table.columns) == list(smallrna_mudata.LOW_COMPLEXITY_COLUMNS)
-    assert int(mdata.mod['mirna'].var['low_complexity'].sum()) == (0 if flagged == () else 3)
+    assert len(table) == rows and list(table.columns) == list(smallrna_mudata.LOW_COMPLEXITY_COLUMNS)
+    assert int(mdata.mod['mirna'].var['low_complexity'].sum()) == removed
     result, out = export_cli(tmp_path / 'unitas.h5mu', tmp_path, mirna_low_complexity=True)
     assert result.returncode == 0, result.stderr
     assert out['mirna_low_complexity'].read_text() == (tmp_path / 'r.tsv').read_text()
@@ -393,7 +396,8 @@ def test_low_complexity_inputs_that_stop_the_build(tmp_path):
     text = matures.read_text(), reads.read_text()
     for change, message in ((lambda: matures.write_text(text[0].replace('miR-9001-5p', 'let-7z-5p')), 'or of another sequence'),
                             (lambda: matures.write_text(text[0].replace(',miR-9003b-3p', '')), "not listed: ['miR-9003b-3p']"),
-                            (lambda: reads.write_text(text[1].replace('\tmiR-9001-5p\t', '\tlet-7z-5p\t')), 'not a mature the filter removes'),
+                            (lambda: reads.write_text(text[1].replace('\tmiR-9003b-3p\t', '\tmiR-9003a-3p\t')), 'not a mature the route counts reads under'),
+                            (lambda: reads.write_text(text[1] + text[1].splitlines(True)[1]), 'has an earlier row'),
                             (lambda: reads.write_text(text[1].replace('\tS2\n', '\tS3\n', 1)), "the samples must be the object's"),
                             (lambda: reads.write_text(text[1].replace('\t3\t1\n', '\t3\tx\n')), 'counts must be non-negative numbers')):
         matures.write_text(text[0]), reads.write_text(text[1])
@@ -408,7 +412,7 @@ def test_low_complexity_inputs_that_stop_the_build(tmp_path):
 def test_the_removed_reads_table_is_read_by_position():
     """A sample may have the name of a column of the reads table."""
     import tempfile
-    mvar = pd.DataFrame({'kind': ['mature', 'arm'], 'sequence': ['ACGT', '']}, index=['m1', 'm1-arm'])
+    mvar = pd.DataFrame({'kind': ['mature', 'arm'], 'sequence': ['ACGT', ''], 'counted_in': ['all', 'all_forms']}, index=['m1', 'm1-arm'])
     with tempfile.TemporaryDirectory() as tmp:
         matures, reads = Path(tmp) / 'm.tsv', Path(tmp) / 'r.tsv'
         matures.write_text('sequence\tmirna_ids\nACGT\tm1\n')
@@ -433,15 +437,18 @@ def removed(mdata, change):
     (lambda m: set_var(m, 'mirna', 'low_complexity', m.mod['mirna'].var['low_complexity'].astype(str)), 'must be Boolean'),
     (lambda m: set_var(m, 'mirna', 'low_complexity', (m.mod['mirna'].var['kind'] == 'arm').to_numpy() | m.mod['mirna'].var['low_complexity'].to_numpy()),
      'flags matures only'),
-    (lambda m: set_var(m, 'mirna', 'low_complexity', m.mod['mirna'].var_names.isin(['miR-9003a-3p', 'miR-9003b-3p'])),
-     "names features var['low_complexity'] does not flag: ['miR-9001-5p']"),
+    (lambda m: removed(m, lambda t: t.assign(mirna=t['mirna'].replace('miR-9003b-3p', 'miR-9003a-3p'))),
+     "must name matures the route counts reads under (counted_in all): ['miR-9003a-3p']"),
     (lambda m: removed(m, lambda t: t.drop(columns='hits')), "must be a table of read, mirna"),
     (lambda m: removed(m, lambda t: t.assign(sample='S3')), 'names samples the object lacks'),
     (lambda m: removed(m, lambda t: t.assign(count=same_in_s1(t, 0.0))), 'counts must be positive numbers'),
     (lambda m: removed(m, lambda t: pd.concat([t, t.iloc[:1]], ignore_index=True)), 'one row per read, feature and sample'),
-    (lambda m: removed(m, lambda t: pd.concat([t, t.iloc[:1].assign(mirna='miR-9003b-3p', count=1.0)], ignore_index=True)),
+    (lambda m: removed(m, lambda t: pd.concat([t, t.iloc[:1].assign(mirna='miR-9001-5p' if t['mirna'].iloc[0] != 'miR-9001-5p' else 'miR-9003b-3p',
+                                                                     count=t['count'].iloc[0] + 0.5)], ignore_index=True)),
      'one count per read and sample'),
     (lambda m: removed(m, lambda t: t.assign(count=same_in_s1(t, 9.0))), "more reads than the classes' low_complexity row in ['S1']"),
+    (lambda m: removed(m, lambda t: t.assign(end=np.where((t['read'] == SAME) & (t['sample'] == 'S2'), t['end'] + 1, t['end']))),
+     'must place a read on a feature one way in every sample'),
 ])
 def test_each_low_complexity_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)

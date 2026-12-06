@@ -80,8 +80,9 @@ COUNTED_BY = ('route', 'spike-in filter')
 VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS, 'spikein': SPIKEIN_COLUMNS}
 # mod['mirna'] of a route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559):
 # var['low_complexity'], whether the filter removes the mature's own sequence, and uns['low_complexity'], the removed reads
-# that fit those matures (placed as mirgff3.place, which is the object's window, not the route's miRNA search), a row per
-# read, feature and sample with reads. The name of the var column and uns key is also the class row of those reads.
+# that fit a mature, removed or not (placed as mirgff3.place, which is the object's window, not the route's miRNA search),
+# a row per read, counted mature and sample with reads. The name of the var column and uns key is also the class row of
+# those reads.
 LOW_COMPLEXITY = 'low_complexity'
 LOW_COMPLEXITY_READS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'iso_5p': int, 'iso_3p': int,
                         'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int, 'iso_snv_region': str,
@@ -179,9 +180,9 @@ def read_mirna_loci(path):
 def read_low_complexity(matures, reads, mvar, samples):
     """(var['low_complexity'], uns['low_complexity']) of mod['mirna'] from unitas_low_complexity.py's tables (#559): the
     mature sequences the route's filter removes, with their features (`sequence`, `mirna_ids`), and the removed reads that
-    fit them (LOW_COMPLEXITY_READS, then a count per sample, read by position: a sample may have a column's name).
-    Stops on a feature the miRNA features lack or of another sequence, a read on a feature not flagged, other samples
-    than the object's, and counts that are not non-negative numbers."""
+    fit a mature (LOW_COMPLEXITY_READS, then a count per sample, read by position: a sample may have a column's name).
+    Stops on a feature the miRNA features lack or of another sequence, a read on a feature that is not a counted mature,
+    a read and feature on two rows, other samples than the object's, and counts that are not non-negative numbers."""
     table = read_v1(matures, ('sequence', 'mirna_ids'))
     kinds, sequences = mvar['kind'].astype(str), mvar['sequence'].astype(str)
     listed = set()
@@ -206,10 +207,13 @@ def read_low_complexity(matures, reads, mvar, samples):
     if ragged:
         fail('{}: line {} has {} fields, the header has {}'.format(reads, ragged, len(rows[ragged - 1]), len(rows[0])))
     column = {sample: n + header.index(sample) for sample in samples}
-    flagged, out = set(mvar.index[flag]), []
+    counted, out, pairs = set(mvar.index[((kinds == 'mature') & (mvar['counted_in'].astype(str) == 'all')).to_numpy()]), [], set()
     for i, row in enumerate(rows[1:], 2):
-        if row[1] not in flagged:
-            fail('{}: line {}: {} is not a mature the filter removes'.format(reads, i, row[1]))
+        if row[1] not in counted:
+            fail('{}: line {}: {} is not a mature the route counts reads under'.format(reads, i, row[1]))
+        if (row[0], row[1]) in pairs:
+            fail('{}: line {}: read {} on {} has an earlier row'.format(reads, i, row[0], row[1]))
+        pairs.add((row[0], row[1]))
         for sample in samples:
             try:
                 count = float(row[column[sample]])
@@ -637,9 +641,9 @@ def level_errors(mdata):
 
 def low_complexity_errors(mdata):
     """The contract's rules for mod['mirna'].var['low_complexity'] and uns['low_complexity'] (#559): both or neither;
-    a Boolean flag on matures only; the table's columns, its features flagged, its samples the object's, its counts
-    positive and one per read and sample; per sample, the distinct reads add up to at most the classes'
-    low_complexity row."""
+    a Boolean flag on matures only; the table's columns, its features counted matures, its samples the object's, its counts
+    positive and one per read and sample, one placement per read and feature; per sample, the distinct reads add up to
+    at most the classes' low_complexity row."""
     mirna, classes = mdata.mod['mirna'], mdata.mod['classes']
     flag, table = mirna.var.get(LOW_COMPLEXITY), mirna.uns.get(LOW_COMPLEXITY)
     if flag is None and table is None:
@@ -656,9 +660,10 @@ def low_complexity_errors(mdata):
     if table.isna().any().any():
         return errors + ["mirna: uns['low_complexity'] has missing values"]
     names, samples = table['mirna'].astype(str), table['sample'].astype(str)
-    if not set(names) <= set(mirna.var_names[flag.to_numpy()]):
-        errors.append("mirna: uns['low_complexity'] names features var['low_complexity'] does not flag: {}".format(
-            sorted(set(names) - set(mirna.var_names[flag.to_numpy()]))[:5]))
+    counted = set(mirna.var_names[((mirna.var['kind'].astype(str) == 'mature') & (mirna.var['counted_in'].astype(str) == 'all')).to_numpy()])
+    if not set(names) <= counted:
+        errors.append("mirna: uns['low_complexity'] must name matures the route counts reads under (counted_in all): {}".format(
+            sorted(set(names) - counted)[:5]))
     if not set(samples) <= set(mdata.obs_names):
         errors.append("mirna: uns['low_complexity'] names samples the object lacks")
     counts = pd.to_numeric(table['count'], errors='coerce').to_numpy(dtype=float)
@@ -667,6 +672,8 @@ def low_complexity_errors(mdata):
     keys = pd.DataFrame({'read': table['read'].astype(str), 'mirna': names, 'sample': samples, 'count': counts})
     if keys.duplicated(['read', 'mirna', 'sample']).any() or (keys.groupby(['read', 'sample'])['count'].nunique() > 1).any():
         errors.append("mirna: uns['low_complexity'] must have one row per read, feature and sample, and one count per read and sample")
+    if table[list(LOW_COMPLEXITY_READS)].astype(str).drop_duplicates().duplicated(['read', 'mirna']).any():
+        errors.append("mirna: uns['low_complexity'] must place a read on a feature one way in every sample")
     rows = np.flatnonzero((classes.var['class'].astype(str) == LOW_COMPLEXITY).to_numpy())
     if len(rows) != 1:
         return errors + ["mirna: uns['low_complexity'] needs the classes' low_complexity row"]
@@ -1226,7 +1233,7 @@ def main(argv=None):
     b.add_argument('--spikein-prefiltered', action='store_true',
                    help="the spike-ins were counted and removed before the route, whose totals lack them")
     b.add_argument('--low-complexity-matures', help="the matures the route's low-complexity filter removes (unitas_low_complexity.py), with the next")
-    b.add_argument('--low-complexity-reads', help='the removed reads that fit them (unitas_low_complexity.py)')
+    b.add_argument('--low-complexity-reads', help='the removed reads that fit a mature (unitas_low_complexity.py)')
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')

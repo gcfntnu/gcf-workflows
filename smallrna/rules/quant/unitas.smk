@@ -322,7 +322,8 @@ rule unitas_ncrna:
 # UNITAS's low-complexity filter runs on every read before any annotation, and some matures are low-complexity sequences
 # themselves (e.g. miR-574-5p), so their reads count as low_complexity, not miRNA. The route keeps the filter, as UNITAS's
 # defaults have it, and records what it removes (#559): UNITAS runs on one read per mature sequence of the dump to tell
-# which matures the filter removes, and unitas_low_complexity.py lists them and the samples' removed reads that fit them.
+# which matures the filter removes, and unitas_low_complexity.py lists them and the samples' removed reads that fit a
+# mature, removed or not (the filter also removes some isomiRs of matures it keeps).
 # The object flags those matures and holds the reads (mod['mirna'].var and uns['low_complexity']); counts are unchanged.
 rule unitas_low_complexity_fastq:
     input:
@@ -445,7 +446,7 @@ rule unitas_mudata:
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
 # counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the
 # ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
-# The reads UNITAS's low-complexity filter removed that fit a mature it removes (#559). UNITAS's own tables
+# The reads UNITAS's low-complexity filter removed that fit a mature (#559). UNITAS's own tables
 # (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output. With a miRBase dump also
 # the matures' genome loci (#556); a MirGeneDB object has none. With spike-ins the reads per spike-in (#574).
 UNITAS_EXPORT_LOCI = {'mirna_loci': join(QUANT_INTERIM, 'unitas', 'export', 'mirna_loci.tsv')} if UNITAS_MIRNA_DB == 'mirbase' else {}
