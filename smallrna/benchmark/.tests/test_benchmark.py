@@ -3522,20 +3522,26 @@ def test_evaluate_de_within_each_lab_stops_before_writing(tmp_path, case, messag
     assert {name: (bench / name).read_text() for name in names} == before
 
 
-# Three of the checks (#657): no results, results from other inputs, and a table that is not the one recorded.
+# Four of the checks (#657): no results, a record of other inputs, a table that is not the one recorded, and the
+# route's counts changed after a fit whose inputs, record and table still agree.
 @pytest.mark.parametrize('case, message', [
     ('no results', 'no results.tsv or record.tsv'),
     ('other inputs', 'comes from other inputs or another de.R (counts)'),
     ('other results', 'is not the table de.R recorded'),
+    ('new counts', 'comes from other inputs or another de.R (counts, library_sizes)'),
 ])
 def test_evaluate_de_stops_early(tmp_path, case, message):
     project = de_project(tmp_path)
     bench = project / 'benchmark'
     assert evaluate_cmd(project).returncode == 0
-    if case in ('other inputs', 'other results'):
+    if case in ('other inputs', 'other results', 'new counts'):
         de_outputs(project, DE_FITS, {'other inputs': lambda r: r.update(md5_counts='0' * 32)}.get(case))
     if case == 'other results':  # an older table beside the current record, e.g. after a partial restore
         write(bench / 'de/results.tsv', (bench / 'de/results.tsv').read_text().replace('\t1.8\t', '\t2.8\t'))
+    if case == 'new counts':  # the method's counts changed after de.smk ran
+        write(project / 'data/tmp/smallrna/benchmark/mirge3/miR.Counts.csv',
+              'miRNA,A1,A2,B1,B2\nhsa-miR-1-3p,9,9,2,2\nhsa-miR-199a-3p,4,5,4,5\nhsa-miR-21-5p,1,1,8,9\n')
+        isomir_outputs(project / 'data/tmp/smallrna/quant', DE_SEQUENCES)  # the same run's isomiR table
     names = ['metrics.tsv', 'report.md', 'evaluation.json', 'common.tsv', 'per_sequence.tsv', 'filter_stages.tsv'] + \
         ['de/input/' + name for name in de.INPUTS]
     before = {name: (bench / name).read_text() for name in names}

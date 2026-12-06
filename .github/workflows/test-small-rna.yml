@@ -1,6 +1,7 @@
-# Small RNA's production tests (#657): the workflow, its object and report, the independent DE entry's dry runs, and the
-# benchmark's contract tests (what it reads from production, and where its code must agree with production's). The
-# benchmark's own tests are in test-small-rna-benchmark.yml. A change runs this workflow unless every file it touches is
+# Small RNA's production tests (#657): the workflow, its object and report, the independent DE entry's dry runs
+# (smallrna/analysis/.tests), and the benchmark's contract with production: what it reads from a project, where its code
+# must agree with production's, and that it still loads and plans its routes on the test project. The benchmark's own
+# tests are in test-small-rna-benchmark.yml. A change runs this workflow unless every file it touches is
 # another workflow's, the benchmark's (contract tests aside), documentation or another CI file.
 
 name: Test small-rna
@@ -52,7 +53,7 @@ jobs:
 
     steps:
     - uses: actions/checkout@v2
-    - name: Check that this workflow names every small-RNA test file (the benchmark's run as a folder in test-small-rna-benchmark.yml)
+    - name: Check that this workflow names every small-RNA test file (the analysis entry's run as a folder below, the benchmark's in test-small-rna-benchmark.yml)
       run: |
         missing=0
         for f in smallrna/.tests/test_*.py; do
@@ -92,13 +93,17 @@ jobs:
     - name: Test quant.method selection, route guards, UNITAS and biocore 2.0, delivery, references and spike-ins
       run: python -m pytest -q -n auto smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_unitas_low_complexity.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_bfq_route.py smallrna/.tests/test_unitas_tables.py smallrna/.tests/test_unitas_feature_counts.py smallrna/.tests/test_rna_classes.py smallrna/.tests/test_unitas_ncrna.py smallrna/.tests/test_unitas_reference.py smallrna/.tests/test_unitas_modifications.py smallrna/.tests/test_report_figures.py smallrna/.tests/test_kit_metadata.py smallrna/.tests/test_spikein_bowtie.py smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py smallrna/.tests/test_mirna_loci.py smallrna/.tests/test_unitas_mirtop.py gcfdb/.tests/test_mirbase_place.py gcfdb/.tests/test_gtrnadb_genome.py gcfdb/.tests/test_rdna_genome.py gcfdb/.tests/test_extended_genome.py gcfdb/.tests/test_extended_features.py smallrna/.tests/test_biocore_assign.py smallrna/.tests/test_biocore_route.py
     - name: Test the differential-expression analysis entry (dry runs; the engine tests need R and are skipped)
-      run: python -m pytest -q -rs smallrna/.tests/test_de.py
+      run: python -m pytest -q -rs smallrna/analysis/.tests
     - name: Dry run multiqc_report
       working-directory: ./smallrna/.tests
       run: |
         snakemake -n -p --cores 1 multiqc_report
     - name: Test the benchmark's contract with production (what it reads from a project, and where its code must agree)
       run: python -m pytest -q -n auto smallrna/benchmark/.tests/test_project_files.py smallrna/benchmark/.tests/test_production_agreement.py
+    - name: Dry run the small-RNA benchmark workflow on the test project (it loads production's configuration, gcfdb modules and test fixture)
+      run: |
+        python smallrna/benchmark/.tests/bench_fixture.py "$RUNNER_TEMP/benchmark-project"
+        snakemake -n -p --cores 1 -s smallrna/benchmark/benchmark.smk -d "$RUNNER_TEMP/benchmark-project" benchmark_all
 
   anndata-regression:
     runs-on: ubuntu-latest

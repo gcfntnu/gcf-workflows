@@ -229,15 +229,19 @@ def test_disabling_spikeins_with_earlier_outputs_stops_at_load(tmp_path):
     assert returncode == 0, output
     assert 'spikein_bowtie' not in output and 'spikein_mqc' not in output
 
-# Four of the checks (#657): a retired name, a quantifier without sets, a set that is neither gcfdb's nor a file, and a
-# FASTA record that is not a sequence. Each case pays a full dry run.
+# Six of the checks (#657): a retired name, the retired filter key even when false, a quantifier without sets, a set that
+# is neither gcfdb's nor a file, and the two checks of a FASTA record (bases other than a sequence's, no sequence). Each
+# case pays a full dry run.
 @pytest.mark.parametrize('spikein_config, message', [
     ({'quantifier': 'unitas', 'ref': 'ERCC92'}, 'filter.spikein.quantifier: unitas is now called native'),
+    ({'quantifier': 'native', 'ref': 'ERCC92', 'filter': False}, 'filter.spikein.filter is no longer used'),
     ({'quantifier': 'native', 'ref': None}, 'filter.spikein.quantifier is native but filter.spikein.ref lists no spike-in sets'),
     ({'quantifier': 'bowtie', 'ref': 'missing.fa'}, "'missing.fa' is neither a gcfdb spike-in set"),
-    ({'quantifier': 'bowtie', 'ref': 'bad.fa'}, "record 'Syn1' has bases other than A/C/G/T/U")])
+    ({'quantifier': 'bowtie', 'ref': 'bad.fa'}, "record 'Syn1' has bases other than A/C/G/T/U"),
+    ({'quantifier': 'bowtie', 'ref': 'empty.fa'}, "record 'Syn2' has no sequence")])
 def test_invalid_spikein_settings_stop_at_load(tmp_path, spikein_config, message):
     (tmp_path / 'bad.fa').write_text('>Syn1\nACGTNNACGT\n')
+    (tmp_path / 'empty.fa').write_text('>Syn1\nACGT\n>Syn2\n')
     returncode, output = dry_run(tmp_path, 'unitas', spikein_settings(**spikein_config))
     assert returncode != 0 and message in output, output[-2000:]
 
