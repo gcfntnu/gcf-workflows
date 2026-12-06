@@ -101,17 +101,20 @@ def test_identical_hairpins_in_separate_rows_share_mirbases_place(tmp_path):
 
 
 def test_rows_inside_two_overlapping_loci_of_a_repeat_go_to_the_place_every_locus_has(tmp_path):
-    """#642 review: two loci of a tandem-repeat hairpin overlap by its period and the mature repeats at that period, so
-    each of the placement's rows (Derives_from the bare accession) fits both loci; each locus takes the row at the place
-    the mature has in both."""
+    """#642 reviews: two loci of a tandem-repeat hairpin overlap by its period and the mature repeats at that period, so
+    each of the placement's rows (Derives_from the bare accession) fits both loci: places 8 and 12 in the first, 4 and 8
+    in the second. Each locus takes the row at the place the mature has in both, 8, and so does an identical hairpin
+    without rows of the mature."""
     hairpin, mature = 'ACGT' * 7, 'ACGTAC'
     (tmp_path / 'features.tsv').write_text('mirna_id\tkind\tsequence\thairpins\tmirbase_accession\n'
-                                           'x\tmature\t{}\th\tMIMAT9\n'.format(mature))
-    (tmp_path / 'hairpins.tsv').write_text('hairpin\tsequence\tmirbase_hairpins\thairpin_accessions\nh\t{}\th\tMI91\n'.format(hairpin))
+                                           'x\tmature\t{}\th,h2\tMIMAT9\n'.format(mature))
+    (tmp_path / 'hairpins.tsv').write_text('hairpin\tsequence\tmirbase_hairpins\thairpin_accessions\n'
+                                           'h\t{0}\th\tMI91\nh2\t{0}\th2\tMI92\n'.format(hairpin))
     locus = 'chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias=MI91;Name=h\n'
     row = 'chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID={};Alias=MIMAT9;Name=x;Derives_from=MI91\n'
     (tmp_path / 'genome.gff3').write_text('##gff-version 3\n# genome-build-id: GRCm39\n' + locus.format(1000, 1027, 'MI91') +
-                                          row.format(1008, 1013, 'MIMAT9') + locus.format(1004, 1031, 'MI91_2') + row.format(1012, 1017, 'MIMAT9_1'))
+                                          row.format(1008, 1013, 'MIMAT9') + locus.format(1004, 1031, 'MI91_2') + row.format(1012, 1017, 'MIMAT9_1') +
+                                          'chr1\t.\tmiRNA_primary_transcript\t5000\t5027\t.\t+\t.\tID=MI92;Alias=MI92;Name=h2\n')
     (tmp_path / 'genes.gtf').write_text('#!genome-version GRCm39\n1\tensembl\tgene\t1\t100\t.\t+\t.\tgene_id "G1"; gene_biotype "lncRNA";\n')
     result = subprocess.run([sys.executable, str(Path(mirna_loci.__file__)), '--features', str(tmp_path / 'features.tsv'),
                              '--hairpin-table', str(tmp_path / 'hairpins.tsv'), '--gff', str(tmp_path / 'genome.gff3'),
@@ -119,7 +122,7 @@ def test_rows_inside_two_overlapping_loci_of_a_repeat_go_to_the_place_every_locu
                             capture_output=True, text=True)
     assert result.returncode == 0, result.stderr
     assert sorted((r['hairpin_start'], r['start'], r['span_from']) for r in read_loci(tmp_path / 'out.tsv')) == [
-        ('1000', '1008', 'annotation'), ('1004', '1012', 'annotation')]
+        ('1000', '1008', 'annotation'), ('1004', '1012', 'annotation'), ('5000', '5008', 'hairpin_sequence')]
 
 
 @pytest.mark.parametrize('parent', ['MI9000001', 'MI9000001_2'])

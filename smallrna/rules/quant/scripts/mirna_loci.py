@@ -145,6 +145,26 @@ def annotated_spans(annotated, mature, accession, locus, sequence, hairpin):
             and hairpin[offset(locus, start, end):][:len(sequence)] == sequence]
 
 
+def resolved_spans(annotated, feature, accession, loci, sequence, genes):
+    """[(locus, spans)] of one miRBase hairpin's loci: miRBase's rows of the mature in each (annotated_spans). Where
+    several fit one locus (a row inside two overlapping loci of a repeat; the rat placement's rows name the bare
+    accession), the one at the place the mature has in every locus with rows of it; else stop (#642 reviews)."""
+    spans_of = [(locus, annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], sequence))
+                for locus in loci.get(accession, [])]
+    places = [{offset(locus, *span) for span in spans} for locus, spans in spans_of if spans]
+    common = set.intersection(*places) if places else set()
+    out = []
+    for locus, spans in spans_of:
+        if len(spans) > 1:
+            settled = [span for span in spans if offset(locus, *span) in common]
+            if len(settled) != 1:
+                fail('{}: {} rows in the locus {}:{}-{} of {}'.format(feature['mirna_id'], len(spans), genome_name(locus['seqid'], genes),
+                                                                      locus['start'], locus['end'], accession))
+            spans = settled
+        out.append((locus, spans))
+    return out
+
+
 def sequence_offset(feature, hairpin, sequence, known):
     """The mature's 0-based place in the hairpin's sequence, for a locus where miRBase has no row of it: where miRBase
     annotates it on a hairpin of the same sequence (`known`); else its only place in the sequence; else, of several
@@ -205,24 +225,12 @@ def main(argv=None):
             if not row['hairpin_accessions']:
                 fail('{}: hairpin {} has no miRBase hairpins (a MirGeneDB reference?)'.format(feature['mirna_id'], hairpin))
             pairs = list(zip(items(row['mirbase_hairpins']), items(row['hairpin_accessions'])))
-            # the mature's places in the identical hairpins where miRBase annotates it
-            known = {offset(locus, start, end) for accession in sorted(holders[row['sequence']]) for locus in loci.get(accession, [])
-                     for start, end in annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], row['sequence'])}
+            # the mature's places in the identical hairpins where miRBase annotates it, after overlapping loci are resolved
+            known = {offset(locus, *spans[0]) for accession in sorted(holders[row['sequence']])
+                     for locus, spans in resolved_spans(annotated, feature, accession, loci, row['sequence'], genes) if spans}
             for name, accession in pairs:
-                spans_of = [(locus, annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], row['sequence']))
-                            for locus in loci.get(accession, [])]
-                # the places the mature has in every locus with rows of it: a row inside two overlapping loci of a repeat
-                # (the rat placement's rows name the bare accession) fits both (#642 review)
-                common = set.intersection(*({offset(locus, *span) for span in spans} for locus, spans in spans_of if spans)) \
-                    if any(spans for _, spans in spans_of) else set()
-                for locus, spans in spans_of:
+                for locus, spans in resolved_spans(annotated, feature, accession, loci, row['sequence'], genes):
                     chromosome = genome_name(locus['seqid'], genes)
-                    if len(spans) > 1:
-                        settled = [span for span in spans if offset(locus, *span) in common]
-                        if len(settled) != 1:
-                            fail('{}: {} rows in the locus {}:{}-{} of {}'.format(feature['mirna_id'], len(spans), chromosome,
-                                                                                  locus['start'], locus['end'], accession))
-                        spans = settled
                     if spans:
                         (start, end), span_from = spans[0], 'annotation'
                     else:
