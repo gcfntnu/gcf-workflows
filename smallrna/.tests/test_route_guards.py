@@ -390,3 +390,6 @@ def test_rat_placement_stops_for_another_mirbase_release(tmp_path):
     returncode, output = dry_run(tmp_path, rat_mirbase_22, target='mirbase_genome_gff')
     assert returncode != 0
     assert "checked for miRBase 23.1 only, got db.mirbase.release '22'" in output
+    # the matures' genome loci need the placement, so a rat project on release 22 stops when its delivery is planned (#642 review)
+    returncode, output = dry_run(tmp_path / 'delivery', rat_mirbase_22)
+    assert returncode != 0 and "checked for miRBase 23.1 only, got db.mirbase.release '22'" in output
