@@ -195,8 +195,8 @@ How things are done now. Paths stay as they are until the issue named changes th
   - Independent analyses are entry files in `<workflow>/analysis/`, with their defaults files beside them.
   - Their shared Snakemake helpers are in `common/models.smk`.
   - The small-RNA benchmark is in `smallrna/benchmark/`.
-- **Running an analysis** follows [models.md](models.md#running-an-analysis): an entry includes the project's own
-  `Snakefile` (for small RNA, #656 changes this).
+- **Running an analysis** follows [models.md](models.md#running-an-analysis): an entry includes nothing of production
+  and reads existing files, named by keys whose defaults are the project's (#656).
 - **The small-RNA benchmark** meets production only through a project's files: its configuration (`config.yaml`),
   filtered reads, filter reports, count tables and records.
   - It runs in benchmark projects, whose production run is part of the benchmark.
@@ -218,7 +218,7 @@ How things are done now. Paths stay as they are until the issue named changes th
 | Semantics | small RNA's layer rules and eligibility; single-cell count provenance | grown from need |
 | Readers | Python; R tested against Python in CI for small RNA's MuData (`common/scripts/read_h5mu.R`) and single-cell's filtered AnnData (`anndataR::read_h5ad`); single-cell's preprocessed object untested in R | tested readers in both (#604, gcf-docker#69) |
 | Bulk RNA-seq | count tables; SARTools differential expression only through a manual include, with its own keys | MuData (#605); recurring analyses (#548) |
-| Production boundary, small RNA | the DE entry includes the project's production `Snakefile`, so a missing or stale production output is rebuilt in the analysis call ([models.md](models.md), dry-run first); its results go under the project's `ANALYSIS_INTERIM` | an analysis DAG that reads existing measurements and fails on a missing one (#656) |
+| Production boundary, small RNA | the DE entry includes nothing of production: it reads the delivered miRNA tables and a sample table, in the project or in a separate workspace, and a missing one stops it; its results go to a folder of its own (`analysis/de/<model>/` in a project) | in place (#656); the sample table comes from the object with #564 |
 | Production boundary, singlecell and microbiome | production includes their analysis rules; singlecell's automatic-QC mask, written under `QUANT_INTERIM`, is an input of the aggregated object, which Level 2 delivers in a project with aggregation | moved to entry files, or named production QC (#600) |
 | Benchmark boundary | its own workflow, reading a project's configuration and files; its routes write in a folder of their own beside production's `quant/` (`data/tmp/smallrna/benchmark/`); the filter settings it uses are read from the project's reports and records, and recorded with the evaluation; its reference modules can build a missing shared reference, which each route records | in place (#659); references stay shared by decision |
 | Tests and CI | one small-RNA CI workflow runs production, analysis and benchmark tests on every push; there the DE entry's tests run, but the engine's numerical R tests are skipped (no `DE_RSCRIPT`) | test responsibilities and CI selection per context (#657) |
@@ -230,9 +230,7 @@ How things are done now. Paths stay as they are until the issue named changes th
 
 | Decision | Decided in |
 | --- | --- |
-| The invocation and output layout of an independent analysis, both in the project and in a separate workspace reading delivered data | #656 |
 | CI test selection and required checks per context | #657, agreed before CI changes |
-| The benchmark's output namespace and its records of effective inputs | #659 |
 | Location and interface of shared analytical code, and when to extract it | #658 |
 | Whether singlecell's automatic QC is production QC or an independent analysis | #600 |
 | Where one-off and experimental research lives | no issue yet |

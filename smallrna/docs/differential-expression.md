@@ -1,7 +1,7 @@
 # Differential expression of miRNAs
 
 An independent analysis ([statistical models](../../docs/models.md)): one result per model, run as its own Snakemake call
-after production. Production never includes it.
+after production. Production never includes it, and it includes nothing of production (#656).
 
 - Entry: [`analysis/de.smk`](../analysis/de.smk); defaults: [`analysis/de.defaults.yaml`](../analysis/de.defaults.yaml);
   engine: [`analysis/scripts/de.R`](../analysis/scripts/de.R), run in the `sartools` image (`docker.config`).
@@ -13,9 +13,31 @@ Write the models into the project configuration (`models:`) or a file that `mode
 project directory after a complete production run:
 
 ```bash
-snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --cores 4 -n de_all   # check it plans only smallrna_de jobs
-snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --cores 4 --use-apptainer de_all
+snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 ```
+
+The analysis reads three existing files and writes into a folder of its own. Each is a key, with a project's file as
+its default, in the interim folder as production resolves it (`interim_dir`, then `GCF_INTERIM`, then `data/tmp`):
+
+| Key | Default | |
+| --- | --- | --- |
+| `de_counts` | `<interim>/smallrna/bfq/exprs/mir_counts.tsv` | the delivered route's miRNA counts |
+| `de_features` | `<interim>/smallrna/bfq/exprs/mir_features.tsv` | its miRNA features |
+| `de_samples` | `<interim>/sample_info.tsv` | the sample table, with `Sample_ID` and the columns the models name |
+| `de_dir` | `<interim>/smallrna/analysis/de` | the results, a folder per model |
+
+- **A missing input stops the call.** The analysis never plans the production job that would make it, and never
+  rebuilds a production output.
+- **In a workspace of its own**, such as one reading a delivery's `exprs/` tables, name every file and the output
+  folder, in the workspace's configuration or with
+  `--config de_counts=... de_features=... de_samples=... de_dir=...`.
+- **The sample table** is a file of its own, because small RNA delivers its sample metadata only in the MuData object.
+  It is transitional: the analysis reads the object with #564.
+- **In a project**, the only files it writes outside `de_dir` are Snakemake's own records in the project's
+  `.snakemake/`.
+- **Before #656** the analysis included the project's `Snakefile` and wrote to
+  `<interim>/smallrna/analysis/de/<route>/<model>/`. Those results stay where they are; the analysis neither reads nor
+  replaces them.
 
 ```yaml
 # models.yaml
@@ -49,9 +71,8 @@ A model states only what differs from the defaults, and a `null` removes a defau
 
 ## What it tests
 
-- **Counts:** the route's delivered miRNA tables (`quant/<route>/export/mir_counts.tsv` and `mir_features.tsv`).
-  Only routes that export these tables from a validated object have them: today `unitas`.
-  `quant.method` must select exactly one such route; none, or several, stops the analysis call with a message.
+- **Counts:** the delivered miRNA tables (`exprs/mir_counts.tsv` and `mir_features.tsv`), which a project delivers
+  from one route's validated object (`de_counts`, `de_features`).
 - **Features:** those that can be counted in the matrix (`counted_in` `all`).
   An arm feature (`all_forms`) has zeros there that are not measurements, so it is left out.
 - **Library size:** a sample's total in the counted miRNA matrix (`X` of the `mirna` modality, the column sums of
@@ -98,12 +119,12 @@ A model states only what differs from the defaults, and a `null` removes a defau
 
 ## Outputs
 
-Per model, in `<interim>/smallrna/analysis/de/<route>/<model>/`:
+Per model, in `<de_dir>/<model>/` (in a project: `<interim>/smallrna/analysis/de/<model>/`):
 
 - `results.tsv`: every tested miRNA of every contrast, sorted by p-value within a contrast: `contrast`, `mirna_id`,
   `logFC`, `AveExpr`, `t`, `P.Value`, `adj.P.Val`, `significant`.
 - `volcano.pdf`: a page per contrast.
-- `record.json`: the arguments, the samples used and left out (not counted, excluded, removed by `subset`), the design
+- `record.json`: the arguments, the input files (as given, as read with links resolved, and their MD5), the samples used and left out (not counted, excluded, removed by `subset`), the design
   formula and columns, the block handling and
   correlation, the feature counts (in the table, countable, tested, significant), the library sizes, the
   normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.

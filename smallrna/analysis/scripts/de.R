@@ -15,7 +15,7 @@
 # a subject); a design that mixes the two stops. lfc > 0 tests with TREAT.
 #
 # Outputs: --results (every contrast, a `contrast` column), --volcano (PDF, a page per contrast), --record (JSON: the
-# arguments, samples, design, block handling, features, library sizes, normalization factors, package versions).
+# arguments, inputs, samples, design, block handling, features, library sizes, normalization factors, package versions).
 #
 # Every flag must be exactly one of this script's, as --<key>=<value>; anything else stops with a message.
 suppressPackageStartupMessages({
@@ -330,7 +330,8 @@ for (table in tables) {
 invisible(dev.off())
 record <- list(
   model = args$name, arguments = args[setdiff(names(args), IO)],
-  inputs = list(counts = args$counts, features = args$features, samples = args$samples),
+  inputs = lapply(list(counts = args$counts, features = args$features, samples = args$samples),  # as given, as read (links resolved), and the content
+                 function(path) list(path = path, resolved = normalizePath(path), md5 = unname(tools::md5sum(path)))),
   samples = list(used = I(ids), not_in_input = I(not_in_input), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),
   design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), block = args$block, block_handling = block_handling,
