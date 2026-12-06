@@ -4536,6 +4536,9 @@ def test_unitas_features_of_the_annotations():
         'let-7a-5p(3T->G,9A->C)': ('miRNA', 'let-7a-5p'),
         'low_complexity': ('low complexity', 'low_complexity'),
         'lncRNA|LINC00001-(2) (5-24)': ('lncRNA', 'LINC00001'),   # a further transcript in a dump before 20-11-2026
+        # rat's mitochondrial tRNAs, named by accession, and a leader: tRNA fragments, the leader not unmapped (#632)
+        'misc-tRF from AY172581.1-ENSRNOG00000029070.3 (6-31)': ('tRNA', 'ENSRNOG00000029070'),
+        'tRF-1 from AY172581.15 (1-28)': ('tRNA', 'AY172581.15'), 'tRF-leader from AY172581.13 (27-50)': ('tRNA', 'AY172581.13'),
     }
     for annotation, expected in cases.items():
         assert classes.unitas_feature(annotation, vocabulary) == expected, annotation
