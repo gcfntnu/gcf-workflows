@@ -11,9 +11,11 @@ BFQ_ROUTE_ONLY = {'unitas': [join(BFQ_INTERIM, 'exprs', name) for name in ('unit
                                                                            'mirna_low_complexity.tsv')]
                             + [join(BFQ_INTERIM, 'logs', 'unitas')],
                   'biocore': [join(BFQ_INTERIM, 'exprs', name) for name in ('biocore.h5mu', 'isomir_loci.tsv')]}
-# Delivered before #555 and retired: bfq_level2_exprs removes these links of an earlier delivery itself.
+# Delivered before and retired: bfq_level2_exprs removes these links of an earlier delivery itself; a retired file that
+# is not a link stops delivery (bfq_leftovers). Retired by #555, and the spike-in custom content by #667 (gcf_smallrna
+# shows the spike-in columns now), which an earlier run wrote as a file.
 BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 'exprs', 'isotrf_counts.tsv'),
-               join(BFQ_INTERIM, 'figs', 'unitas_misc_rna_mqc.yaml')]
+               join(BFQ_INTERIM, 'figs', 'unitas_misc_rna_mqc.yaml'), join(BFQ_INTERIM, 'figs', 'spikein_mqc.yaml')]
 # The tables exported from the route's object (<route>_export outputs, #560, #555): every route's, then the route's own
 BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
               'misc_rna_families')
@@ -48,8 +50,8 @@ else:
     def bfq_leftovers(wildcards):
         """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, the
         matures' genome loci or the mirtop copy of an earlier miRBase delivery when this one has neither (MirGeneDB, #556,
-        #549), the genome alignment of a run before #670, or a retired table that is not a link the workflow made, before
-        the job removes the retired links (#641 review). Checked when delivery is planned, so quant_all still runs."""
+        #549), the genome alignment of a run before #670, or a retired file that is not a link (BFQ_RETIRED), before the
+        job removes the retired links (#641 review). Checked when delivery is planned, so quant_all still runs."""
         left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
         if left:
             raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
@@ -74,8 +76,8 @@ else:
                              'delivered: {}; delete it, or select miRBase again'.format(mirtop))
         kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
         if kept:
-            raise ValueError('{} no longer delivered (#555), but not a link the workflow made; move it out of bfq/'.format(
-                ', '.join(kept) + (' is' if len(kept) == 1 else ' are')))
+            raise ValueError('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can '
+                             'remove: {}; move them out of bfq/'.format(', '.join(kept)))
         return []
 
     # The report's figures read the miRNA counts of the route's MuData object (mod['mirna'], #549).
@@ -193,21 +195,3 @@ if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB == 'mirbase':
             'ln -srf {input:q} {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
-
-# Spike-in reads per sample in MultiQC's General Statistics (#336): the spike-in row of the class counts exported from
-# the route's object (#574), so the report agrees with the delivered tables; who counted them names the column's method.
-if SPIKEIN_ACTIVE and BFQ_ROUTE is not None:
-    rule bfq_level2_spikein_mqc:
-        input:
-            BFQ_EXPORT.class_counts
-        output:
-            join(BFQ_INTERIM, 'figs', 'spikein_mqc.yaml')
-        params:
-            script = src_gcf('scripts/spikein_mqc.py'),
-            counted_by = 'unitas' if BFQ_ROUTE == 'unitas' and SPIKEIN_NATIVE else 'bowtie'
-        container:
-            'docker://' + config['docker']['default']
-        shell:
-            'python {params.script:q} {params.counted_by} {input:q} > {output:q}'
-
-    BFQ_ALL.extend(rules.bfq_level2_spikein_mqc.output)

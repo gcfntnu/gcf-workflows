@@ -24,8 +24,9 @@ base_count_multiplier: 1
 base_count_prefix: ''
 base_count_desc: ''
 
-# In the order of the reads (#358): filtering, read QC, alignment, annotation and counts, then the exploratory PCA.
-# Keys are module and section IDs as reported; `exploratory` is the PCA/UMAP parent section.
+# In the order of the reads (#358): filtering, read QC, RNA classes and read lengths (gcf_smallrna, from the route's
+# object, #667), highly expressed miRNAs, then the exploratory PCA. Keys are module and section IDs as reported;
+# `exploratory` is the PCA/UMAP parent section. UNITAS's own length section follows the new sections until #667 step 2.
 report_section_order:
   fastp:
     order: 950
@@ -37,12 +38,10 @@ report_section_order:
     order: 850
   fastq_screen:
     order: 800
-  star:
-    order: 700
-  picard:
-    order: 600
-  unitas:
+  gcf_smallrna:
     order: 550
+  unitas:
+    order: 540
   gene_high:
     order: 500
   exploratory:
@@ -64,7 +63,8 @@ remove_sections:
  - fastqc_per_base_n_content
  - fastqc_sequence_duplication_levels
  - fastqc_status_checks
- - star_spliced_reads
+ # UNITAS's class plot: gcf_smallrna's RNA classes replace it, for both routes (#667)
+ - annotations
  # miRTrace (#352): its QC plot, RNA categories and read lengths repeat the filter, UNITAS and FastQC sections
  - mirtrace_qc
  - mirtrace_rna_categories
@@ -77,12 +77,8 @@ table_columns_visible:
     pct_duplication: False
   'Custom content: gcf':
     paired_end: False
-  star:
-    total_spliced_percent: False
-    novel_spliced_percent: False
-table_columns_name:
-  unitas:
-    miRNA_Detected: '# miRNAs'
+  # UNITAS's % miRNA and # miRNAs: gcf_smallrna's columns replace them (#667)
+  unitas: False
 table_columns_placement:
   fastp:
     before_filtering_total_reads: 110
@@ -93,11 +89,15 @@ table_columns_placement:
     before_filtering_total_reads: 110
     pct_surviving: 112
     pct_adapter: 114
-  STAR:
-    uniquely_mapped_percent: 120
-    uniquely_mapped: 125
-  Picard:
-    PCT_RIBOSOMAL_BASES: 130
-    PCT_MRNA_BASES: 135
+  # gcf_smallrna (#667), after the filtering columns; # miRNAs ≥ 3 is hidden by the module
+  Small RNA:
+    mirna_reads: 120
+    percent_mirna: 122
+    percent_no_annotation: 124
+    mirna_detected_10: 126
+    mirna_detected_3: 127
+    percent_top10: 128
+    spikein_reads: 130
+    percent_spikein: 132
  
 
