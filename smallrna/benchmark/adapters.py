@@ -90,8 +90,11 @@ OBJECTS = {'unitas': 'unitas/unitas.h5mu', 'biocore': 'biocore/biocore.h5mu'}
 
 # Besides its count table (TABLES), what an official route's object is built from that the evaluation also reads: the
 # reference record (check_methods) and the class reader's per-sample files (classes.py); globs under quant/
-OBJECT_SOURCES = {'unitas': ('unitas/reference.tsv', 'unitas/unitas/*/unitas.full_annotation_matrix.txt'),
-                  'biocore': ('biocore/reference.tsv', 'biocore/class_counts.tsv', 'biocore/*/assigned.tsv.gz')}
+OBJECT_SOURCES = {'unitas': ('unitas/reference.tsv', 'unitas/unitas/*/unitas.full_annotation_matrix.txt', 'unitas/ncrna/totals.tsv'),
+                  'biocore': ('biocore/reference.tsv', 'biocore/class_counts.tsv', 'biocore/*/assigned.tsv.gz',
+                              # the spike-in filter's counts (the object's spikein modality) and the alignments they come
+                              # from, which classes.filter_spikeins reads with native spike-ins (#649)
+                              '../filter/spikein/spikein_counts.tsv', '../filter/spikein/bowtie/*.hits')}
 
 
 def export_order(method, quant_dir):
