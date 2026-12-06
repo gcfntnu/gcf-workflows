@@ -42,7 +42,7 @@ A generated project `Snakefile` loads `config.yaml` and the PEP, then includes `
 | --- | --- |
 | `default` | `common.smk`, `rules/bfq.smk`, `postprocess.smk` |
 | `rnaseq` | `common.smk`, `rules/filter`, `assembly`, `align`, `quant`, `analysis`, `qc`, `bfq`, `postprocess.smk` |
-| `smallrna` | `common.smk`, `rules/gcfdb`, `filter`, `align`, `quant`, `qc`, `bfq`, `postprocess.smk` |
+| `smallrna` | `common.smk`, `rules/gcfdb`, `filter`, `quant`, `qc`, `bfq`, `postprocess.smk` |
 | `wgs` | `common.smk`, `rules/gcfdb`, `filter`, `align`, `qc`, `bfq`, `postprocess.smk` |
 | `metagenome` | `common.smk`, `rules/reference_db`, `filter`, `quant`, `bfq`, `postprocess.smk` (`rules/qc` and `rules/analysis` are commented out) |
 | `microbiome` (unmaintained) | `common.smk`, `rules/reference_db`, `filter`, `qc`, `quant`, `analysis`, `bfq`, `postprocess.smk` |

@@ -126,15 +126,14 @@ def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them
 
 
 def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
-    """native: UNITAS reads the reads with the spike-ins and estimates them; miRTrace and STAR read the bowtie
-    prefilter's reads without spike-ins. The object's spike-ins are UNITAS's own, from its annotation matrices (#574)."""
+    """native: UNITAS reads the reads with the spike-ins and estimates them; miRTrace reads the bowtie prefilter's reads
+    without spike-ins. The object's spike-ins are UNITAS's own, from its annotation matrices (#574)."""
     update = spikein_settings(quantifier='native', ref='smallrna_calibrators')
     trimmed, without = 'data/tmp/smallrna/filter/cutadapt/SR0', 'data/tmp/smallrna/filter/spikein/bowtie/SR0'
     returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True, target='multiqc_report')
     assert returncode == 0, output
     assert trimmed in rule_block(output, 'unitas').split('output:', 1)[0] and '-refseq' in rule_block(output, 'unitas')
-    for rule in ('qc_mirtrace', 'star_align'):
-        assert without in rule_block(output, rule).split('output:', 1)[0], rule
+    assert without in rule_block(output, 'qc_mirtrace').split('output:', 1)[0]
     ncrna = rule_block(output, 'unitas_ncrna')
     assert ('--spikein-sets data/ext/spikein/fasta/smallrna_calibrators.fa --spikeins data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv'
             in ncrna)

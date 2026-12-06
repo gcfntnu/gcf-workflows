@@ -52,6 +52,9 @@ def test_delivery_takes_the_selected_routes_tables_object_and_settings(tmp_path,
     assert not [rule for rule in planned if rule.startswith(OTHER[route])]
     assert ('bfq_level2_unitas' in planned) == (route == 'unitas')
     assert ('bfq_level2_mirtop' in planned) == (route == 'unitas')  # the fixture's dump is miRBase's
+    # no genome alignment, BAM or STAR log (#670)
+    assert not planned & {'star_align', 'star_all', 'picard_mark_duplicates', 'bam_namesort', 'bfq_level2_aligned', 'bfq_level2_logs'}
+    assert 'bfq/align/' not in output and '.Log.final.out' not in output
 
 
 # The other route's object, each way, and its log folder, which the guard lists apart from the files (#657); its other
@@ -66,6 +69,22 @@ def test_an_earlier_delivery_of_the_other_route_stops_delivery_not_quantificatio
     assert returncode != 0
     assert 'quant.method delivers {}, but bfq/ holds an earlier delivery of another route'.format(route) in output
     assert 'data/tmp/smallrna/bfq/' + leftover.rstrip('/') in output
+    returncode, output = dry_run(tmp_path, route)
+    assert returncode == 0, output
+
+
+# Small RNA no longer aligns to the genome (#670): an earlier run's BAM folder, or a STAR log in any sample's log folder
+@pytest.mark.parametrize('route, leftover', [('unitas', 'align/'), ('biocore', 'logs/SR01/SR01.Log.final.out')])
+def test_an_earlier_runs_alignment_stops_delivery_not_quantification(tmp_path, route, leftover):
+    configure(tmp_path, route)
+    path = tmp_path / 'data/tmp/smallrna/bfq' / leftover
+    path.parent.mkdir(parents=True, exist_ok=True)
+    path.mkdir() if leftover.endswith('/') else path.symlink_to('elsewhere')  # a dangling link counts too
+    for target in ('bfq_all', 'multiqc_report'):
+        returncode, output = dry_run(tmp_path, route, target=target)
+        assert returncode != 0, target
+        assert 'small RNA no longer aligns to the genome or delivers a BAM (#670)' in output, target
+        assert 'data/tmp/smallrna/bfq/' + leftover.rstrip('/') in output, target
     returncode, output = dry_run(tmp_path, route)
     assert returncode == 0, output
 

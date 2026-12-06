@@ -45,8 +45,6 @@ include:
 include:
     'rules/filter.smk'
 include:
-    'rules/align.smk'
-include:
     'rules/quant.smk'
 include:
     'rules/qc.smk'
