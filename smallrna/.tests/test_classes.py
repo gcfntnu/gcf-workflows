@@ -1,5 +1,6 @@
 """RNA classes and read lengths across routes (#504, smallrna/benchmark/classes.py): each route's parser on small files
 in its own format, the common classes, the baseline and unassigned reads, the states and the report."""
+import csv
 import gzip
 import struct
 import sys
@@ -200,6 +201,16 @@ def test_biocore_shares_a_read_by_the_routes_rule_and_gives_its_class_counts(tmp
     assert classes.biocore(tmp_path, ['S1'], skip={SHARED}).classes['S1'] == {('miRNA', 22): 10, ('tRNA', 30): 6}  # decoy scoring: no check
     assert {c for (c, _), _ in out.classes['S1'].items()} <= set(classes.STATES['biocore'])
     assert all(classes.common(c) == c for c in classes.STATES['biocore'])  # the route's classes are the common ones
+
+
+def test_a_class_table_the_csv_module_cannot_read_leaves_the_route_out(tmp_path):
+    """#646 review: a field over the csv module's size limit in a route's class table is noted; the summary goes on."""
+    mirge3_tables(tmp_path)
+    biocore_assigned(tmp_path / 'biocore/S1/assigned.tsv.gz', [(MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA')])
+    write(tmp_path / 'biocore/class_counts.tsv', 'class\tS1\nmiRNA\t' + '1' * (csv.field_size_limit() + 1) + '\n')
+    rows, states, counts, base, notes = classes.summarize(tmp_path, ['mirge3', 'biocore'], ['S1'])
+    assert 'biocore' not in counts and 'mirge3' in counts
+    assert any(n.startswith('biocore: not read (Error: field larger than field limit') for n in notes), notes
 
 
 def test_a_truncated_biocore_assignment_file_leaves_the_route_out_with_its_path(tmp_path):

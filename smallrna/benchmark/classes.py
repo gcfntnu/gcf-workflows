@@ -582,11 +582,11 @@ def summarize(quant, methods, samples, fastq=None):
             continue
         try:
             counts[method] = mirge3(quant, samples, tables) if method == 'mirge3' else PARSERS[method](quant, samples)
-        except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error) as e:
+        except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
     try:
         base, source = baseline(quant, samples, tables, fastq)
-    except (OSError, ValueError, IndexError) as e:
+    except (OSError, ValueError, IndexError, csv.Error) as e:
         base, source = None, 'not read ({}: {})'.format(type(e).__name__, e)
     rows, states = [], []
     for method, c in counts.items():
