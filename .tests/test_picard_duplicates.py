@@ -72,7 +72,7 @@ class PicardCommandTests(unittest.TestCase):
         return [line for line in result.stdout.splitlines() if 'picard MarkDuplicates' in line]
 
     def test_novaseq_bams_use_patterned_flowcell_distance(self):
-        for workflow in ('smallrna', 'rnaseq', 'wgs'):
+        for workflow in ('rnaseq', 'wgs'):  # small RNA has no alignment (#670)
             with self.subTest(workflow=workflow):
                 commands = self.plan(workflow, 'NovaSeq 6000')
                 self.assertTrue(commands, 'no MarkDuplicates job planned')
