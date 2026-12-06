@@ -1,20 +1,21 @@
 #!/usr/bin/env python
 """Benchmark small-RNA quantification methods on datasets with a known truth, and compare them on biological samples.
 
-The benchmark runs the workflow's own route, UNITAS, in the project (`quant_all`), the routes compared with it in the
-benchmark workflow (benchmark.smk, #598) on the reads that run filtered, and de.smk for differential expression; it
-never calls the tools itself. Steps:
+The benchmark runs the workflow's own routes, UNITAS and biocore 2.0, in the project (`quant_all` and their exports),
+the routes compared with them in the benchmark workflow (benchmark.smk, #598) on the reads that run filtered, and de.smk
+for differential expression; it never calls the tools itself. Steps:
 
 0. `fill` (public pool and biological datasets, and the genome-wide synthetic dataset's miRBase files) downloads a
    dataset's runs, composition table and miRBase files into `EXT_DIR/<data>/`, checked against the declared checksums
    (fill.py). It is the only step that writes to EXT_DIR.
 1. `prepare` builds a smallrna project from a dataset declaration (`datasets/<name>.yaml`): configuration (the
-   project's config.yaml with UNITAS, and benchmark/config.yaml with the other declared routes), sample table, reads (generated for synthetic datasets; linked, or the first `--reads` copied, for pool and biological
+   project's config.yaml with the official routes, and benchmark/config.yaml with the other declared routes), sample table, reads (generated for synthetic datasets; linked, or the first `--reads` copied, for pool and biological
    datasets) and the truth (`truth.tsv` per read for synthetic data; `pool.tsv` with truth groups for pools, pool.py;
    none for biological samples and tissue mixtures), kept in `<project>/benchmark/`. A biological sample's runs (e.g. the lanes of one
    library) are merged by the workflow; with `--lanes` each run is its own sample, for the lane-replicate metric.
-2. Run `snakemake quant_all --notemp` in the project as for any project on that machine (containers, cores,
-   resources), then the benchmark workflow there with the same settings (RUN_STEPS): its routes read the reads the
+2. Run `snakemake quant_all unitas_export biocore_export --notemp` in the project as for any project on that machine
+   (containers, cores, resources; the exports are the official routes' objects as delivered, which the benchmark
+   scores), then the benchmark workflow there with the same settings (RUN_STEPS): its routes read the reads the
    project's run filtered, which --notemp keeps, as do the oracle count and the first-base check (and the filtering
    table its cutadapt reports).
 3. `evaluate` turns each method's output into one common table (adapters.py), computes the same metrics for every
@@ -35,7 +36,7 @@ mirflowz is made with reduce_reference.py and named in the declaration.
 Usage: benchmark.py fill --dataset YAML --ext-dir DIR [--mirbase-release R]
        benchmark.py prepare --dataset YAML --project DIR --ext-dir DIR [--mirbase-release R] [--methods LIST] [--reads N] [--lanes]
                             [--set quant.ROUTE.SETTING=VALUE ...]
-       benchmark.py evaluate --project DIR [--de] [--mirflowz-gff GFF3] [--unitas-ref DIR] [--bootstrap N] [--seed S]
+       benchmark.py evaluate --project DIR [--de] [--mirflowz-gff GFF3] [--bootstrap N] [--seed S]
        benchmark.py summary --projects DIR [DIR ...] --output FILE.md|FILE.html
        benchmark.py depth --project DIR [--output DIR] [--depths 500k,1M,...] [--seed S] [--cpm X] [--plot] [--classes [--jobs N]]
 """
@@ -393,10 +394,13 @@ def reference_dir(spec, ext_dir):
     return Path(ext_dir) / spec['reference']['dir'] if spec.get('reference') else None
 
 
-# The production workflow's routes, run in the project by `quant_all`, whose run filters the reads; the declared
-# routes besides them run in the benchmark workflow (benchmark.smk, #598) on those reads. The project selects them
-# also when the dataset evaluates none of them, since `quant_all` needs a route.
-PRODUCTION_ROUTES = ('unitas',)
+# The production workflow's routes, run in the project by `quant_all`, whose run filters the reads, and scored from
+# their exported objects (adapters.EXPORTED, built by EXPORT_TARGETS); the declared routes besides them run in the
+# benchmark workflow (benchmark.smk, #598) on those reads. The project selects them also when the dataset evaluates
+# none of them, since `quant_all` needs a route.
+PRODUCTION_ROUTES = ('unitas', 'biocore')
+EXPORT_TARGETS = ' '.join('{}_export'.format(route) for route in PRODUCTION_ROUTES)
+QUANT_RUN = 'snakemake quant_all {} --notemp'.format(EXPORT_TARGETS)
 BENCHMARK_SMK = Path(__file__).resolve().with_name('benchmark.smk')
 BENCHMARK_CONFIG = Path(__file__).resolve().with_name('benchmark.config')
 
@@ -404,7 +408,7 @@ BENCHMARK_CONFIG = Path(__file__).resolve().with_name('benchmark.config')
 def run_steps(project, methods):
     """How to run a prepared project: the production workflow, keeping the filtered reads the benchmark's routes, the
     oracle and the first-base check read, then the benchmark workflow when the project has routes for it."""
-    steps = 'run `snakemake quant_all --notemp` in {}'.format(project)
+    steps = 'run `{}` in {}'.format(QUANT_RUN, project)
     if set(methods) - set(PRODUCTION_ROUTES):
         steps += ', then `snakemake -s {} -d {} benchmark_all` with the same container settings'.format(BENCHMARK_SMK, project)
     return steps
@@ -412,7 +416,8 @@ def run_steps(project, methods):
 
 def rerun(method):
     """The run that writes a route's count table and records."""
-    return 'run `snakemake quant_all` there' if method in PRODUCTION_ROUTES else 'run the benchmark workflow there (`benchmark_all`)'
+    return 'run `snakemake quant_all {}` there'.format(EXPORT_TARGETS) if method in PRODUCTION_ROUTES else \
+        'run the benchmark workflow there (`benchmark_all`)'
 
 
 def write_project(project, spec, ext_dir, samples, read_length, methods, mirflowz_reference=None, r1=None):
@@ -1403,47 +1408,17 @@ def check_de_results(project, bench, spec):
              '--de'.format(' or '.join(missing), bench / 'de', project, Path(__file__).resolve().with_name('de.smk'), project))
 
 
-def unitas_refdump(project):
-    """The UNITAS reference dump the project's UNITAS run read: the `dump` row of its reference record (written by the
-    workflow), not today's configuration or defaults, which may name another dump since."""
-    record = project / 'data/tmp/smallrna/quant/unitas/reference.tsv'
-    if not record.is_file():
-        fail('no UNITAS reference record {}: run quant_all again'.format(record))
-    rows = {row['field']: row['value'] for row in read_tsv(record)}
-    if rows.get('mirna_database', 'mirbase') != 'mirbase':
-        fail('the UNITAS dump was built from {}: the benchmark matches miRBase names'.format(rows['mirna_database']))
-    if not rows.get('dump'):
-        fail('{} has no dump row: run quant_all again'.format(record))
-    refdump = Path(rows['dump']) if Path(rows['dump']).is_absolute() else project / rows['dump']
-    if not refdump.is_dir():
-        fail('no UNITAS reference dump at {} (named by {}); name one with --unitas-ref'.format(refdump, record))
-    return refdump
-
-
 def common_table(args, project, bench, spec, ext_dir, methods, mature, gff, pending=None):
-    """Every method's counts in one table (adapters.py), written to common.tsv; with UNITAS, also how each UNITAS name
-    was placed (unitas_names.tsv: by name, by hairpin and arm, or not). With `pending`, the tables are added to it
-    (path, header, rows) for the caller to write later."""
+    """Every method's counts in one table (adapters.py), written to common.tsv. With `pending`, the tables are added to
+    it (path, header, rows) for the caller to write later."""
     write = write_tsv if pending is None else lambda *table: pending.append(table)
     prefix = PREFIX[spec['organism']]
     name_to_id = {name: accession for name, (accession, _) in mature.items()}
-    hairpins = adapters.unitas_hairpins(args.unitas_ref or unitas_refdump(project)) if 'unitas' in methods else None
-    common = adapters.common_table(methods, project / 'data/tmp/smallrna/quant', name_to_id, prefix, gff, hairpins, mature)
+    try:
+        common = adapters.common_table(methods, project / 'data/tmp/smallrna/quant', name_to_id, prefix, gff, mature)
+    except (OSError, ValueError) as error:
+        fail(str(error))
     write(bench / 'common.tsv', adapters.COMMON_COLUMNS, common)
-    if hairpins is not None:
-        reads = collections.Counter()
-        for method, _, name, _, count in common:
-            if method == 'unitas':
-                reads[name] += float(count)
-        placed = {name: adapters.unitas_place(name, name_to_id, prefix, hairpins, mature) for name in reads}
-        write(bench / 'unitas_names.tsv', ['name', 'step', 'mature_id', 'reads'],
-              [[n, placed[n][1] or 'unplaced', placed[n][0], '{:g}'.format(reads[n])] for n in sorted(reads)])
-        steps = collections.defaultdict(lambda: [0, 0.0])
-        for n, (_, step) in placed.items():
-            steps[step or 'unplaced'][0] += 1
-            steps[step or 'unplaced'][1] += reads[n]
-        labels = {'name': 'by name', 'hairpin': 'by hairpin and arm', 'unplaced': 'unplaced'}
-        print('UNITAS names: ' + ', '.join('{} {} ({:.0f} reads)'.format(steps[k][0], v, steps[k][1]) for k, v in labels.items() if k in steps))
     return common
 
 
@@ -1453,10 +1428,9 @@ def isomir_table(args, project, bench, spec, methods, mature, gff, common, pendi
     output)."""
     write = write_tsv if pending is None else lambda *table: pending.append(table)
     name_to_id = {name: accession for name, (accession, _) in mature.items()}
-    hairpins = adapters.unitas_hairpins(args.unitas_ref or unitas_refdump(project)) if 'unitas' in methods else None
     try:
         rows, without = adapters.isomir_table(methods, project / 'data/tmp/smallrna/quant', name_to_id, PREFIX[spec['organism']], gff,
-                                              hairpins, mature)
+                                              mature=mature)
         adapters.check_isomirs(rows, common, [m for m in methods if m not in without])
     except (OSError, ValueError) as error:
         fail(str(error))
@@ -3338,8 +3312,6 @@ def main():
     e.add_argument('--mirgenedb', type=Path, metavar='GFF3', help="MirGeneDB's annotation of the organism (e.g. miRge3's library "
                    "file annotation.Libs/<species>_MirGeneDB.gff3): the metrics per MirGeneDB stratum (#493) in biological "
                    "reports and the synthetic recovery")
-    e.add_argument('--unitas-ref', type=Path, help="UNITAS reference dump (its miRBase hairpins place locus names); default the "
-                   "dump the project's UNITAS run recorded")
     s = sub.add_parser('summary', help='one overview of several evaluated projects (Markdown or HTML by the extension)')
     s.add_argument('--projects', nargs='+', required=True)
     s.add_argument('--output', required=True, help='.md or .html; written outside the projects')

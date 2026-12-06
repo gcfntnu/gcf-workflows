@@ -9,7 +9,7 @@ name: gse271895_nextflex_v4
 kind: biological
 organism: homo_sapiens
 libprepkit: Bioo Scientific NEXTflex Small RNA-Seq Kit v4
-methods: [unitas, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
+methods: [unitas, biocore, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
 data: benchmark/smallrna/gse271895   # relative to EXT_DIR
 mirbase:                    # mature miRNAs of the release the methods use: names, accessions and truth groups
   release: '23.1'

@@ -9,6 +9,8 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmark'))
 import classes  # noqa: E402
+import unitas_fixture  # noqa: E402
+from test_unitas_ncrna import G, NCRNA  # noqa: E402
 
 MIR21 = 'TAGCTTATCAGACTGATGTTGA'
 
@@ -60,16 +62,50 @@ def test_unitas_annotation_heads(head, native):
     assert classes.unitas_native(head, {'lncRNA', 'snoRNA', 'rRNA', 'tRNA', 'miRNA', 'no annotation'}) == native
 
 
-def test_unitas_divides_a_sequence_between_its_annotations(tmp_path):
-    folder = tmp_path / 'unitas/unitas/S1'
-    write(folder / 'unitas.annotation_summary.txt', 'miRNA\t13\n   miRNA:homo_sapiens\t13\nlncRNA\t1.5\nsnoRNA\t1.5\n')
-    write(folder / 'unitas.full_annotation_matrix.txt', 'sequence\treads\tannotation(s)\n'
-          f'{MIR21}\t10\tmiR-21-5p\t\n'
-          'ACGTACGTACGTACGTACGTAC\t3\tlncRNA|ENST1 (1-22)\tsnoRNA|SNORD1 (5-26)\n'
-          'TTTTTTTTTTTTTTTTTTTT\t2\t\n')
+def unitas_project(base, matrices, objects):
+    """The official UNITAS route's files the class reader reads: the synthetic mouse dump (unitas_fixture, with
+    test_unitas_ncrna's ncRNA records) as its reference record names it, each sample's annotation matrix ({sample:
+    [(read, count, labels)]}) and the object's class table ({class_id: {sample: count}}, the export's layout)."""
+    dump = base / 'ext' / 'UNITAS_refdump_mus_musculus'
+    if not dump.is_dir():
+        unitas_fixture.write_dump(dump)
+        (dump / 'ncRNA.fas').write_text(NCRNA)
+    write(base / 'unitas/reference.tsv', 'field\tvalue\tsource\ndump\t{}\tconfiguration\n'.format(dump))
+    for sample, rows in matrices.items():
+        write(base / 'unitas/unitas' / sample / 'unitas.full_annotation_matrix.txt', 'sequence\treads\tannotation(s)\n' +
+              ''.join('\t'.join([read, str(count)] + labels) + '\t\n' for read, count, labels in rows))
+    samples = list(matrices)
+    write(base / 'unitas/export/class_counts.tsv', '\t'.join(['class_id'] + samples) + '\n' + ''.join(
+        '\t'.join([class_id] + [str(counts.get(s, 0)) for s in samples]) + '\n' for class_id, counts in objects.items()))
+
+
+SNO, LNC, SN = ('{}|ENSMUST00000090010.1-{}05.1'.format('snoRNA', G), 'lncRNA|Lnc1-{}04.1'.format(G), 'snRNA|Rnu1-{}06.1'.format(G))
+READ = {n: 'ACGT' * 5 + 'A' * n for n in range(6)}  # reads of lengths 20 to 25
+
+
+def test_unitas_counts_classes_as_its_object(tmp_path):
+    """Class precedence and the #554 share, as unitas_ncrna.py: snoRNA over lncRNA; snoRNA and snRNA, one level, 6 : 3 by
+    their reads alone over both samples; piRNA clusters, low complexity; unannotated reads unassigned."""
+    unitas_project(tmp_path, {
+        'S1': [(unitas_fixture.LET7, 10, ['let-7z-5p']), (READ[0], 4, [SNO + ' (1-20)', LNC + ' (5-24)']),
+               (READ[1], 2, [SNO + ' (3-22)', SN + ' (1-20)']), (READ[2], 2, ['low_complexity']),
+               (READ[3], 3, ['piR-cluster:Mmus_0001_1:100..9000']), (READ[4], 4, [])],
+        'S2': [(READ[0], 2, [SNO + ' (1-20)', LNC + ' (5-24)']), (READ[5], 3, [SN + ' (2-21)'])]},
+        {'miRNA': {'S1': 10}, 'snoRNA|nuclear': {'S1': 4 + 2 * 6 / 9, 'S2': 2}, 'snRNA|nuclear': {'S1': 2 * 3 / 9, 'S2': 3},
+         'no annotation|piRNA cluster': {'S1': 3}, 'no annotation|unannotated': {'S1': 4}, 'low_complexity': {'S1': 2}})
     out = classes.unitas(tmp_path, ['S1'])
-    assert out.classes['S1'] == {('miRNA', 22): 10, ('lncRNA', 22): 1.5, ('snoRNA', 22): 1.5}
-    assert out.assigned['S1'] == {22: 13}  # the sequence without an annotation is unassigned
+    assert out.classes['S1'] == {('miRNA', 22): 10, ('snoRNA', 20): 4, ('snoRNA', 21): pytest.approx(4 / 3),
+                                 ('snRNA', 21): pytest.approx(2 / 3), ('low_complexity', 22): 2, ('piRNA cluster', 23): 3}
+    assert out.assigned['S1'] == {22: 12, 20: 4, 21: 2, 23: 3}  # the unannotated read is left to the baseline
+    assert [classes.common(n) for n in ('low_complexity', 'piRNA cluster', 'snoRNA')] == ['low complexity', 'piRNA', 'snoRNA']
+    write(tmp_path / 'unitas/export/class_counts.tsv', (tmp_path / 'unitas/export/class_counts.tsv').read_text().replace(
+        'snoRNA|nuclear\t{}'.format(4 + 2 * 6 / 9), 'snoRNA|nuclear\t5'))
+    with pytest.raises(ValueError, match='S1 snoRNA: 5.333 reads from the read table, 5 in .*class_counts.tsv'):
+        classes.unitas(tmp_path, ['S1'])
+    assert ('snoRNA', 20) not in classes.unitas(tmp_path, ['S1'], skip={READ[0]}).classes['S1']  # decoy scoring: no check
+    (tmp_path / 'unitas/reference.tsv').write_text('field\tvalue\tsource\ndump\t/nowhere/dump\tconfiguration\n')
+    with pytest.raises(ValueError, match='no dump row naming a UNITAS_refdump_<organism> folder'):
+        classes.unitas(tmp_path, ['S1'], skip={'x'})
 
 
 def mirge3_tables(tmp_path):
@@ -135,6 +171,37 @@ def test_biocore_divides_reads_between_types_and_assigns_a_read_once(tmp_path):
     assert out.assigned['S1'] == {22: 16, 28: 4}  # the union: the miRNA read assigned once
 
 
+BIOCORE_COLUMNS = 'sequence\treads\tstatus\tform\trecords\tcandidates\tcandidate_classes\tarms\tpriority_records\n'
+TRNA, SHARED, SNORD = 'GCATTGGTGGTTCAGTGGTAGAATTCTCGC', 'ACGTACGTACGTACGTACGTACGTA', 'TTTTCCCCAAAAGGGGTTTT'
+
+
+def biocore_assigned(path, rows):
+    path.parent.mkdir(parents=True, exist_ok=True)
+    with gzip.open(path, 'wt') as fh:
+        fh.write(BIOCORE_COLUMNS + ''.join('{}\t{}\t{}\ttemplated\t1\t{}\t{}\t\t0\n'.format(*row) for row in rows))
+
+
+def test_biocore_shares_a_read_by_the_routes_rule_and_gives_its_class_counts(tmp_path):
+    """A read with candidates of two classes is shared as biocore_tables.py shares it: in proportion to each candidate's
+    reads alone over the samples the route counted (tRNA-Gly 6 + 2, SNORD1 2), not evenly."""
+    folder = tmp_path / 'biocore'
+    biocore_assigned(folder / 'S1/assigned.tsv.gz', [
+        (MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA'), (TRNA, 6, 'assigned', 'tRNA-Gly', 'tRNA'),
+        (SHARED, 4, 'assigned', 'tRNA-Gly,SNORD1', 'tRNA,snoRNA'), ('G' * 20, 3, 'unaligned', '', '')])
+    biocore_assigned(folder / 'S2/assigned.tsv.gz', [(SNORD, 2, 'assigned', 'SNORD1', 'snoRNA'), (TRNA, 2, 'assigned', 'tRNA-Gly', 'tRNA')])
+    table = 'class\tS1\tS2\nmiRNA\t10\t0\nhairpin\t0\t0\ntRNA\t{}\t2\nsnoRNA\t0.8\t2\nno feature\t0\t0\nunusable\t0\t0\nunaligned\t3\t0\n'
+    write(folder / 'class_counts.tsv', table.format('9.2'))
+    out = classes.biocore(tmp_path, ['S1'])  # alone reads from both samples, though only S1 is read
+    assert out.classes['S1'] == {('miRNA', 22): 10, ('tRNA', 30): 6, ('tRNA', 25): pytest.approx(3.2), ('snoRNA', 25): pytest.approx(0.8)}
+    assert out.assigned['S1'] == {22: 10, 30: 6, 25: 4}  # the unaligned read is left to the baseline
+    write(folder / 'class_counts.tsv', table.format('9'))
+    with pytest.raises(ValueError, match='S1 tRNA: 9.2 reads from the read table, 9 in .*class_counts.tsv'):
+        classes.biocore(tmp_path, ['S1'])
+    assert classes.biocore(tmp_path, ['S1'], skip={SHARED}).classes['S1'] == {('miRNA', 22): 10, ('tRNA', 30): 6}  # decoy scoring: no check
+    assert {c for (c, _), _ in out.classes['S1'].items()} <= set(classes.STATES['biocore'])
+    assert all(classes.common(c) == c for c in classes.STATES['biocore'])  # the route's classes are the common ones
+
+
 def test_summary_unassigned_states_and_a_route_that_cannot_be_read(tmp_path):
     mirge3_tables(tmp_path)
     write(tmp_path / 'tinyrna/S1/assigned_nt_len_dist.csv', 'Length,A,T,G,C\n22,0,10,0,0\n')
@@ -192,13 +259,11 @@ def test_decoy_samples_score_where_a_route_puts_one_class_without_the_carriers(t
     """P_control holds the carriers; a decoy sample adds reads of one class. A route with sequences is read without the
     carriers, so a carrier it places differently in the decoy sample does not count; tiny-count, without sequences,
     is scored by its classes minus P_control's, and leaves every decoy read unassigned."""
-    carrier, trna = MIR21, 'GCATTGGTGGTTCAGTGGTAGAATTCTCGC'
-    summary_text = 'miRNA\t10\nlncRNA\t1\ntRNA\t4\n'
-    for sample, matrix in (('P_control', f'{carrier}\t10\tmiR-21-5p\t\n'),
-                           ('P_decoy_tRNA-gtrnadb_1', f'{carrier}\t10\tlncRNA|ENST9 (1-22)\t\n{trna}\t4\ttRNA|tRNA-Gly (1-30)\t\n')):
-        folder = tmp_path / 'unitas/unitas' / sample
-        write(folder / 'unitas.annotation_summary.txt', summary_text)
-        write(folder / 'unitas.full_annotation_matrix.txt', 'sequence\treads\tannotation(s)\n' + matrix)
+    carrier, trna = unitas_fixture.LET7, 'GCATTGGTGGTTCAGTGGTAGAATTCTCGC'
+    unitas_project(tmp_path, {'P_control': [(carrier, 10, ['let-7z-5p'])],
+                              'P_decoy_tRNA-gtrnadb_1': [(carrier, 10, [LNC + ' (1-22)']), (trna, 4, ['5p-tR-half from tRNA-Gly-GCC-1-1 (1-30)'])]},
+                   {'miRNA': {'P_control': 10}, 'lncRNA|nuclear': {'P_decoy_tRNA-gtrnadb_1': 10}, 'tRNA|nuclear': {'P_decoy_tRNA-gtrnadb_1': 4}})
+    for sample in ('P_control', 'P_decoy_tRNA-gtrnadb_1'):
         write(tmp_path / 'tinyrna' / sample / 'assigned_nt_len_dist.csv', 'Length,A,T,G,C\n22,0,10,0,0\n')
     samples = ['P_control', 'P_decoy_tRNA-gtrnadb_1']
     base = {'P_control': {22: 10}, 'P_decoy_tRNA-gtrnadb_1': {22: 10, 30: 5}}  # one decoy read no route annotates
@@ -222,12 +287,10 @@ def test_lumped_decoy_reads_are_shown_beside_the_right_class():
 
 def test_a_decoy_source_is_also_scored_by_part_for_routes_with_sequences(tmp_path):
     """RefSeq's rRNA decoys mix mature rRNA and pre-rRNA spacers; each part is scored without the other's sequences."""
-    carrier, mature, spacer = MIR21, 'TACCTGGTTGATCCTGCCAGTAGCAT', 'CGCGCCCCGCTTCTTCGGTCGCG'
-    for sample, matrix in (('P_control', f'{carrier}\t10\tmiR-21-5p\t\n'),
-                           ('P_decoy_rRNA-refseq_1', f'{carrier}\t10\tmiR-21-5p\t\n{mature}\t3\trRNA|18S (1-26)\t\n')):
-        folder = tmp_path / 'unitas/unitas' / sample
-        write(folder / 'unitas.annotation_summary.txt', 'miRNA\t10\nrRNA\t3\n')
-        write(folder / 'unitas.full_annotation_matrix.txt', 'sequence\treads\tannotation(s)\n' + matrix)
+    carrier, mature, spacer = unitas_fixture.LET7, 'TACCTGGTTGATCCTGCCAGTAGCAT', 'CGCGCCCCGCTTCTTCGGTCGCG'
+    unitas_project(tmp_path, {'P_control': [(carrier, 10, ['let-7z-5p'])],
+                              'P_decoy_rRNA-refseq_1': [(carrier, 10, ['let-7z-5p']), (mature, 3, ['rRNA|Rn18s-{}09.1 (1-26)'.format(G)])]},
+                   {'miRNA': {'P_control': 10, 'P_decoy_rRNA-refseq_1': 10}, 'rRNA|nuclear': {'P_decoy_rRNA-refseq_1': 3}})
     samples = ['P_control', 'P_decoy_rRNA-refseq_1']
     base = {'P_control': {22: 10}, 'P_decoy_rRNA-refseq_1': {22: 10, 26: 3, 23: 2}}
     parts = {'rRNA-refseq': {'18S': {'P_decoy_rRNA-refseq_1': {mature: 3}},
@@ -257,17 +320,3 @@ def test_tesmall_without_its_rrna_bam_is_not_scored_on_the_decoys(tmp_path):
     assert {v for _, _, _, v in summary} == {'n/a'}  # not 100% unassigned
     table = '\n'.join(classes.decoy_lines(summary, ['tesmall']))
     assert '| rRNA-refseq (rRNA) | n/a |' in table and 'Decoy reads put in another class, %:' in table
-
-
-def test_other_species_mirnas_are_not_reported_when_unitas_searched_only_the_species(tmp_path):
-    folder = tmp_path / 'unitas/unitas/S1'
-    write(folder / 'unitas.annotation_summary.txt', 'miRNA\t10\n')
-    write(folder / 'unitas.full_annotation_matrix.txt', f'sequence\treads\tannotation(s)\n{MIR21}\t10\tmiR-21-5p\t\n')
-    _, states, _, _, _ = classes.summarize(tmp_path, ['unitas'], ['S1'])
-    assert ('unitas', 'miRNA (other species)', 'reported') in states  # a run without the option (or before #417)
-    write(tmp_path / 'unitas/settings.tsv', "field\tvalue\tsource\noptions\t-species_miR_only (no other species' miRNA hairpins)\tfixed\n")
-    _, states, _, _, _ = classes.summarize(tmp_path, ['unitas'], ['S1'])
-    assert ('unitas', 'miRNA (other species)', 'not reported (-species_miR_only)') in states
-    rows, states, _, base, notes = classes.summarize(tmp_path, ['unitas'], ['S1'])
-    lines = classes.report_lines(rows, states, {'S1': {22: 10}}, ['unitas'], ['S1'], notes)
-    assert '| miRNA (other species) | n/r |' in '\n'.join(lines)  # not 0.00

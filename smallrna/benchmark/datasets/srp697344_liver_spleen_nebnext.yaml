@@ -10,7 +10,7 @@ name: srp697344_liver_spleen_nebnext
 kind: mixture
 organism: mus_musculus
 libprepkit: NEBNext Multiplex Small RNA Library Prep Kit
-methods: [unitas, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
+methods: [unitas, biocore, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
 data: benchmark/smallrna/srp697344   # relative to EXT_DIR
 mirbase:                    # mature miRNAs of the release the methods use: names and accessions
   release: '23.1'

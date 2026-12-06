@@ -202,12 +202,14 @@ def test_unitas_reference_is_checked_before_counts_meet_annotations(tmp_path, mi
     assert 'data/tmp/smallrna/quant/unitas/reference.tsv' in output.split('rule unitas_mirna_anndata:', 1)[1].split('output:', 1)[0]
 
 
-def test_unitas_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
-    """Every step benchmark/resources.py counts for UNITAS declares its Snakemake benchmark file where resources.jobs reads
-    it (#386): quant/benchmarks/<rule>/<sample>.tsv per sample, <rule>.tsv per project."""
+def test_official_route_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
+    """Every step benchmark/resources.py counts for UNITAS and biocore 2.0 declares its Snakemake benchmark file where
+    resources.jobs reads it (#386): quant/benchmarks/<rule>/<sample>.tsv per sample, <rule>.tsv per project; planned
+    as the benchmark runs them, with the exported tables it reads."""
     sys.path.insert(0, str(ROOT / 'smallrna/benchmark'))
     import resources
-    returncode, output = dry_run(tmp_path, 'unitas')
+    configure(tmp_path, 'unitas,biocore')
+    returncode, output = snakemake(tmp_path, '-n', 'quant_all', 'unitas_export', 'biocore_export')
     assert returncode == 0, output
     declared = {}
     for block in output.split('\nrule ')[1:]:
@@ -217,7 +219,7 @@ def test_unitas_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
     base = 'data/tmp/smallrna/quant/benchmarks/'
     samples = {Path(p).stem for p in declared['unitas']}
     assert len(samples) == 4
-    for step, per_sample, kind in resources.STEPS['unitas']:
+    for step, per_sample, kind in resources.STEPS['unitas'] + resources.STEPS['biocore']:
         expected = {f'{base}{step}/{s}.tsv' for s in samples} if per_sample else {f'{base}{step}.tsv'}
         assert declared.get(step) == expected, step
 

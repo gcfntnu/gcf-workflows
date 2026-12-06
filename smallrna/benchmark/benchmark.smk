@@ -8,7 +8,7 @@ configuration (rules/project.smk). It never includes smallrna.smk or its rules; 
 references both read (Ensembl, miRBase, the UNITAS dump). Run it in a benchmark project after the project's own run,
 which keeps the filtered reads:
 
-    snakemake quant_all --notemp
+    snakemake quant_all unitas_export biocore_export --notemp
     snakemake -s <repo>/smallrna/benchmark/benchmark.smk -d <project> benchmark_all
 
 with the same container settings for both, then `benchmark.py evaluate --project <project>`. The routes come from

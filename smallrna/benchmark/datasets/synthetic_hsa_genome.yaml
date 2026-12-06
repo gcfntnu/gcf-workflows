@@ -8,7 +8,7 @@ organism: homo_sapiens
 libprepkit: Bioo Scientific NEXTflex Small RNA-Seq Kit v4
 adapter: TGGAATTCTCGGGTGCCAAGG
 umi: 0                      # random nucleotides at each end of the insert (NEXTflex v3: 4)
-methods: [unitas, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
+methods: [unitas, biocore, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
 data: benchmark/smallrna/synthetic_hsa
 mirbase:                    # the release every method uses (#407)
   release: '23.1'

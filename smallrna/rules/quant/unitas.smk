@@ -264,6 +264,8 @@ rule unitas_mirgff3:
         script = src_gcf('scripts/unitas_mirgff3.py'),
         organism = config['organism'],
         tool = config['docker']['unitas']
+    benchmark:
+        join(QUANT_BENCHMARKS, 'unitas_mirgff3.tsv')
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --reference {input.reference:q} '
         '--mir-counts {input.counts:q} --tool {params.tool} '
@@ -353,6 +355,8 @@ rule unitas_mudata:
         contract_revision = smallrna_mudata_revision,
         mirna_loci = mirna_loci_args,
         **({'spikein_set_names': SPIKEIN_REF_SETS} if SPIKEIN_ACTIVE else {})
+    benchmark:
+        join(QUANT_BENCHMARKS, 'unitas_mudata.tsv')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
@@ -387,6 +391,8 @@ rule unitas_export:
         **({'spikein_counts': join(QUANT_INTERIM, 'unitas', 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {})
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
+    benchmark:
+        join(QUANT_BENCHMARKS, 'unitas_export.tsv')
     container:
         'docker://' + config['docker']['scanpy']
     shell:

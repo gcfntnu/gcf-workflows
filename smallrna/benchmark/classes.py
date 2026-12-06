@@ -4,12 +4,14 @@ Each route's own class assignment, read from the files it writes per read sequen
 classes, with read lengths, so routes can be compared beyond miRNA. Nothing is quantified again.
 
 Routes and their sources (`quant/<route>/`):
-- UNITAS: `unitas/<sample>/unitas.full_annotation_matrix.txt` (sequence, reads, annotations). A sequence's reads are
-  divided evenly between its annotations, which reproduces UNITAS's own `unitas.annotation_summary.txt`. An annotation
-  starting with a class name (`lncRNA|…`) is that class; miRNA names are miRNA, of the organism when they carry no
-  species prefix (`miR-21-5p`) and of other species when they do (`mmu-mir-…`, `osa-MIR168a-5p`), as UNITAS's
-  `miRNA:<organism>` and `miRNA:other`; tRF names (`tRF-1 from …`, `5p-tR-half from …`) are tRNA, mitochondrial when
-  from `MT-`; `Mt_rRNA|…` is rRNA; `piR-cluster:…` is piRNA.
+- UNITAS: `unitas/<sample>/unitas.full_annotation_matrix.txt` (sequence, reads, annotations), read as the route's
+  object counts it (unitas_ncrna.py, #555), with that script's own code and the dump the run recorded
+  (`quant/unitas/reference.tsv`): a read's labels go to the units of the classes with the lowest level, shared in
+  proportion to each unit's reads alone over the samples the route counted; miRNA, low complexity, piRNA-cluster
+  (the object's `no annotation` part, here piRNA), spike-in and contaminant reads as the script counts them;
+  unannotated reads are unassigned. Each sample's classes must be the object's exported `class_counts.tsv`. UNITAS's
+  own even split over a read's annotations (its `annotation_summary.txt`) is kept for the depth series (#409,
+  unitas_sequences below).
 - miRge3: `mapped.csv`, one class column filled per sequence (miRge3 assigns sequentially); exact and isomiR miRNA are
   miRNA. `mapped.csv` and `unmapped.csv` together hold every filtered read, so they are also the reads' lengths when
   miRge3 is evaluated (the baseline below).
@@ -20,6 +22,11 @@ Routes and their sources (`quant/<route>/`):
 - nf-core/smrnaseq: `joined_samples_mirtop.tsv`, or each sample's `mirtop/<sample>/counts/mirtop.tsv` where a
   project's cleanup removed the joined table; one row per collapsed read, its first, as the route counts (adapters.py).
 - biocore_miraligner: its isomiR tables (adapters.py), a read divided between its miRNAs; miRNA only.
+- biocore 2.0 (`biocore`): `<sample>/assigned.tsv.gz`, its assignment of each read sequence (status, candidates and
+  their classes, which are the common ones). A read with several candidates is shared among them by the route's own
+  rule (biocore_tables.shares, in proportion to each candidate's reads alone over the samples the route counted), so
+  each sample's classes are the route's `class_counts.tsv`; the parser checks that. Reads without a feature, without
+  a usable alignment or without an alignment are unassigned.
 - biocore_htseq: `<sample>/isomir.tsv` (miRBase miRNAs) and, where the route writes them (#503), `<sample>/ncrna.tsv`,
   each sequence's reads divided between the distinct types of its features, as the earlier pipeline's class totals.
   A read can be in both (the pipeline's split per alignment record), so its unassigned reads are those of sequences
@@ -34,18 +41,26 @@ baseline minus the reads a route assigned. Shares are of the baseline's reads.
 """
 import collections
 import csv
+import functools
 import gzip
 import re
 import struct
 from pathlib import Path
 
 import adapters
+# the official routes' own code (adapters puts the route scripts on the path): biocore 2.0's share rule and UNITAS's
+# class precedence, so the classes here are their objects'
+import biocore_tables
+import unitas_mirgff3
+import unitas_ncrna
+
+CLASS_MAP = Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'rna_classes.tsv'
 
 CLASSES = ('miRNA', 'miRNA (other species)', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA',
            'lncRNA', 'mRNA', 'intron', 'pseudogene', 'TE', 'low complexity', 'ncRNA (miRge3, lumped)',
            'structural RNA (TEsmall, lumped)', 'gene exons (TEsmall, lumped)', 'other', 'unmapped', 'unassigned')
 LUMP_MIRGE3, LUMP_TESMALL, LUMP_EXONS = 'ncRNA (miRge3, lumped)', 'structural RNA (TEsmall, lumped)', 'gene exons (TEsmall, lumped)'
-ROUTES = ('unitas', 'mirge3', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
+ROUTES = ('unitas', 'biocore', 'mirge3', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
 
 NATIVE = {
     'miRNA': 'miRNA', 'exact miRNA': 'miRNA', 'isomiR miRNA': 'miRNA', 'miRBase miRNA': 'miRNA', 'mature_miRNA': 'miRNA',
@@ -55,7 +70,7 @@ NATIVE = {
     'tRNA': 'tRNA', 'Mt_tRNA': 'tRNA', 'mature tRNA': 'tRNA', 'primary tRNA': 'tRNA',
     'rRNA': 'rRNA', 'Mt_rRNA': 'rRNA', 'rRNA_pseudogene': 'rRNA', 'rRNA (pre-filter)': 'rRNA',
     'snoRNA': 'snoRNA', 'scaRNA': 'snoRNA', 'snRNA': 'snRNA',
-    'misc_RNA': 'misc ncRNA', 'Y_RNA': 'misc ncRNA', 'vault_RNA': 'misc ncRNA', 'scRNA': 'misc ncRNA',
+    'misc_RNA': 'misc ncRNA', 'misc ncRNA': 'misc ncRNA', 'Y_RNA': 'misc ncRNA', 'vault_RNA': 'misc ncRNA', 'scRNA': 'misc ncRNA',
     'SRP_RNA': 'misc ncRNA', 'RNase_P_RNA': 'misc ncRNA', 'RNase_MRP_RNA': 'misc ncRNA', 'ribozyme': 'misc ncRNA',
     'hammerhead_ribozyme': 'misc ncRNA', 'telomerase_RNA': 'misc ncRNA', 'sRNA': 'misc ncRNA', 'guide_RNA': 'misc ncRNA',
     'autocatalytically_spliced_intron': 'misc ncRNA', '7SK': 'misc ncRNA', '7SK_RNA': 'misc ncRNA',
@@ -69,7 +84,7 @@ NATIVE = {
     'protein_coding_LoF': 'mRNA',
     'intron': 'intron', 'sense_TE': 'TE', 'anti_TE': 'TE', 'low_complexity': 'low complexity',
     'ncrna others': LUMP_MIRGE3, 'structural_RNA': LUMP_TESMALL,
-    'ncRNA': 'other', 'other': 'other', 'spike-in': 'other', 'artifact': 'other', 'misc_rna': 'other',
+    'ncRNA': 'other', 'other': 'other', 'spike-in': 'other', 'contaminant': 'other', 'artifact': 'other', 'misc_rna': 'other',
 }
 MIRNA_WORD = r'(miR|mir|MIR|let|lin|lsy|bantam|iab)(-|(?=[0-9]))'  # plant names: `MIR156a`
 SPECIES_PREFIX = re.compile(r'^[a-z][a-z0-9]{1,5}-' + MIRNA_WORD)  # `mmu-mir-…`, `hsv1-mir-…`, `osa-MIR…`; not `let-7a-5p`
@@ -78,13 +93,15 @@ TRF_NAME = re.compile(r"^(\d+p-tR-half|tRF-1|misc-tRF|tRNA-leader|\d'tRF|\d'CCA-
 
 ALL = set(CLASSES)
 STATES = {
-    'unitas': {c: 'reported' for c in ('miRNA', 'miRNA (other species)', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA',
-                                        'piRNA', 'lncRNA', 'mRNA', 'pseudogene', 'low complexity', 'other')},
+    'unitas': {c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA', 'lncRNA',
+                                        'mRNA', 'pseudogene', 'low complexity', 'other')},
     'mirge3': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'mRNA', LUMP_MIRGE3, 'other')},
                **{c: 'lumped in ' + LUMP_MIRGE3 for c in ('snRNA', 'misc ncRNA', 'lncRNA', 'pseudogene')}},
     'tesmall': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'rRNA', 'piRNA', 'intron', 'TE', LUMP_TESMALL, LUMP_EXONS)},
                 **{c: 'totals only (in {})'.format(LUMP_TESMALL) for c in ('tRNA', 'snoRNA', 'snRNA', 'misc ncRNA')},
                 **{c: 'lumped in ' + LUMP_EXONS for c in ('mRNA', 'lncRNA', 'pseudogene')}},
+    'biocore': {c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'lncRNA', 'mRNA',
+                                         'pseudogene', 'other')},
     'tinyrna': {'miRNA': 'reported'}, 'smrnaseq': {'miRNA': 'reported'}, 'biocore_miraligner': {'miRNA': 'reported'},
     'biocore_htseq': {c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'lncRNA',
                                                'mRNA', 'pseudogene', 'other')},
@@ -138,26 +155,106 @@ def unitas_native(head, vocabulary):
     return head
 
 
+PASS1 = {}  # a route's first pass by its files (path, time, size): decoy scoring reads a route once per source and part
+
+
+def files_key(*paths):
+    return tuple((str(p), p.stat().st_mtime_ns, p.stat().st_size) for p in paths)
+
+
+def route_code(function):
+    """The route scripts stop with sys.exit (their fail()); a ValueError here, so summarize notes the route and goes on."""
+    @functools.wraps(function)
+    def wrapper(*args, **kw):
+        try:
+            return function(*args, **kw)
+        except SystemExit as error:
+            raise ValueError(str(error)) from None
+    return wrapper
+
+
+def object_classes(path):
+    """(samples, [(class_id, [counts])]) of an exported class_counts.tsv (smallrna_mudata.py export)."""
+    with open(path, newline='') as fh:
+        table = list(csv.reader(fh, delimiter='\t'))
+    if not table or table[0][:1] != ['class_id']:
+        raise ValueError('{}: expected a class_id column first'.format(path))
+    return table[0][1:], [(row[0], [float(v) for v in row[1:]]) for row in table[1:]]
+
+
+def check_classes(out, samples, counted, expected, where):
+    """Stops unless each of `samples`' classes, by native name, are `expected` ({native: [counts]} in `counted` order;
+    a class it lacks is 0), to three decimals."""
+    natives = set(expected) | {n for sample in samples for n, _ in out.classes[sample]}
+    for native in sorted(natives):
+        values = expected.get(native, [0.0] * len(counted))
+        for sample in samples:
+            got = sum(r for (n, _), r in out.classes[sample].items() if n == native)
+            value = values[counted.index(sample)]
+            if abs(got - value) > 1e-3 + 1e-9 * abs(value):
+                raise ValueError('{} {}: {:g} reads from the read table, {:g} in {}'.format(sample, native, round(got, 3), value, where))
+
+
+def unitas_reference(quant):
+    """(dump, organism) of the project's UNITAS run: the `dump` row of quant/unitas/reference.tsv, the run's own record,
+    and the organism its name carries (UNITAS_refdump_<organism>, gcfdb/unitas.db)."""
+    record = Path(quant) / 'unitas' / 'reference.tsv'
+    with open(record, newline='') as fh:
+        rows = {row['field']: row['value'] for row in csv.DictReader(fh, delimiter='\t')}
+    dump = Path(rows.get('dump') or '')
+    match = re.fullmatch(r'UNITAS_refdump_([a-z]+_[a-z_]+)', dump.name)
+    if not match:
+        raise ValueError('{}: no dump row naming a UNITAS_refdump_<organism> folder'.format(record))
+    return (dump if dump.is_absolute() else Path(quant).parents[3] / dump), match.group(1)
+
+
+@route_code
 def unitas(quant, samples, skip=frozenset()):
+    quant = Path(quant)
+    exported = quant / 'unitas' / 'export' / 'class_counts.tsv'
+    counted, table = object_classes(exported)
+    matrix = lambda sample: quant / 'unitas' / 'unitas' / sample / 'unitas.full_annotation_matrix.txt'  # noqa: E731
+    key = ('unitas', files_key(quant / 'unitas' / 'reference.tsv', *map(matrix, counted)))
+    if key not in PASS1:
+        dump, organism = unitas_reference(quant)
+        _, hairpins = unitas_mirgff3.dump_hairpins(dump)
+        feats, _ = unitas_mirgff3.features(unitas_mirgff3.dump_matures(dump, organism), hairpins)
+        labels = unitas_ncrna.Labels(CLASS_MAP, feats, hairpins, unitas_ncrna.mitochondrial_trnas(dump))
+        alone = collections.defaultdict(float)
+        for path in map(matrix, counted):
+            for line, _, count, names in unitas_ncrna.matrix_rows(path):
+                kind, units = labels.read(names, '{}:{}'.format(path, line))
+                if kind == 'units' and len(units) == 1:
+                    alone[units[0]] += count
+        PASS1[key] = labels, alone
+    labels, alone = PASS1[key]
     out = Counts()
     for sample in samples:
-        folder = Path(quant) / 'unitas' / 'unitas' / sample
-        vocabulary = set()
-        with open(folder / 'unitas.annotation_summary.txt') as fh:
-            for line in fh:
-                if line.strip() and not line[0].isspace():
-                    vocabulary.add(line.split('\t')[0])
-        with open(folder / 'unitas.full_annotation_matrix.txt') as fh:
-            next(fh, None)
-            for line in fh:
-                fields = line.rstrip('\n').split('\t')
-                annotations = [a for a in fields[2:] if a]
-                if len(fields) < 3 or not annotations or fields[0] in skip:
-                    continue
-                reads, length = _float(fields[1]), len(fields[0])
-                out.assigned[sample][length] += reads
-                for a in annotations:
-                    out.add(sample, unitas_native(a.split('|')[0].strip(), vocabulary), length, reads / len(annotations))
+        path = matrix(sample)
+        for line, read, count, names in unitas_ncrna.matrix_rows(path):
+            kind, units = labels.read(names, '{}:{}'.format(path, line))
+            if read in skip or kind == unitas_ncrna.UNANNOTATED_PART:
+                continue
+            out.assigned[sample][len(read)] += count
+            if kind == 'units':  # the #554 share, as unitas_ncrna.write()
+                evidence = [alone.get(u, 0.0) for u in units]
+                total = sum(evidence)
+                for unit, weight in zip(units, evidence):
+                    out.add(sample, labels.features[unit.feature]['class'], len(read), count * (weight / total if total else 1 / len(units)))
+            elif kind == 'added':
+                for row in units:
+                    out.add(sample, row, len(read), count / len(units))
+            else:  # miRNA, low_complexity or the piRNA-cluster part
+                out.add(sample, 'piRNA cluster' if kind == unitas_ncrna.PIRNA_PART else kind, len(read), count)
+    if not skip:
+        expected = collections.defaultdict(lambda: [0.0] * len(counted))
+        for class_id, values in table:
+            cls, _, part = class_id.partition('|')
+            if cls == unitas_ncrna.NO_ANNOTATION and part != unitas_ncrna.PIRNA_PART:
+                continue
+            native = 'piRNA cluster' if cls == unitas_ncrna.NO_ANNOTATION else cls
+            expected[native] = [a + b for a, b in zip(expected[native], values)]
+        check_classes(out, samples, counted, expected, exported)
     return out
 
 
@@ -382,6 +479,36 @@ def biocore_htseq(quant, samples, skip=frozenset()):
     return out
 
 
+@route_code
+def biocore(quant, samples, skip=frozenset()):
+    """biocore 2.0's classes from its per-sample assignments; without `skip`, each sample's classes must be the route's
+    own class_counts.tsv (to its three decimals)."""
+    folder = Path(quant) / 'biocore'
+    with open(folder / 'class_counts.tsv', newline='') as fh:
+        table = list(csv.reader(fh, delimiter='\t'))
+    if not table or table[0][:1] != ['class']:
+        raise ValueError('{}: expected a class column first'.format(folder / 'class_counts.tsv'))
+    counted = table[0][1:]  # the samples biocore_tables.py shared the reads over
+    paths = [folder / s / 'assigned.tsv.gz' for s in counted]
+    key = ('biocore', files_key(*paths))
+    if key not in PASS1:
+        PASS1[key] = biocore_tables.alone_reads(paths)
+    alone = PASS1[key]
+    out = Counts()
+    for sample in samples:
+        for row in biocore_tables.rows(folder / sample / 'assigned.tsv.gz'):
+            if row['status'] != 'assigned' or row['sequence'] in skip:
+                continue
+            reads, length = float(row['reads']), len(row['sequence'])
+            out.assigned[sample][length] += reads
+            for _, cls, share in biocore_tables.shares(row, alone):
+                out.add(sample, cls, length, share)
+    if not skip:
+        check_classes(out, samples, counted, {row[0]: [float(v) for v in row[1:]] for row in table[1:] if row[0] not in biocore_tables.STATUSES},
+                      folder / 'class_counts.tsv')
+    return out
+
+
 def smrnaseq(quant, samples, skip=frozenset()):
     out = Counts()
     joined = Path(quant) / 'smrnaseq' / 'joined_samples_mirtop.tsv'
@@ -408,7 +535,7 @@ def smrnaseq(quant, samples, skip=frozenset()):
     return out
 
 
-PARSERS = {'unitas': unitas, 'tesmall': tesmall, 'tinyrna': tinyrna, 'smrnaseq': smrnaseq,
+PARSERS = {'unitas': unitas, 'biocore': biocore, 'tesmall': tesmall, 'tinyrna': tinyrna, 'smrnaseq': smrnaseq,
            'biocore_htseq': biocore_htseq, 'biocore_miraligner': isomir_route('biocore_miraligner')}
 
 
@@ -444,16 +571,6 @@ def baseline(quant, samples, tables=None, fastq=None):
     return None, "neither miRge3's tables nor the filtered reads are there"
 
 
-def species_mirnas_only(quant):
-    """Whether UNITAS ran with -species_miR_only, as its counting settings record it (quant/unitas/settings.tsv, #417):
-    then it searched no other species' miRNAs, and that class is not reported."""
-    path = Path(quant) / 'unitas' / 'settings.tsv'
-    try:
-        return '-species_miR_only' in path.read_text()
-    except OSError:
-        return False
-
-
 def summarize(quant, methods, samples, fastq=None):
     """(rows of classes.tsv, rows of class_states.tsv, {method: Counts}, baseline, notes). A route whose files cannot
     be read is left out with a note; the evaluation goes on."""
@@ -483,8 +600,6 @@ def summarize(quant, methods, samples, fastq=None):
         known = STATES[method]
         if method == 'biocore_htseq' and not any(n not in ('miRBase miRNA',) for s in samples for n, _ in c.classes[s]):
             known = {'miRNA': 'reported'}  # no ncRNA tables (#503: human only)
-        if method == 'unitas' and species_mirnas_only(quant):
-            known = {**known, 'miRNA (other species)': 'not reported (-species_miR_only)'}
         for cls in CLASSES:
             if cls in c.unavailable:
                 state = c.unavailable[cls]
@@ -560,7 +675,7 @@ def outcome(cls, right, lumps):
     return 'unassigned' if cls == 'unassigned' else 'other class'
 
 
-SEQUENCE_ROUTES = ('unitas', 'mirge3', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')  # outputs per read sequence
+SEQUENCE_ROUTES = ('unitas', 'biocore', 'mirge3', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')  # outputs per read sequence
 
 
 def decoy_scores(quant, rows, states, base, counts, methods, samples, carriers, parts=None):

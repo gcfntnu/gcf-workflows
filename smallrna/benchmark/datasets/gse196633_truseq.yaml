@@ -7,7 +7,7 @@ name: gse196633_truseq
 kind: biological
 organism: homo_sapiens
 libprepkit: TruSeq Small RNA Library Prep Kit
-methods: [unitas, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
+methods: [unitas, biocore, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
 data: benchmark/smallrna/gse196633   # relative to EXT_DIR
 mirbase:                    # mature miRNAs of the release the methods use: names, accessions and truth groups
   release: '23.1'

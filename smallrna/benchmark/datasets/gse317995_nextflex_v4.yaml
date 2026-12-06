@@ -7,7 +7,7 @@ name: gse317995_nextflex_v4
 kind: biological
 organism: homo_sapiens
 libprepkit: Bioo Scientific NEXTflex Small RNA-Seq Kit v4
-methods: [unitas, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
+methods: [unitas, biocore, mirge3, mirflowz, tesmall, tinyrna, smrnaseq, biocore_htseq, biocore_miraligner]
 data: benchmark/smallrna/gse317995   # relative to EXT_DIR
 config:
   # Inferred, not recorded in GEO: miR-486-5p and miR-451a are nearly absent, as with blood miRNA blockers (#361).
