@@ -150,9 +150,9 @@ Later levels (e.g. `isotrf`) are added after them.
 
   UNITAS's filter (DUST, on by default) runs on every read before any annotation. Which matures it removes is UNITAS's
   own decision on the mature sequences, run with the route's options; it removes a few matures of each reference, e.g.
-  miR-574-5p and miR-483-5p. The filter judges each read by its own sequence, so it also removes some isomiRs of matures
-  it keeps (mostly trimmed forms of repeat-rich matures, e.g. miR-214-3p one base shorter at each end), and keeps many
-  isomiRs of the matures it removes, which are counted as usual. The counts are UNITAS's, unchanged;
+  miR-574-5p and miR-483-5p. The filter judges each read by its own sequence, so it also removes some isomiRs of
+  repeat-rich matures it keeps; the common forms among them are trimmed ones (e.g. miR-214-3p one base shorter at each
+  end). It keeps many isomiRs of the matures it removes, which are counted as usual. The counts are UNITAS's, unchanged;
   `uns['low_complexity']` holds the reads it removed that fit a mature.
 - **`uns['low_complexity']`** (#559, with `var['low_complexity']`): the reads the route's low-complexity filter removed
   that fit a mature, removed or not, one row per read, feature and sample with reads.
@@ -167,8 +167,9 @@ Later levels (e.g. `isotrf`) are added after them.
   | `sample`, `count` | str, float64 | its reads in that sample |
 
   "Fits" is the object's placement window (`uns['placement_window']`), not UNITAS's miRNA search, which never saw these
-  reads: a repeat read can fit a repeat-rich mature without coming from it. A mature's reads are thus its counts in X
-  and layers plus its rows here. A sample's reads (each read once) add up to at most its `low_complexity` class row.
+  reads: a repeat read can fit a repeat-rich mature without coming from it. The rows are candidates, not counts to add
+  to X: a read that fits several matures (`hits` above 1) has a row on each, with all its reads. A sample's reads (each
+  read once) add up to at most its `low_complexity` class row.
   `rules/quant/scripts/unitas_low_complexity.py` writes the matures and the reads (rules `unitas_low_complexity*`), and
   `smallrna_mudata.py build --low-complexity-matures --low-complexity-reads` reads them. Delivered as
   `exprs/mirna_low_complexity.tsv`, a column per sample ([implementation](#unitas-implementation-and-status)).
