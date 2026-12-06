@@ -213,7 +213,29 @@ def test_a_truncated_biocore_assignment_file_leaves_the_route_out_with_its_path(
     (folder / 'S1/assigned.tsv.gz').write_bytes(data[:len(data) // 2])
     rows, states, counts, base, notes = classes.summarize(tmp_path, ['mirge3', 'biocore'], ['S1', 'S2'])
     assert 'biocore' not in counts and 'mirge3' in counts
-    assert any(n.startswith('biocore: not read (ValueError: {}: truncated or damaged (EOFError'.format(folder / 'S1/assigned.tsv.gz')) for n in notes), notes
+    assert any(n.startswith('biocore: not read (ValueError: biocore_tables.py: {}: truncated or damaged (EOFError'.format(
+        folder / 'S1/assigned.tsv.gz')) for n in notes), notes
+
+
+@pytest.mark.parametrize('damage, message', [
+    (lambda text: text.replace('\tassigned\ttemplated\t1\tMIMAT0000076\tmiRNA\t\t0\n', '\tassigned\n', 1),
+     'line 2 has another number of fields than the header'),
+    (lambda text: text.replace('candidate_classes', 'classes', 1), 'no candidate_classes column')])
+def test_a_malformed_biocore_assignment_file_leaves_the_route_out_with_its_path(tmp_path, damage, message):
+    """#646 review: a short row or a missing column stops the route's own reader, in either pass; the summary notes biocore."""
+    mirge3_tables(tmp_path)
+    folder = tmp_path / 'biocore'
+    biocore_assigned(folder / 'S1/assigned.tsv.gz', [(MIR21, 10, 'assigned', 'MIMAT0000076', 'miRNA')])
+    write(folder / 'class_counts.tsv', 'class\tS1\nmiRNA\t10\n')
+    path = folder / 'S1/assigned.tsv.gz'
+    with gzip.open(path, 'rt') as fh:
+        text = fh.read()
+    assert damage(text) != text
+    with gzip.open(path, 'wt') as fh:
+        fh.write(damage(text))
+    rows, states, counts, base, notes = classes.summarize(tmp_path, ['mirge3', 'biocore'], ['S1'])
+    assert 'biocore' not in counts
+    assert any(n.startswith('biocore: not read (ValueError: biocore_tables.py: {}: {}'.format(path, message)) for n in notes), notes
 
 
 def test_summary_unassigned_states_and_a_route_that_cannot_be_read(tmp_path):

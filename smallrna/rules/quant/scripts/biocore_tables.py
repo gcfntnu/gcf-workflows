@@ -46,6 +46,7 @@ import math
 import os
 import re
 import sys
+import zlib
 
 import rna_classes
 import unitas_mirgff3
@@ -62,9 +63,24 @@ def fail(message):
     sys.exit('biocore_tables.py: ' + message)
 
 
+ASSIGNED_COLUMNS = ('sequence', 'reads', 'status', 'form', 'candidates', 'candidate_classes')  # those read here, of biocore_assign.py's
+
+
 def rows(path):
-    with gzip.open(path, 'rt', newline='') as fh:
-        yield from csv.DictReader(fh, delimiter='\t')
+    """The rows of an assignment table (biocore_assign.py). Stops on a missing column, a row of another width than the
+    header, or a truncated or damaged file."""
+    try:
+        with gzip.open(path, 'rt', newline='') as fh:
+            reader = csv.DictReader(fh, delimiter='\t')
+            missing = [c for c in ASSIGNED_COLUMNS if c not in (reader.fieldnames or ())]
+            if missing:
+                fail('{}: no {} column'.format(path, ', '.join(missing)))
+            for row in reader:
+                if None in row or None in row.values():
+                    fail('{}: line {} has another number of fields than the header ({})'.format(path, reader.line_num, len(reader.fieldnames)))
+                yield row
+    except (EOFError, zlib.error, gzip.BadGzipFile) as error:
+        fail('{}: truncated or damaged ({}: {})'.format(path, type(error).__name__, error))
 
 
 def number(value):

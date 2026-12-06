@@ -118,6 +118,9 @@ def write_records(quant, methods, database='mirbase', release='23.1', dump=None)
         if method in adapters.TABLE_BOUND_RECORDS:
             text += 'table_sha256\t{}\tx\n'.format(adapters.table_sha256(method, quant))
         write(quant / method / 'reference.tsv', text)
+        if method in adapters.EXPORTED and (quant / adapters.OBJECTS[method]).is_file():  # an input of the object: rebuilt after it
+            for path in [quant / adapters.OBJECTS[method]] + sorted((quant / method / 'export').glob('*.tsv')):
+                os.utime(path)
 
 
 UNITAS_MIR_TABLE = "miR-name\tsequence\ttotal_reads\t+N0-3'\t+N1-3'\t+N2-3'\tA-tailed_reads\tT-tailed_reads\n"
@@ -2765,6 +2768,25 @@ def test_an_official_route_is_stopped_when_its_export_or_object_is_older_than_wh
     assert benchmark.check_methods(project, spec, config) == {}
     os.utime(quant / 'unitas/export/isomir_counts.tsv', ns=(0, 0))  # the object rebuilt, the export not
     table = quant / 'biocore/mir_counts.tsv'  # the table rewritten, the object not
+    os.utime(table, ns=(table.stat().st_mtime_ns + 10**9,) * 2)
+    stopped = benchmark.check_methods(project, spec, config)
+    assert stopped['unitas'].startswith('unitas/export/isomir_counts.tsv is older than unitas/unitas.h5mu, as a run stopped')
+    assert stopped['biocore'].startswith('biocore/biocore.h5mu is older than biocore/mir_counts.tsv, as a run stopped')
+    # the second review: a newer reference record, newer class inputs
+    os.utime(table)
+    official_outputs(quant)
+    later = (quant / 'unitas/unitas.h5mu').stat().st_mtime_ns + 10**9
+    os.utime(quant / 'unitas/reference.tsv', ns=(later, later))
+    write(quant / 'biocore/S2/assigned.tsv.gz', '')
+    os.utime(quant / 'biocore/S2/assigned.tsv.gz', ns=(later, later))
+    stopped = benchmark.check_methods(project, spec, config)
+    assert stopped['unitas'].startswith('unitas/unitas.h5mu is older than unitas/reference.tsv, as a run stopped')
+    assert stopped['biocore'].startswith('biocore/biocore.h5mu is older than biocore/S2/assigned.tsv.gz, as a run stopped')
+    for path in (quant / 'unitas/reference.tsv', quant / 'biocore/S2/assigned.tsv.gz'):
+        os.utime(path)
+    official_outputs(quant)  # the run completed
+    assert benchmark.check_methods(project, spec, config) == {}
+    os.utime(quant / 'unitas/export/isomir_counts.tsv', ns=(0, 0))
     os.utime(table, ns=(table.stat().st_mtime_ns + 10**9,) * 2)
     stopped = benchmark.check_methods(project, spec, config)
     assert stopped['unitas'].startswith('unitas/export/isomir_counts.tsv is older than unitas/unitas.h5mu, as a run stopped')

@@ -88,17 +88,27 @@ EXPORT_FILES = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isom
 OBJECTS = {'unitas': 'unitas/unitas.h5mu', 'biocore': 'biocore/biocore.h5mu'}
 
 
+# Besides its count table (TABLES), what an official route's object is built from that the evaluation also reads: the
+# reference record (check_methods) and the class reader's per-sample files (classes.py); globs under quant/
+OBJECT_SOURCES = {'unitas': ('unitas/reference.tsv', 'unitas/unitas/*/unitas.full_annotation_matrix.txt'),
+                  'biocore': ('biocore/reference.tsv', 'biocore/class_counts.tsv', 'biocore/*/assigned.tsv.gz')}
+
+
 def export_order(method, quant_dir):
-    """'' when an official route's scored export is no older than its object, and the object no older than the route's
-    count table (TABLES), which the records bind by SHA-256; else what is out of that order. A complete run writes them in
-    it: the object reads the table (UNITAS, through unitas_mirgff3) or files the same job writes (biocore_tables), and the
-    export reads the object. A run stopped between them leaves files out of order, which Snakemake reruns, and an export
-    that would otherwise be scored under the new records (#646 review)."""
+    """'' when an official route's scored export is no older than its object, and the object no older than anything else
+    the evaluation reads from the route: its count table (TABLES), which the records bind by SHA-256, and OBJECT_SOURCES.
+    Else what is out of that order. A complete run writes them in it: the object is built from all of them, directly or
+    through the jobs that read them, and the export from the object. A run stopped between them leaves files out of order,
+    which Snakemake reruns, and the export would otherwise be scored with newer records or class inputs (#646 reviews)."""
     quant = Path(quant_dir)
-    table, obj = quant / TABLES[method][0], quant / OBJECTS[method]
+    obj = quant / OBJECTS[method]
+    built = obj.stat().st_mtime_ns
+    sources = [quant / TABLES[method][0]] + [p for pattern in OBJECT_SOURCES[method] for p in sorted(quant.glob(pattern))]
+    newer = [p for p in sources if p.stat().st_mtime_ns > built]
+    if newer:
+        return '{} is older than {}{}'.format(obj.relative_to(quant), newer[0].relative_to(quant),
+                                             ' and {} more files'.format(len(newer) - 1) if len(newer) > 1 else '')
     export = min((quant / method / 'export' / name for name in EXPORT_FILES), key=lambda p: p.stat().st_mtime_ns)
-    if obj.stat().st_mtime_ns < table.stat().st_mtime_ns:
-        return '{} is older than {}'.format(obj.relative_to(quant), table.relative_to(quant))
     if export.stat().st_mtime_ns < obj.stat().st_mtime_ns:
         return '{} is older than {}'.format(export.relative_to(quant), obj.relative_to(quant))
     return ''

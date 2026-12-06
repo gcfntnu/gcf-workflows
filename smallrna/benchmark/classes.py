@@ -45,7 +45,6 @@ import functools
 import gzip
 import re
 import struct
-import zlib
 from pathlib import Path
 
 import adapters
@@ -173,17 +172,6 @@ def route_code(function):
         except SystemExit as error:
             raise ValueError(str(error)) from None
     return wrapper
-
-
-GZIP_ERRORS = (EOFError, zlib.error)  # a truncated or damaged gzip file; summarize notes OSError (gzip.BadGzipFile) itself
-
-
-def assigned_rows(path):
-    """biocore_tables.rows(path), a truncated or damaged file as a ValueError naming it, which summarize notes (#646 review)."""
-    try:
-        yield from biocore_tables.rows(path)
-    except GZIP_ERRORS as error:
-        raise ValueError('{}: truncated or damaged ({}: {})'.format(path, type(error).__name__, error)) from None
 
 
 def object_classes(path):
@@ -505,20 +493,11 @@ def biocore(quant, samples, skip=frozenset()):
     paths = [folder / s / 'assigned.tsv.gz' for s in counted]
     key = ('biocore', files_key(*paths))
     if key not in PASS1:
-        reading = []  # the file the route's own pass is in, to name it
-
-        def each():
-            for path in paths:
-                reading[:] = [path]
-                yield path
-        try:
-            PASS1[key] = biocore_tables.alone_reads(each())
-        except GZIP_ERRORS as error:
-            raise ValueError('{}: truncated or damaged ({}: {})'.format(reading[-1], type(error).__name__, error)) from None
+        PASS1[key] = biocore_tables.alone_reads(paths)
     alone = PASS1[key]
     out = Counts()
     for sample in samples:
-        for row in assigned_rows(folder / sample / 'assigned.tsv.gz'):
+        for row in biocore_tables.rows(folder / sample / 'assigned.tsv.gz'):
             if row['status'] != 'assigned' or row['sequence'] in skip:
                 continue
             reads, length = float(row['reads']), len(row['sequence'])

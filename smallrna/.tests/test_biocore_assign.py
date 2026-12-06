@@ -377,7 +377,7 @@ def write_assigned(path, rows):
         fh.write('\t'.join(biocore_assign.COLUMNS) + '\n')
         for sequence, reads, status, candidates, classes in rows:
             form = 'templated' if status in ('assigned', 'no feature') else ''
-            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '']) + '\n')
+            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '', '0']) + '\n')  # every column
 
 
 def v1_outputs(path):
