@@ -29,6 +29,7 @@ import argparse
 import collections
 import collections.abc
 import csv
+import math
 import re
 import sys
 
@@ -77,6 +78,15 @@ NO_ANNOTATION = 'no annotation'
 AMBIGUOUS = '__ambiguous'
 COUNTED_BY = ('route', 'spike-in filter')
 VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS, 'spikein': SPIKEIN_COLUMNS}
+# mod['mirna'] of a route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559):
+# var['low_complexity'], whether the filter removes the mature's own sequence, and uns['low_complexity'], the removed reads
+# that fit those matures (placed as mirgff3.place, which is the object's window, not the route's miRNA search), a row per
+# read, feature and sample with reads. The name of the var column and uns key is also the class row of those reads.
+LOW_COMPLEXITY = 'low_complexity'
+LOW_COMPLEXITY_READS = {'read': str, 'mirna': str, 'hairpin': str, 'start': int, 'end': int, 'iso_5p': int, 'iso_3p': int,
+                        'iso_add3p': int, 'iso_add3p_nt': str, 'iso_snv': int, 'iso_snv_pos': int, 'iso_snv_region': str,
+                        'iso_snv_ref': str, 'iso_snv_alt': str, 'variant': str, 'hits': int}
+LOW_COMPLEXITY_COLUMNS = dict(LOW_COMPLEXITY_READS, sample=str, count=float)
 # mod['isomir'].uns['loci'], when a route records where its reads lie (biocore 2.0, #628)
 LOCI_COLUMNS = ('read', 'mirna', 'reference', 'start', 'end', 'strand')
 # Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
@@ -164,6 +174,57 @@ def read_mirna_loci(path):
         return table.astype({c: 'int64' for c in mirgff3.MIRNA_LOCI_INTEGERS})
     except ValueError:
         fail('{}: {} must be integers'.format(path, ', '.join(mirgff3.MIRNA_LOCI_INTEGERS)))
+
+
+def read_low_complexity(matures, reads, mvar, samples):
+    """(var['low_complexity'], uns['low_complexity']) of mod['mirna'] from unitas_low_complexity.py's tables (#559): the
+    mature sequences the route's filter removes, with their features (`sequence`, `mirna_ids`), and the removed reads that
+    fit them (LOW_COMPLEXITY_READS, then a count per sample, read by position: a sample may have a column's name).
+    Stops on a feature the miRNA features lack or of another sequence, a read on a feature not flagged, other samples
+    than the object's, and counts that are not non-negative numbers."""
+    table = read_v1(matures, ('sequence', 'mirna_ids'))
+    kinds, sequences = mvar['kind'].astype(str), mvar['sequence'].astype(str)
+    listed = set()
+    for seq, ids in zip(table['sequence'], table['mirna_ids']):
+        names = [i for i in ids.split(',') if i]
+        wrong = [i for i in names if i not in mvar.index or kinds[i] != 'mature' or sequences[i] != seq]
+        if not names or wrong:
+            fail('{}: sequence {} names no matures, or matures the miRNA features lack or of another sequence: {}'.format(matures, seq, wrong or ids))
+        listed.update(names)
+    flag = ((kinds == 'mature') & sequences.isin(set(table['sequence']))).to_numpy(dtype=bool)
+    if set(mvar.index[flag]) != listed:
+        fail('{}: matures of these sequences are not listed: {}'.format(matures, sorted(set(mvar.index[flag]) - listed)[:5]))
+    with open(reads, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    n = len(LOW_COMPLEXITY_READS)
+    if not rows or tuple(rows[0][:n]) != tuple(LOW_COMPLEXITY_READS):
+        fail('{}: expected the columns {}, then the samples'.format(reads, ', '.join(LOW_COMPLEXITY_READS)))
+    header = rows[0][n:]
+    if len(set(header)) != len(header) or set(header) != set(samples):
+        fail('{}: the samples must be the object\'s, each once: {}'.format(reads, header[:5]))
+    ragged = next((i for i, row in enumerate(rows[1:], 2) if len(row) != len(rows[0])), None)
+    if ragged:
+        fail('{}: line {} has {} fields, the header has {}'.format(reads, ragged, len(rows[ragged - 1]), len(rows[0])))
+    column = {sample: n + header.index(sample) for sample in samples}
+    flagged, out = set(mvar.index[flag]), []
+    for i, row in enumerate(rows[1:], 2):
+        if row[1] not in flagged:
+            fail('{}: line {}: {} is not a mature the filter removes'.format(reads, i, row[1]))
+        for sample in samples:
+            try:
+                count = float(row[column[sample]])
+            except ValueError:
+                count = float('nan')
+            if not math.isfinite(count) or count < 0:
+                fail('{}: line {}: counts must be non-negative numbers'.format(reads, i))
+            if count:
+                out.append(row[:n] + [sample, count])
+    frame = pd.DataFrame(out, columns=list(LOW_COMPLEXITY_COLUMNS))
+    try:
+        frame = frame.astype({c: {int: 'int64', float: 'float64', str: str}[k] for c, k in LOW_COMPLEXITY_COLUMNS.items()})
+    except ValueError:
+        fail('{}: {} must be integers'.format(reads, ', '.join(c for c, k in LOW_COMPLEXITY_READS.items() if k is int)))
+    return flag, frame
 
 
 def counts_of(table, column, path):
@@ -395,12 +456,14 @@ def layer_sums(isomir, mirna_names):
 
 
 def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None, *, hairpins,
-          mirna_loci=None, genome=None, spikein_counts=None, spikein_sets=(), spikein_prefiltered=False):
+          mirna_loci=None, genome=None, spikein_counts=None, spikein_sets=(), spikein_prefiltered=False, low_complexity=None):
     """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci; `hairpins` is
     the route's table of the hairpins its reads are placed on; `mirna_loci` the genome loci of its matures (a miRBase
     reference), with `genome` = (assembly, gene annotation) they are on. `spikein_counts`, the spike-in reads of the
     project's spike-in sets ([(set, FASTA)], in order), gives mod['spikein']: counted by the route, whose totals have
-    their spike-in row, or, `spikein_prefiltered`, by the spike-in filter before it, which adds the spike-in row (#574)."""
+    their spike-in row, or, `spikein_prefiltered`, by the spike-in filter before it, which adds the spike-in row (#574).
+    `low_complexity`, (matures, reads) of unitas_low_complexity.py, gives mod['mirna'].var['low_complexity'] and
+    uns['low_complexity'] for a route whose low-complexity filter removes reads before its miRNA search (#559)."""
     import anndata as ad
     import mudata
 
@@ -422,6 +485,8 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
             cx = np.insert(cx, at, sx.sum(axis=1), axis=1)
     nvar, nx = read_ncrna(ncrna_features, ncrna_counts, samples)
     mvar = read_features(features)
+    if low_complexity:
+        mvar[LOW_COMPLEXITY], removed = read_low_complexity(*low_complexity, mvar, samples)
     ivar = isomir_var(rows)
     cells = [(j, i, c) for i, r in enumerate(rows) for j, c in r['counts'].items()]
     counts = sp.csr_matrix((np.array([c for _, _, c in cells], dtype='float64'), ([j for j, _, _ in cells], [i for _, i, _ in cells])),
@@ -435,6 +500,8 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
     mirna.uns['hairpins'] = read_hairpins(hairpins)
     if mirna_loci is not None:
         mirna.uns['mirna_loci'] = read_mirna_loci(mirna_loci)
+    if low_complexity:
+        mirna.uns[LOW_COMPLEXITY] = removed
     mods = {'mirna': mirna, 'isomir': isomir, 'classes': ad.AnnData(X=cx, obs=obs.copy(), var=cvar),
             'ncrna': ad.AnnData(X=nx, obs=obs.copy(), var=nvar)}
     if trf is not None:
@@ -565,6 +632,49 @@ def level_errors(mdata):
         counts = nx[:, trna]
         if above(abs(sums - counts) - 1e-9 * abs(counts), 1e-6):
             errors.append("trf: every tRNA feature's fragments must add up to its count in mod['ncrna']")
+    return errors
+
+
+def low_complexity_errors(mdata):
+    """The contract's rules for mod['mirna'].var['low_complexity'] and uns['low_complexity'] (#559): both or neither;
+    a Boolean flag on matures only; the table's columns, its features flagged, its samples the object's, its counts
+    positive and one per read and sample; per sample, the distinct reads add up to at most the classes'
+    low_complexity row."""
+    mirna, classes = mdata.mod['mirna'], mdata.mod['classes']
+    flag, table = mirna.var.get(LOW_COMPLEXITY), mirna.uns.get(LOW_COMPLEXITY)
+    if flag is None and table is None:
+        return []
+    if flag is None or table is None:
+        return ["mirna: var['low_complexity'] and uns['low_complexity'] come both or neither"]
+    if flag.dtype != bool:
+        return ["mirna: var['low_complexity'] must be Boolean"]
+    errors = []
+    if (flag.to_numpy() & (mirna.var['kind'].astype(str) != 'mature').to_numpy()).any():
+        errors.append("mirna: var['low_complexity'] flags matures only")
+    if not isinstance(table, pd.DataFrame) or list(table.columns) != list(LOW_COMPLEXITY_COLUMNS):
+        return errors + ["mirna: uns['low_complexity'] must be a table of {}".format(', '.join(LOW_COMPLEXITY_COLUMNS))]
+    if table.isna().any().any():
+        return errors + ["mirna: uns['low_complexity'] has missing values"]
+    names, samples = table['mirna'].astype(str), table['sample'].astype(str)
+    if not set(names) <= set(mirna.var_names[flag.to_numpy()]):
+        errors.append("mirna: uns['low_complexity'] names features var['low_complexity'] does not flag: {}".format(
+            sorted(set(names) - set(mirna.var_names[flag.to_numpy()]))[:5]))
+    if not set(samples) <= set(mdata.obs_names):
+        errors.append("mirna: uns['low_complexity'] names samples the object lacks")
+    counts = pd.to_numeric(table['count'], errors='coerce').to_numpy(dtype=float)
+    if not np.isfinite(counts).all() or (counts <= 0).any():
+        return errors + ["mirna: uns['low_complexity'] counts must be positive numbers"]
+    keys = pd.DataFrame({'read': table['read'].astype(str), 'mirna': names, 'sample': samples, 'count': counts})
+    if keys.duplicated(['read', 'mirna', 'sample']).any() or (keys.groupby(['read', 'sample'])['count'].nunique() > 1).any():
+        errors.append("mirna: uns['low_complexity'] must have one row per read, feature and sample, and one count per read and sample")
+    rows = np.flatnonzero((classes.var['class'].astype(str) == LOW_COMPLEXITY).to_numpy())
+    if len(rows) != 1:
+        return errors + ["mirna: uns['low_complexity'] needs the classes' low_complexity row"]
+    total = _dense(classes.X)[:, rows[0]]
+    per = keys.drop_duplicates(['read', 'sample']).groupby('sample')['count'].sum()
+    over = [s for s, v in per.items() if s in mdata.obs_names and v > total[mdata.obs_names.get_loc(s)] + 1e-6]
+    if over:
+        errors.append("mirna: uns['low_complexity'] holds more reads than the classes' low_complexity row in {}".format(over[:5]))
     return errors
 
 
@@ -889,6 +999,7 @@ def check(mdata):
         errors.append('mirna: X must equal its default layer {}'.format(default))
     errors += level_errors(mdata)
     errors += spikein_errors(mdata)
+    errors += low_complexity_errors(mdata)
     none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
     if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():
         errors.append("mirna: a feature counted in no layer (counted_in none) has counts")
@@ -926,8 +1037,9 @@ def delivered_mir_counts(mdata):
 
 
 def delivered_mir_features(mdata):
-    """mir_features.tsv: mod['mirna'].var, every feature."""
-    var = mdata.mod['mirna'].var[list(MIRNA_COLUMNS)].copy()
+    """mir_features.tsv: mod['mirna'].var, every feature; `low_complexity` last where the object has it (#559)."""
+    var = mdata.mod['mirna'].var
+    var = var[list(MIRNA_COLUMNS) + [c for c in (LOW_COMPLEXITY,) if c in var.columns]].copy()
     var.index.name = 'mirna_id'
     return var
 
@@ -943,6 +1055,21 @@ def write_counts(X, names, samples, path, index_name, chunk=50000):
             block = X[start:start + chunk]
             frame = pd.DataFrame(block.toarray() if sp.issparse(block) else block, index=names[start:start + chunk])
             frame.to_csv(out, sep='\t', header=False, float_format=mirgff3.number)
+
+
+def write_low_complexity(mdata, path):
+    """mirna_low_complexity.tsv (#559): mod['mirna'].uns['low_complexity'] with a column per sample in the object's
+    order: a row per read and feature, its placement, then its reads in each sample (0 where it has none)."""
+    table = mdata.mod['mirna'].uns[LOW_COMPLEXITY]
+    keys = list(LOW_COMPLEXITY_READS)
+    rows = collections.OrderedDict()
+    for record in table.astype({'count': float}).to_dict('records'):
+        rows.setdefault(tuple(record[k] for k in keys), {})[str(record['sample'])] = record['count']
+    with open(path, 'w', newline='') as out:
+        writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+        writer.writerow(keys + [str(s) for s in mdata.obs_names])
+        for key, counts in rows.items():
+            writer.writerow(list(key) + [mirgff3.number(counts.get(str(s), 0.0)) for s in mdata.obs_names])
 
 
 def write_isomir_counts(mdata, path, chunk=50000):
@@ -1025,25 +1152,28 @@ def delivered_misc_rna_families(mdata):
 
 # export's optional outputs, and what the object needs for those it can lack (the trf modality, uns['loci'])
 EXPORT_OPTIONAL = ('class_counts', 'ncrna_counts', 'ncrna_features', 'misc_rna_families', 'trf_counts', 'trf_fragment_counts',
-                   'trf_fragment_absolute', 'isomir_loci', 'mirna_loci', 'spikein_counts')
+                   'trf_fragment_absolute', 'isomir_loci', 'mirna_loci', 'spikein_counts', 'mirna_low_complexity')
 NEEDS = {'trf_counts': 'trf', 'trf_fragment_counts': 'trf', 'trf_fragment_absolute': 'trf', 'isomir_loci': 'loci',
-         'mirna_loci': 'mirna_loci', 'spikein_counts': 'spikein'}
+         'mirna_loci': 'mirna_loci', 'spikein_counts': 'spikein', 'mirna_low_complexity': 'low_complexity'}
 NEEDED = {'trf': 'trf modality', 'loci': "mod['isomir'].uns['loci']", 'mirna_loci': "mod['mirna'].uns['mirna_loci']",
-          'spikein': 'spikein modality'}
+          'spikein': 'spikein modality', 'low_complexity': "mod['mirna'].uns['low_complexity']"}
 
 
 def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_counts=None, ncrna_counts=None,
            ncrna_features=None, misc_rna_families=None, trf_counts=None, trf_fragment_counts=None,
-           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None, spikein_counts=None):
+           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None, spikein_counts=None, mirna_low_complexity=None):
     """Writes the delivered tables from a valid object. The tRNA tables need its trf modality, isomir_loci.tsv its
     mod['isomir'].uns['loci'], mirna_loci.tsv its mod['mirna'].uns['mirna_loci'] (a miRBase reference, #556) and
-    spikein_counts.tsv its spikein modality (#574): asking for one the object lacks stops before anything is written."""
+    spikein_counts.tsv its spikein modality (#574), mirna_low_complexity.tsv its mod['mirna'].uns['low_complexity']
+    (#559): asking for one the object lacks stops before anything is written."""
     validate(mdata)
     asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
                                    trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci,
-                                   mirna_loci=mirna_loci, spikein_counts=spikein_counts).items() if v}
+                                   mirna_loci=mirna_loci, spikein_counts=spikein_counts,
+                                   mirna_low_complexity=mirna_low_complexity).items() if v}
     has = {'trf': 'trf' in mdata.mod, 'loci': mdata.mod['isomir'].uns.get('loci') is not None,  # None: no loci, as in loci_errors
-           'mirna_loci': mdata.mod['mirna'].uns.get('mirna_loci') is not None, 'spikein': 'spikein' in mdata.mod}
+           'mirna_loci': mdata.mod['mirna'].uns.get('mirna_loci') is not None, 'spikein': 'spikein' in mdata.mod,
+           'low_complexity': mdata.mod['mirna'].uns.get(LOW_COMPLEXITY) is not None}
     lacking = sorted(k for k in asked if not has[NEEDS[k]])
     if lacking:
         raise ExportError('the object has no {} for {}'.format(
@@ -1074,6 +1204,8 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
         mdata.mod['mirna'].uns['mirna_loci'].to_csv(mirna_loci, sep='\t', index=False)
     if spikein_counts:
         write_counts(mdata.mod['spikein'].X, mdata.mod['spikein'].var_names, samples, spikein_counts, 'spikein')
+    if mirna_low_complexity:
+        write_low_complexity(mdata, mirna_low_complexity)
 
 
 def main(argv=None):
@@ -1093,6 +1225,8 @@ def main(argv=None):
     b.add_argument('--spikein-set-names', nargs='+', default=[], help='their names, as the project lists them')
     b.add_argument('--spikein-prefiltered', action='store_true',
                    help="the spike-ins were counted and removed before the route, whose totals lack them")
+    b.add_argument('--low-complexity-matures', help="the matures the route's low-complexity filter removes (unitas_low_complexity.py), with the next")
+    b.add_argument('--low-complexity-reads', help='the removed reads that fit them (unitas_low_complexity.py)')
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -1108,11 +1242,14 @@ def main(argv=None):
                 (args.spikein_prefiltered and not args.spikein_counts):
             fail('--spikein-counts needs --spikein-sets and as many --spikein-set-names, and they and --spikein-prefiltered '
                  'need --spikein-counts')
+        if bool(args.low_complexity_matures) != bool(args.low_complexity_reads):
+            fail('--low-complexity-matures and --low-complexity-reads come together')
         mdata = build(args.gff, args.features, args.sample_info, args.totals, args.ncrna_features, args.ncrna_counts, args.trf,
                       args.reference, args.route, args.loci, hairpins=args.hairpin_table, mirna_loci=args.mirna_loci,
                       genome=(args.genome_assembly, args.gene_annotation) if args.genome_assembly or args.gene_annotation else None,
                       spikein_counts=args.spikein_counts, spikein_sets=list(zip(args.spikein_set_names, args.spikein_sets)),
-                      spikein_prefiltered=args.spikein_prefiltered)
+                      spikein_prefiltered=args.spikein_prefiltered,
+                      low_complexity=(args.low_complexity_matures, args.low_complexity_reads) if args.low_complexity_matures else None)
         try:
             validate(mdata)
         except ContractError as error:

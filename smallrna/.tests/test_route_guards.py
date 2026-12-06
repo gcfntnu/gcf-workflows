@@ -181,7 +181,8 @@ def test_unitas_uses_the_container_seqmap_and_writes_nothing_in_the_project_root
     assert returncode == 0, output
     assert 'seqmap' not in output and '.unitas_dummy' not in output
     unitas = shell_lines(output, 'run_unitas.sh')
-    assert len(unitas) == 4 and all('--log data/tmp/smallrna/quant/unitas/logs/SR0' in line for line in unitas)
+    assert len(unitas) == 5 and all('--log data/tmp/smallrna/quant/unitas/logs/' in line for line in unitas)
+    assert sum('--log data/tmp/smallrna/quant/unitas/logs/SR0' in line for line in unitas) == 4   # and the matures' run (#559)
 
 
 def set_unitas_refseq(spikein, contaminants):
@@ -200,6 +201,10 @@ def test_extra_unitas_reference_only_when_configured(tmp_path, spikein, contamin
     returncode, output = dry_run(tmp_path, set_unitas_refseq(spikein, contaminants), printshell=True)
     assert returncode == 0, output
     unitas = shell_lines(output, 'run_unitas.sh')
+    # the run on the dump's matures (#559) takes no reference sequences: the low-complexity filter decides before any search
+    matures = [line for line in unitas if '/low_complexity/matures.fastq' in line]
+    assert len(matures) == 1 and matures[0].rstrip().endswith(' -- -species_miR_only')
+    unitas = [line for line in unitas if line not in matures]
     assert len(unitas) == 4
     if not (spikein or contaminants):
         assert 'rule unitas_extra_reference:' not in output

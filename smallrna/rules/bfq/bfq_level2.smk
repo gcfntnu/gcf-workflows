@@ -6,7 +6,8 @@ import shlex
 BFQ_ROUTE = QUANT_SELECTED[0] if len(QUANT_SELECTED) == 1 and QUANT_SELECTED[0] in QUANT_METHODS else None
 # What a route delivers that the other does not, so what an earlier delivery of the other route leaves in bfq/
 BFQ_ROUTE_ONLY = {'unitas': [join(BFQ_INTERIM, 'exprs', name) for name in ('unitas.h5mu', 'trf_counts.tsv', 'trf_fragment_counts.tsv',
-                                                                           'trf_fragment_absolute.tsv', 'isomirs.mirtop.gff')]
+                                                                           'trf_fragment_absolute.tsv', 'isomirs.mirtop.gff',
+                                                                           'mirna_low_complexity.tsv')]
                             + [join(BFQ_INTERIM, 'logs', 'unitas')],
                   'biocore': [join(BFQ_INTERIM, 'exprs', name) for name in ('biocore.h5mu', 'isomir_loci.tsv')]}
 # Delivered before #555 and retired: bfq_level2_exprs removes these links of an earlier delivery itself.
@@ -16,7 +17,8 @@ BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 
 BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
               'misc_rna_families')
 # The matures' genome loci (#556) with a miRBase reference: always for biocore 2.0, for UNITAS with a miRBase dump.
-BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute') + tuple(UNITAS_EXPORT_LOCI),
+# UNITAS: the reads its low-complexity filter removed that fit a mature it removes (#559).
+BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute', 'mirna_low_complexity') + tuple(UNITAS_EXPORT_LOCI),
                     'biocore': ('isomir_loci', 'mirna_loci')}
 # and with spike-ins, the reads per spike-in (#574)
 BFQ_SPIKEIN_TABLES = ('spikein_counts',) if SPIKEIN_ACTIVE else ()
