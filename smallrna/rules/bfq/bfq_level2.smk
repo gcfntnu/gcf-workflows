@@ -56,7 +56,7 @@ else:
                              'delivered with it: {}; delete those, or select that route again'.format(BFQ_ROUTE, ', '.join(left)))
         # Small RNA no longer aligns to the genome (#670). Delivery copies bfq/ whole, and the report reads bfq/logs, so an
         # earlier run's BAM and STAR log would be delivered and reported with this one.
-        aligned = [path for path in [join(BFQ_INTERIM, 'align')] + sorted(glob.glob(join(BFQ_INTERIM, 'logs', '*', '*.Log.final.out')))
+        aligned = [path for path in [join(BFQ_INTERIM, 'align')] + sorted(glob.glob(join(glob.escape(BFQ_INTERIM), 'logs', '*', '*.Log.final.out')))
                    if os.path.lexists(path)]
         if aligned:
             raise ValueError('small RNA no longer aligns to the genome or delivers a BAM (#670), but bfq/ holds the alignment of '
