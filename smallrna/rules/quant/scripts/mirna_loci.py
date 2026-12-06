@@ -139,16 +139,21 @@ def offset(locus, start, end):
 def annotated_spans(annotated, mature, accession, locus, sequence, hairpin):
     """miRBase's rows of the mature in the locus: inside it, Derives_from this locus's ID or the bare accession (a row
     of another locus's own ID is that locus's), and where the hairpin's sequence is the mature's, so a row inside two
-    overlapping loci of one hairpin goes to the locus whose sequence it fits."""
-    return [(start, end) for start, end, parent in annotated.get((mature, accession, locus['seqid'], locus['strand']), [])
+    overlapping loci of one hairpin goes to the locus whose sequence it fits. A further locus (`<accession>_2`) with rows
+    of its own ID takes only those: the bare accession's rows are then the first locus's (miRBase's GFF3); the rat
+    placement names the bare accession at every locus (#642 reviews)."""
+    rows = [(start, end, parent) for start, end, parent in annotated.get((mature, accession, locus['seqid'], locus['strand']), [])
             if parent in (locus['id'], accession) and locus['start'] <= start <= end <= locus['end']
             and hairpin[offset(locus, start, end):][:len(sequence)] == sequence]
+    own = [row for row in rows if row[2] == locus['id'] != accession]
+    return [(start, end) for start, end, _ in own or rows]
 
 
 def resolved_spans(annotated, feature, accession, loci, sequence, genes):
     """[(locus, spans)] of one miRBase hairpin's loci: miRBase's rows of the mature in each (annotated_spans). Where
     several fit one locus (a row inside two overlapping loci of a repeat; the rat placement's rows name the bare
-    accession), the one at the place the mature has in every locus with rows of it; else stop (#642 reviews)."""
+    accession), the one at the place the mature has in every locus with rows of it; else stop. A row is one locus's:
+    one that two loci would take stops (#642 reviews)."""
     spans_of = [(locus, annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], sequence))
                 for locus in loci.get(accession, [])]
     places = [{offset(locus, *span) for span in spans} for locus, spans in spans_of if spans]
@@ -162,6 +167,13 @@ def resolved_spans(annotated, feature, accession, loci, sequence, genes):
                                                                       locus['start'], locus['end'], accession))
             spans = settled
         out.append((locus, spans))
+    owner = {}
+    for locus, spans in out:
+        for span in spans:
+            other = owner.setdefault((locus['seqid'], locus['strand'], *span), locus)
+            if other is not locus:
+                fail('{}: its row {}:{}-{} lies in two loci of {}, {}-{} and {}-{}, as the only row of the mature that fits them'.format(
+                    feature['mirna_id'], genome_name(locus['seqid'], genes), *span, accession, other['start'], other['end'], locus['start'], locus['end']))
     return out
 
 

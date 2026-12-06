@@ -125,6 +125,38 @@ def test_rows_inside_two_overlapping_loci_of_a_repeat_go_to_the_place_every_locu
         ('1000', '1008', 'annotation'), ('1004', '1012', 'annotation'), ('5000', '5008', 'hairpin_sequence')]
 
 
+def overlap_project(tmp_path, rows):
+    """Two loci of a tandem-repeat hairpin four bases apart (MI91 at 1000, MI91_2 at 1004) and mature rows `rows`
+    ([(start, Derives_from)]); returns mirna_loci.py's result."""
+    hairpin, mature = 'ACGT' * 7, 'ACGTAC'
+    (tmp_path / 'features.tsv').write_text('mirna_id\tkind\tsequence\thairpins\tmirbase_accession\nx\tmature\t{}\th\tMIMAT9\n'.format(mature))
+    (tmp_path / 'hairpins.tsv').write_text('hairpin\tsequence\tmirbase_hairpins\thairpin_accessions\nh\t{}\th\tMI91\n'.format(hairpin))
+    locus = 'chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias=MI91;Name=h\n'
+    row = 'chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID=MIMAT9_{};Alias=MIMAT9;Name=x;Derives_from={}\n'
+    (tmp_path / 'genome.gff3').write_text('##gff-version 3\n# genome-build-id: GRCm39\n' + locus.format(1000, 1027, 'MI91') +
+                                          locus.format(1004, 1031, 'MI91_2') + ''.join(row.format(start, start + 5, n, parent) for n, (start, parent) in enumerate(rows)))
+    (tmp_path / 'genes.gtf').write_text('#!genome-version GRCm39\n1\tensembl\tgene\t1\t100\t.\t+\t.\tgene_id "G1"; gene_biotype "lncRNA";\n')
+    return subprocess.run([sys.executable, str(Path(mirna_loci.__file__)), '--features', str(tmp_path / 'features.tsv'),
+                           '--hairpin-table', str(tmp_path / 'hairpins.tsv'), '--gff', str(tmp_path / 'genome.gff3'),
+                           '--gtf', str(tmp_path / 'genes.gtf'), '--assembly', 'GRCm39', '--output', str(tmp_path / 'out.tsv')],
+                          capture_output=True, text=True)
+
+
+def test_a_further_locus_takes_its_own_row_before_the_bare_accessions(tmp_path):
+    """#642 review: the bare accession's row (the first locus's in miRBase's GFF3) also fits the second locus, at place
+    4; the second locus's own row, at place 12, is its row."""
+    result = overlap_project(tmp_path, [(1008, 'MI91'), (1016, 'MI91_2')])
+    assert result.returncode == 0, result.stderr
+    assert sorted((r['hairpin_start'], r['start'], r['span_from']) for r in read_loci(tmp_path / 'out.tsv')) == [
+        ('1000', '1008', 'annotation'), ('1004', '1016', 'annotation')]
+
+
+def test_one_row_that_two_loci_would_take_stops(tmp_path):
+    """#642 review: the only row of the mature fits both loci (places 8 and 4); a row is one locus's, so it stops."""
+    result = overlap_project(tmp_path, [(1008, 'MI91')])
+    assert result.returncode != 0 and 'x: its row 1:1008-1013 lies in two loci of MI91, 1000-1027 and 1004-1031' in result.stderr
+
+
 @pytest.mark.parametrize('parent', ['MI9000001', 'MI9000001_2'])
 def test_overlapping_loci_of_one_hairpin_each_get_their_own_row(route, parent):
     """#642 review: a second locus of let-7z-1 that overlaps the first on its strand, its mature row Derives_from the bare
