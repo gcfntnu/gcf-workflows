@@ -54,10 +54,13 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
    A read fits a mature when it starts, and its templated part ends, within 3 bases of the mature's ends at one of
    the arm's loci: the window of the isomiR layers. Non-templated 3' bases are not part of the 3' offset.
    The matures with the smallest sum of the two offsets remain, all of them on a tie.
+   The choice spans all the read's usable records, so it picks between loci as well as between the arms one record
+   overlaps.
    When the read fits no mature, every arm it overlaps remains.
-   So a mature inside another (miR-550b-3p in miR-550a-3p), or a mature whose reads also overlap a tandem copy's
-   other arm (miR-941-3p), keeps its own reads: the split below would give them to the mature with reads of its
-   own, and on that other arm they lie outside the window and leave the default count.
+   So a mature whose sequence lies inside another's at another locus (miR-550b-3p in miR-550a-3p), or a mature whose
+   reads also overlap a tandem copy's other arm (miR-941-3p), keeps its own reads: the split below would give them to
+   the mature with reads of its own, and on that other arm they lie outside the window and leave the default count.
+   A read that fits one mature and lies outside another's window goes to the one it fits.
 3. **Added sequences win ties.** Among the other reads' usable records with a feature, records on the added 45S unit
    or mature tRNAs set the genomic ones aside.
 4. **Precedence by majority-structured votes.** Each remaining record is a locus, and votes for its features' classes

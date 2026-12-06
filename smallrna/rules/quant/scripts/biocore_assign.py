@@ -27,10 +27,11 @@ Per read:
    narrowed to the matures the read fits (#677): at a locus of the arm (the SAF's rows), the read starts and its
    templated part ends within mirgff3.MAX_OFFSET bases of the mature's ends, the window of the isomiR layers; the
    read's non-templated 3' bases (from its first mismatch among the last TAIL bases) are not part of the 3' offset.
-   The arms with the smallest sum of the two offsets remain, ties all of them; when no arm fits, every overlapped arm
-   remains (the read lies beyond the window of each). A mature inside another (miR-550b-3p in miR-550a-3p) or at a
-   neighbouring tandem copy's other arm (miR-941) thus keeps its own reads, which the project's split would
-   otherwise give to the mature with reads of its own.
+   The arms with the smallest sum of the two offsets remain, ties all of them, over all the read's usable records: the
+   choice is between the read's loci as well as between the arms one record overlaps. When no arm fits, every
+   overlapped arm remains (the read lies beyond the window of each). A mature whose sequence lies inside another's at
+   another locus (miR-550b-3p in miR-550a-3p) or at a neighbouring tandem copy's other arm (miR-941) thus keeps its
+   own reads, which the project's split would otherwise give to the mature with reads of its own.
 3. Otherwise, among the usable records with a feature, the extended genome's added sequences (the 45S unit, the mature
    tRNAs) win: when one of these records lies on an added sequence, the genomic ones are set aside (#585: rRNA reads
    tie with short genomic fragments that no mask reaches). Records without a feature take no part (an antisense
@@ -199,7 +200,8 @@ def overlap(start, end, record):
 
 def fit(record, spans):
     """How far the read is from fitting an arm's mature (module text, step 2): the smallest sum of the 5' and 3'
-    offsets over the arm's loci (spans: (reference, start, end, strand)) that the record overlaps on its strand, or
+    offsets over the arm's loci (spans: (reference, start, end, strand)) that the record overlaps on its strand (genome
+    coordinates: with_priority moves a window's record to its genome position), or
     None when no locus has the read within mirgff3.MAX_OFFSET of both ends. Non-templated 3' bases (from the record's
     first mismatch among the read's last TAIL bases) are not part of the 3' offset."""
     tail = [x for x in record.mismatches_from_3p() or [] if x < TAIL]

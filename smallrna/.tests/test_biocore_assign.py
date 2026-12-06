@@ -194,13 +194,19 @@ def test_a_read_on_an_arm_is_a_mirna_read_by_its_mature_accessions_and_nothing_e
 INNER = READ[2:20]  # 18 nt inside READ, as miR-550b-3p lies inside miR-550a-3p
 
 
-def assign_on(arms, *lines):
-    """assign() with FEATURES and these arms besides: {feature: (accession, reference, start, end, strand)}."""
+def with_arms(arms):
+    """(features, arm spans) of FEATURES and these arms besides: {feature: (accession, reference, start, end, strand)}."""
     feats, spans = features(), arm_spans()
     for f, (accession, reference, start, end, strand) in arms.items():
         cls, level = rna_classes.classify(biocore_assign.ARM_BIOTYPE, f)
         feats[f] = biocore_assign.Feature(biocore_assign.ARM_BIOTYPE, cls, level, accession, False)
         spans[f] = [(reference, start, end, strand)]
+    return feats, spans
+
+
+def assign_on(arms, *lines):
+    """assign() with FEATURES and these arms besides (with_arms)."""
+    feats, spans = with_arms(arms)
     return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans)
 
 
@@ -226,6 +232,28 @@ def test_matures_the_read_fits_equally_well_all_remain_and_a_read_that_fits_none
     beyond = {'MIMAT5@MI5': ('MIMAT5', '9', 120, 141, '+')}
     result = assign_on(beyond, sam(READ, '9', 107, found=('MIMAT1@MI1', 'MIMAT5@MI5')))
     assert result[2:5] == (['MIMAT1', 'MIMAT5'], ['miRNA', 'miRNA'], ['MIMAT1@MI1', 'MIMAT5@MI5'])
+
+
+def test_the_closest_fit_is_chosen_over_all_the_reads_loci_not_only_among_the_arms_one_record_overlaps():
+    # the read at two loci: exactly one mature at one, 3 bases short of a longer mature at the other (fits, further)
+    longer = {'MIMAT4@MI4': ('MIMAT4', '12', 101, 125, '+')}
+    result = assign_on(longer, sam(READ, '9', 101, found=('MIMAT1@MI1',)), sam(READ, '12', 101, found=('MIMAT4@MI4',)))
+    assert result[2:5] == (['MIMAT1'], ['miRNA'], ['MIMAT1@MI1']) and loci(result) == [('MIMAT1', '9', 101)]
+    # 3 bases short of one mature (fits) and 4 short of another (does not): the one it fits, though not exactly
+    shorter = READ[:19]
+    other = {'MIMAT4@MI4': ('MIMAT4', '12', 101, 123, '+')}
+    result = assign_on(other, sam(shorter, '9', 101, found=('MIMAT1@MI1',)), sam(shorter, '12', 101, found=('MIMAT4@MI4',)))
+    assert result[2] == ['MIMAT1']
+
+
+def test_a_priority_record_is_fitted_at_its_genome_position():
+    # an identical mature at another locus that only the priority alignment found (a window record): both fit exactly
+    feats, spans = with_arms({'MIMAT4@MI4': ('MIMAT4', '12', 101, 122, '+')})
+    genome = records(sam(READ, '9', 101, found=('MIMAT1@MI1',)))
+    merged, joined = biocore_assign.with_priority(genome, records(sam(READ, '12@51', 51, found=('MIMAT4@MI4',))), feats,
+                                                  added_references())
+    result = biocore_assign.assign(merged, feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans)
+    assert joined == 1 and result[2] == ['MIMAT1', 'MIMAT4'] and loci(result) == [('MIMAT1', '9', 101), ('MIMAT4', '12', 101)]
 
 
 def test_non_templated_3_bases_are_not_part_of_the_fit_and_a_minus_strand_read_is_measured_from_its_own_ends():
