@@ -130,9 +130,11 @@ Per model, in `<de_dir>/<model>/` (in a project: `<interim>/smallrna/analysis/de
   normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.
 - `de.log`: the engine's messages.
 
-A changed model or default reruns that model's job only; a changed engine (`de.R`) or image reruns every model's.
-The move from the `sartools` image to `r-analysis` (#668) therefore reruns each earlier model once. Both images have
-the same R, edgeR, limma and BLAS, so the results are the same.
+With Snakemake's default rerun triggers, a changed model or default reruns that model's job only, and a changed
+engine (`de.R`) or image reruns every model's. The move from the `sartools` image to `r-analysis` (#668) therefore
+reruns each earlier model once; both images have the same R, edgeR, limma and BLAS, so the results are the same.
+A run limited to file times (`--rerun-triggers mtime`) reruns none of these: add `--forcerun smallrna_de` to refresh
+every model.
 
 ## Running the engine alone
 
