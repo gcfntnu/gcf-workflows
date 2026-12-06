@@ -93,8 +93,9 @@ TRF_NAME = re.compile(r"^(\d+p-tR-half|tRF-1|misc-tRF|tRNA-leader|\d'tRF|\d'CCA-
 
 ALL = set(CLASSES)
 STATES = {
-    'unitas': {c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA', 'lncRNA',
-                                        'mRNA', 'pseudogene', 'low complexity', 'other')},
+    # UNITAS's ncRNA references have no Ensembl miRNA genes, so no hairpin class (its miRBase hairpins are miRNA)
+    'unitas': {c: 'reported' for c in ('miRNA', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA', 'lncRNA', 'mRNA',
+                                        'pseudogene', 'low complexity', 'other')},
     'mirge3': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'mRNA', LUMP_MIRGE3, 'other')},
                **{c: 'lumped in ' + LUMP_MIRGE3 for c in ('snRNA', 'misc ncRNA', 'lncRNA', 'pseudogene')}},
     'tesmall': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'rRNA', 'piRNA', 'intron', 'TE', LUMP_TESMALL, LUMP_EXONS)},
