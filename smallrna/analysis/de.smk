@@ -48,9 +48,15 @@ def de_image():
 
 
 def de_route():
-    """The delivered route, quant.method, which names its object (exprs/<route>.h5mu)."""
-    return next(layer['quant']['method'] for layer in de_layers(join(DE_HERE, '..', 'smallrna.config'))
-                if 'method' in (layer.get('quant') or {}))
+    """The delivered route, quant.method, which names its object (exprs/<route>.h5mu). Read as production reads it (names
+    separated by commas, each trimmed); delivery takes one route, so the analysis does too."""
+    value = next(layer['quant']['method'] for layer in de_layers(join(DE_HERE, '..', 'smallrna.config'))
+                 if 'method' in (layer.get('quant') or {}))
+    routes = [m.strip() for m in str(value).split(',')]
+    if len(routes) != 1 or not routes[0]:
+        raise ValueError('quant.method is {!r}: the analysis reads the object of the one delivered route; name it with '
+                         'de_object'.format(value))
+    return routes[0]
 
 
 DE_IMAGE = de_image()
@@ -72,7 +78,7 @@ for retired in ('de_counts', 'de_features', 'de_samples'):
         raise ValueError('{}: the analysis reads the delivered object since #564; name it with de_object '
                          '(exprs/<route>.h5mu), or leave it out for the project\'s'.format(retired))
 DE_INTERIM = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
-DE_OBJECT = de_setting('de_object', join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', '{}.h5mu'.format(de_route())))
+DE_OBJECT = de_setting('de_object', None if 'de_object' in config else join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', '{}.h5mu'.format(de_route())))
 DE_DIR = de_setting('de_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'de'))
 
 

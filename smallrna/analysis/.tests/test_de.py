@@ -119,7 +119,7 @@ def test_a_named_object_and_output_folder(tmp_path):
 
 
 @pytest.mark.parametrize('project, secret, route', [(None, None, 'unitas'), ('biocore', None, 'biocore'), (None, 'biocore', 'biocore'),
-                                                    ('unitas', 'biocore', 'unitas')])
+                                                    ('unitas', 'biocore', 'unitas'), (' biocore ', None, 'biocore')])
 def test_the_default_object_is_the_delivered_routes_in_productions_order(tmp_path, project, secret, route):
     """quant.method of the configuration, then the GCF_SECRET file's, main.config's and smallrna.config's (unitas)."""
     files = [f'data/tmp/smallrna/bfq/exprs/{route}.h5mu']
@@ -132,6 +132,16 @@ def test_the_default_object_is_the_delivered_routes_in_productions_order(tmp_pat
     assert code == 0, output
     (command,) = engine_commands(output)
     assert f' --object={files[0]} ' in command
+
+
+def test_several_routes_need_a_named_object(tmp_path):
+    """Delivery takes one route; with several in quant.method the analysis cannot tell which object, unless named."""
+    settings = {'quant': {'method': 'unitas, biocore'}}
+    code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings), 'de_all')
+    assert code != 0 and "quant.method is 'unitas, biocore': the analysis reads the object of the one delivered route" in output, output
+    files = ('delivery/exprs/biocore.h5mu',)
+    code, output = snakemake(workspace(tmp_path / 'named', 'a:\n  ref_level: x\n', dict(settings, de_object=files[0]), files=files), 'de_all')
+    assert code == 0, output
 
 
 @pytest.mark.parametrize('key', ['de_counts', 'de_features', 'de_samples'])

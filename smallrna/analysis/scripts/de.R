@@ -116,7 +116,12 @@ fail_all(problems)
 
 # --- input ----------------------------------------------------------------------------------------------------------
 # The object holds the samples the route counted, one obs row each (the MuData contract): the sheet is theirs alone.
-input <- tryCatch(de_object(args$object), error = function(e) fail(args$object, ': ', conditionMessage(e)))
+# read once, at the path the object has now (a link repointed during the run changes nothing), and by content: the
+# results are written only if the file is still the one read
+if (!file.exists(args$object)) fail(args$object, ': no such file')
+object_file <- normalizePath(args$object)
+object_md5 <- unname(tools::md5sum(object_file))
+input <- tryCatch(de_object(object_file), error = function(e) fail(args$object, ': ', conditionMessage(e)))
 counts <- input$counts
 features <- input$features
 sheet <- input$sheet
@@ -309,6 +314,7 @@ results <- do.call(rbind, tables)
 
 # --- outputs --------------------------------------------------------------------------------------------------------
 for (path in c(args$results, args$volcano, args$record)) dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
+if (unname(tools::md5sum(object_file)) != object_md5) fail(args$object, ': the object changed while the engine ran; nothing written')
 write.table(results, args$results, sep = '\t', quote = FALSE, row.names = FALSE)
 pdf(args$volcano, width = 7, height = 6)
 for (table in tables) {
@@ -320,7 +326,7 @@ for (table in tables) {
 invisible(dev.off())
 record <- list(
   model = args$name, arguments = args[setdiff(names(args), IO)],
-  input = list(object = list(path = args$object, resolved = normalizePath(args$object), md5 = unname(tools::md5sum(args$object))),  # as given, as read (links resolved), and the content
+  input = list(object = list(path = args$object, resolved = object_file, md5 = object_md5),  # as given, as read (links resolved), and the content
                route = input$route, modality = 'mirna', layer = input$layer),
   samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),

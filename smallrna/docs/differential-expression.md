@@ -29,8 +29,8 @@ Each is a key, with a project's as its default, in the interim folder as product
 | `de_dir` | `<interim>/smallrna/analysis/de` | the results, a folder per model |
 
 - **The route** is `quant.method` as production reads it: the project configuration, then the `GCF_SECRET` file,
-  `main.config` and `smallrna/smallrna.config` (`unitas`). Kit entries are not read; no small-RNA kit sets it (a test
-  checks).
+  `main.config` and `smallrna/smallrna.config` (`unitas`), each name trimmed. Delivery takes one route; with several,
+  name the object with `de_object`. Kit entries are not read; no small-RNA kit sets it (a test checks).
 - **A missing input stops the call.** The analysis never plans the production job that would make it, and never
   rebuilds a production output.
 - **In a workspace of its own**, such as one reading a delivery's `exprs/<route>.h5mu`, name the object and the output
@@ -164,7 +164,12 @@ It stops with a message on:
 
 - a flag that is not exactly one of its own, that is given twice, or that has an empty value;
 - a value it does not support, or a number that is not finite;
-- an object it cannot read, or one without a `mirna` modality with `counted_in`;
+- an object it cannot read, or one without a `mirna` modality with `counted_in` (`all`, `all_forms` or `none`);
+- checks of production's validator that the fit depends on, for an object named with `de_object` that it may not have
+  checked: an `obs` column stored as numbers or logicals (no longer the sheet's text), and a shared `obs` that differs
+  from `mod['mirna'].obs` (a column changed or joined in one of them only);
+- an object that changed while the engine ran (it is read once, at its resolved path, and its MD5 checked before the
+  results are written);
 - a column the sheet (`obs`) does not have, or a design variable without a usable value for a used sample;
 - a formula the engine cannot represent faithfully (see [What it tests](#what-it-tests));
 - a reference level or contrast level without samples in the counts after `subset` and `exclude`;

@@ -436,6 +436,46 @@ def test_a_sample_or_feature_named_twice_in_the_object_stops(tmp_path, axis):
     assert code == 1 and f'{data}/unitas.h5mu: ' in err and names[0] in err, err
 
 
+def rewrite(data, change):
+    """The object of data, changed by change(mdata) and written again (an object production's validator would reject)."""
+    path = write_object(data)
+    mdata = mudata.read_h5mu(path)
+    change(mdata)
+    mdata.write(path)
+
+
+def number_batch(mdata):
+    for frame in [mdata.obs, mdata.mod['mirna'].obs]:
+        frame['batch'] = [int(b[1:]) for b in frame['batch']]
+
+
+def regroup_shared(mdata):
+    mdata.obs['Sample_Group'] = mdata.obs['Sample_Group'].astype(str).where(mdata.obs_names != 'S01', 'treated')
+
+
+def rename_counted_in(mdata):
+    mdata.mod['mirna'].var = mdata.mod['mirna'].var.rename(columns={'counted_in': 'counted_in_notes'})
+
+
+def misspell_counted_in(mdata):
+    var = mdata.mod['mirna'].var
+    var['counted_in'] = var['counted_in'].astype(str).where(var.index != 'mir-0', 'All')
+
+
+@needs_r
+@pytest.mark.parametrize('change, message', [
+    (number_batch, "mod['mirna'].obs holds batch as numbers or logicals, not as the sample sheet's text"),
+    (regroup_shared, "the shared obs and mod['mirna'].obs differ in Sample_Group"),
+    (rename_counted_in, "mod['mirna'].var has no counted_in column"),
+    (misspell_counted_in, "mod['mirna'].var's counted_in holds All; it takes all, all_forms or none"),
+], ids=['numeric obs', 'shared obs differs', 'no exact counted_in', 'unknown counted_in'])
+def test_an_object_the_validator_would_reject_stops(tmp_path, change, message):
+    data = write_data(tmp_path / 'd', paired())
+    rewrite(data, change)
+    code, err = engine(data, write=False, ref_level='control', covariates='batch')
+    assert code == 1 and f'{data}/unitas.h5mu: {message}' in err, err
+
+
 @needs_r
 def test_the_object_holds_the_counted_samples_only(tmp_path):
     """A sample the route did not count has no obs row (the MuData contract), so a level without counted samples is no
