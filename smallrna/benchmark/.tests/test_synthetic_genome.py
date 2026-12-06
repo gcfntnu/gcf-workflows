@@ -16,7 +16,7 @@ import numpy as np
 import pytest
 import yaml
 
-ROOT = Path(__file__).resolve().parents[2]
+ROOT = Path(__file__).resolve().parents[3]
 BENCH = ROOT / 'smallrna/benchmark'
 sys.path.insert(0, str(BENCH))
 import adapters  # noqa: E402

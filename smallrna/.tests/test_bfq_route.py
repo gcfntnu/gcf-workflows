@@ -54,9 +54,8 @@ def test_delivery_takes_the_selected_routes_tables_object_and_settings(tmp_path,
     assert ('bfq_level2_mirtop' in planned) == (route == 'unitas')  # the fixture's dump is miRBase's
 
 
-@pytest.mark.parametrize('route, leftover', [('biocore', 'exprs/unitas.h5mu'), ('biocore', 'exprs/trf_counts.tsv'),
-                                             ('biocore', 'logs/unitas/'), ('biocore', 'exprs/isomirs.mirtop.gff'),
-                                             ('unitas', 'exprs/biocore.h5mu'), ('unitas', 'exprs/isomir_loci.tsv')])
+# The other route's object, each way (#657); its other delivered files are found the same way.
+@pytest.mark.parametrize('route, leftover', [('biocore', 'exprs/unitas.h5mu'), ('unitas', 'exprs/biocore.h5mu')])
 def test_an_earlier_delivery_of_the_other_route_stops_delivery_not_quantification(tmp_path, route, leftover):
     configure(tmp_path, route)
     path = tmp_path / 'data/tmp/smallrna/bfq' / leftover

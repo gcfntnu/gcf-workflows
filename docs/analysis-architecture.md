@@ -202,8 +202,10 @@ How things are done now. Paths stay as they are until the issue named changes th
   - It runs in benchmark projects, whose production run is part of the benchmark.
   - It includes the gcfdb modules of the references it shares with production, so it can build a missing shared
     reference under the same reference root (#659).
-- **Tests.** Each workflow family has one CI workflow file ([development.md](development.md#ci)). Small RNA's runs
-  production, analysis and benchmark tests together on every push (#657). Benchmark datasets are not run in CI.
+- **Tests.** Each workflow family has a CI workflow file ([development.md](development.md#ci)). Small RNA's runs
+  production and analysis tests for any change outside other workflows and the benchmark; the benchmark's own CI
+  workflow runs its tests when it changes and weekly, and production changes run its contract tests (#657). Benchmark
+  datasets are not run in CI.
 - **Small RNA is the pilot.** Its objects, analysis entry and benchmark are where these principles are tried first.
   - Bulk RNA-seq follows, with its object (#605) and its models (#548), then single-cell pseudobulk.
   - The analyses that singlecell and microbiome include in production move to entry files or become production QC
@@ -221,7 +223,7 @@ How things are done now. Paths stay as they are until the issue named changes th
 | Production boundary, small RNA | the DE entry includes nothing of production: it reads the delivered miRNA tables and a sample table, in the project or in a separate workspace, and a missing one stops it; its results go to a folder of its own (`analysis/de/<model>/` in a project) | in place (#656); the sample table comes from the object with #564 |
 | Production boundary, singlecell and microbiome | production includes their analysis rules; singlecell's automatic-QC mask, written under `QUANT_INTERIM`, is an input of the aggregated object, which Level 2 delivers in a project with aggregation | moved to entry files, or named production QC (#600) |
 | Benchmark boundary | its own workflow, reading a project's configuration and files; its routes write in a folder of their own beside production's `quant/` (`data/tmp/smallrna/benchmark/`); the filter settings it uses are read from the project's reports and records, and recorded with the evaluation; its reference modules can build a missing shared reference, which each route records | in place (#659); references stay shared by decision |
-| Tests and CI | one small-RNA CI workflow runs production, analysis and benchmark tests on every push; there the DE entry's tests run, but the engine's numerical R tests are skipped (no `DE_RSCRIPT`) | test responsibilities and CI selection per context (#657) |
+| Tests and CI | small RNA's production CI (production, the DE entry's dry runs, the benchmark's contract tests) runs for every change but those confined to other workflows, the benchmark or docs; the benchmark's runs when it changes and weekly; the DE engine's numerical R tests run locally with `DE_RSCRIPT` | in place (#657) |
 | Model specification | flat keys, implemented by small-RNA differential expression; condition-centred formula | literal formula, shorthand, native pass-through (#548) |
 | Small-RNA differential expression | reads the delivered tables | reworked on the object (#564) |
 | Shared analytical code | the small-RNA DE engine (`smallrna/analysis/scripts/de.R`); the benchmark has its own | common differential-mean functions, extracted from the small-RNA engine (#658) |

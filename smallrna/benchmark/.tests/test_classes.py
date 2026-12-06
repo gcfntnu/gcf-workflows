@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmark'))
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / '.tests'))  # unitas_fixture and test_unitas_ncrna's fixture data
 import classes  # noqa: E402
 import project_files  # noqa: E402
 import unitas_fixture  # noqa: E402

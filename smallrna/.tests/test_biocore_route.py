@@ -217,8 +217,9 @@ def test_a_checkout_of_the_class_map_does_not_rerun_the_assignment_or_the_tables
     assert not re.search(r'^(?:local)?rule biocore_', output, flags=re.M), output
 
 
-@pytest.mark.parametrize('edited', CLASS_FILES)
-def test_an_edit_of_the_class_map_or_its_reader_reruns_the_assignment_and_the_tables(tmp_path, edited):
+def test_an_edit_of_the_class_map_reruns_the_assignment_and_the_tables(tmp_path):
+    # One edit (#657): of the table here, of its reader in test_unitas_mirgff3.py; both enter params.classes_id.
+    edited = CLASS_FILES[0]
     # Their times are ignored, so an edit reaches both rules only through params.classes_id (#633): in a copy of the
     # repository, a project recorded as done plans both again for changed params. A rerun of the assignment alone would
     # also plan the tables, and Snakemake then names only that reason, so the tables are checked in a plan of their own.

@@ -7,8 +7,8 @@ export ([#643](https://github.com/gcfntnu/gcf-workflows/issues/643)), and the ro
 biocore_htseq, biocore_miraligner), which run in the benchmark's own workflow on the reads that run filtered
 ([routes.md](routes.md), [#598](https://github.com/gcfntnu/gcf-workflows/issues/598)). Both run as rules, never the
 tools directly, so the benchmark measures what a project would get.
-Its datasets are not run in CI; its code is tested in `smallrna/.tests/test_benchmark.py` and its workflow in
-`smallrna/benchmark/.tests/`.
+Its datasets are not run in CI; its code and workflow are tested in `smallrna/benchmark/.tests/`, by CI's
+`test-small-rna-benchmark.yml` when the benchmark changes and weekly (#657).
 
 ## Two layers (#527)
 
