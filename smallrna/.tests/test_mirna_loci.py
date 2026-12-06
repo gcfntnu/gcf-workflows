@@ -60,24 +60,21 @@ def test_genes_at_a_hairpin_on_its_strand(route):
 
 
 def test_without_a_row_in_the_locus_the_place_comes_from_mirbase_else_from_the_sequence():
-    """#642 review: where miRBase annotates the mature on a hairpin of the same sequence, that place, whatever its arm;
-    else its only place; else of the copies on its arm by their midpoints the first on 5p, the last on 3p (a repeat)."""
-    feature = {'mirna_id': 'x', 'sequence': 'ACGT', 'arm': '5p'}
+    """#642 reviews: where miRBase annotates the mature on a hairpin of the same sequence, that place, whatever its arm;
+    else its only place; else of several copies the first when it lies on the 5p arm (the arm the feature writers give
+    the mature in this hairpin, by its first copy, unitas_mirgff3.arm_of) and the last otherwise. The feature's own arms
+    do not count: a mature can be 5p in one hairpin and 3p in another."""
+    feature = {'mirna_id': 'x', 'sequence': 'ACGT'}
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', {6}) == 6  # miRBase's place, though on the 3p arm
     assert mirna_loci.sequence_offset(feature, 'h', 'TTACGTTT', set()) == 2
-    assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', set()) == 0
-    assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'ACGTTTACGT', set()) == 6
+    assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', set()) == 0  # one copy per arm: the 5p one
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTACGTTTTTTTTT', set()) == 0  # twice on the 5p arm: the first
-    # a copy centred on the hairpin's midpoint is 5p, as the feature writers name arms (unitas_mirgff3.arm_of)
-    assert mirna_loci.sequence_offset(feature, 'h', 'TTTTACGTACGT', set()) == 4
-    assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'TTTTTTTTACGTACGT', set()) == 12
-    for known, arm, sequence, message in (
-            ({0, 6}, '5p', 'ACGTTTACGT', 'x: miRBase annotates it at 2 places in hairpins of the sequence of h'),
-            (set(), '5p,3p', 'ACGTTTACGT', "x: 2 times in hairpin h, none on its arm '5p,3p', and miRBase annotates none of them"),
-            (set(), '3p', 'ACGTACGTTTTTTTTT', "x: 2 times in hairpin h, none on its arm '3p'"),
-            (set(), '5p', 'TTTT', "x: 0 times in hairpin h")):
+    assert mirna_loci.sequence_offset(feature, 'h', 'TTTTTTTTACGTACGT', set()) == 12  # twice on the 3p arm: the last
+    assert mirna_loci.sequence_offset(feature, 'h', 'TTTTACGTACGT', set()) == 4  # a first copy centred on the midpoint is 5p
+    for known, sequence, message in (({0, 6}, 'ACGTTTACGT', 'x: miRBase annotates it at 2 places in hairpins of the sequence of h'),
+                                     (set(), 'TTTT', 'x: not in the sequence of hairpin h')):
         with pytest.raises(SystemExit, match=message):
-            mirna_loci.sequence_offset(dict(feature, arm=arm), 'h', sequence, known)
+            mirna_loci.sequence_offset(feature, 'h', sequence, known)
 
 
 def test_identical_hairpins_in_separate_rows_share_mirbases_place(tmp_path):
@@ -101,6 +98,28 @@ def test_identical_hairpins_in_separate_rows_share_mirbases_place(tmp_path):
     assert result.returncode == 0, result.stderr
     assert sorted((r['hairpin_accession'], r['start'], r['span_from']) for r in read_loci(tmp_path / 'out.tsv')) == [
         ('MI91', '1008', 'annotation'), ('MI92', '5008', 'hairpin_sequence')]
+
+
+def test_rows_inside_two_overlapping_loci_of_a_repeat_go_to_the_place_every_locus_has(tmp_path):
+    """#642 review: two loci of a tandem-repeat hairpin overlap by its period and the mature repeats at that period, so
+    each of the placement's rows (Derives_from the bare accession) fits both loci; each locus takes the row at the place
+    the mature has in both."""
+    hairpin, mature = 'ACGT' * 7, 'ACGTAC'
+    (tmp_path / 'features.tsv').write_text('mirna_id\tkind\tsequence\thairpins\tmirbase_accession\n'
+                                           'x\tmature\t{}\th\tMIMAT9\n'.format(mature))
+    (tmp_path / 'hairpins.tsv').write_text('hairpin\tsequence\tmirbase_hairpins\thairpin_accessions\nh\t{}\th\tMI91\n'.format(hairpin))
+    locus = 'chr1\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t+\t.\tID={};Alias=MI91;Name=h\n'
+    row = 'chr1\t.\tmiRNA\t{}\t{}\t.\t+\t.\tID={};Alias=MIMAT9;Name=x;Derives_from=MI91\n'
+    (tmp_path / 'genome.gff3').write_text('##gff-version 3\n# genome-build-id: GRCm39\n' + locus.format(1000, 1027, 'MI91') +
+                                          row.format(1008, 1013, 'MIMAT9') + locus.format(1004, 1031, 'MI91_2') + row.format(1012, 1017, 'MIMAT9_1'))
+    (tmp_path / 'genes.gtf').write_text('#!genome-version GRCm39\n1\tensembl\tgene\t1\t100\t.\t+\t.\tgene_id "G1"; gene_biotype "lncRNA";\n')
+    result = subprocess.run([sys.executable, str(Path(mirna_loci.__file__)), '--features', str(tmp_path / 'features.tsv'),
+                             '--hairpin-table', str(tmp_path / 'hairpins.tsv'), '--gff', str(tmp_path / 'genome.gff3'),
+                             '--gtf', str(tmp_path / 'genes.gtf'), '--assembly', 'GRCm39', '--output', str(tmp_path / 'out.tsv')],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert sorted((r['hairpin_start'], r['start'], r['span_from']) for r in read_loci(tmp_path / 'out.tsv')) == [
+        ('1000', '1008', 'annotation'), ('1004', '1012', 'annotation')]
 
 
 @pytest.mark.parametrize('parent', ['MI9000001', 'MI9000001_2'])

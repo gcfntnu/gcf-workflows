@@ -168,7 +168,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | `chromosome` | the genome's sequence name (Ensembl's: `1`, `MT`) |
   | `start`, `end`, `strand` | the mature on the genome |
   | `hairpin_start`, `hairpin_end` | the hairpin locus; at the mature's offset in it, the hairpin's sequence is the mature's |
-  | `span_from` | `annotation`: miRBase's row of the mature in this locus; `hairpin_sequence`: where the release annotates the mature on another hairpin of the same sequence, the place it annotates there; else the mature's only place in the hairpin's sequence; else, of the copies on the feature's arm by their midpoints (a near-palindromic hairpin has one per arm, a repeat can have several), the first on the 5p arm and the last on the 3p arm; anything else stops the script |
+  | `span_from` | `annotation`: miRBase's row of the mature in this locus; `hairpin_sequence`: where the release annotates the mature on another hairpin of the same sequence, the place it annotates there; else the mature's only place in the hairpin's sequence; else, of several copies, the first when it lies on the 5p arm (as the feature writers name the arm) and the last otherwise; anything else stops the script |
   | `mirna_genes` | Ensembl genes of biotype miRNA that overlap the hairpin locus on its strand |
   | `host_genes`, `host_gene_names` | Ensembl genes of other biotypes that contain the hairpin locus on its strand, and their names (else their IDs) |
 

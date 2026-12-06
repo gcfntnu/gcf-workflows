@@ -609,7 +609,7 @@ def mirna_loci_errors(mirna, reference):
             not all(isinstance(v, str) for v in table[text].astype(object).to_numpy().ravel()):
         return ["mirna: uns['mirna_loci'] must have {} as int64 and text in the other columns".format(', '.join(integers))]
     errors = []
-    if not all(isinstance(reference.get(k), str) and reference.get(k) for k in ('genome_assembly', 'gene_annotation')):
+    if not all(isinstance(reference.get(k), str) and reference.get(k).strip() for k in ('genome_assembly', 'gene_annotation')):
         errors.append("uns['reference'] must record the genome_assembly and gene_annotation of mirna.uns['mirna_loci']")
     if table.duplicated(['mirna', 'hairpin_accession', 'chromosome', 'hairpin_start', 'hairpin_end', 'strand']).any():
         errors.append("mirna: uns['mirna_loci'] must list each mature, miRBase hairpin and locus once")

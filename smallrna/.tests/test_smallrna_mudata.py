@@ -533,6 +533,8 @@ def test_each_mirna_loci_rule_fails(fresh, change, message):
 
 def test_the_loci_go_with_a_mirbase_reference_and_its_genome(fresh):
     assert 'must record the genome_assembly and gene_annotation' in change_loci(fresh, lambda t: t, {'genome_assembly': ''})
+    for key in ('genome_assembly', 'gene_annotation'):  # #642 review
+        assert 'must record the genome_assembly and gene_annotation' in change_loci(fresh, lambda t: t, {key: '  '})
     assert "uns['mirna_loci'] comes with a miRBase reference only" in change_loci(fresh, lambda t: t, {'mirna_database': 'mirgenedb'})
     fresh.uns['reference'] = dict(fresh.uns['reference'], mirna_database='mirbase')
     fresh.mod['mirna'].uns.pop('mirna_loci')
