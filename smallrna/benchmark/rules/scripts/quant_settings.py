@@ -1,5 +1,5 @@
 #!/usr/bin/env python
-"""A benchmark route's counting settings (#417): quant/<route>/settings.tsv with field, value and source, read by
+"""A benchmark route's counting settings (#417): benchmark/<route>/settings.tsv (#659) with field, value and source, read by
 the benchmark's evaluation (the benchmark's own copy of the production workflow's script, which records UNITAS's). It
 is written after the route's count table and carries that table's SHA-256 (`table_sha256`), so a record is accepted
 only for the very table it describes, as quant_reference's is.

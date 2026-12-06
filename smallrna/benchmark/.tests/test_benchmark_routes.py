@@ -73,7 +73,7 @@ def test_with_bowtie_spikeins_the_routes_read_the_prefilters_reads_and_none_esti
     without = 'data/tmp/smallrna/filter/spikein/bowtie/SR01_R1.fastq'
     assert 'ln -sf "$PWD"/' + without in rule_block(output, 'mirge3_quant') and '--spikeIn' not in rule_block(output, 'mirge3_quant')
     library = [line for line in rule_block(output, 'mirge3_project_library').splitlines() if 'mirge3_project_library.py' in line][0]
-    assert library.rstrip().endswith('--record data/tmp/smallrna/quant/mirge3/spikein.tsv')  # no spike-in FASTA
+    assert library.rstrip().endswith('--record data/tmp/smallrna/benchmark/mirge3/spikein.tsv')  # no spike-in FASTA
     assert without in rule_block(output, 'mirflowz_quant')
 
 
@@ -87,6 +87,33 @@ def test_with_native_spikeins_mirge3_reads_the_trimmed_reads_and_estimates_them(
     library = rule_block(output, 'mirge3_project_library')
     assert 'data/ext/spikein/fasta/smallrna_calibrators.fa' in library and 'data/tmp/smallrna/filter/spikein/sets/custom1.fa' in library
     assert without in rule_block(output, 'mirflowz_quant') and trimmed not in rule_block(output, 'mirflowz_quant')
+
+
+def test_the_routes_write_only_the_benchmarks_own_folder_and_references(tmp_path):
+    """#659: every output, log and benchmark file of a benchmark_all with all routes is in the benchmark's own folder
+    (project_files.BENCHMARK_DIR) or a reference under EXT_DIR; none is under the production workflow's quant/."""
+    returncode, output = dry_run(tmp_path, ','.join(ROUTES))
+    assert returncode == 0, output
+    paths = {p.strip() for m in re.finditer(r'^    (?:output|log|benchmark): (.*)$', output, re.M) for p in m.group(1).split(', ')}
+    assert len(paths) > 100 and {p for p in paths if p.startswith('data/tmp/smallrna/benchmark/')}, output
+    assert [p for p in paths if not p.startswith(('data/tmp/smallrna/benchmark/', 'data/ext/'))] == []
+
+
+@pytest.mark.parametrize('left, moved', [('data/tmp/smallrna/quant/mirge3/miR.Counts.csv', 'data/tmp/smallrna/quant/mirge3'),
+                                         ('data/tmp/smallrna/quant/benchmarks/tesmall_quant/SR01.tsv', 'data/tmp/smallrna/quant/benchmarks/tesmall_quant')])
+def test_route_outputs_of_the_earlier_layout_stop_the_benchmark(tmp_path, left, moved):
+    """#659: what a route wrote under quant/ before stops the benchmark workflow with the move to make, rather than
+    being read or written again; the production routes' own outputs there do not."""
+    configure(tmp_path, 'mirge3')
+    for name in ('data/tmp/smallrna/quant/unitas/mir_counts.tsv', 'data/tmp/smallrna/quant/benchmarks/unitas_mirtable.tsv',
+                 'data/tmp/smallrna/quant/benchmarks/biocore_tables.tsv', left):
+        (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / name).touch()
+        returncode, output = snakemake(tmp_path, '-n', 'benchmark_all')
+        if name != left:
+            assert returncode == 0, output
+    assert returncode != 0 and 'where they were before #659: {}.'.format(moved) in output, output
+    assert '`mv data/tmp/smallrna/quant/<route> data/tmp/smallrna/benchmark/<route>`' in output
 
 
 def test_the_spikein_quantifier_is_the_runs_from_unitas_settings_record(tmp_path):
@@ -138,9 +165,9 @@ def test_mirge3_reads_the_filtered_reads_without_its_own_preprocessing(tmp_path,
     quant = rule_block(output, 'mirge3_quant')
     assert all('data/tmp/smallrna/filter/cutadapt/{}_R1.fastq'.format(s) in quant.split('output:', 1)[0]
                for s in ('SR01', 'SR02', 'SR03', 'SR04'))
-    assert 'ln -sf "$PWD"/data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq data/tmp/smallrna/quant/mirge3/fastq/SR01.fastq' in quant
+    assert 'ln -sf "$PWD"/data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq data/tmp/smallrna/benchmark/mirge3/fastq/SR01.fastq' in quant
     command = ' '.join(mirge3_command(output).split())
-    assert '--samples data/tmp/smallrna/quant/mirge3/fastq/SR01.fastq,' in command
+    assert '--samples data/tmp/smallrna/benchmark/mirge3/fastq/SR01.fastq,' in command
     assert '--minimum-length {} '.format(min_length) in command
     for option in ('--adapter', '--nextseq-trim', '--uniq-mol-ids'):
         assert option not in command
@@ -173,13 +200,13 @@ def test_mirge3_spikein_index_follows_the_configured_sets(tmp_path, ref, fasta):
     assert returncode == 0, output
     project = rule_block(output, 'mirge3_project_library')
     command = next(line for line in project.splitlines() if 'mirge3_project_library.py' in line)
-    assert ('--library data/ext/mirge3/20-11-2026-2/mouse --output data/tmp/smallrna/quant/mirge3/lib/mouse '
-            '--record data/tmp/smallrna/quant/mirge3/spikein.tsv') in command
-    assert command.split('--record data/tmp/smallrna/quant/mirge3/spikein.tsv', 1)[1].split() == \
+    assert ('--library data/ext/mirge3/20-11-2026-2/mouse --output data/tmp/smallrna/benchmark/mirge3/lib/mouse '
+            '--record data/tmp/smallrna/benchmark/mirge3/spikein.tsv') in command
+    assert command.split('--record data/tmp/smallrna/benchmark/mirge3/spikein.tsv', 1)[1].split() == \
         [f'data/ext/spikein/fasta/{name}.fa' for name in fasta]
-    assert 'data/tmp/smallrna/quant/mirge3/lib/mouse' in rule_block(output, 'mirge3_quant').split('output:', 1)[0]
+    assert 'data/tmp/smallrna/benchmark/mirge3/lib/mouse' in rule_block(output, 'mirge3_quant').split('output:', 1)[0]
     command = ' '.join(mirge3_command(output).split())
-    assert '--libraries-path data/tmp/smallrna/quant/mirge3/lib --organism-name mouse' in command
+    assert '--libraries-path data/tmp/smallrna/benchmark/mirge3/lib --organism-name mouse' in command
     assert ('--spikeIn' in command) == bool(fasta)
 
 
@@ -195,8 +222,8 @@ def test_mirge3_library_release_and_database_selection(tmp_path, db, name):
     assert (f'--library data/ext/mirge3/20-11-2026-2/mouse --mirna-db {db.lower()} --release 20-11-2026-2 '
             '--verification data/ext/mirge3/20-11-2026-2/verify/miRge3_lib_mus_musculus.tsv') in reference
     command = ' '.join(mirge3_command(output).split())
-    assert f'--mir-DB {name} --libraries-path data/tmp/smallrna/quant/mirge3/lib --organism-name mouse' in command
-    assert 'data/tmp/smallrna/quant/mirge3/reference.tsv' in rule_block(output, 'benchmark_all')
+    assert f'--mir-DB {name} --libraries-path data/tmp/smallrna/benchmark/mirge3/lib --organism-name mouse' in command
+    assert 'data/tmp/smallrna/benchmark/mirge3/reference.tsv' in rule_block(output, 'benchmark_all')
 
 
 def test_explicit_mirge3_release_selects_its_own_directory(tmp_path):
@@ -224,9 +251,9 @@ LIBRARY = 'data/ext/mirge3/20-11-2026-2/verify/miRge3_lib_mus_musculus.tsv'
 def test_switching_the_mirna_database_reruns_the_reference_check(tmp_path):
     """reference.tsv names the database it checked, so a switch in an existing workdir checks and records it again."""
     configure(tmp_path, 'mirge3', lambda s: s['quant'].setdefault('mirge3', {}).update(db='mirbase'))
-    record_as_done(tmp_path, LIBRARY, 'data/tmp/smallrna/quant/mirge3/reference.tsv')
+    record_as_done(tmp_path, LIBRARY, 'data/tmp/smallrna/benchmark/mirge3/reference.tsv')
     returncode, output = dry_run(tmp_path, 'mirge3', lambda s: s['quant']['mirge3'].update(db='mirgenedb'),
-                                 target='data/tmp/smallrna/quant/mirge3/reference.tsv')
+                                 target='data/tmp/smallrna/benchmark/mirge3/reference.tsv')
     assert returncode == 0, output
     assert "Params have changed since last execution" in rule_block(output, 'mirge3_reference')
     assert "before: 'mirbase' now: 'mirgenedb'" in rule_block(output, 'mirge3_reference')
@@ -237,11 +264,11 @@ def test_changing_the_spikein_sets_rebuilds_the_project_library(tmp_path):
     spikein = lambda ref: lambda s: s.setdefault('filter', {}).setdefault('spikein', {}).update(ref=ref, quantifier='native')
     configure(tmp_path, 'mirge3', spikein('smallrna_calibrators'))
     record_as_done(tmp_path, LIBRARY, 'data/ext/spikein/fasta/smallrna_calibrators.fa', 'data/ext/spikein/fasta/ERCC92.fa',
-                   'data/tmp/smallrna/quant/mirge3/lib/mouse/', 'data/tmp/smallrna/quant/mirge3/spikein.tsv')
-    returncode, output = dry_run(tmp_path, 'mirge3', target='data/tmp/smallrna/quant/mirge3/lib/mouse')
+                   'data/tmp/smallrna/benchmark/mirge3/lib/mouse/', 'data/tmp/smallrna/benchmark/mirge3/spikein.tsv')
+    returncode, output = dry_run(tmp_path, 'mirge3', target='data/tmp/smallrna/benchmark/mirge3/lib/mouse')
     assert returncode == 0, output
     assert 'Nothing to be done' in output
-    returncode, output = dry_run(tmp_path, 'mirge3', spikein('ERCC92'), target='data/tmp/smallrna/quant/mirge3/lib/mouse')
+    returncode, output = dry_run(tmp_path, 'mirge3', spikein('ERCC92'), target='data/tmp/smallrna/benchmark/mirge3/lib/mouse')
     assert returncode == 0, output
     assert 'rule mirge3_project_library:' in output
 
@@ -262,27 +289,27 @@ def test_mirge3_counts_are_made_from_its_mapped_reads(tmp_path, db, name):
                                  printshell=True)
     assert returncode == 0, output
     quant = rule_block(output, 'mirge3_quant')
-    assert 'data/tmp/smallrna/quant/mirge3/miR.Counts.mirge3.csv' in quant and 'quant/mirge3/mapped.csv' in quant
+    assert 'data/tmp/smallrna/benchmark/mirge3/miR.Counts.mirge3.csv' in quant and 'benchmark/mirge3/mapped.csv' in quant
     counts = rule_block(output, 'mirge3_counts')
-    assert 'output: data/tmp/smallrna/quant/mirge3/miR.Counts.csv' in counts
-    assert f'--merges data/tmp/smallrna/quant/mirge3/lib/mouse/annotation.Libs/mouse_merges_{name}.csv' in counts
+    assert 'output: data/tmp/smallrna/benchmark/mirge3/miR.Counts.csv' in counts
+    assert f'--merges data/tmp/smallrna/benchmark/mirge3/lib/mouse/annotation.Libs/mouse_merges_{name}.csv' in counts
 
 
 def test_recorded_routes_write_their_mirbase_release_and_table_checksum(tmp_path):
-    """quant/<route>/reference.tsv for mirflowz, TEsmall, tiny-count, nf-core/smrnaseq, biocore_htseq and biocore_miraligner (#407),
+    """benchmark/<route>/reference.tsv for mirflowz, TEsmall, tiny-count, nf-core/smrnaseq, biocore_htseq and biocore_miraligner (#407),
     written after the route's count table with its SHA-256: db.mirbase.release, the mirflowz reference, gcfdb's miRBase
     files or miraligner's database written from them; NA for a db.mirflowz.custom reference; UNITAS and miRge3 write their
     own."""
     returncode, output = dry_run(tmp_path, 'mirflowz,tesmall,tinyrna,smrnaseq,biocore_htseq,biocore_miraligner', printshell=True)
     assert returncode == 0, output
-    blocks = {re.search(r'output: data/tmp/smallrna/quant/(\w+)/reference.tsv', b).group(1): b for b in output.split('rule quant_reference:')[1:]}
+    blocks = {re.search(r'output: data/tmp/smallrna/benchmark/(\w+)/reference.tsv', b).group(1): b for b in output.split('rule quant_reference:')[1:]}
     assert sorted(blocks) == ['biocore_htseq', 'biocore_miraligner', 'mirflowz', 'smrnaseq', 'tesmall', 'tinyrna']
     tables = {'mirflowz': 'mirflowz/all_mirna_counts.tab', 'tesmall': 'tesmall/tesmall_counts.tsv', 'tinyrna': 'tinyrna/tinyrna_counts.tsv',
               'smrnaseq': 'smrnaseq/mirna.tsv', 'biocore_htseq': 'biocore_htseq/htseq_counts.tsv', 'biocore_miraligner': 'biocore_miraligner/mirna.tsv'}
     for route, block in blocks.items():
-        table = f'data/tmp/smallrna/quant/{tables[route]}'
+        table = f'data/tmp/smallrna/benchmark/{tables[route]}'
         assert f'input: {table}' in block  # written after its count table
-        assert f'sha=$(sha256sum {table} | cut' in block and f'"$sha" {table} > data/tmp/smallrna/quant/{route}/reference.tsv' in block
+        assert f'sha=$(sha256sum {table} | cut' in block and f'"$sha" {table} > data/tmp/smallrna/benchmark/{route}/reference.tsv' in block
         reference = {'smrnaseq': 'data/ext/mirbase/mus_musculus/release-23.1',
                      'biocore_miraligner': f'data/ext/biocore_miraligner/mirbase-23.1/mus_musculus/gff-{MIRBASE_GFF_ID}/db.v1'}.get(
             route, 'data/ext/mirflowz/mirbase-23.1_ensembl-116/mus_musculus')
@@ -316,7 +343,7 @@ def test_route_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
         match = re.search(r'^    benchmark: (\S+)$', block, re.M)
         if match:
             declared.setdefault(block.split(':', 1)[0], set()).add(match.group(1))
-    base = 'data/tmp/smallrna/quant/benchmarks/'
+    base = 'data/tmp/smallrna/benchmark/benchmarks/'
     samples = {Path(p).stem for p in declared['tesmall_quant']}
     assert len(samples) == 4 and set(resources.STEPS) == {'unitas', 'biocore', *ROUTES}
     for method, steps in resources.STEPS.items():
@@ -348,7 +375,7 @@ def settings_of(output):
     import shlex
     out = {}
     for block in output.split('rule quant_settings:')[1:]:
-        route = re.search(r'output: data/tmp/smallrna/quant/(\w+)/settings.tsv', block).group(1)
+        route = re.search(r'output: data/tmp/smallrna/benchmark/(\w+)/settings.tsv', block).group(1)
         line = next(line for line in block.splitlines() if 'quant_settings.py' in line)
         words = shlex.split(line.split('Shell command:', 1)[-1])
         out[route] = ([tuple(row) for row in json.loads(words[words.index('--settings') + 1])], words)

@@ -22,7 +22,7 @@ include:
     '../gcfdb/mirflowz.db'
 
 MIRFLOWZ_MIN_LENGTH = filtered_min_length() or 1
-MIRFLOWZ_OUT = join(QUANT_INTERIM, 'mirflowz')
+MIRFLOWZ_OUT = join(BENCHMARK_INTERIM, 'mirflowz')
 # Keys of the run's mirflowz_config.yaml (written by run_mirflowz.py) that decide counting, recorded as they ran (#417)
 MIRFLOWZ_RECORDED = ('minimum_length', 'overlap', 'max_n', 'max_length_reads', 'nh', 'extension', 'error_rate', 'q_value', 'p_value')
 
@@ -55,7 +55,7 @@ rule mirflowz_quant:
     resources:
         mem_mb = MIRFLOWZ_MEM_GB * 1024
     benchmark:
-        join(QUANT_BENCHMARKS, 'mirflowz_quant.tsv')
+        join(BENCHMARK_FILES, 'mirflowz_quant.tsv')
     container:
         'docker://' + config['docker']['mirflowz']
     shell:

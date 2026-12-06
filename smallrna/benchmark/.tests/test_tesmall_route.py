@@ -133,7 +133,7 @@ def test_tesmall_runs_with_its_temporary_files_in_the_work_directory_and_is_chec
     returncode, output = dry_run(tmp_path, 'tesmall', printshell=True)
     assert returncode == 0, output
     run = rule_block(output, 'tesmall_quant')
-    assert 'cd data/tmp/smallrna/quant/tesmall/SR0' in run and ' && rm -rf tmp && mkdir tmp && TMPDIR=$PWD/tmp ' in run
+    assert 'cd data/tmp/smallrna/benchmark/tesmall/SR0' in run and ' && rm -rf tmp && mkdir tmp && TMPDIR=$PWD/tmp ' in run
     assert '--verbose 2 > "$log" 2>&1 && rm -rf tmp && python "$script" --work . --sample SR0' in run
     assert re.search(r'script=\$\(realpath \S+/smallrna/benchmark/rules/scripts/tesmall_check.py\)', run)
     assert 'fastq=$(realpath data/tmp/smallrna/filter/cutadapt/SR0' in run  # :q quoting leaves plain paths as they are

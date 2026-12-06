@@ -109,7 +109,7 @@ MMU_HAIRPINS = {'miR-194-2': 'GGTGTGTAACAGCAACTCCATGTGGACTGTGCTCGGATTCCAGTGGGGCT
 
 
 def write_records(quant, methods, database='mirbase', release='23.1', dump=None):
-    """Each method's quant/<method>/reference.tsv, as unitas_reference, mirge3_reference and quant_reference write it
+    """Each method's reference.tsv in its folder (adapters.route_dir), as unitas_reference, mirge3_reference and quant_reference write it
     (quant_reference with the SHA-256 of the count table as it is now; UNITAS's with the dump it read, when given)."""
     for method in methods:
         text = 'field\tvalue\tsource\nmirna_database\t{}\tx\nmirna_release\t{}\tx\n'.format(database, release)
@@ -117,7 +117,7 @@ def write_records(quant, methods, database='mirbase', release='23.1', dump=None)
             text += 'dump\t{}\tconfiguration\n'.format(dump)
         if method in adapters.TABLE_BOUND_RECORDS:
             text += 'table_sha256\t{}\tx\n'.format(adapters.table_sha256(method, quant))
-        write(quant / method / 'reference.tsv', text)
+        write(adapters.route_dir(quant, method) / 'reference.tsv', text)
         if method in adapters.EXPORTED and (quant / adapters.OBJECTS[method]).is_file():  # an input of the object: rebuilt after it
             for path in [quant / adapters.OBJECTS[method]] + sorted((quant / method / 'export').glob('*.tsv')):
                 os.utime(path)
@@ -173,13 +173,13 @@ def isomir_outputs(quant, sequences=None):
         bare = name.strip().split('-', 1)[1] if name.strip()[:4] in ('hsa-', 'mmu-') else name.strip()
         return (sequences or {}).get(bare) or ''.join('ACGT'[ord(c) % 4] for c in (bare * 3))[:22]
     official_outputs(quant, sequences)
-    mirge3 = quant / 'mirge3/miR.Counts.csv'
+    mirge3 = quant.parent / 'benchmark/mirge3/miR.Counts.csv'
     if mirge3.is_file():
         lines = mirge3.read_text().splitlines()
         annotation = 'Sequence,annotFlag,exact miRNA,hairpin miRNA,mature tRNA,primary tRNA,snoRNA,rRNA,ncrna others,mRNA,isomiR miRNA'
-        write(quant / 'mirge3/mapped.csv', annotation + ',' + lines[0].split(',', 1)[1] + '\n' + ''.join(
+        write(quant.parent / 'benchmark/mirge3/mapped.csv', annotation + ',' + lines[0].split(',', 1)[1] + '\n' + ''.join(
             '{},1,{},,,,,,,,,{}\n'.format(sequence(line.split(',')[0]), line.split(',')[0], line.split(',', 1)[1]) for line in lines[1:] if line))
-        write(quant / 'mirge3/lib/human/annotation.Libs/human_merges_miRBase.csv', '')
+        write(quant.parent / 'benchmark/mirge3/lib/human/annotation.Libs/human_merges_miRBase.csv', '')
 
 
 def native_outputs(quant):
@@ -187,19 +187,19 @@ def native_outputs(quant):
     write(quant / 'unitas/mir_counts.tsv', '\tS01\tS02\nmiR-192-5p\t45\t45\nmiR-194-5p \t25\t25\n')
     write(quant / 'biocore/mir_counts.tsv', '\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\n')
     official_outputs(quant, prefix='mmu-')
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S01,S02\nmmu-miR-192-5p,45,45\nmmu-miR-194-5p/mmu-miR-204-5p,25,25\nmmu-miR-9999-5p,1,0\n')
-    write(quant / 'tesmall/tesmall_counts.tsv', 'ftype\tfid\tS01\tS02\nhairpin\tmmu-mir-192\t3\t3\n'
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S01,S02\nmmu-miR-192-5p,45,45\nmmu-miR-194-5p/mmu-miR-204-5p,25,25\nmmu-miR-9999-5p,1,0\n')
+    write(quant.parent / 'benchmark/tesmall/tesmall_counts.tsv', 'ftype\tfid\tS01\tS02\nhairpin\tmmu-mir-192\t3\t3\n'
           'miRNA\tmmu-miR-192-5p\t42\t44\nmiRNA\tmmu-miR-194-5p\t25\t0\nsense_TE\tL1:L1:LINE\t9\t9\n')
     # tiny-count: one row per locus (MIMAT0000224_1 is the second locus of miR-194-5p), fractional shares of multimappers
-    write(quant / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS01\tS02\n'
+    write(quant.parent / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS01\tS02\n'
           'MIMAT0000517\tmiRNA\tmmu-miR-192-5p\t40.0\t45.0\nMIMAT0000224\tmiRNA\tmmu-miR-194-5p\t12.5\t0.0\n'
           'MIMAT0000224_1\tmiRNA\tmmu-miR-194-5p\t12.5\t0.0\nMIMAT0000237\tmiRNA\tmmu-miR-204-5p\t0.0\t3.0\n')
-    write(quant / 'smrnaseq/mirna.tsv', 'miRNA\tS02\tS01\nmmu-miR-192-5p\t44\t45\nmmu-miR-194-5p\t0\t25\nmmu-miR-9999-5p\t2\t0\n')
+    write(quant.parent / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS02\tS01\nmmu-miR-192-5p\t44\t45\nmmu-miR-194-5p\t0\t25\nmmu-miR-9999-5p\t2\t0\n')
     # biocore_htseq: a read counts in full for every name it overlaps, so identical miR-194-5p and miR-204-5p reads count twice
-    write(quant / 'biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\nmmu-miR-204-5p\t25\t0\n')
+    write(quant.parent / 'benchmark/biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\nmmu-miR-204-5p\t25\t0\n')
     # biocore_miraligner: a sequence annotated to two miRNAs is divided between them
-    write(quant / 'biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t44.5\nmmu-miR-194-5p\t12.5\t0\nmmu-miR-204-5p\t12.5\t0\n')
-    write(quant / 'mirflowz/all_mirna_counts.tab',
+    write(quant.parent / 'benchmark/biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t44.5\nmmu-miR-194-5p\t12.5\t0\nmmu-miR-204-5p\t12.5\t0\n')
+    write(quant.parent / 'benchmark/mirflowz/all_mirna_counts.tab',
           'ID\tS01\tS02\nmmu-miR-192-5p\t40\t40\nmmu-miR-192-5p|0|1|23M|23|CTGACCTATGAATTGACAGCCAA\t5\t5\nmmu-miR-194-2-5p\t25\t25\n'
           'mmu-miR-204-5p|0|0|22M|22|TTCCCTTTGTCATCCTATGCCT\tNA\t3\n')  # NA: no reads in that sample
     return write(quant.parent / 'mirflowz.gff3',
@@ -230,16 +230,16 @@ def test_adapters_match_by_accession_whatever_the_method_names(tmp_path):
     assert ('biocore_htseq', 'S02', 'mmu-miR-194-5p') not in got
     assert got[('biocore_miraligner', 'S02', 'mmu-miR-192-5p')] == ('MIMAT0000517', 44.5)
     assert got[('biocore_miraligner', 'S01', 'mmu-miR-204-5p')] == ('MIMAT0000237', 12.5)
-    write(tmp_path / 'quant/smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')  # a truncated row
+    write(tmp_path / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')  # a truncated row
     with pytest.raises(ValueError, match='2 fields, expected 3'):
         adapters.smrnaseq(tmp_path / 'quant', NAME_TO_ID)
-    write(tmp_path / 'quant/smrnaseq/mirna.tsv', 'miRNA\tS01\tS01\nmmu-miR-192-5p\t45\t44\n')
+    write(tmp_path / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS01\tS01\nmmu-miR-192-5p\t45\t44\n')
     with pytest.raises(ValueError, match='unique sample columns'):
         adapters.smrnaseq(tmp_path / 'quant', NAME_TO_ID)
-    write(tmp_path / 'quant/biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')
+    write(tmp_path / 'benchmark/biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')
     with pytest.raises(ValueError, match='htseq_counts.tsv:2: 2 fields, expected 3'):
         adapters.biocore_htseq(tmp_path / 'quant', NAME_TO_ID)
-    write(tmp_path / 'quant/biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')
+    write(tmp_path / 'benchmark/biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\n')
     with pytest.raises(ValueError, match='mirna.tsv:2: 2 fields, expected 3'):
         adapters.biocore_miraligner(tmp_path / 'quant', NAME_TO_ID)
     with pytest.raises(ValueError, match='no benchmark adapter'):
@@ -259,8 +259,8 @@ def test_exact_allows_floating_point_noise_from_divided_reads(tmp_path):
     common = [('m', 'S01', 'a', 'A', sum([0.1] * 10)), ('m', 'S01', 'b', 'B', 2.5)]
     assert metrics.count_metrics(common, {('S01', 'A'): 1, ('S01', 'B'): 3})['m']['exact'] == 0.5
     rows = ['MIMAT0000001{}\tmiRNA\tmmu-miR-1a-3p\t0.1'.format('_{}'.format(i) if i else '') for i in range(10)]
-    write(tmp_path / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS01\n' + '\n'.join(rows) + '\n')
-    assert adapters.tinyrna(tmp_path, {}) == [('tinyrna', 'S01', 'mmu-miR-1a-3p', 'MIMAT0000001', 1.0)]  # fsum
+    write(tmp_path / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS01\n' + '\n'.join(rows) + '\n')
+    assert adapters.tinyrna(tmp_path / 'quant', {}) == [('tinyrna', 'S01', 'mmu-miR-1a-3p', 'MIMAT0000001', 1.0)]  # fsum
 
 
 def test_prepare_then_evaluate(tmp_path, ref):
@@ -853,7 +853,7 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
 
     quant = project / 'data/tmp/smallrna/quant'
     write(quant / 'unitas/mir_counts.tsv', '\tSRRA\tSRRB\nmiR-1-3p\t8\t2\nmiR-21-5p\t2\t8\n')
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,SRRA,SRRB\nhsa-miR-1-3p,8,2\nhsa-miR-21-5p,2,8\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,SRRA,SRRB\nhsa-miR-1-3p,8,2\nhsa-miR-21-5p,2,8\n')
     isomir_outputs(quant, {'miR-1-3p': 'TGGAATGTAAAGAAGTATGTAT', 'miR-21-5p': 'TAGCTTATCAGACTGATGTTGA'})
     write_records(quant, ['unitas', 'mirge3'], dump=dump)
     result = subprocess.run(cmd + ['evaluate', '--project', str(project)], capture_output=True, text=True, timeout=60)
@@ -1173,11 +1173,11 @@ def test_resources_per_method_from_the_benchmark_files(tmp_path):
     quant = tmp_path / 'quant'
     for sample in ('S1', 'S2'):
         for step, seconds in (('smrnaseq_collapse', 2), ('smrnaseq_align', 10), ('smrnaseq_mirtop', 20)):
-            write_benchmark(quant / 'benchmarks' / step / '{}.tsv'.format(sample), seconds, seconds * 3, 100 * seconds)
-        write_benchmark(quant / 'benchmarks/tesmall_quant/{}.tsv'.format(sample), 600, 590, 1500)
-    write_benchmark(quant / 'benchmarks/smrnaseq_counts.tsv', 4, 'NA', 'NA')
-    write_benchmark(quant / 'benchmarks/smrnaseq_hairpin_index.tsv', 3, 9, 50)
-    write_benchmark(quant / 'benchmarks/tesmall_genome.tsv', 3600, 50000, 9000)   # a shared build's name: not a step here
+            write_benchmark(quant.parent / 'benchmark/benchmarks' / step / '{}.tsv'.format(sample), seconds, seconds * 3, 100 * seconds)
+        write_benchmark(quant.parent / 'benchmark/benchmarks/tesmall_quant/{}.tsv'.format(sample), 600, 590, 1500)
+    write_benchmark(quant.parent / 'benchmark/benchmarks/smrnaseq_counts.tsv', 4, 'NA', 'NA')
+    write_benchmark(quant.parent / 'benchmark/benchmarks/smrnaseq_hairpin_index.tsv', 3, 9, 50)
+    write_benchmark(quant.parent / 'benchmark/benchmarks/tesmall_genome.tsv', 3600, 50000, 9000)   # a shared build's name: not a step here
     text, lines = resources.summarize(quant, ['smrnaseq', 'tesmall', 'tinyrna'], ['S1', 'S2'], 1000)
     table = '\n'.join(lines)
     assert '| smrnaseq | 7 | 68 | 192 | 2000 (smrnaseq_mirtop) | 14.7 |' in table
@@ -1190,7 +1190,7 @@ def test_resources_per_method_from_the_benchmark_files(tmp_path):
     assert '| smrnaseq | 7 | 68 | 192 | 2000 (smrnaseq_mirtop) |  |' in lines
     for bad in ('s\tcpu_time\n1\t2\n', 's\tmax_rss\tcpu_time\n1\t2\t3\n4\t5\t6\n', 's\tmax_rss\tcpu_time\nNA\t2\t3\n',
                 's\tmax_rss\tcpu_time\n1\t-2\t3\n', 's\tmax_rss\tcpu_time\n1\tx\t3\n'):
-        write(quant / 'benchmarks/smrnaseq_counts.tsv', bad)
+        write(quant.parent / 'benchmark/benchmarks/smrnaseq_counts.tsv', bad)
         with pytest.raises(ValueError, match='smrnaseq_counts.tsv'):
             resources.summarize(quant, ['smrnaseq'], ['S1', 'S2'], None)
 
@@ -1200,13 +1200,13 @@ def test_resources_list_biocore_htseqs_ncrna_tables_outside_the_totals(tmp_path)
     """biocore_htseq's ncRNA tables (#503) are listed (kind classes) when present, not part of the quantification's
     totals, and not missing where the route writes none."""
     for with_classes in (False, True):
-        quant = tmp_path / str(with_classes)
+        quant = tmp_path / str(with_classes) / 'quant'
         for sample in ('S1', 'S2'):
             for step in ('biocore_htseq_collapse', 'biocore_htseq_align', 'biocore_htseq_annotate', 'biocore_htseq_count'):
-                write_benchmark(quant / 'benchmarks' / step / '{}.tsv'.format(sample), 10, 10, 100)
+                write_benchmark(quant.parent / 'benchmark/benchmarks' / step / '{}.tsv'.format(sample), 10, 10, 100)
             if with_classes:
-                write_benchmark(quant / 'benchmarks/biocore_htseq_ncrna/{}.tsv'.format(sample), 5, 5, 50)
-        write_benchmark(quant / 'benchmarks/biocore_htseq_counts.tsv', 1, 1, 10)
+                write_benchmark(quant.parent / 'benchmark/benchmarks/biocore_htseq_ncrna/{}.tsv'.format(sample), 5, 5, 50)
+        write_benchmark(quant.parent / 'benchmark/benchmarks/biocore_htseq_counts.tsv', 1, 1, 10)
         found, missing = resources.jobs(quant, 'biocore_htseq', ['S1', 'S2'])
         assert missing == []
         assert sum(kind == 'classes' for kind, *_ in found) == (2 if with_classes else 0)
@@ -1274,7 +1274,7 @@ def test_evaluate_a_biological_dataset_in_lanes(tmp_path):
     assert result.returncode == 0, result.stderr
     quant = project / 'data/tmp/smallrna/quant'
     write(quant / 'unitas/mir_counts.tsv', '\tGSM1_L1\tGSM1_L2\nmiR-16-5p\t700\t690\nmiR-21-5p\t300\t310\nmiR-451a\t1\t0\n')
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,GSM1_L1,GSM1_L2\nhsa-miR-16-5p,650,660\nhsa-miR-21-5p,320,300\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,GSM1_L1,GSM1_L2\nhsa-miR-16-5p,650,660\nhsa-miR-21-5p,320,300\n')
     write(quant / 'unitas/mir_counts.tsv', '\tGSM1_L1\tGSM1_L2\nmiR-16-5p\t700\t690\nmiR-21-5p\t300\t310\nmiR-451a\t1\t0\n'
           'miR-325-3p\t5\t0\n')  # miR-325-3p: no human mature of that name, so no accession
     isomir_outputs(quant)
@@ -2671,9 +2671,9 @@ def test_summary_uses_one_selected_project_when_a_directory_link_is_retargeted(t
 
 
 def test_empty_tinyrna_counts_keep_synthetic_truth_rows(tmp_path):
-    write(tmp_path / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\nMIMAT1\tmiRNA\tmir-1\t0\n')
+    write(tmp_path / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\nMIMAT1\tmiRNA\tmir-1\t0\n')
     methods = ['tinyrna']
-    common = adapters.common_table(methods, tmp_path, {}, 'mmu-')
+    common = adapters.common_table(methods, tmp_path / 'quant', {}, 'mmu-')
     truth = {('S1', 'MIMAT1'): 12}
     assert metrics.per_mirna(common, truth, methods) == {('tinyrna', 'S1', 'MIMAT1'): (12, 0)}
     assert metrics.count_metrics(common, truth, methods)['tinyrna'] == {'recovered': 0, 'exact': 0, 'misassigned': 0, 'unplaced': 0}
@@ -2702,13 +2702,18 @@ def test_evaluate_stops_when_a_method_ran_on_other_samples_or_another_mirbase_re
     quant = project / 'data/tmp/smallrna/quant'
     write(quant / 'unitas/mir_counts.tsv', '\tS2\tS1\nmiR-1-3p\t1\t2\n')  # column order free
     official_outputs(quant)
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S1,S2\nhsa-miR-1-3p,1,2\n')
-    write(quant / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S1,S2\nhsa-miR-1-3p,1,2\n')
+    write(quant.parent / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\n')
     write_records(quant, ['unitas', 'mirge3', 'tinyrna'])
     benchmark.check_methods(project, spec, config)  # all consistent
+    write(quant / 'tinyrna/tinyrna_counts.tsv', '')  # left by the layout before #659: evaluate stops, with the move to make
+    with pytest.raises(SystemExit, match=r'before #659: data/tmp/smallrna/quant/tinyrna\. .*`mv data/tmp/smallrna/quant/<route>'):
+        benchmark.check_methods(project, spec, config)
+    (quant / 'tinyrna/tinyrna_counts.tsv').unlink()
+    (quant / 'tinyrna').rmdir()
 
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S1\nhsa-miR-1-3p,1\n')  # a table from a run with fewer samples
-    write(quant / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\tS3\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S1\nhsa-miR-1-3p,1\n')  # a table from a run with fewer samples
+    write(quant.parent / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\tS3\n')
     write_records(quant, ['tinyrna'])
     write_records(quant, ['unitas'], release='22')
     err = stopped_text(project, spec, config)
@@ -2716,14 +2721,14 @@ def test_evaluate_stops_when_a_method_ran_on_other_samples_or_another_mirbase_re
     assert 'tinyrna: table samples differ from the benchmark\'s; extra S3' in err
     assert 'unitas: annotated with mirbase 22, but the dataset declares miRBase 23.1' in err
 
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S1,S2\nhsa-miR-1-3p,1,2\n')
-    write(quant / 'tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S1,S2\nhsa-miR-1-3p,1,2\n')
+    write(quant.parent / 'benchmark/tinyrna/tinyrna_counts.tsv', 'Feature ID\tClassifier\tFeature Name\tS1\tS2\n')
     write_records(quant, ['unitas'], database='mirgenedb', release='3.0')
     write_records(quant, ['tinyrna'], database='NA', release='NA')  # a db.mirflowz.custom reference
     err = stopped_text(project, spec, config)
     assert 'unitas: annotated with mirgenedb 3.0' in err and 'tinyrna: annotated with NA NA' in err and 'mirge3' not in err
 
-    (quant / 'mirge3/reference.tsv').unlink()
+    (quant.parent / 'benchmark/mirge3/reference.tsv').unlink()
     assert re.search('mirge3: reference record missing', stopped_text(project, spec, config))
 
 
@@ -2744,8 +2749,8 @@ def test_evaluate_of_a_project_prepared_before_the_biocore_rename_names_the_new_
 def test_evaluate_stops_on_a_malformed_reference_record(tmp_path, record, message):
     project, spec, config = check_project(tmp_path, 'pool', ['S1'], ['mirge3'])
     quant = project / 'data/tmp/smallrna/quant'
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S1\nhsa-miR-1-3p,1\n')
-    write(quant / 'mirge3/reference.tsv', record)
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S1\nhsa-miR-1-3p,1\n')
+    write(quant.parent / 'benchmark/mirge3/reference.tsv', record)
     assert re.search(message, stopped_text(project, spec, config))
 
 
@@ -2801,17 +2806,17 @@ def test_an_official_route_is_stopped_when_its_export_or_object_is_older_than_wh
     assert stopped['biocore'].startswith('biocore/biocore.h5mu is older than biocore/mir_counts.tsv, as a run stopped')
     assert all('quant_all unitas_export biocore_export' in reason for reason in stopped.values())
     (quant / 'unitas/unitas.h5mu').unlink()
-    assert benchmark.check_methods(project, spec, config)['unitas'].startswith('unitas/unitas.h5mu missing; run')
+    assert benchmark.check_methods(project, spec, config)['unitas'].startswith('quant/unitas/unitas.h5mu missing; run')
 
 
 def test_synthetic_projects_check_samples_only(tmp_path):
     """Synthetic truth comes from the dataset's own reference, so no release is compared; samples still are."""
     project, spec, config = check_project(tmp_path, 'synthetic', ['S01'], ['tesmall', 'mirflowz'])
     quant = project / 'data/tmp/smallrna/quant'
-    write(quant / 'tesmall/tesmall_counts.tsv', 'ftype\tfid\tS01\n')
-    write(quant / 'mirflowz/all_mirna_counts.tab', 'ID\tS01\n')
+    write(quant.parent / 'benchmark/tesmall/tesmall_counts.tsv', 'ftype\tfid\tS01\n')
+    write(quant.parent / 'benchmark/mirflowz/all_mirna_counts.tab', 'ID\tS01\n')
     benchmark.check_methods(project, spec, config)  # no reference.tsv needed
-    write(quant / 'mirflowz/all_mirna_counts.tab', 'ID\tS01\tS01\n')
+    write(quant.parent / 'benchmark/mirflowz/all_mirna_counts.tab', 'ID\tS01\tS01\n')
     assert re.search("mirflowz: table samples differ from the benchmark's; repeated columns", stopped_text(project, spec, config))
     with pytest.raises(SystemExit, match='add its count table to adapters.TABLES'):
         benchmark.check_methods(project, dict(spec, methods=['newtool']), config)
@@ -2821,13 +2826,13 @@ def test_a_table_rebuilt_after_its_record_was_written_stops_the_evaluation(tmp_p
     """quant_reference records carry their count table's SHA-256: an older record cannot vouch for a newer table."""
     project, spec, config = check_project(tmp_path, 'pool', ['S1'], ['tesmall', 'smrnaseq'])
     quant = project / 'data/tmp/smallrna/quant'
-    write(quant / 'tesmall/tesmall_counts.tsv', 'ftype\tfid\tS1\nmiRNA\thsa-miR-1-3p\t5\n')
-    write(quant / 'smrnaseq/mirna.tsv', 'miRNA\tS1\nhsa-miR-1-3p\t5\n')
+    write(quant.parent / 'benchmark/tesmall/tesmall_counts.tsv', 'ftype\tfid\tS1\nmiRNA\thsa-miR-1-3p\t5\n')
+    write(quant.parent / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS1\nhsa-miR-1-3p\t5\n')
     write_records(quant, ['tesmall', 'smrnaseq'])
     benchmark.check_methods(project, spec, config)
-    write(quant / 'tesmall/tesmall_counts.tsv', 'ftype\tfid\tS1\nmiRNA\thsa-miR-1-3p\t7\n')  # rebuilt, record not yet rewritten
+    write(quant.parent / 'benchmark/tesmall/tesmall_counts.tsv', 'ftype\tfid\tS1\nmiRNA\thsa-miR-1-3p\t7\n')  # rebuilt, record not yet rewritten
     assert re.search('tesmall: reference record was written for another count table', stopped_text(project, spec, config))
-    write(quant / 'smrnaseq/reference.tsv', 'field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n')
+    write(quant.parent / 'benchmark/smrnaseq/reference.tsv', 'field\tvalue\tsource\nmirna_database\tmirbase\tx\nmirna_release\t23.1\tx\n')
     assert re.search('smrnaseq: .*one non-empty table_sha256 row, found 0', stopped_text(project, spec, config))
 
 
@@ -3362,7 +3367,7 @@ def de_project(tmp_path, runs=DE_RUNS, declared=None):
     names = list(runs)
     table = [(mirna, [amounts[run][i] for run in names]) for i, mirna in enumerate(['miR-1-3p', 'miR-199a-3p', 'miR-21-5p'])]
     write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(names) + '\n' + ''.join('{}\t{}\n'.format(m, '\t'.join(map(str, v))) for m, v in table))
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join('hsa-{},{}\n'.format(m, ','.join(map(str, v))) for m, v in table))
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join('hsa-{},{}\n'.format(m, ','.join(map(str, v))) for m, v in table))
     isomir_outputs(quant, DE_SEQUENCES)
     write_records(quant, ['unitas', 'mirge3'], dump=dump)
     for run, seqs in reads.items():
@@ -3550,7 +3555,7 @@ def test_evaluate_de_stops_early(tmp_path, case, message):
     if case == 'other results':  # an older table beside the current record, e.g. after a partial restore
         write(bench / 'de/results.tsv', (bench / 'de/results.tsv').read_text().replace('\t1.8\t', '\t2.8\t'))
     if case == 'new counts':  # the method's counts changed after de.smk ran
-        write(project / 'data/tmp/smallrna/quant/mirge3/miR.Counts.csv',
+        write(project / 'data/tmp/smallrna/benchmark/mirge3/miR.Counts.csv',
               'miRNA,A1,A2,B1,B2\nhsa-miR-1-3p,9,9,2,2\nhsa-miR-199a-3p,4,5,4,5\nhsa-miR-21-5p,1,1,8,9\n')
         isomir_outputs(project / 'data/tmp/smallrna/quant', DE_SEQUENCES)  # the same run's isomiR table
     {'equimolar': equimolar, 'undeclared': no_de}.get(case, lambda p: None)(project)
@@ -3595,7 +3600,7 @@ def test_a_biological_dataset_goes_through_the_de_step_without_scores(tmp_path):
         rows = [('miR-16-5p', [700 + 10 * k for k in range(len(samples))]), ('miR-21-5p', [300 - 10 * k for k in range(len(samples))]),
                 ('miR-451a', [1] * len(samples))]
         write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(samples) + '\n' + ''.join('{}\t{}\n'.format(n, '\t'.join(map(str, v))) for n, v in rows))
-        write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(samples) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v)))
+        write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(samples) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v)))
                                                                                          for n, v in rows[:2]))
         isomir_outputs(quant)
         write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'homo_sapiens', 'Human', {}))
@@ -3675,32 +3680,32 @@ def native_isomir_outputs(quant):
                 ('GGGGCCCCAAAATTTTGGGG', 'mir-192-3p', 'no_mature\tNA\tNA\tNA\tNA'))))
         write(export / 'isomir_counts.tsv', 'isomir_id\tS01\tS02\n{0}|{4}miR-192-5p\t35\t45\n{0}A|{4}miR-192-5p\t5\t0\n{1}|{4}miR-192-5p\t5\t0\n'
               '{2}|{4}miR-194-5p\t5\t0\n{3}|{4}mir-192-3p\t2\t0\n'.format(MMU_192, MMU_192_T, MMU_194, 'GGGGCCCCAAAATTTTGGGG', prefix))
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,S01,S02\nmmu-miR-192-5p,45,45\nmmu-miR-194-5p/204-5p,25,25\nmmu-miR-9999-5p,0,0\n')
-    write(quant / 'mirge3/mapped.csv', 'Sequence,annotFlag,exact miRNA,hairpin miRNA,mature tRNA,primary tRNA,snoRNA,rRNA,ncrna others,'
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,S01,S02\nmmu-miR-192-5p,45,45\nmmu-miR-194-5p/204-5p,25,25\nmmu-miR-9999-5p,0,0\n')
+    write(quant.parent / 'benchmark/mirge3/mapped.csv', 'Sequence,annotFlag,exact miRNA,hairpin miRNA,mature tRNA,primary tRNA,snoRNA,rRNA,ncrna others,'
           'mRNA,isomiR miRNA,S01,S02\n'
           '{0},1,mmu-miR-192-5p,,,,,,,,,40,45\n{0}AA,1,,,,,,,,,mmu-miR-192-5p,5,0\n'
           '{1},1,mmu-miR-204-5p,,,,,,,,,25,25\n'   # a merge group member: counted on the group
           'AAAACCCCGGGGTTTTACGTAC,1,mmu-miR-9999-5p,,,,,,,,,1,0\n'  # one exact read in the project: the route drops the miRNA
           'GCATTGGTGGTTCAGTGGTAGA,1,,,tRNA-Gly,,,,,,,9,9\n'.format(MMU_192, MMU_194))
-    write(quant / 'mirge3/lib/mouse/annotation.Libs/mouse_merges_miRBase.csv', 'mmu-miR-194-5p/204-5p,mmu-miR-194-5p,mmu-miR-204-5p\n')
-    write(quant / 'smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\n')
-    write(quant / 'smrnaseq/joined_samples_mirtop.tsv', MIRTOP_COLUMNS + '\tS01\tS02\n'
+    write(quant.parent / 'benchmark/mirge3/lib/mouse/annotation.Libs/mouse_merges_miRBase.csv', 'mmu-miR-194-5p/204-5p,mmu-miR-194-5p,mmu-miR-204-5p\n')
+    write(quant.parent / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\n')
+    write(quant.parent / 'benchmark/smrnaseq/joined_samples_mirtop.tsv', MIRTOP_COLUMNS + '\tS01\tS02\n'
           'iso-1\t{0}\tmmu-miR-192-5p\tNA\t0\t0\t0\t0\t0\t0\t0\t0\t40\t45\n'
           'iso-2\t{0}AA\tmmu-miR-192-5p\tiso_add3p:2\t0\t0\t2\t0\t0\t0\tAA\t0\t5\t0\n'
           'iso-3\t{1}\tmmu-miR-194-5p\tNA\t0\t0\t0\t0\t0\t0\t0\t0\t25\t0\n'
           'iso-3\t{1}\tmmu-miR-204-5p\tNA\t0\t0\t0\t0\t0\t0\t0\t0\t25\t0\n'.format(MMU_192, MMU_194))  # a UID's second row is not counted
-    write(quant / 'biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t44.5\nmmu-miR-194-5p\t12.5\t0\nmmu-miR-204-5p\t12.5\t0\n')
-    write(quant / 'biocore_miraligner/S01/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{0}_0;0;0;0\t40\nmmu-miR-192-5p_{0}AA_0;0;0;aa\t5\n'
+    write(quant.parent / 'benchmark/biocore_miraligner/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t44.5\nmmu-miR-194-5p\t12.5\t0\nmmu-miR-204-5p\t12.5\t0\n')
+    write(quant.parent / 'benchmark/biocore_miraligner/S01/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{0}_0;0;0;0\t40\nmmu-miR-192-5p_{0}AA_0;0;0;aa\t5\n'
           'mmu-miR-192-5p_{2}_5TA;0;0;0\t3\nmmu-miR-194-5p_{1}_0;0;0;0\t12.5\nmmu-miR-204-5p_{1}_0;0;0;0\t12.5\n'.format(
               MMU_192, MMU_194, MMU_192.replace('ACC', 'TCC', 1)))  # a substitution: out of the mature table
-    write(quant / 'biocore_miraligner/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{}_0;0;0;0\t44.5\n'.format(MMU_192))
+    write(quant.parent / 'benchmark/biocore_miraligner/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{}_0;0;0;0\t44.5\n'.format(MMU_192))
     # biocore_htseq: a sequence counts in full for every miRNA it overlaps (miR-194-5p and miR-204-5p share one here)
-    write(quant / 'biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\nmmu-miR-204-5p\t25\t0\n')
-    write(quant / 'biocore_htseq/S01/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{0}\t40\nmmu-miR-192-5p_{0}AA\t5\n'
+    write(quant.parent / 'benchmark/biocore_htseq/htseq_counts.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t45\t45\nmmu-miR-194-5p\t25\t0\nmmu-miR-204-5p\t25\t0\n')
+    write(quant.parent / 'benchmark/biocore_htseq/S01/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{0}\t40\nmmu-miR-192-5p_{0}AA\t5\n'
           'mmu-miR-194-5p_{1}\t25\nmmu-miR-204-5p_{1}\t25\n'.format(MMU_192, MMU_194))
-    write(quant / 'biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{}\t45\n'.format(MMU_192))
+    write(quant.parent / 'benchmark/biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p_{}\t45\n'.format(MMU_192))
     # a plain row: the reads of the annotated mature; isomiR rows in genome orientation (miR-204-5p on the minus strand)
-    write(quant / 'mirflowz/all_mirna_counts.tab', 'ID\tS01\tS02\nmmu-miR-192-5p\t40\t40\nmmu-miR-192-5p|0|2|23M|23|{}AA\t5\t5\n'
+    write(quant.parent / 'benchmark/mirflowz/all_mirna_counts.tab', 'ID\tS01\tS02\nmmu-miR-192-5p\t40\t40\nmmu-miR-192-5p|0|2|23M|23|{}AA\t5\t5\n'
           'mmu-miR-204-5p|0|0|22M|22|{}\tNA\t3\n'.format(MMU_192, adapters.reverse_complement(MMU_204)))
     write_records(quant, ['unitas', 'mirge3', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner', 'mirflowz'])
     return write(quant.parent / 'mirflowz.gff3', '19\t.\tmiRNA\t1\t30\t.\t+\t.\tID=MIMAT0000224_1;Alias=MIMAT0000224;Name=mmu-miR-194-2-5p\n'
@@ -3738,12 +3743,12 @@ def test_isomir_table_counts_as_each_route_counts_its_mirnas(tmp_path):
         adapters.isomir_table(['mirflowz'], quant, NAME_TO_ID, 'mmu-')
     with pytest.raises(ValueError, match='mirflowz miRNA mmu-miR-192-5p is not on a strand'):
         adapters.isomir_table(['mirflowz'], quant, NAME_TO_ID, 'mmu-', write(tmp_path / 'other.gff3', gff.read_text().splitlines()[0] + '\n'))
-    write(quant / 'biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nodd_name_{}\t45\n'.format(MMU_192))  # split at the last _
+    write(quant.parent / 'benchmark/biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nodd_name_{}\t45\n'.format(MMU_192))  # split at the last _
     assert [r[2:5] for r in adapters.biocore_htseq_isomirs(quant, NAME_TO_ID) if r[1] == 'S02'] == [('odd_name', '', MMU_192)]
-    write(quant / 'biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p{}\t45\n'.format(MMU_192))
+    write(quant.parent / 'benchmark/biocore_htseq/S02/isomir.tsv', 'isomiR\tcount\nmmu-miR-192-5p{}\t45\n'.format(MMU_192))
     with pytest.raises(ValueError, match=r'S02/isomir.tsv:2: expected `<miRNA>_<sequence>` and a count'):
         adapters.biocore_htseq_isomirs(quant, NAME_TO_ID)
-    write(quant / 'smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t46\t45\nmmu-miR-194-5p\t25\t0\n')
+    write(quant.parent / 'benchmark/smrnaseq/mirna.tsv', 'miRNA\tS01\tS02\nmmu-miR-192-5p\t46\t45\nmmu-miR-194-5p\t25\t0\n')
     with pytest.raises(ValueError, match=r'smrnaseq isomiR rows do not add up .* smrnaseq S01 mmu-miR-192-5p: 45 in the isomiR rows, 46'):
         adapters.check_isomirs(rows, adapters.common_table(methods[:-1], quant, NAME_TO_ID, 'mmu-', gff), methods[:-1])
     with open(quant / 'unitas/export/isomir_counts.tsv', 'a') as fh:
@@ -3961,7 +3966,7 @@ def biological_de_project(tmp_path, declared):
     rows = [('miR-16-5p', [700 + 10 * k for k in range(len(samples))]), ('miR-21-5p', [300 - 10 * k for k in range(len(samples))]),
             ('miR-451a', [1] * len(samples))]
     write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(samples) + '\n' + ''.join('{}\t{}\n'.format(n, '\t'.join(map(str, v))) for n, v in rows))
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(samples) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v)))
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(samples) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v)))
                                                                                      for n, v in rows[:2]))
     isomir_outputs(quant)
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'homo_sapiens', 'Human', {}))
@@ -4037,7 +4042,7 @@ def test_mirflowz_annotation_is_the_one_the_project_run_recorded(tmp_path):
     """#440: the extended annotation is in the mirflowz reference's gff-<ID> folder that quant_reference records; a
     record written before #440 has no mirna_gff_id, and its run read the annotation from the reference's prepared/."""
     project, reference = tmp_path / 'project', tmp_path / 'ext/mirflowz/mirbase-23.1_ensembl-116/mus_musculus'
-    record = project / 'data/tmp/smallrna/quant/mirflowz/reference.tsv'
+    record = project / 'data/tmp/smallrna/benchmark/mirflowz/reference.tsv'
     name = 'extended_mirna_annotation_6_nt.gff3'
     with pytest.raises(SystemExit, match='--mirflowz-gff'):
         benchmark.mirflowz_annotation(project)
@@ -4095,7 +4100,7 @@ def test_routes_not_evaluated_get_a_state_in_the_report_and_the_summary(tmp_path
     bench = project / 'benchmark'
     routes = (bench / 'routes.tsv').read_text().splitlines()
     assert routes == ['route\tstate\treason', 'unitas\tevaluated\t',
-                      'mirge3\tstopped\tcount table missing (mirge3/miR.Counts.csv); run the benchmark workflow there (`benchmark_all`)',
+                      'mirge3\tstopped\tcount table missing (benchmark/mirge3/miR.Counts.csv); run the benchmark workflow there (`benchmark_all`)',
                       'tinyrna\tnot run\tnot selected at prepare']
     assert 'benchmark.py: mirge3 stopped, scored without it: count table missing' in result.stderr
     report = (bench / 'report.md').read_text()
@@ -4247,7 +4252,7 @@ def knockout_project(tmp_path, other_rna=None, sequences=None, expected=None, na
     rows = [('miR-16-5p', [600, 600, 3, 3]), ('miR-21-5p', [40, 40, 20, 20]), ('miR-451a', [1, 1, 1, 1])]
     write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(names) + '\n' + ''.join('{}\t{}\n'.format(n, '\t'.join(map(str, v))) for n, v in rows))
     mirge = [('miR-16-5p', [600, 600, 3, 3]), ('miR-21-5p', [40, 40, 2, 2])]
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v))) for n, v in mirge))
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join('hsa-{},{}\n'.format(n, ','.join(map(str, v))) for n, v in mirge))
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'homo_sapiens', 'Human', {}))
     isomir_outputs(quant, sequences)
     for sample in names:
@@ -4331,10 +4336,10 @@ def test_a_settings_variant_is_compared_with_the_defaults_in_the_summary(tmp_pat
     assert yaml.safe_load((variant / 'benchmark/config.yaml').read_text())['quant']['mirge3'] == {'db': 'mirgenedb'}
     assert 'mirge3' not in yaml.safe_load((variant / 'config.yaml').read_text())['quant']  # a benchmark route's setting (#598)
     quant = variant / 'data/tmp/smallrna/quant'   # with the setting, miRge3 keeps half of miR-21-5p's reads in the knockout
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,P1,P2,K1,K2\nhsa-miR-16-5p,600,600,3,3\nhsa-miR-21-5p,40,40,20,20\n')
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,P1,P2,K1,K2\nhsa-miR-16-5p,600,600,3,3\nhsa-miR-21-5p,40,40,20,20\n')
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(tmp_path / 'v/ext', 'homo_sapiens', 'Human', {}))
     isomir_outputs(quant)
-    record = lambda db: write(quant / 'mirge3/settings.tsv', 'field\tvalue\tsource\nmir_db\t{}\tquant.mirge3.db\ntable_sha256\t{}\tx\n'.format(
+    record = lambda db: write(quant.parent / 'benchmark/mirge3/settings.tsv', 'field\tvalue\tsource\nmir_db\t{}\tquant.mirge3.db\ntable_sha256\t{}\tx\n'.format(
         db, adapters.table_sha256('mirge3', quant)))
     record('miRBase')
     result = evaluate_cmd(variant)
@@ -5140,7 +5145,7 @@ def test_each_routes_counting_settings_are_reported_with_its_results(tmp_path):
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(out)],
                             capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr  # read_evaluation accepts the new file
-    write(quant / 'mirge3/settings.tsv', 'field\tvalue\tsource\nmir_db\tmiRBase\tquant.mirge3.db\ntable_sha256\t{}\tx\n'.format('0' * 64))
+    write(quant.parent / 'benchmark/mirge3/settings.tsv', 'field\tvalue\tsource\nmir_db\tmiRBase\tquant.mirge3.db\ntable_sha256\t{}\tx\n'.format('0' * 64))
     result = evaluate_cmd(project)
     assert result.returncode == 0, result.stderr
     states = (bench / 'routes.tsv').read_text()

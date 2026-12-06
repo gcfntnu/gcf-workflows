@@ -30,7 +30,7 @@ TESMALL_WITH_RNACENTRAL = TESMALL_RNACENTRAL and ORG in TESMALL_RNACENTRAL_ASSEM
 TESMALL_QUANT_DB = TESMALL_RNACENTRAL_DB if TESMALL_WITH_RNACENTRAL else TESMALL_DB
 TESMALL_QUANT_DB_FILES = rules.tesmall_rnacentral_db.output if TESMALL_WITH_RNACENTRAL else rules.tesmall_db.output
 
-TESMALL_OUT = join(QUANT_INTERIM, 'tesmall')
+TESMALL_OUT = join(BENCHMARK_INTERIM, 'tesmall')
 TESMALL_MIN_LENGTH = filtered_min_length() or 1  # no shared minimum: none of TEsmall's own either
 TESMALL_CLASSES = ('structural_RNA', 'miRNA', 'hairpin', 'exon', 'TE', 'intron', 'piRNA_cluster')
 TESMALL_ORDER = [c.strip() for c in str(TESMALL_CONF['order']).split(',') if c.strip()]
@@ -80,7 +80,7 @@ rule tesmall_quant:
     log:
         join(TESMALL_OUT, '{sample}', 'tesmall.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'tesmall_quant', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'tesmall_quant', '{sample}.tsv')
     container:
         'docker://' + config['docker']['tesmall']
     shell:
@@ -102,7 +102,7 @@ rule tesmall_counts:
         script = src_gcf('scripts/tesmall_counts.py'),
         samples = ' '.join(SAMPLES)
     benchmark:
-        join(QUANT_BENCHMARKS, 'tesmall_counts.tsv')
+        join(BENCHMARK_FILES, 'tesmall_counts.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:

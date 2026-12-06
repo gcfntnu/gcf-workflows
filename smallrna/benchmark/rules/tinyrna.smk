@@ -36,7 +36,7 @@ TINYRNA_CONF = config['quant']['tinyrna']
 include:
     '../gcfdb/tinyrna.db'
 
-TINYRNA_OUT = join(QUANT_INTERIM, 'tinyrna')
+TINYRNA_OUT = join(BENCHMARK_INTERIM, 'tinyrna')
 TINYRNA_BOWTIE = '--all --best --strata --no-unal --sam --seed 0'  # after -v <quant.tinyrna.mismatch>
 
 
@@ -108,7 +108,7 @@ rule tinyrna_features:
         args = '--offsets={} --extension {} --length {} --strand {}'.format(*(shlex.quote(str(TINYRNA_CONF[key])) for key in (
             'five_prime_offsets', 'three_prime_extension', 'length', 'strand')))
     benchmark:
-        join(QUANT_BENCHMARKS, 'tinyrna_features.tsv')
+        join(BENCHMARK_FILES, 'tinyrna_features.tsv')
     container:
         'docker://' + config['docker']['tiny-count']
     shell:
@@ -123,7 +123,7 @@ rule tinyrna_collapse:
     params:
         prefix = join(TINYRNA_OUT, '{sample}', '{sample}')
     benchmark:
-        join(QUANT_BENCHMARKS, 'tinyrna_collapse', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'tinyrna_collapse', '{sample}.tsv')
     container:
         'docker://' + config['docker']['tiny-count']
     shell:
@@ -152,7 +152,7 @@ rule tinyrna_align:
     log:
         join(TINYRNA_OUT, '{sample}', 'bowtie.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'tinyrna_align', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'tinyrna_align', '{sample}.tsv')
     container:
         'docker://' + config['docker']['tiny-count']
     shell:
@@ -184,7 +184,7 @@ rule tinyrna_count:
         # Peak 1.5 GB per sample, measured on public plasma (GSE317995, 8-18M filtered reads per sample; #386).
         mem_mb = 2500
     benchmark:
-        join(QUANT_BENCHMARKS, 'tinyrna_count', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'tinyrna_count', '{sample}.tsv')
     container:
         'docker://' + config['docker']['tiny-count']
     shell:
@@ -201,7 +201,7 @@ rule tinyrna_counts:
         script = src_gcf('scripts/tinyrna.py'),
         samples = SAMPLES
     benchmark:
-        join(QUANT_BENCHMARKS, 'tinyrna_counts.tsv')
+        join(BENCHMARK_FILES, 'tinyrna_counts.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:

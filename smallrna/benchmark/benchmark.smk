@@ -5,8 +5,9 @@ reads a project's own run filtered.
 
 It meets the production workflow only through the project's files: its filtered reads, filter reports and
 configuration (rules/project.smk). It never includes smallrna.smk or its rules; it shares the gcfdb modules of the
-references both read (Ensembl, miRBase, the UNITAS dump). Run it in a benchmark project after the project's own run,
-which keeps the filtered reads:
+references both read (Ensembl, miRBase, the UNITAS dump). Its routes write in its own folder, data/tmp/smallrna/benchmark/
+(#659), never under the project's quant/. Run it in a benchmark project after the project's own run, which keeps the
+filtered reads:
 
     snakemake quant_all unitas_export biocore_export --notemp
     snakemake -s <repo>/smallrna/benchmark/benchmark.smk -d <project> benchmark_all
@@ -64,5 +65,5 @@ include:
 rule benchmark_all:
     input:
         [getattr(rules, route + '_all').input for route in BENCHMARK_ROUTES],
-        [join(QUANT_INTERIM, route, 'reference.tsv') for route in BENCHMARK_ROUTES if route in RECORDED_ROUTES],
-        [join(QUANT_INTERIM, route, 'settings.tsv') for route in BENCHMARK_ROUTES]  # each route's counting settings (#417)
+        [join(BENCHMARK_INTERIM, route, 'reference.tsv') for route in BENCHMARK_ROUTES if route in RECORDED_ROUTES],
+        [join(BENCHMARK_INTERIM, route, 'settings.tsv') for route in BENCHMARK_ROUTES]  # each route's counting settings (#417)

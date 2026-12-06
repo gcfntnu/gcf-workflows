@@ -14,7 +14,7 @@ from bench_fixture import MIRBASE_GFF_ID, dry_run, rule_block
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/htseq_counts.py'
 REF = 'data/ext/biocore_htseq/mirbase-23.1_ensembl-116/mus_musculus/genome/bowtie2'
-OUT = 'data/tmp/smallrna/quant/biocore_htseq'
+OUT = 'data/tmp/smallrna/benchmark/biocore_htseq'
 
 spec = importlib.util.spec_from_file_location('biocore_htseq_counts', SCRIPT)
 biocore_htseq_counts = importlib.util.module_from_spec(spec)
@@ -217,7 +217,7 @@ def test_human_route_annotates_with_the_pipelines_annotation_and_writes_ncrna_ta
     reference's Ensembl genes) for htseq-count, then the ncRNA tables per sample and their join."""
     returncode, output = dry_run(tmp_path, 'biocore_htseq', lambda s: s.update(organism='homo_sapiens'), printshell=True)
     assert returncode == 0, output
-    out, ref = 'data/tmp/smallrna/quant/biocore_htseq', 'data/ext/biocore_htseq/mirbase-23.1_ensembl-116/homo_sapiens'
+    out, ref = 'data/tmp/smallrna/benchmark/biocore_htseq', 'data/ext/biocore_htseq/mirbase-23.1_ensembl-116/homo_sapiens'
     assert output.count('rule biocore_htseq_annotate:') == 4 and 'rule biocore_htseq_gff:' not in output
     annotate = rule_block(output, 'biocore_htseq_annotate')
     annotation = re.search(r'({}/gff-[0-9a-f]+/rnacentral-9\.0/annotation\.v1\.gff3)'.format(ref), annotate).group(1)
