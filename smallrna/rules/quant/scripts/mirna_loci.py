@@ -18,8 +18,8 @@ give a hairpin several):
   mature's accession in that locus (Derives_from the locus's ID or the bare accession, inside the locus, where the
   hairpin's sequence is the mature's). `hairpin_sequence`: the release annotates the mature on another hairpin of the
   same sequence (a UNITAS dump keeps one of identical hairpins), so the place it annotates there; else the mature's
-  only place in the hairpin's sequence, or of two (a near-palindromic hairpin) the copy on the feature's arm by its
-  midpoint;
+  only place in the hairpin's sequence; else, of the copies on the feature's arm by their midpoints, the first on the
+  5p arm and the last on the 3p arm;
 - hairpin_start, hairpin_end: the hairpin locus;
 - mirna_genes: Ensembl genes of biotype miRNA that overlap the hairpin locus on its strand;
 - host_genes, host_gene_names: Ensembl genes of other biotypes that contain the hairpin locus on its strand, and their
@@ -145,8 +145,9 @@ def annotated_spans(annotated, mature, accession, locus, sequence, hairpin):
 
 def sequence_offset(feature, hairpin, sequence, known):
     """The mature's 0-based place in the hairpin's sequence, for a locus where miRBase has no row of it: where miRBase
-    annotates it on a hairpin of the same sequence (`known`); else its only place in the sequence, or of several (a
-    mature on both arms of a near-palindromic hairpin) the one on its arm, by the copy's midpoint. Anything else stops."""
+    annotates it on a hairpin of the same sequence (`known`); else its only place in the sequence; else, of the copies on
+    its arm by the copy's midpoint (a near-palindromic hairpin has one per arm), the first on the 5p arm and the last on
+    the 3p arm (a repeat can hold several on one arm). Anything else stops."""
     if len(known) > 1:
         fail('{}: miRBase annotates it at {} places in hairpins of the sequence of {}'.format(feature['mirna_id'], len(known), hairpin))
     if known:
@@ -156,10 +157,10 @@ def sequence_offset(feature, hairpin, sequence, known):
     on_arm = [i for i in found if feature['arm'] in ('5p', '3p') and (2 * i + length < len(sequence)) == (feature['arm'] == '5p')]
     if len(found) == 1:
         return found[0]
-    if len(on_arm) == 1:
-        return on_arm[0]
-    fail('{}: {} times in hairpin {}, {} on its arm {!r}, and miRBase annotates none of them'.format(
-        feature['mirna_id'], len(found), hairpin, len(on_arm), feature['arm']))
+    if on_arm:
+        return on_arm[0] if feature['arm'] == '5p' else on_arm[-1]
+    fail('{}: {} times in hairpin {}, none on its arm {!r}, and miRBase annotates none of them'.format(
+        feature['mirna_id'], len(found), hairpin, feature['arm']))
 
 
 def genes_at(genes, chromosome, locus):

@@ -58,16 +58,18 @@ def test_genes_at_a_hairpin_on_its_strand(route):
 
 def test_without_a_row_in_the_locus_the_place_comes_from_mirbase_else_from_the_sequence():
     """#642 review: where miRBase annotates the mature on a hairpin of the same sequence, that place, whatever its arm;
-    else its only place, or of two (a near-palindromic hairpin) the copy on its arm by the copy's midpoint."""
+    else its only place; else of the copies on its arm by their midpoints the first on 5p, the last on 3p (a repeat)."""
     feature = {'mirna_id': 'x', 'sequence': 'ACGT', 'arm': '5p'}
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', {6}) == 6  # miRBase's place, though on the 3p arm
     assert mirna_loci.sequence_offset(feature, 'h', 'TTACGTTT', set()) == 2
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', set()) == 0
     assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'ACGTTTACGT', set()) == 6
+    assert mirna_loci.sequence_offset(feature, 'h', 'ACGTACGTTTTTTTTT', set()) == 0  # twice on the 5p arm: the first
+    assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'TTTTTTTTACGTACGT', set()) == 12
     for known, arm, sequence, message in (
             ({0, 6}, '5p', 'ACGTTTACGT', 'x: miRBase annotates it at 2 places in hairpins of the sequence of h'),
-            (set(), '5p,3p', 'ACGTTTACGT', "x: 2 times in hairpin h, 0 on its arm '5p,3p', and miRBase annotates none of them"),
-            (set(), '5p', 'ACGTACGTTTTTTTTT', "x: 2 times in hairpin h, 2 on its arm '5p'"),
+            (set(), '5p,3p', 'ACGTTTACGT', "x: 2 times in hairpin h, none on its arm '5p,3p', and miRBase annotates none of them"),
+            (set(), '3p', 'ACGTACGTTTTTTTTT', "x: 2 times in hairpin h, none on its arm '3p'"),
             (set(), '5p', 'TTTT', "x: 0 times in hairpin h")):
         with pytest.raises(SystemExit, match=message):
             mirna_loci.sequence_offset(dict(feature, arm=arm), 'h', sequence, known)
