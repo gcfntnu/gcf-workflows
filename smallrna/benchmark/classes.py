@@ -143,8 +143,15 @@ class Counts:
 # --- the routes
 
 def unitas_native(head, vocabulary):
+    """UNITAS's native class of an annotation head. A tRNA fragment (`<type> from <tRNA>`: the fragment types of
+    unitas_ncrna.py, `tRF-leader` included, #632) is Mt_tRNA by its tRNA's name (MT-, mt-), else tRNA. Rat's
+    accession-named mitochondrial tRNAs (`AY172581.1-ENSRNOG…`) read as tRNA here: common() joins both into tRNA,
+    the only use of this class (the depth series, unitas_feature), so it needs no dump."""
     if head in vocabulary and head != 'miRNA':
         return head
+    fragment = unitas_ncrna.FRAGMENT.fullmatch(COORDINATES.sub('', head))
+    if fragment:
+        return 'Mt_tRNA' if unitas_ncrna.rna_classes.is_mitochondrial(fragment.group(2)) else 'tRNA'
     if TRF_NAME.match(head) or ' from tRNA-' in head or ' from MT-' in head or ' from mt-' in head:
         return 'Mt_tRNA' if (' from MT-' in head or ' from mt-' in head) else 'tRNA'
     if head == 'Mt_rRNA':

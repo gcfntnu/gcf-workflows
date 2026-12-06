@@ -58,7 +58,8 @@ def test_native_classes_map_to_the_common_set():
     ('hsv1-mir-H15-3p(5C->G)', 'miRNA (other species)'), ('ebv-mir-BART19-5p', 'miRNA (other species)'),
     ('tRF-1 from tRNA-Ser-GCT-4-1 (1-17)', 'tRNA'), ('5p-tR-half from tRNA-Lys-CTT-1-2 (1-51)', 'tRNA'),
     ('3p-tR-half from MT-TE-ENSG00000210194.1 (20-70)', 'Mt_tRNA'), ('Mt_rRNA', 'Mt_rRNA'),
-    ('piR-cluster:Hsap_0892_11:73927302..73932744', 'piRNA cluster'), ('lncRNA', 'lncRNA')])
+    ('piR-cluster:Hsap_0892_11:73927302..73932744', 'piRNA cluster'), ('lncRNA', 'lncRNA'),
+    ('tRF-leader from tRNA-Gly-GCC-2-1 (1-20)', 'tRNA'), ('tRF-leader from MT-TW (27-50)', 'Mt_tRNA')])  # #632
 def test_unitas_annotation_heads(head, native):
     assert classes.unitas_native(head, {'lncRNA', 'snoRNA', 'rRNA', 'tRNA', 'miRNA', 'no annotation'}) == native
 
