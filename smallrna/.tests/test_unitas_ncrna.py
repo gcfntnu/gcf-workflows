@@ -2,6 +2,7 @@
 class precedence, the #554 sharing, the mitochondrial flank rule, the 45S rDNA unit, the outputs and the checks against
 UNITAS's summary. Synthetic UNITAS-style files only; the gene IDs are made up."""
 import csv
+import re
 import subprocess
 import sys
 
@@ -179,6 +180,39 @@ def test_stops_on_a_summary_that_differs(tmp_path):
 def test_stops_on_a_piRNA_part_that_differs(tmp_path):
     write_project(tmp_path, summaries=dict(SUMMARIES, S1=(SUMMARIES['S1'][0], 2)))
     assert 'S1: no annotation, piRNA cluster 3.0 in the annotation matrix, 2.0 in' in run(tmp_path)
+
+
+# UNITAS leaves the rows under a row of 0 reads empty (#644): a sample with tRNA reads but none mitochondrial, and one
+# without tRNA reads at all
+TRNA_ROWS = ("tRNA\t{0}\n   genomic_tRNA\t{0}\n      5'tR-halves\t{1}\n      tRF-1\t{1}\n   Mt_tRNA\t0\n"
+             "      5'tR-halves\t\n      tRF-1\t\n")
+
+
+@pytest.mark.parametrize('reads, types', [(4, '4'), (0, '')])
+def test_empty_rows_under_a_row_without_reads_are_none(tmp_path, reads, types):
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text('miRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(reads, types) +
+                    'no annotation\t3\n   mapped to piRNA producing loci\t1\n')
+    assert unitas_ncrna.summary(path) == ({'miRNA': 5, 'tRNA': reads, 'no annotation': 3}, 1)
+
+
+def test_a_sample_without_unannotated_reads_has_no_pirna_row(tmp_path):
+    """As UNITAS writes it for a sample of only miRNA and low-complexity reads (#644)."""
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text('low_complexity\t2\nmiRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(0, '') + 'no annotation\t0\n')
+    assert unitas_ncrna.summary(path) == ({'low_complexity': 2, 'miRNA': 5, 'tRNA': 0, 'no annotation': 0}, 0)
+
+
+@pytest.mark.parametrize('text, line', [
+    ("tRNA\t4\n   genomic_tRNA\t4\n      5'tR-halves\t\n", 3),  # under a row with reads
+    ('miRNA\t\n   miRNA:mus_musculus\t\n', 1),  # a class
+    ('no annotation\t3\n   mapped to piRNA producing loci\t\n', 2),
+    ('no annotation\t0\n   mapped to piRNA producing loci\t\n', 2)])  # checked, so never read as 0 (#645 review)
+def test_an_empty_row_elsewhere_stops(tmp_path, text, line):
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text(text)
+    with pytest.raises(SystemExit, match=re.escape("{}:{}: '' is not a read count".format(path, line))):
+        unitas_ncrna.summary(path)
 
 
 def test_stops_on_summaries_of_other_samples(tmp_path):
