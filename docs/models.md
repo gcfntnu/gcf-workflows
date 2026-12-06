@@ -34,11 +34,11 @@ snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml
 include: '../../common/models.smk'                 # nothing of production
 
 DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
-DE_COUNTS = de_setting('de_counts', <the project's delivered table>)   # each input a key
+DE_OBJECT = de_setting('de_object', <the project's delivered object>)   # each input a key
 
 rule de:
     input:
-        counts=DE_COUNTS,
+        object=DE_OBJECT,
     ...
     params:
         script=join(str(workflow.current_basedir), 'scripts', 'de.R'),

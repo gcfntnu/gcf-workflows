@@ -3,10 +3,11 @@
 # docs/models.md). The model arrives as --<key>=<value> arguments, with no defaults here: the analysis entry
 # (smallrna/analysis/de.smk) passes the model over de.defaults.yaml, and the script also runs without Snakemake.
 #
-# Inputs: a route's delivered miRNA counts (mir_counts.tsv: features by samples, fractional where the route divides
-# reads) and features (mir_features.tsv), and the sample sheet (sample_info.tsv, with Sample_ID). Only features that can
-# be counted in the matrix are tested (counted_in == 'all'): an arm feature's zeros there are not measurements. The
-# library size is a sample's column sum of the counted miRNA matrix, before filtering.
+# Input: a route's MuData object (--object, exprs/<route>.h5mu), read by the adapter de_object.R (#564): the miRNA
+# counts of the default rule (features by samples, fractional where the route divides reads), the features' counted_in,
+# and the samples with obs's columns as text. Only features that can be counted in the matrix are tested
+# (counted_in == 'all'): an arm feature's zeros there are not measurements. The library size is a sample's column sum
+# of the counted miRNA matrix, before filtering.
 #
 # Model: limma-voom (voomLmFit) on ~ 0 + condition + covariates (or the formula's other terms), so contrasts are
 # expressions over the condition's levels; by default every level against ref_level. Design variables are the sheet's
@@ -15,7 +16,8 @@
 # a subject); a design that mixes the two stops. lfc > 0 tests with TREAT.
 #
 # Outputs: --results (every contrast, a `contrast` column), --volcano (PDF, a page per contrast), --record (JSON: the
-# arguments, inputs, samples, design, block handling, features, library sizes, normalization factors, package versions).
+# arguments, input, samples, design, block handling, features, library sizes, normalization factors, engine files and
+# package versions).
 #
 # Every flag must be exactly one of this script's, as --<key>=<value>; anything else stops with a message.
 suppressPackageStartupMessages({
@@ -24,7 +26,7 @@ suppressPackageStartupMessages({
   library(jsonlite)
 })
 
-IO <- c('name', 'counts', 'features', 'samples', 'results', 'volcano', 'record')
+IO <- c('name', 'object', 'results', 'volcano', 'record')
 MODEL <- c('condition', 'ref_level', 'contrasts', 'covariates', 'block', 'formula', 'subset', 'exclude', 'method',
            'normalization', 'filter', 'min_count', 'min_samples', 'alpha', 'adjust', 'lfc')
 REQUIRED <- c(IO, 'condition', 'ref_level', 'method', 'normalization', 'filter', 'alpha', 'adjust', 'lfc')
@@ -85,6 +87,12 @@ number <- function(key, lower, upper = Inf, integer = FALSE, open = FALSE) {
 
 args <- read_args(commandArgs(trailingOnly = TRUE))
 engine_path <- normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(trailingOnly = FALSE), value = TRUE)[1]))
+# the engine's files: this script, the small-RNA adapter and the object reader it calls (de.smk digests the same three)
+engine_files <- c(de = engine_path, adapter = file.path(dirname(engine_path), 'de_object.R'),
+                  reader = file.path(dirname(engine_path), '..', '..', '..', 'common', 'scripts', 'read_h5mu.R'))
+engine_files <- vapply(engine_files, normalizePath, '')
+source(engine_files[['reader']])
+source(engine_files[['adapter']])
 
 # --- the model's values ---------------------------------------------------------------------------------------------
 problems <- character()
@@ -106,33 +114,16 @@ if (!is.null(args$formula) && length(as_list(args$covariates)))
   problems <- c(problems, '--formula replaces --covariates: give one of them')
 fail_all(problems)
 
-# --- inputs ---------------------------------------------------------------------------------------------------------
-read_tsv <- function(path) {
-  if (!file.exists(path)) fail(path, ': no such file')
-  # the workflow's tables are written by pandas: a field holding a quote, tab or line break is quoted, quotes doubled
-  read.delim(path, colClasses = 'character', check.names = FALSE, quote = '"', comment.char = '', na.strings = character())
-}
-sheet <- read_tsv(args$samples)
-if (!'Sample_ID' %in% names(sheet)) fail(args$samples, ': no Sample_ID column')
-if (anyDuplicated(sheet$Sample_ID)) fail(args$samples, ': Sample_ID ', sheet$Sample_ID[anyDuplicated(sheet$Sample_ID)], ' is there twice')
-counts_text <- read_tsv(args$counts)
-twice <- c(names(counts_text)[duplicated(names(counts_text))], counts_text[[1]][duplicated(counts_text[[1]])])
-if (length(twice)) fail(args$counts, ': ', paste(unique(twice), collapse = ', '), ' there twice')
-counts <- matrix(suppressWarnings(as.numeric(as.matrix(counts_text[-1]))), nrow = nrow(counts_text),
-                 dimnames = list(counts_text[[1]], names(counts_text)[-1]))
-if (any(!is.finite(counts)) || any(counts < 0)) fail(args$counts, ': counts must be finite numbers, 0 or more')
-features <- read_tsv(args$features)
-if (!all(c('mirna_id', 'counted_in') %in% names(features))) fail(args$features, ': needs mirna_id and counted_in columns')
-not_in_sheet <- setdiff(colnames(counts), sheet$Sample_ID)
-if (length(not_in_sheet)) fail('samples of ', args$counts, ' not in ', args$samples, ': ', paste(not_in_sheet, collapse = ', '))
-# a sample in the sheet that the route did not count is left out (the MuData contract) and recorded
-sheet_ids <- sheet$Sample_ID
-not_in_input <- setdiff(sheet_ids, colnames(counts))
+# --- input ----------------------------------------------------------------------------------------------------------
+# The object holds the samples the route counted, one obs row each (the MuData contract): the sheet is theirs alone.
+input <- tryCatch(de_object(args$object), error = function(e) fail(args$object, ': ', conditionMessage(e)))
+counts <- input$counts
+features <- input$features
+sheet <- input$sheet
+twice <- c(colnames(counts)[duplicated(colnames(counts))], rownames(counts)[duplicated(rownames(counts))])
+if (length(twice)) fail(args$object, ': ', paste(unique(twice), collapse = ', '), ' there twice')
+if (any(!is.finite(counts)) || any(counts < 0)) fail(args$object, ': counts must be finite numbers, 0 or more')
 levels_all <- unique(sheet[[args$condition]])
-full_sheet <- sheet
-sheet <- sheet[sheet$Sample_ID %in% colnames(counts), , drop = FALSE]
-unknown <- setdiff(rownames(counts), features$mirna_id)
-if (length(unknown)) fail(args$counts, ': features not in ', args$features, ': ', paste(head(unknown, 5), collapse = ', '))
 
 # --- samples --------------------------------------------------------------------------------------------------------
 covariates <- as_list(args$covariates)
@@ -167,18 +158,17 @@ if (length(absent)) fail_all(sprintf("--%s: '%s' is not a sample-sheet column", 
 if (!is.null(args$block) && args$block == args$condition) fail('--block cannot be the condition')
 if (args$condition %in% covariates) fail('--covariates cannot hold the condition')
 
-# --subset sees the sheet with R's inferred column types (trusted R code); IDs, levels and blocks stay text
-# (types are inferred over the whole sheet, so leaving out uncounted samples does not change them)
-typed <- full_sheet
-typed[] <- lapply(full_sheet, function(x) type.convert(x, as.is = TRUE))
-typed <- typed[full_sheet$Sample_ID %in% sheet$Sample_ID, , drop = FALSE]
+# --subset sees the sheet with R's inferred column types (trusted R code), inferred over the object's samples; IDs,
+# levels and blocks stay text
+typed <- sheet
+typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
 typed$Sample_ID <- sheet$Sample_ID
 typed[[args$condition]] <- sheet[[args$condition]]
 if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
 keep <- rep(TRUE, nrow(sheet))
 excluded <- as_list(args$exclude)
-missing_ids <- setdiff(excluded, sheet_ids)
-if (length(missing_ids)) fail('--exclude: not in the sample sheet: ', paste(missing_ids, collapse = ', '))
+missing_ids <- setdiff(excluded, sheet$Sample_ID)
+if (length(missing_ids)) fail('--exclude: not samples of the object: ', paste(missing_ids, collapse = ', '))
 keep <- keep & !sheet$Sample_ID %in% excluded
 subset_out <- character()
 if (!is.null(args$subset)) {
@@ -330,9 +320,9 @@ for (table in tables) {
 invisible(dev.off())
 record <- list(
   model = args$name, arguments = args[setdiff(names(args), IO)],
-  inputs = lapply(list(counts = args$counts, features = args$features, samples = args$samples),  # as given, as read (links resolved), and the content
-                 function(path) list(path = path, resolved = normalizePath(path), md5 = unname(tools::md5sum(path)))),
-  samples = list(used = I(ids), not_in_input = I(not_in_input), excluded = I(excluded), removed_by_subset = I(subset_out),
+  input = list(object = list(path = args$object, resolved = normalizePath(args$object), md5 = unname(tools::md5sum(args$object))),  # as given, as read (links resolved), and the content
+               route = input$route, modality = 'mirna', layer = input$layer),
+  samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),
   design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), block = args$block, block_handling = block_handling,
                 consensus_correlation = if (!is.null(fit$correlation)) fit$correlation else NULL),
@@ -341,7 +331,7 @@ record <- list(
                   significant = as.list(setNames(vapply(tables, function(t) sum(t$significant), 0L), contrast_names))),
   library_size = list(definition = 'column sums of the counted miRNA matrix, before filtering', values = as.list(library_size)),
   norm_factors = as.list(setNames(y$samples$norm.factors, ids)),
-  engine = list(path = engine_path, md5 = unname(tools::md5sum(engine_path))),
+  engine = lapply(as.list(engine_files), function(path) list(path = path, md5 = unname(tools::md5sum(path)))),
   versions = list(R = R.version.string, edgeR = as.character(packageVersion('edgeR')), limma = as.character(packageVersion('limma')),
                   voomLmFit = voom_from))
 writeLines(toJSON(record, auto_unbox = TRUE, pretty = TRUE, digits = NA, null = 'null'), args$record)

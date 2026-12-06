@@ -1,15 +1,15 @@
 #-*- mode: snakemake -*-
 """Differential expression of a project's miRNAs, one result per statistical model (#564,
 smallrna/docs/differential-expression.md). An analysis entry file (docs/models.md): production never includes it, and it
-includes nothing of production (#656). It reads existing files, the delivered miRNA tables and a sample table; a
-missing one stops it, and it never plans the job that would make it.
+includes nothing of production (#656). It reads an existing file, the delivered route's MuData object (#564); a missing
+one stops it, and it never plans the job that would make it.
 
 In the project directory, after production:
 
     snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 
-Elsewhere, such as a workspace reading a delivery, name the files and the output folder:
---config de_counts=... de_features=... de_samples=... de_dir=...
+Elsewhere, such as a workspace reading a delivery, name the object and the output folder:
+--config de_object=... de_dir=...
 """
 import hashlib
 import os
@@ -22,21 +22,35 @@ include: '../../common/models.smk'
 DE_HERE = str(workflow.current_basedir)
 DE_DEFAULTS = join(DE_HERE, 'de.defaults.yaml')
 DE_SCRIPT = join(DE_HERE, 'scripts', 'de.R')
-# Snakemake's params trigger reruns a model's job when the engine changes (a path alone would not)
-DE_ENGINE_MD5 = hashlib.md5(open(DE_SCRIPT, 'rb').read()).hexdigest()
-DE_IO = ['name', 'counts', 'features', 'samples', 'results', 'volcano', 'record']
+# the engine's files: de.R, the small-RNA adapter it sources and the object reader (de.R records the same three)
+DE_ENGINE_FILES = [DE_SCRIPT, join(DE_HERE, 'scripts', 'de_object.R'), join(DE_HERE, '..', '..', 'common', 'scripts', 'read_h5mu.R')]
+# Snakemake's params trigger reruns a model's job when the engine changes (a path alone would not): a digest of each file
+DE_ENGINE_MD5 = hashlib.md5(''.join(hashlib.md5(open(path, 'rb').read()).hexdigest() for path in DE_ENGINE_FILES).encode()).hexdigest()
+DE_IO = ['name', 'object', 'results', 'volcano', 'record']
+
+
+def de_layers(last):
+    """Production's order (docs/configuration.md): the configuration, then the GCF_SECRET file, main.config and `last`
+    (docker.config, or the workflow's smallrna.config). libprep.config's kit entries are not read: they set no images
+    and no small-RNA kit sets quant.method (smallrna/analysis/.tests/test_de.py checks), so the analysis selects no kit."""
+    secret = os.environ.get('GCF_SECRET')
+    layers = [config]
+    for path in ([secret] if secret else []) + [join(DE_HERE, '..', '..', 'main.config'), last]:
+        with open(path) as fh:
+            layers.append(yaml.safe_load(fh) or {})
+    return layers
 
 
 def de_image():
-    """The r-analysis image (#668) in production's order (docs/configuration.md): the configuration's docker: entries, then the
-    GCF_SECRET file's, main.config's and docker.config's. libprep.config's kit entries set no images
-    (smallrna/.tests/test_de.py checks), so the analysis selects no kit."""
-    secret = os.environ.get('GCF_SECRET')
-    layers = [config.get('docker') or {}]
-    for path in ([secret] if secret else []) + [join(DE_HERE, '..', '..', name) for name in ('main.config', 'docker.config')]:
-        with open(path) as fh:
-            layers.append((yaml.safe_load(fh) or {}).get('docker') or {})
-    return next(layer['r-analysis'] for layer in layers if 'r-analysis' in layer)
+    """The r-analysis image (#668)."""
+    return next(layer['docker']['r-analysis'] for layer in de_layers(join(DE_HERE, '..', '..', 'docker.config'))
+                if 'r-analysis' in (layer.get('docker') or {}))
+
+
+def de_route():
+    """The delivered route, quant.method, which names its object (exprs/<route>.h5mu)."""
+    return next(layer['quant']['method'] for layer in de_layers(join(DE_HERE, '..', 'smallrna.config'))
+                if 'method' in (layer.get('quant') or {}))
 
 
 DE_IMAGE = de_image()
@@ -51,21 +65,20 @@ def de_setting(key, default):
     return value
 
 
-# Each input and the output folder is a key. The defaults are a project's files, in its interim folder as production
-# resolves it (interim_dir, then GCF_INTERIM): the delivered route's miRNA tables, and the sample table, which is a file
-# of its own until the analysis reads the delivered object (#564).
+# The input and the output folder are keys. The defaults are a project's, in its interim folder as production resolves
+# it (interim_dir, then GCF_INTERIM): the delivered route's object, and a folder of the analysis's own.
+for retired in ('de_counts', 'de_features', 'de_samples'):
+    if retired in config:  # an ignored key would analyse another input than the one named
+        raise ValueError('{}: the analysis reads the delivered object since #564; name it with de_object '
+                         '(exprs/<route>.h5mu), or leave it out for the project\'s'.format(retired))
 DE_INTERIM = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
-DE_COUNTS = de_setting('de_counts', join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', 'mir_counts.tsv'))
-DE_FEATURES = de_setting('de_features', join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', 'mir_features.tsv'))
-DE_SAMPLES = de_setting('de_samples', join(DE_INTERIM, 'sample_info.tsv'))
+DE_OBJECT = de_setting('de_object', join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', '{}.h5mu'.format(de_route())))
 DE_DIR = de_setting('de_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'de'))
 
 
 rule smallrna_de:
     input:
-        counts = DE_COUNTS,
-        features = DE_FEATURES,
-        samples = DE_SAMPLES
+        object = DE_OBJECT
     output:
         results = join(DE_DIR, '{model}', 'results.tsv'),
         volcano = join(DE_DIR, '{model}', 'volcano.pdf'),
@@ -84,8 +97,8 @@ rule smallrna_de:
     container:
         'docker://' + DE_IMAGE
     shell:
-        'Rscript {params.script:q} --name={wildcards.model:q} --counts={input.counts:q} --features={input.features:q} '
-        '--samples={input.samples:q} --results={output.results:q} --volcano={output.volcano:q} --record={output.record:q} '
+        'Rscript {params.script:q} --name={wildcards.model:q} --object={input.object:q} '
+        '--results={output.results:q} --volcano={output.volcano:q} --record={output.record:q} '
         '{params.args:q} > {log:q} 2>&1'
 
 
