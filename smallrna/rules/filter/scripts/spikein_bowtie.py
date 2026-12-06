@@ -7,11 +7,13 @@
     spikein_bowtie.py fasta SET.fa [SET.fa ...] > spikein.fa
         The configured sets as one bowtie reference: names cut at the first whitespace, sequences in upper case DNA
         (U to T). Fails on a name used twice, within or across sets.
-    spikein_bowtie.py counts --fasta spikein.fa --hits SAMPLE.hits > SAMPLE.tsv
+    spikein_bowtie.py counts --fasta spikein.fa --hits SAMPLE.hits --log SAMPLE.log > SAMPLE.tsv
         One table per sample: every spike-in of the reference in its order, with the reads matching it (0 if none),
         then `__ambiguous`, reads matching more than one spike-in. HITS is bowtie's default output with -a (every
         alignment; -k would cap alignment positions, not distinct spike-ins): one line per alignment (read name,
-        strand, reference name, ...).
+        strand, reference name, ...). Reads are told apart by name, so the table must add up to the reads bowtie's
+        LOG reports with an alignment; it stops otherwise (e.g. a FASTQ that repeats a read name, #647 review). A
+        sample bowtie did not run on (no reads, #637) has a log reporting 0 reads processed.
     spikein_bowtie.py matrix SAMPLE.tsv [SAMPLE.tsv ...] > spikein_counts.tsv
         The per-sample tables side by side, one column per sample (named by the file name without .tsv); fails when
         the tables do not list the same spike-ins.
@@ -75,6 +77,19 @@ def count(names, hits):
     return [(name, counts[name]) for name in list(names) + [AMBIGUOUS]]
 
 
+def aligned_reads(path):
+    """The reads bowtie reports with at least one alignment, from its log; 0 for a sample without reads, where the
+    rule did not run bowtie and the log says 0 reads processed (#637)."""
+    with open(path) as fh:
+        lines = fh.read().splitlines()
+    for line in lines:
+        if line.startswith('# reads with at least one reported alignment:'):
+            return int(line.split(':', 1)[1].split()[0])
+    if '# reads processed: 0' in lines:
+        return 0
+    raise ValueError('{}: not a bowtie log (no line with the reads that have an alignment)'.format(path))
+
+
 def read_table(path):
     with open(path) as fh:
         header = fh.readline().rstrip('\n').split('\t')
@@ -103,6 +118,7 @@ def main():
     counts_parser = sub.add_parser('counts')
     counts_parser.add_argument('--fasta', required=True)
     counts_parser.add_argument('--hits', required=True)
+    counts_parser.add_argument('--log', required=True, help="bowtie's log, for the reads it reports with an alignment")
     sub.add_parser('matrix').add_argument('tables', nargs='+')
     args = parser.parse_args()
     try:
@@ -114,6 +130,10 @@ def main():
             names = [name for name, _ in read_fasta(args.fasta)]
             with open(args.hits) as fh:
                 rows = count(names, fh)
+            counted, aligned = sum(n for _, n in rows), aligned_reads(args.log)
+            if counted != aligned:
+                raise ValueError('{}: {} reads counted, but bowtie reports {} with an alignment ({}); does the FASTQ repeat '
+                                 'a read name?'.format(args.hits, counted, aligned, args.log))
             sys.stdout.write('spikein\tcount\n' + ''.join('{}\t{}\n'.format(name, n) for name, n in rows))
         else:
             sys.stdout.write(matrix(args.tables))

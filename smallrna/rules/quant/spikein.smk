@@ -9,11 +9,11 @@ relative to the working directory), e.g. synthetic non-human sequences added to 
 `filter.spikein.quantifier`, optional, says who estimates them, from the same sequences:
 - `bowtie` (default): a prefilter (rules/filter/spikein_bowtie.smk) counts each spike-in in the filtered reads and
   removes those reads, so every later step reads reads without spike-ins and none estimates them: UNITAS gets no
-  spike-in reference;
+  spike-in reference; the filter's counts are the route's spike-ins;
 - `native`: every quantifier that supports spike-ins estimates them itself from the reads with the spike-ins: UNITAS
-  adds them to its reference with `-refseq`. The bowtie prefilter still
-  runs for the steps without spike-in support (miRTrace, STAR, FastQC), and its counts per spike-in are
-  delivered as well. Setting it without sets stops the workflow.
+  adds them to its reference with `-refseq`, and its own counts are the route's spike-ins. The bowtie prefilter still
+  runs for the steps without spike-in support (miRTrace, STAR, FastQC). Setting it without sets stops the workflow.
+The route's spike-ins are its MuData object's spikein modality, exported and delivered as exprs/spikein_counts.tsv (#574).
 Former settings stop the workflow: `skip` (no spike-ins is now an empty `filter.spikein.ref`), `unitas` (now `native`)
 and `filter.spikein.filter` (now implied by `bowtie`).
 A project's own FASTA is used as a copy in DNA letters (U to T), so RNA-letter files work for every route.
@@ -109,3 +109,13 @@ def spikein_fasta():
     custom = {path: name for name, path in SPIKEIN_CUSTOM.items()}
     return [join(EXT_DIR, 'spikein', 'fasta', name + '.fa') if name in SPIKEIN_SETS
             else join(FILTER_INTERIM, 'spikein', 'sets', custom[name] + '.fa') for name in SPIKEIN_REF_SETS]
+
+
+def spikein_writer_args(prefiltered):
+    """The MuData writer's spike-in arguments (#574; scripts/smallrna_mudata.py build): the table of spike-in reads
+    (input spikein_counts), the sets as the routes read them (input spikein_sets, spikein_fasta()) and their names as
+    filter.spikein.ref lists them (params spikein_set_names); `prefiltered` when the bowtie spike-in filter counted and
+    removed them before the route. The rules join it to their commands at load time, only with spike-ins, so a project
+    without them keeps its commands."""
+    return (' --spikein-counts {input.spikein_counts:q} --spikein-sets {input.spikein_sets:q} '
+            '--spikein-set-names {params.spikein_set_names:q}' + (' --spikein-prefiltered' if prefiltered else ''))

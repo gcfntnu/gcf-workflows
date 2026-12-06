@@ -4,6 +4,7 @@
     unitas_ncrna.py --dump UNITAS_refdump_<organism> --organism <genus_species> --classes rna_classes.tsv
         --annotation-matrices S1/unitas.full_annotation_matrix.txt [...] --summaries S1/unitas.annotation_summary.txt [...]
         --features features.tsv --counts counts.tsv --trf trf.tsv --totals totals.tsv
+        [--spikein-sets SET.fa [...] --spikeins spikeins.tsv]
 
 A sample is the folder of its files; the summaries must be of the same samples, in the same order.
 
@@ -15,7 +16,8 @@ Labels: unitas.pl lists each read's annotations in the matrix, a label per colum
 - `Spikein|<name> (<start>-<end>)`, `Contaminant|<name> (<start>-<end>)`: the project's spike-in and contaminant
   sequences, which the workflow adds to UNITAS's references (filter.spikein quantifier native, filter.contaminants
   quantifier unitas). The read counts for `spike-in` or `contaminant` in full, whatever else it matches: those
-  sequences are added to catch exactly these reads. A read with both is split evenly between the two;
+  sequences are added to catch exactly these reads. A read with both is split evenly between the two. A spike-in
+  label names its record as spikein_unitas.py wrote it from the spike-in sets (--spikein-sets);
 - `low_complexity`, alone;
 - `piR-cluster:<locus>`: a read without other annotation inside a piRNA cluster (no annotation, part `piRNA cluster`);
 - none: no annotation (part `unannotated`).
@@ -45,8 +47,13 @@ Outputs, tab-separated with a header, counts as plain decimals in their shortest
 - --trf: sample, feature_id, fragment_type, count, absolute; per sample and tRNA feature the counts add up to --counts.
 - --totals: sample, class, part, count; every sample has the same rows, zeros included: miRNA, each class and
   compartment of the features, `spike-in` and `contaminant` when a sample has them, `no annotation` (parts
-  `piRNA cluster`, `unannotated`) and `low_complexity`. A sample's rows add up to its reads.
-The four files are written beside their paths and moved into place only when every sample has passed its checks.
+  `piRNA cluster`, `unannotated`) and `low_complexity`. A sample's rows add up to its reads. With --spikein-sets,
+  every sample has the `spike-in` row, zero included.
+- --spikeins, with --spikein-sets (the project's spike-in sets, in the order UNITAS's reference took them, #574): the
+  spike-in reads per spike-in and sample, as the bowtie spike-in filter's matrix (spikein_bowtie.py): a row per
+  spike-in of the sets in their order, named as there (the header up to the first whitespace), then `__ambiguous`, the
+  reads on more than one spike-in; a column per sample. Per sample it adds up to the `spike-in` row of --totals.
+The files are written beside their paths and moved into place only when every sample has passed its checks.
 
 Checks: per sample, the reads, miRNA, low_complexity, no annotation and its piRNA-cluster part must equal UNITAS's
 summary (precedence cannot move them). Memory follows the units and labels, not the reads: a read's labels are not
@@ -79,6 +86,8 @@ RDNA = '45S rDNA'
 TRNA_PREFIX = re.compile(r'^(?:tRF-1|tRNA-leader)_\[*\d*\]*_*')  # unitas.pl's flank record names
 MIRNA, LOW_COMPLEXITY, NO_ANNOTATION = 'miRNA', 'low_complexity', 'no annotation'
 ADDED = {'Spikein': 'spike-in', 'Contaminant': 'contaminant'}  # the classes of spikein_unitas.py and contaminants_unitas.py
+SPIKEIN = 'spike-in'
+AMBIGUOUS = '__ambiguous'  # reads on more than one spike-in, as spikein_bowtie.py names them
 PIRNA_PART, UNANNOTATED_PART = 'piRNA cluster', 'unannotated'
 COMPARTMENTS = ('nuclear', 'mitochondrial')
 FEATURE_COLUMNS = ['feature_id', 'class', 'compartment', 'gene_id', 'name']
@@ -122,12 +131,37 @@ def mitochondrial_trnas(dump):
     return out
 
 
+def spikein_names(paths):
+    """([spike-in], {UNITAS's name: spike-in}) of the spike-in sets, in their order. A spike-in is named by its header
+    up to the first whitespace, as the bowtie spike-in filter names it. UNITAS's name is the one spikein_unitas.py gave
+    the record (the whole header, `|` as `::`, `_` dropped). Stops on a name that two records share."""
+    names, unitas = [], {}
+    for path in paths:
+        with open(path) as fh:
+            for line in fh:
+                if not line.startswith('>'):
+                    continue
+                if not line[1:].split():
+                    fail('{}: a spike-in record without a name'.format(path))
+                name, theirs = line[1:].split()[0], line.split('>')[-1].replace('|', '::').replace('_', '').strip()
+                if name in names:
+                    fail('{}: spike-in {!r} is in the sets twice'.format(path, name))
+                if theirs in unitas:
+                    fail('{}: spike-ins {!r} and {!r} have the same name in UNITAS\'s reference, {!r}'.format(path, unitas[theirs], name, theirs))
+                names.append(name)
+                unitas[theirs] = name
+    if not names:
+        fail('the spike-in sets have no records: {}'.format(', '.join(map(str, paths))))
+    return names, unitas
+
+
 class Labels:
     """The units of a read's labels, and the features they belong to."""
 
-    def __init__(self, classes, feats, hairpins, mt_trnas):
+    def __init__(self, classes, feats, hairpins, mt_trnas, spikeins=None):
         self.classes, self.feats, self.hairpins, self.names = classes, feats, hairpins, unitas_mirgff3.named(feats)
         self.mt_trnas = mt_trnas
+        self.spikeins = spikeins  # {UNITAS's name: spike-in} (spikein_names()), or None without spike-in sets
         self.features = {}  # feature_id: {'class', 'level', 'compartment', 'gene_id', 'name'}
         self.cache = {}
 
@@ -228,6 +262,21 @@ class Labels:
         level = min(info[u.feature]['level'] for u in units)
         return 'units', tuple(sorted(u for u in units if info[u.feature]['level'] == level))
 
+    def spikein(self, labels, where):
+        """The spike-in of a read with spike-in labels (read() gave it the spike-in row): the one its labels name, or
+        AMBIGUOUS when they name several. Stops on a name the spike-in sets lack, and when there are no sets."""
+        if self.spikeins is None:
+            fail('{}: a spike-in label, but no spike-in sets (--spikein-sets)'.format(where))
+        found = set()
+        for label in labels:
+            position = POSITION.fullmatch(label)
+            prefix, _, name = (position.group(1) if position else '').partition('|')
+            if prefix == 'Spikein':
+                if name.strip() not in self.spikeins:
+                    fail('{}: spike-in label {!r} names no record of the spike-in sets'.format(where, label))
+                found.add(self.spikeins[name.strip()])
+        return found.pop() if len(found) == 1 else AMBIGUOUS
+
 
 def matrix_rows(path):
     """(line, read, count, labels) of a unitas.full_annotation_matrix.txt."""
@@ -299,7 +348,11 @@ def main(argv=None):
     parser.add_argument('--counts', required=True)
     parser.add_argument('--trf', required=True)
     parser.add_argument('--totals', required=True)
+    parser.add_argument('--spikein-sets', nargs='+', type=Path, help="the project's spike-in sets, in the order UNITAS's reference took them")
+    parser.add_argument('--spikeins', help='spike-in reads per spike-in and sample; with --spikein-sets')
     args = parser.parse_args(argv)
+    if bool(args.spikein_sets) != bool(args.spikeins):
+        fail('--spikein-sets and --spikeins go together')
 
     samples = [m.parent.name for m in args.annotation_matrices]
     if len(set(samples)) != len(samples):
@@ -313,7 +366,8 @@ def main(argv=None):
     matures = unitas_mirgff3.dump_matures(args.dump, args.organism.lower())
     _, hairpins = unitas_mirgff3.dump_hairpins(args.dump)
     feats, _ = unitas_mirgff3.features(matures, hairpins)
-    labels = Labels(args.classes, feats, hairpins, mitochondrial_trnas(args.dump))
+    spikeins, unitas_names = spikein_names(args.spikein_sets) if args.spikein_sets else ([], None)
+    labels = Labels(args.classes, feats, hairpins, mitochondrial_trnas(args.dump), unitas_names)
 
     # Pass 1: each unit's reads from reads on it alone, over all samples.
     alone = collections.defaultdict(float)
@@ -326,10 +380,10 @@ def main(argv=None):
     # Pass 2: each sample's reads to their units, written as each sample is done.
     order = lambda f: (labels.features[f]['level'], labels.features[f]['class'], f)  # noqa: E731
     listed, totals = set(), {}
-    outputs = [args.features, args.counts, args.trf, args.totals]
+    outputs = [args.features, args.counts, args.trf, args.totals] + ([args.spikeins] if args.spikeins else [])
     partial = {path: '{}.partial'.format(path) for path in outputs}
     try:
-        write(args, labels, samples, alone, order, listed, totals, partial)
+        write(args, labels, samples, alone, order, listed, totals, partial, spikeins)
         for path in outputs:
             os.replace(partial[path], path)
     finally:
@@ -338,8 +392,9 @@ def main(argv=None):
                 os.remove(path)
 
 
-def write(args, labels, samples, alone, order, listed, totals, partial):
-    """Pass 2 and the outputs, into the `partial` paths."""
+def write(args, labels, samples, alone, order, listed, totals, partial, spikeins=()):
+    """Pass 2 and the outputs, into the `partial` paths; `spikeins` the spike-ins of the sets, in their order."""
+    per_spikein = {}  # sample: {spike-in or AMBIGUOUS: reads}
     with open(partial[args.counts], 'w', newline='') as counts_out, open(partial[args.trf], 'w', newline='') as trf_out:
         counts_writer = csv.writer(counts_out, delimiter='\t', lineterminator='\n')
         trf_writer = csv.writer(trf_out, delimiter='\t', lineterminator='\n')
@@ -349,13 +404,16 @@ def write(args, labels, samples, alone, order, listed, totals, partial):
             per_feature, per_unit, absolute = collections.defaultdict(float), collections.defaultdict(float), collections.defaultdict(float)
             sample_totals = collections.defaultdict(float, {(MIRNA, ''): 0.0, (LOW_COMPLEXITY, ''): 0.0,
                                                             (NO_ANNOTATION, PIRNA_PART): 0.0, (NO_ANNOTATION, UNANNOTATED_PART): 0.0})
-            reads = 0.0
+            reads, spikein_reads = 0.0, per_spikein.setdefault(sample, collections.defaultdict(float))
             for line, read, count, names in matrix_rows(path):
                 reads += count
-                kind, units = labels.read(names, '{}:{}'.format(path, line))
+                where = '{}:{}'.format(path, line)
+                kind, units = labels.read(names, where)
                 if kind == 'added':
                     for row in units:
                         sample_totals[(row, '')] += count / len(units)
+                    if SPIKEIN in units:  # the spike-in row's share, on the read's spike-in
+                        spikein_reads[labels.spikein(names, where)] += count / len(units)
                     continue
                 if kind != 'units':
                     sample_totals[{MIRNA: (MIRNA, ''), LOW_COMPLEXITY: (LOW_COMPLEXITY, '')}.get(kind, (NO_ANNOTATION, kind))] += count
@@ -393,7 +451,7 @@ def write(args, labels, samples, alone, order, listed, totals, partial):
     # every listed feature's class and compartment has a row, zero where its features got no share (a tRNA named only by
     # its fragments' absolute count, e.g. a mitochondrial tRNA whose reads all went to a nuclear one)
     keys |= {(labels.features[f]['class'], labels.features[f]['compartment']) for f in listed}
-    added = [(row, '') for row in ADDED.values() if any((row, '') in t for t in totals.values())]
+    added = [(row, '') for row in ADDED.values() if any((row, '') in t for t in totals.values()) or (row == SPIKEIN and args.spikeins)]
     rows = [(MIRNA, '')] + sorted(keys, key=lambda k: (level_of[k[0]], k[0], COMPARTMENTS.index(k[1]))) + added + \
         [(NO_ANNOTATION, PIRNA_PART), (NO_ANNOTATION, UNANNOTATED_PART), (LOW_COMPLEXITY, '')]
     with open(partial[args.totals], 'w', newline='') as out:
@@ -402,6 +460,12 @@ def write(args, labels, samples, alone, order, listed, totals, partial):
         for sample in samples:
             for class_, part in rows:
                 writer.writerow([sample, class_, part, plain(totals[sample].get((class_, part), 0.0))])
+    if args.spikeins:
+        with open(partial[args.spikeins], 'w', newline='') as out:
+            writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+            writer.writerow(['spikein'] + samples)
+            for name in list(spikeins) + [AMBIGUOUS]:
+                writer.writerow([name] + [plain(per_spikein[sample].get(name, 0.0)) for sample in samples])
 
 
 if __name__ == '__main__':

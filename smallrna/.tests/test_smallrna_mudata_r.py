@@ -41,7 +41,7 @@ def read(tmp_path_factory):
 
 def test_r_reads_each_modality_in_order_with_its_identities(read):
     mdata, r = read
-    assert list(r) == list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf']
+    assert list(r) == list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf', 'spikein']
     for name, mod in mdata.mod.items():
         anndata_r.assert_same_identities(mod, r[name], name)
 

@@ -1,6 +1,7 @@
 """Spike-in counts per spike-in with bowtie (filter.spikein.quantifier: bowtie, #336): the reference, count tables and
-matrix; the route's dry runs, removal of spike-in reads, project FASTA sets and load errors; and read outcomes with
-bowtie 1.x on synthetic reads (skipped when bowtie is not on PATH)."""
+matrix; the route's dry runs, removal of spike-in reads, project FASTA sets and load errors; the spike-ins of the route's
+MuData object, exported and delivered (#574); a sample without reads (#637); and read outcomes with bowtie 1.x on
+synthetic reads (skipped when bowtie is not on PATH)."""
 import importlib.util
 import io
 import re
@@ -55,6 +56,21 @@ def test_counts_reject_unexpected_alignments(line, message):
         spikein.count(['S1'], io.StringIO(line))
 
 
+@pytest.mark.parametrize('log, returncode, message', [
+    ('# reads processed: 3\n# reads with at least one reported alignment: 2 (66.67%)\n', 0, ''),
+    ('# reads processed: 3\n# reads with at least one reported alignment: 3 (100.00%)\n', 1, '2 reads counted, but bowtie reports 3'),
+    ('Warning: something\n', 1, 'not a bowtie log')])
+def test_counts_must_add_up_to_bowties_aligned_reads(tmp_path, log, returncode, message):
+    """#647 review: reads are told apart by name, so a FASTQ that repeats a name (r1 twice) would count one read for
+    two that bowtie removed; the counts stop unless they add up to bowtie's aligned reads."""
+    (tmp_path / 'spikein.fa').write_text('>S1\nACGT\n>S2\nTTGG\n')
+    (tmp_path / 'x.hits').write_text('r1\t+\tS1\t0\tACGT\tIIII\t0\t\nr1\t+\tS1\t0\tACGT\tIIII\t0\t\nr2\t+\tS2\t0\tTTGG\tIIII\t0\t\n')
+    (tmp_path / 'x.log').write_text(log)
+    result = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits',
+                             str(tmp_path / 'x.hits'), '--log', str(tmp_path / 'x.log')], capture_output=True, text=True, timeout=60)
+    assert result.returncode == returncode and message in result.stderr, result.stderr
+
+
 def test_matrix_puts_samples_side_by_side(tmp_path):
     (tmp_path / 'SR01.tsv').write_text('spikein\tcount\nS1\t3\nS2\t0\n__ambiguous\t1\n')
     (tmp_path / 'SR02.tsv').write_text('spikein\tcount\nS1\t0\nS2\t5\n__ambiguous\t0\n')
@@ -82,12 +98,19 @@ def test_route_counts_every_spikein(tmp_path):
     assert 'input: data/tmp/smallrna/filter/cutadapt/SR0' in bowtie
     assert re.search(r'bowtie -q -v 0 --norc -a -p \d+ --un data/tmp/smallrna/filter/spikein/bowtie/SR0', bowtie)
     assert 'bowtie-build data/tmp/smallrna/filter/spikein/spikein.fa data/tmp/smallrna/filter/spikein/index/spikein' in output
-    assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_spikein')
     assert 'rule spikein_unitas:' not in output and 'rule unitas_extra_reference:' not in output  # UNITAS: no spike-ins
+    # the object's spikein modality is bowtie's matrix, whose reads UNITAS never saw; delivered from the export (#574)
+    mudata = rule_block(output, 'unitas_mudata')
+    assert ('--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv --spikein-sets data/ext/spikein/fasta/ERCC92.fa '
+            'data/ext/spikein/fasta/smallrna_calibrators.fa --spikein-set-names ERCC92 smallrna_calibrators --spikein-prefiltered') in mudata
+    assert '--spikein-sets' not in rule_block(output, 'unitas_ncrna')
+    assert '--spikein-counts data/tmp/smallrna/quant/unitas/export/spikein_counts.tsv' in rule_block(output, 'unitas_export')
+    assert 'output: data/tmp/smallrna/bfq/exprs/mir_counts.tsv' in rule_block(output, 'bfq_level2_exprs') and \
+        'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
+    assert 'rule bfq_level2_spikein:' not in output
     mqc = rule_block(output, 'bfq_level2_spikein_mqc')
     assert 'output: data/tmp/smallrna/bfq/figs/spikein_mqc.yaml' in mqc
-    assert re.search(r'spikein_mqc.py bowtie --counts data/tmp/smallrna/filter/spikein/bowtie/SR01.tsv .* --logs '
-                     r'data/tmp/smallrna/filter/spikein/bowtie/SR01.log', mqc)
+    assert 'spikein_mqc.py bowtie data/tmp/smallrna/quant/unitas/export/class_counts.tsv > ' in mqc
 
 
 def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them(tmp_path):
@@ -104,7 +127,7 @@ def test_bowtie_removes_spikein_reads_for_every_consumer_and_none_estimates_them
 
 def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
     """native: UNITAS reads the reads with the spike-ins and estimates them; miRTrace and STAR read the bowtie
-    prefilter's reads without spike-ins; bowtie's counts per spike-in are delivered too."""
+    prefilter's reads without spike-ins. The object's spike-ins are UNITAS's own, from its annotation matrices (#574)."""
     update = spikein_settings(quantifier='native', ref='smallrna_calibrators')
     trimmed, without = 'data/tmp/smallrna/filter/cutadapt/SR0', 'data/tmp/smallrna/filter/spikein/bowtie/SR0'
     returncode, output = dry_run(tmp_path, 'unitas', update, printshell=True, target='multiqc_report')
@@ -112,8 +135,13 @@ def test_native_spikeins_reach_only_quantifiers_that_estimate_them(tmp_path):
     assert trimmed in rule_block(output, 'unitas').split('output:', 1)[0] and '-refseq' in rule_block(output, 'unitas')
     for rule in ('qc_mirtrace', 'star_align'):
         assert without in rule_block(output, rule).split('output:', 1)[0], rule
-    assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_spikein')
-    assert 'spikein_mqc.py unitas ' in rule_block(output, 'bfq_level2_spikein_mqc')  # General Statistics from UNITAS
+    ncrna = rule_block(output, 'unitas_ncrna')
+    assert ('--spikein-sets data/ext/spikein/fasta/smallrna_calibrators.fa --spikeins data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv'
+            in ncrna)
+    mudata = rule_block(output, 'unitas_mudata')
+    assert '--spikein-counts data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv' in mudata and '--spikein-prefiltered' not in mudata
+    assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
+    assert 'spikein_mqc.py unitas data/tmp/smallrna/quant/unitas/export/class_counts.tsv' in rule_block(output, 'bfq_level2_spikein_mqc')
 
 
 def test_project_fasta_reaches_every_route_in_dna_letters(tmp_path):
@@ -128,6 +156,7 @@ def test_project_fasta_reaches_every_route_in_dna_letters(tmp_path):
         assert returncode == 0, output
         block = rule_block(output, rule)
         assert 'data/ext/spikein/fasta/smallrna_calibrators.fa' in block and copy in block and 'my spikeins' not in block, rule
+    assert "--spikein-set-names smallrna_calibrators 'my spikeins.fa'" in rule_block(output, 'unitas_mudata')  # named as listed
     command = [line for line in rule_block(output, 'spikein_project_fasta').splitlines() if 'spikein_bowtie.py' in line][0]
     command = command.split('Shell command:', 1)[-1].strip()
     assert "dna 'my spikeins.fa' > " in command
@@ -135,15 +164,48 @@ def test_project_fasta_reaches_every_route_in_dna_letters(tmp_path):
     assert result.returncode == 0 and result.stdout == '>Syn1 synthetic\nACGTACGTACGTACGTACGT\n', result.stderr
 
 
-def test_spikein_mqc_table_for_each_route(tmp_path):
-    returncode, output = dry_run(tmp_path, 'unitas', spikein_settings(quantifier='native', ref='ERCC92'), printshell=True,
-                                 target='multiqc_report')
+def test_biocore_delivers_the_filters_spikeins_from_its_object(tmp_path):
+    """biocore 2.0 reads the prefilter's reads: its object takes the filter's matrix and adds the spike-in class row
+    (#574); the report reads the exported class counts."""
+    returncode, output = dry_run(tmp_path, 'biocore', spikein_settings(ref='smallrna_calibrators'), printshell=True, target='multiqc_report')
     assert returncode == 0, output
-    assert re.search(r'spikein_mqc.py unitas data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.annotation_summary.txt',
-                     rule_block(output, 'bfq_level2_spikein_mqc'))
-    returncode, output = dry_run(tmp_path / 'none', 'unitas', spikein_settings(ref=None), target='multiqc_report')  # fresh config
+    mudata = rule_block(output, 'biocore_mudata')
+    assert ('--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv --spikein-sets data/ext/spikein/fasta/smallrna_calibrators.fa '
+            '--spikein-set-names smallrna_calibrators --spikein-prefiltered') in mudata
+    assert '--spikein-counts data/tmp/smallrna/quant/biocore/export/spikein_counts.tsv' in rule_block(output, 'biocore_export')
+    assert 'data/tmp/smallrna/bfq/exprs/spikein_counts.tsv' in rule_block(output, 'bfq_level2_exprs')
+    assert 'spikein_mqc.py bowtie data/tmp/smallrna/quant/biocore/export/class_counts.tsv' in rule_block(output, 'bfq_level2_spikein_mqc')
+
+
+def test_without_spikeins_no_spikein_step_or_argument(tmp_path):
+    for method in ('unitas', 'biocore'):
+        returncode, output = dry_run(tmp_path / method, method, spikein_settings(ref=None), printshell=True, target='multiqc_report')
+        assert returncode == 0, output
+        assert 'spikein_mqc' not in output and 'spikein_bowtie' not in output and '--spikein' not in output
+
+
+def test_a_sample_without_reads_gets_empty_outputs_without_bowtie(tmp_path):
+    """#637: bowtie stops on an empty FASTQ, so a sample without reads after trimming gets no hits, no reads and a log
+    that says so; its table has every spike-in at zero."""
+    returncode, output = dry_run(tmp_path, 'biocore', spikein_settings(ref='smallrna_calibrators'), printshell=True, target='multiqc_report')
     assert returncode == 0, output
-    assert 'spikein_mqc' not in output and 'spikein_bowtie' not in output
+    blocks = [b.split('\nrule ', 1)[0] for b in output.split('rule spikein_bowtie:')[1:]]
+    command = next(line for b in blocks for line in b.splitlines() if 'Shell command:' in line and 'cutadapt/SR01_R1.fastq' in line)
+    command = command.split('Shell command:', 1)[-1].strip()
+    reads = tmp_path / 'data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq'
+    reads.parent.mkdir(parents=True, exist_ok=True)
+    reads.write_text('')
+    (tmp_path / 'data/tmp/smallrna/filter/spikein/bowtie').mkdir(parents=True, exist_ok=True)
+    result = subprocess.run(['bash', '-euo', 'pipefail', '-c', command], cwd=tmp_path, capture_output=True, text=True, timeout=60,
+                            env={'PATH': '/usr/bin:/bin'})  # no bowtie on PATH: it must not run
+    assert result.returncode == 0, result.stderr
+    out = tmp_path / 'data/tmp/smallrna/filter/spikein/bowtie'
+    assert (out / 'SR01_R1.fastq').read_text() == '' and (out / 'SR01.hits').read_text() == ''
+    assert '# reads processed: 0' in (out / 'SR01.log').read_text().splitlines()
+    (tmp_path / 'spikein.fa').write_text('>spikeIn|Cal01\n{}\n>spikeIn|Cal02\n{}\n'.format(CAL01, CAL02))
+    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits', str(out / 'SR01.hits'),
+                            '--log', str(out / 'SR01.log')], capture_output=True, text=True, timeout=60)
+    assert table.stdout == 'spikein\tcount\nspikeIn|Cal01\t0\nspikeIn|Cal02\t0\n__ambiguous\t0\n', table.stderr
 
 
 
@@ -193,25 +255,25 @@ spikein_mqc = importlib.util.module_from_spec(MQC)
 MQC.loader.exec_module(spikein_mqc)
 
 
-def test_mqc_totals_from_bowtie_tables_and_logs(tmp_path):
-    (tmp_path / 'SR01.tsv').write_text('spikein\tcount\nS1\t20\nS2\t3\n__ambiguous\t1\n')
-    (tmp_path / 'SR01.log').write_text('# reads processed: 200\n# reads with at least one reported alignment: 24 (12.00%)\n')
-    totals = spikein_mqc.bowtie_totals([str(tmp_path / 'SR01.tsv')], [str(tmp_path / 'SR01.log')])
-    assert totals == {'SR01': (24, 200)}
-    text = spikein_mqc.mqc('bowtie', totals)
-    assert 'plot_type: generalstats' in text and '"SR01": {"spikein_reads": 24, "spikein_percent": 12.0}' in text
+def test_mqc_totals_from_the_exported_class_counts(tmp_path):
+    """#574: the spike-in row of the class counts of the route's object, of each sample's column."""
+    (tmp_path / 'class_counts.tsv').write_text('class_id\tSR01\tSR02\tSR03\nmiRNA\t150\t0\t0\nspike-in\t24\t0.5\t0\n'
+                                               'no annotation|unannotated\t26\t0\t0\n')
+    totals = spikein_mqc.class_totals(str(tmp_path / 'class_counts.tsv'))
+    assert totals == {'SR01': (24, 200), 'SR02': (0.5, 0.5), 'SR03': (0, 0)}
+    assert '"SR03": {"spikein_reads": 0.0, "spikein_percent": 0.0}' in spikein_mqc.mqc('bowtie', totals)  # no reads (#637)
+    text = spikein_mqc.mqc('bowtie', {'SR01': totals['SR01']})
+    assert 'plot_type: generalstats' in text and '"SR01": {"spikein_reads": 24.0, "spikein_percent": 12.0}' in text
     import yaml
     parsed = yaml.safe_load(text)
-    assert parsed['data'] == {'SR01': {'spikein_reads': 24, 'spikein_percent': 12.0}}
+    assert parsed["data"] == {"SR01": {"spikein_reads": 24, "spikein_percent": 12.0}}
     assert [list(c)[0] for c in parsed['pconfig']] == ['spikein_reads', 'spikein_percent']
 
 
-def test_mqc_totals_from_unitas_summaries(tmp_path):
-    summary = tmp_path / 'SR02' / 'unitas.annotation_summary.txt'
-    summary.parent.mkdir()
-    summary.write_text('low_complexity\t0\nmiRNA\t150\n   miRNA:mus_musculus\t150\nSpikein\t27\n'
-                       '   spikeIn::Cal01 spikeIn 01\t12\nno annotation\t20.5\n')
-    assert spikein_mqc.unitas_totals([str(summary)]) == {'SR02': (27.0, 197.5)}
+def test_mqc_stops_without_a_spikein_row(tmp_path):
+    (tmp_path / 'class_counts.tsv').write_text('class_id\tSR01\nmiRNA\t150\n')
+    with pytest.raises(ValueError, match='no spike-in row'):
+        spikein_mqc.class_totals(str(tmp_path / 'class_counts.tsv'))
 
 
 # Read outcomes with bowtie 1.x
@@ -244,8 +306,9 @@ def test_bowtie_counts_exact_forward_pieces_only(tmp_path):
         result = subprocess.run([tools[0], '-q', '-v', '0', '--norc', '-a', '-p', '1', '--un', str(tmp_path / 'un.fastq'),
                                  str(tmp_path / 'idx'), str(fastq)], stdout=out, stderr=subprocess.PIPE, text=True, timeout=120)
     assert result.returncode == 0, result.stderr
-    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(reference), '--hits', str(hits)],
-                           capture_output=True, text=True, timeout=60)
+    (tmp_path / 'reads.log').write_text(result.stderr)
+    table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(reference), '--hits', str(hits),
+                            '--log', str(tmp_path / 'reads.log')], capture_output=True, text=True, timeout=60)
     assert table.returncode == 0, table.stderr
     assert table.stdout == ('spikein\tcount\nspikeIn|Cal01\t2\nspikeIn|Cal02\t1\nSyn1\t0\nSyn2\t0\nRep1\t0\nRep2\t0\n'
                             '__ambiguous\t2\n')

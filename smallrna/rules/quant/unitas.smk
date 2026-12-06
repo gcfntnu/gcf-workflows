@@ -289,16 +289,21 @@ rule unitas_ncrna:
         summaries = expand(rules.unitas.output.annotation, sample=SAMPLES),
         db = rules.unitas_db.output.db,
         classes = ancient(src_gcf('rna_classes.tsv')),
-        reader = ancient(src_gcf('scripts/rna_classes.py'))
+        reader = ancient(src_gcf('scripts/rna_classes.py')),
+        # native spike-ins (#574): the sets UNITAS's reference holds, in its order, to name each spike-in's reads
+        **({'spikein_sets': spikein_fasta()} if SPIKEIN_NATIVE else {})
     output:
         features = join(QUANT_INTERIM, 'unitas', 'ncrna', 'features.tsv'),
         counts = join(QUANT_INTERIM, 'unitas', 'ncrna', 'counts.tsv'),
         trf = join(QUANT_INTERIM, 'unitas', 'ncrna', 'trf.tsv'),
-        totals = join(QUANT_INTERIM, 'unitas', 'ncrna', 'totals.tsv')
+        totals = join(QUANT_INTERIM, 'unitas', 'ncrna', 'totals.tsv'),
+        **({'spikeins': join(QUANT_INTERIM, 'unitas', 'ncrna', 'spikeins.tsv')} if SPIKEIN_NATIVE else {})
     params:
         script = src_gcf('scripts/unitas_ncrna.py'),
         organism = config['organism'],
-        classes_id = unitas_classes_id()
+        classes_id = unitas_classes_id(),
+        # the sets' order decides the rows of spikeins.tsv; Snakemake compares input files as a set (#647 review)
+        **({'spikein_order': SPIKEIN_REF_SETS} if SPIKEIN_NATIVE else {})
     resources:
         # memory follows the reference units and labels, not the reads: 146 MB at peak for 30 public samples (#555)
         mem_mb = 2000
@@ -309,7 +314,8 @@ rule unitas_ncrna:
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --classes {input.classes:q} '
         '--annotation-matrices {input.matrices:q} --summaries {input.summaries:q} '
-        '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q}'
+        '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q}' + \
+        (' --spikein-sets {input.spikein_sets:q} --spikeins {output.spikeins:q}' if SPIKEIN_NATIVE else '')
 
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, mod['classes'], mod['ncrna'] and mod['trf'] from unitas_ncrna, over the sample sheet with library
@@ -318,6 +324,12 @@ rule unitas_ncrna:
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
 smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs; hairpin sequences and the matures\' genome loci in mirna uns'
+
+# The object's spike-ins (#574), when the project lists sets: UNITAS's own counts with native spike-ins; otherwise those
+# of the bowtie spike-in filter, which removed the reads before UNITAS read them.
+UNITAS_SPIKEINS = {} if not SPIKEIN_ACTIVE else {
+    'spikein_counts': rules.unitas_ncrna.output.spikeins if SPIKEIN_NATIVE else rules.spikein_bowtie_matrix.output[0],
+    'spikein_sets': spikein_fasta()}
 
 rule unitas_mudata:
     input:
@@ -330,7 +342,8 @@ rule unitas_mudata:
         ncrna_features = rules.unitas_ncrna.output.features,
         ncrna_counts = rules.unitas_ncrna.output.counts,
         trf = rules.unitas_ncrna.output.trf,
-        reference = rules.unitas_reference.output
+        reference = rules.unitas_reference.output,
+        **UNITAS_SPIKEINS
     output:
         join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
     params:
@@ -338,19 +351,21 @@ rule unitas_mudata:
         # The object's contract revision, here for Snakemake's params trigger alone: changing it rebuilds an object
         # written under an earlier draft (the validator would reject it downstream), from the retained mirGFF3.
         contract_revision = smallrna_mudata_revision,
-        mirna_loci = mirna_loci_args
+        mirna_loci = mirna_loci_args,
+        **({'spikein_set_names': SPIKEIN_REF_SETS} if SPIKEIN_ACTIVE else {})
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}'
+        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}' + \
+        (spikein_writer_args(not SPIKEIN_NATIVE) if SPIKEIN_ACTIVE else '')
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
 # counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the
 # ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
 # UNITAS's own tables (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output. With a miRBase dump also
-# the matures' genome loci (#556); a MirGeneDB object has none.
+# the matures' genome loci (#556); a MirGeneDB object has none. With spike-ins the reads per spike-in (#574).
 UNITAS_EXPORT_LOCI = {'mirna_loci': join(QUANT_INTERIM, 'unitas', 'export', 'mirna_loci.tsv')} if UNITAS_MIRNA_DB == 'mirbase' else {}
 
 rule unitas_export:
@@ -368,7 +383,8 @@ rule unitas_export:
         trf_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_counts.tsv'),
         trf_fragment_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_counts.tsv'),
         trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv'),
-        **UNITAS_EXPORT_LOCI
+        **UNITAS_EXPORT_LOCI,
+        **({'spikein_counts': join(QUANT_INTERIM, 'unitas', 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {})
     params:
         script = src_gcf('scripts/smallrna_mudata.py')
     container:
@@ -379,7 +395,8 @@ rule unitas_export:
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q} '
         '--trf-counts {output.trf_counts:q} --trf-fragment-counts {output.trf_fragment_counts:q} '
-        '--trf-fragment-absolute {output.trf_fragment_absolute:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '')
+        '--trf-fragment-absolute {output.trf_fragment_absolute:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '') + \
+        (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '')
 
 # The route's mirGFF3 as mirtop reads it (#549, scripts/unitas_mirtop.py), for a miRBase dump: miRBase Name and Parent
 # (the hairpin of the release's sequence that holds the mature, by db.mirbase.release's GFF3), whole read counts on

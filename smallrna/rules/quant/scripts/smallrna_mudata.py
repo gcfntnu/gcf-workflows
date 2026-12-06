@@ -1,6 +1,7 @@
 #!/usr/bin/env python
 """The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
-modalities `mirna`, `isomir`, `classes`, `ncrna` and, when the route has tRNA fragments, `trf`, over one sample table.
+modalities `mirna`, `isomir`, `classes`, `ncrna` and, when the route has tRNA fragments, `trf`, and, when the project
+lists spike-ins, `spikein`, over one sample table.
 They are built from the route's mirGFF3 and miRNA features, and from its RNA classes, ncRNA features and tRNA fragments
 in the writer's input format v1 (#555). It holds what downstream analysis needs: counts, the sample design, and
 the features' and isomiRs' annotation; library sizes are sums of the classes, taken at analysis time. Provenance and QC (images, commits, files, filter reports) are
@@ -10,13 +11,15 @@ recorded elsewhere, not in the object.
         --sample-info sample_info.tsv --totals ncrna/totals.tsv --ncrna-features ncrna/features.tsv \\
         --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] [--loci isomir_loci.tsv] --reference reference.tsv \
         --hairpin-table unitas_hairpins.tsv [--mirna-loci mirna_loci.tsv --genome-assembly GRCh38 \\
-        --gene-annotation 'Ensembl 116'] --output unitas.h5mu
+        --gene-annotation 'Ensembl 116'] [--spikein-counts spikeins.tsv --spikein-sets ERCC92.fa [...]
+        --spikein-set-names ERCC92 [...] [--spikein-prefiltered]] --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv [--class-counts class_counts.tsv] \
         [--ncrna-counts ncrna_counts.tsv] [--ncrna-features ncrna_features.tsv] [--misc-rna-families misc_rna_families.tsv] \
         [--trf-counts trf_counts.tsv] [--trf-fragment-counts trf_fragment_counts.tsv] \
         [--trf-fragment-absolute trf_fragment_absolute.tsv] [--isomir-loci isomir_loci.tsv] [--mirna-loci mirna_loci.tsv]
+        [--spikein-counts spikein_counts.tsv]
 
 `build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
 file; `export` writes the delivered tables from a valid object (#560, #555), so they cannot disagree with it. Needs anndata,
@@ -36,9 +39,10 @@ import scipy.sparse as sp
 import mirgff3
 
 CONTRACT_VERSION = '0'
-# Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments.
+# Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments, then `spikein`
+# when the project lists spike-ins (#574).
 MODALITIES = ('mirna', 'isomir', 'classes', 'ncrna')
-OPTIONAL_MODALITIES = ('trf',)
+OPTIONAL_MODALITIES = ('trf', 'spikein')
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
                  'counted_in': str}
@@ -64,7 +68,15 @@ CLASSES_COLUMNS = {'class': str, 'part': str}
 NCRNA_COLUMNS = {'class': str, 'compartment': str, 'gene_id': str, 'name': str}
 COMPARTMENTS = ('nuclear', 'mitochondrial')
 TRF_COLUMNS = {'ncrna': str, 'fragment_type': str}
-VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS}
+# mod['spikein'] (#574): a feature per spike-in of the project's sets, then AMBIGUOUS, the reads on more than one; the
+# class row they add up to; and who counted them (uns['counted_by']): the route itself, or the bowtie spike-in filter
+# before the route, which removed them from the route's reads.
+SPIKEIN_COLUMNS = {'set': str, 'sequence': str}
+SPIKEIN_CLASS = 'spike-in'
+NO_ANNOTATION = 'no annotation'
+AMBIGUOUS = '__ambiguous'
+COUNTED_BY = ('route', 'spike-in filter')
+VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS, 'spikein': SPIKEIN_COLUMNS}
 # mod['isomir'].uns['loci'], when a route records where its reads lie (biocore 2.0, #628)
 LOCI_COLUMNS = ('read', 'mirna', 'reference', 'start', 'end', 'strand')
 # Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
@@ -232,6 +244,60 @@ def read_trf(path, ncrna_var, samples):
     return var, matrix('count'), matrix('absolute')
 
 
+def read_spikein_sets(sets):
+    """{spike-in: [set, sequence]} of the project's spike-in sets, [(set, FASTA)] in their order: named by the header
+    up to the first whitespace and in upper-case DNA (U as T), as the bowtie spike-in filter reads them
+    (spikein_bowtie.py fasta)."""
+    out = {}
+    for label, path in sets:
+        name = None
+        with open(path) as fh:
+            for line in fh:
+                line = line.strip()
+                if line.startswith('>'):
+                    if not line[1:].split():
+                        fail('{}: a record without a name'.format(path))
+                    name = line[1:].split()[0]
+                    if name in out or name == AMBIGUOUS:
+                        fail('{}: spike-in {!r} is in the sets twice'.format(path, name))
+                    out[name] = [label, '']
+                elif line:
+                    if name is None:
+                        fail('{}: not a FASTA file (sequence before the first header)'.format(path))
+                    out[name][1] += line.upper().replace('U', 'T')
+    if not out:
+        fail('the spike-in sets have no records: {}'.format(', '.join(path for _, path in sets)))
+    return out
+
+
+def read_spikeins(path, sets, samples):
+    """mod['spikein'] from a table of spike-in reads (spikein_bowtie.py's matrix, unitas_ncrna.py --spikeins): a row
+    per spike-in of `sets` (read_spikein_sets()) in their order, then AMBIGUOUS; a column per sample of the object.
+    The first column is the spike-ins by position, so a sample may be called `spikein` (#647 review)."""
+    with open(path, newline='') as fh:
+        rows = list(csv.reader(fh, delimiter='\t'))
+    if not rows or rows[0][:1] != ['spikein']:
+        fail('{}: not a spike-in table (a header of spikein, then the samples)'.format(path))
+    header = rows[0][1:]
+    twice = sorted({c for c in header if header.count(c) > 1})
+    if twice:
+        fail('{}: samples named twice: {}'.format(path, twice))
+    ragged = next((n for n, row in enumerate(rows[1:], 2) if len(row) != len(rows[0])), None)
+    if ragged:
+        fail('{}: line {} has {} fields, the header has {}'.format(path, ragged, len(rows[ragged - 1]), len(rows[0])))
+    names, listed = list(sets) + [AMBIGUOUS], [row[0] for row in rows[1:]]
+    if listed != names:
+        fail('{}: the rows must be the spike-ins of the sets in their order, then {}; got {}'.format(path, AMBIGUOUS, listed[:5]))
+    extra, absent = [c for c in header if c not in samples], [s for s in samples if s not in header]
+    if extra:
+        fail('{}: samples the mirGFF3 lacks: {}'.format(path, extra[:5]))
+    if absent:
+        fail('{}: no column for samples {}'.format(path, absent[:5]))
+    table = pd.DataFrame([row[1:] for row in rows[1:]], columns=header, dtype=str)
+    var = pd.DataFrame({'set': [sets[n][0] for n in sets] + [''], 'sequence': [sets[n][1] for n in sets] + ['']}, index=names)
+    return var, np.vstack([counts_of(table, sample, path) for sample in samples])
+
+
 def read_features(path):
     var = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False).set_index('mirna_id')
     var.index.name = None
@@ -329,10 +395,12 @@ def layer_sums(isomir, mirna_names):
 
 
 def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None, *, hairpins,
-          mirna_loci=None, genome=None):
+          mirna_loci=None, genome=None, spikein_counts=None, spikein_sets=(), spikein_prefiltered=False):
     """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci; `hairpins` is
     the route's table of the hairpins its reads are placed on; `mirna_loci` the genome loci of its matures (a miRBase
-    reference), with `genome` = (assembly, gene annotation) they are on."""
+    reference), with `genome` = (assembly, gene annotation) they are on. `spikein_counts`, the spike-in reads of the
+    project's spike-in sets ([(set, FASTA)], in order), gives mod['spikein']: counted by the route, whose totals have
+    their spike-in row, or, `spikein_prefiltered`, by the spike-in filter before it, which adds the spike-in row (#574)."""
     import anndata as ad
     import mudata
 
@@ -344,6 +412,14 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
     cvar, cx = read_totals(totals, samples)
+    if spikein_counts:
+        svar, sx = read_spikeins(spikein_counts, read_spikein_sets(spikein_sets), samples)
+        if spikein_prefiltered:  # removed before the route: its totals lack them; their row goes before no annotation
+            if (cvar['class'] == SPIKEIN_CLASS).any():
+                fail('{}: a spike-in row, but the spike-ins were counted before the route (--spikein-prefiltered)'.format(totals))
+            at = next((i for i, c in enumerate(cvar['class']) if c == NO_ANNOTATION), len(cvar))
+            cvar = pd.concat([cvar.iloc[:at], pd.DataFrame({'class': [SPIKEIN_CLASS], 'part': ['']}, index=[SPIKEIN_CLASS]), cvar.iloc[at:]])
+            cx = np.insert(cx, at, sx.sum(axis=1), axis=1)
     nvar, nx = read_ncrna(ncrna_features, ncrna_counts, samples)
     mvar = read_features(features)
     ivar = isomir_var(rows)
@@ -364,6 +440,9 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
     if trf is not None:
         tvar, tx, absolute = read_trf(trf, nvar, samples)
         mods['trf'] = ad.AnnData(X=tx, obs=obs.copy(), var=tvar, layers={'absolute': absolute})
+    if spikein_counts:
+        mods['spikein'] = ad.AnnData(X=sx, obs=obs.copy(), var=svar)
+        mods['spikein'].uns['counted_by'] = COUNTED_BY[bool(spikein_prefiltered)]
     with open(reference, newline='') as fh:
         ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
     mdata = mudata.MuData(mods)
@@ -486,6 +565,35 @@ def level_errors(mdata):
         counts = nx[:, trna]
         if above(abs(sums - counts) - 1e-9 * abs(counts), 1e-6):
             errors.append("trf: every tRNA feature's fragments must add up to its count in mod['ncrna']")
+    return errors
+
+
+def spikein_errors(mdata):
+    """mod['spikein'] and the spike-in row of mod['classes']: either both or neither. A feature per spike-in, with its
+    set and DNA sequence, then AMBIGUOUS without them; per sample they add up to the spike-in row; uns['counted_by']
+    says who counted them (COUNTED_BY)."""
+    cvar = mdata.mod['classes'].var[list(CLASSES_COLUMNS)].astype(str)
+    rows = np.flatnonzero((cvar['class'] == SPIKEIN_CLASS).to_numpy())
+    if 'spikein' not in mdata.mod:
+        return ["classes: a spike-in row needs mod['spikein']"] if len(rows) else []
+    errors = []
+    spikein = mdata.mod['spikein']
+    var = spikein.var[list(SPIKEIN_COLUMNS)].astype(str)
+    names = list(spikein.var_names)
+    if names.count(AMBIGUOUS) != 1 or names[-1] != AMBIGUOUS or len(names) < 2:
+        errors.append('spikein: at least one spike-in, then {} as the last feature and only there'.format(AMBIGUOUS))
+    else:
+        if len(names) == 2 and _dense(spikein.X)[:, -1].any():
+            errors.append('spikein: with one spike-in, no read can be on several ({} must be zero)'.format(AMBIGUOUS))
+        spikes = var.iloc[:-1]
+        if (spikes['set'] == '').any() or not spikes['sequence'].str.fullmatch('[ACGTN]+').all() or (var.iloc[-1] != '').any():
+            errors.append('spikein: every spike-in must have its set and a DNA sequence, and {} neither'.format(AMBIGUOUS))
+    if spikein.uns.get('counted_by') not in COUNTED_BY:
+        errors.append("spikein: uns['counted_by'] must be {}".format(' or '.join(COUNTED_BY)))
+    if len(rows) != 1 or cvar['part'].iloc[rows[0]] != '':
+        errors.append("classes: with mod['spikein'], one spike-in row, without a part")
+    elif not close(_dense(spikein.X).sum(axis=1), _dense(mdata.mod['classes'].X)[:, rows[0]]):
+        errors.append("spikein: the spike-ins must add up to the spike-in row of mod['classes']")
     return errors
 
 
@@ -654,8 +762,9 @@ def check(mdata):
     """The contract's rules that `mdata` breaks, as messages (empty: valid)."""
     errors = []
     mods = list(mdata.mod)
-    if tuple(mods[:len(MODALITIES)]) != MODALITIES or mods[len(MODALITIES):] not in ([], list(OPTIONAL_MODALITIES)):
-        return ['modalities must be {}, then {} if present; got {}'.format(', '.join(MODALITIES), ', '.join(OPTIONAL_MODALITIES), mods)]
+    if tuple(mods[:len(MODALITIES)]) != MODALITIES or mods[len(MODALITIES):] != [m for m in OPTIONAL_MODALITIES if m in mods[len(MODALITIES):]]:
+        return ['modalities must be {}, then those of {} present, in that order; got {}'.format(
+            ', '.join(MODALITIES), ', '.join(OPTIONAL_MODALITIES), mods)]
     obs_names = pd.Index(mdata.obs_names)
     if obs_names.has_duplicates or any(not str(n) for n in obs_names):
         errors.append('obs_names must be unique and non-empty')
@@ -779,6 +888,7 @@ def check(mdata):
     elif not np.array_equal(_dense(mirna.X), _dense(mirna.layers[default])):
         errors.append('mirna: X must equal its default layer {}'.format(default))
     errors += level_errors(mdata)
+    errors += spikein_errors(mdata)
     none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
     if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():
         errors.append("mirna: a feature counted in no layer (counted_in none) has counts")
@@ -915,24 +1025,25 @@ def delivered_misc_rna_families(mdata):
 
 # export's optional outputs, and what the object needs for those it can lack (the trf modality, uns['loci'])
 EXPORT_OPTIONAL = ('class_counts', 'ncrna_counts', 'ncrna_features', 'misc_rna_families', 'trf_counts', 'trf_fragment_counts',
-                   'trf_fragment_absolute', 'isomir_loci', 'mirna_loci')
+                   'trf_fragment_absolute', 'isomir_loci', 'mirna_loci', 'spikein_counts')
 NEEDS = {'trf_counts': 'trf', 'trf_fragment_counts': 'trf', 'trf_fragment_absolute': 'trf', 'isomir_loci': 'loci',
-         'mirna_loci': 'mirna_loci'}
-NEEDED = {'trf': 'trf modality', 'loci': "mod['isomir'].uns['loci']", 'mirna_loci': "mod['mirna'].uns['mirna_loci']"}
+         'mirna_loci': 'mirna_loci', 'spikein_counts': 'spikein'}
+NEEDED = {'trf': 'trf modality', 'loci': "mod['isomir'].uns['loci']", 'mirna_loci': "mod['mirna'].uns['mirna_loci']",
+          'spikein': 'spikein modality'}
 
 
 def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_counts=None, ncrna_counts=None,
            ncrna_features=None, misc_rna_families=None, trf_counts=None, trf_fragment_counts=None,
-           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None):
+           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None, spikein_counts=None):
     """Writes the delivered tables from a valid object. The tRNA tables need its trf modality, isomir_loci.tsv its
-    mod['isomir'].uns['loci'] and mirna_loci.tsv its mod['mirna'].uns['mirna_loci'] (a miRBase reference, #556): asking
-    for one the object lacks stops before anything is written."""
+    mod['isomir'].uns['loci'], mirna_loci.tsv its mod['mirna'].uns['mirna_loci'] (a miRBase reference, #556) and
+    spikein_counts.tsv its spikein modality (#574): asking for one the object lacks stops before anything is written."""
     validate(mdata)
     asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
                                    trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci,
-                                   mirna_loci=mirna_loci).items() if v}
+                                   mirna_loci=mirna_loci, spikein_counts=spikein_counts).items() if v}
     has = {'trf': 'trf' in mdata.mod, 'loci': mdata.mod['isomir'].uns.get('loci') is not None,  # None: no loci, as in loci_errors
-           'mirna_loci': mdata.mod['mirna'].uns.get('mirna_loci') is not None}
+           'mirna_loci': mdata.mod['mirna'].uns.get('mirna_loci') is not None, 'spikein': 'spikein' in mdata.mod}
     lacking = sorted(k for k in asked if not has[NEEDS[k]])
     if lacking:
         raise ExportError('the object has no {} for {}'.format(
@@ -961,6 +1072,8 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
         mdata.mod['isomir'].uns['loci'].to_csv(isomir_loci, sep='\t', index=False)  # as stored, any further columns too
     if mirna_loci:
         mdata.mod['mirna'].uns['mirna_loci'].to_csv(mirna_loci, sep='\t', index=False)
+    if spikein_counts:
+        write_counts(mdata.mod['spikein'].X, mdata.mod['spikein'].var_names, samples, spikein_counts, 'spikein')
 
 
 def main(argv=None):
@@ -975,6 +1088,11 @@ def main(argv=None):
     b.add_argument('--mirna-loci', help="the matures' genome loci (mirna_loci.py); a miRBase reference only, with the next two")
     b.add_argument('--genome-assembly', help='the genome assembly of --mirna-loci')
     b.add_argument('--gene-annotation', help="the gene annotation of --mirna-loci's genes (e.g. 'Ensembl 116')")
+    b.add_argument('--spikein-counts', help="the spike-in reads per spike-in and sample; without it the object has no spikein modality")
+    b.add_argument('--spikein-sets', nargs='+', default=[], help="the project's spike-in sets as FASTA, in the order listed")
+    b.add_argument('--spikein-set-names', nargs='+', default=[], help='their names, as the project lists them')
+    b.add_argument('--spikein-prefiltered', action='store_true',
+                   help="the spike-ins were counted and removed before the route, whose totals lack them")
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -986,9 +1104,15 @@ def main(argv=None):
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
+        if bool(args.spikein_counts) != bool(args.spikein_sets) or len(args.spikein_sets) != len(args.spikein_set_names) or \
+                (args.spikein_prefiltered and not args.spikein_counts):
+            fail('--spikein-counts needs --spikein-sets and as many --spikein-set-names, and they and --spikein-prefiltered '
+                 'need --spikein-counts')
         mdata = build(args.gff, args.features, args.sample_info, args.totals, args.ncrna_features, args.ncrna_counts, args.trf,
                       args.reference, args.route, args.loci, hairpins=args.hairpin_table, mirna_loci=args.mirna_loci,
-                      genome=(args.genome_assembly, args.gene_annotation) if args.genome_assembly or args.gene_annotation else None)
+                      genome=(args.genome_assembly, args.gene_annotation) if args.genome_assembly or args.gene_annotation else None,
+                      spikein_counts=args.spikein_counts, spikein_sets=list(zip(args.spikein_set_names, args.spikein_sets)),
+                      spikein_prefiltered=args.spikein_prefiltered)
         try:
             validate(mdata)
         except ContractError as error:

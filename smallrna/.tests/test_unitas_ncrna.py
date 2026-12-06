@@ -220,19 +220,79 @@ def test_stops_on_summaries_of_other_samples(tmp_path):
     assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
 
 
+# Two spike-in sets as gcfdb and a project write them: a calibrator's name has `|`, a project header a description
+# with `_`, which spikein_unitas.py turns into `::` and drops in UNITAS's reference (#574).
+SPIKEIN_SETS = {'ERCC92.fa': '>ERCC-00002\nACGTACGTACGTACGTACGTAC\n>ERCC-00003\nTTGGTTGGTTGGTTGGTTGGTT\n',
+                'calibrators.fa': '>spikeIn|Cal01 spikeIn 01\nGTCCCACTCCGTAGATCTGTTC\n>my_cal_2 added_by the lab\nGATGTAACGAGTTGGAATGCAA\n'}
+
+
+def spikein_sets(base):
+    paths = []
+    for name, text in SPIKEIN_SETS.items():
+        paths.append(base / name)
+        paths[-1].write_text(text)
+    return paths
+
+
+def unitas_labels(paths):
+    """{spike-in: its label stem as UNITAS writes it}, from the reference spikein_unitas.py writes, as the rule runs it."""
+    out = subprocess.run([sys.executable, str(SCRIPTS / 'spikein_unitas.py')] + [str(p) for p in paths],
+                         check=True, capture_output=True, text=True).stdout
+    headers = [line[1:].strip() for line in out.splitlines() if line.startswith('>')]
+    names = [line[1:].split()[0] for p in paths for line in p.read_text().splitlines() if line.startswith('>')]
+    return dict(zip(names, headers))
+
+
 def test_spikein_and_contaminant(tmp_path):
-    """The project's added references take the read in full, whatever else it matches; both on one read split evenly."""
-    reads = [('SP1', {'S1': 2}, ['Spikein|ERCC-00002 (1-20)']),
-             ('SP2', {'S1': 1}, ['Spikein|ERCC-00002 (5-24)', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
-             ('CT', {'S1': 2}, ['Contaminant|UniVec-0001 (1-20)', 'Spikein|ERCC-00003 (1-20)']),
+    """The project's added references take the read in full, whatever else it matches; both on one read split evenly.
+    Each spike-in gets its reads, a read on two spike-ins counts as __ambiguous, and the spike-ins add up to the
+    spike-in row (#574)."""
+    sets = spikein_sets(tmp_path)
+    label = unitas_labels(sets)
+    assert label['spikeIn|Cal01'] == 'Spikein|spikeIn::Cal01 spikeIn 01' and label['my_cal_2'] == 'Spikein|mycal2 addedby the lab'
+    reads = [('SP1', {'S1': 2}, ['{} (1-20)'.format(label['ERCC-00002'])]),
+             ('SP2', {'S1': 1}, ['{} (5-24)'.format(label['ERCC-00002']), 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
+             ('SP3', {'S1': 3}, ['{} (1-20)'.format(label['ERCC-00002']), '{} (2-21)'.format(label['ERCC-00002'])]),
+             ('CT', {'S1': 2}, ['Contaminant|UniVec-0001 (1-20)', '{} (1-20)'.format(label['ERCC-00003'])]),
+             ('CL', {'S1': 5}, ['{} (1-22)'.format(label['spikeIn|Cal01'])]),
+             ('AM', {'S1': 4}, ['{} (1-20)'.format(label['spikeIn|Cal01']), '{} (1-20)'.format(label['my_cal_2'])]),
              ('C', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)])]
-    write_project(tmp_path, reads=reads, summaries={'S1': ([('Spikein', 4), ('Contaminant', 1), ('snRNA', 1)], 0)}, samples=('S1',))
-    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
-    rows = table(tmp_path / 'out' / 'totals.tsv')
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('Spikein', 16), ('Contaminant', 1), ('snRNA', 1)], 0)}, samples=('S1',))
+    out = tmp_path / 'out'
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)) + ['--spikein-sets'] + [str(p) for p in sets] + ['--spikeins', str(out / 'spikeins.tsv')])
+    rows = table(out / 'totals.tsv')
     assert [(r['class'], r['part'], float(r['count'])) for r in rows] == [
-        ('miRNA', '', 0), ('snRNA', 'nuclear', 1), ('spike-in', '', 4), ('contaminant', '', 1),
+        ('miRNA', '', 0), ('snRNA', 'nuclear', 1), ('spike-in', '', 16), ('contaminant', '', 1),
         ('no annotation', 'piRNA cluster', 0), ('no annotation', 'unannotated', 0), ('low_complexity', '', 0)]
-    assert [r['feature_id'] for r in table(tmp_path / 'out' / 'counts.tsv')] == ['snRNA|{}06'.format(G)]
+    assert [r['feature_id'] for r in table(out / 'counts.tsv')] == ['snRNA|{}06'.format(G)]
+    assert (out / 'spikeins.tsv').read_text() == ('spikein\tS1\nERCC-00002\t6.0\nERCC-00003\t1.0\nspikeIn|Cal01\t5.0\n'
+                                                  'my_cal_2\t0.0\n__ambiguous\t4.0\n')
+
+
+def test_spikein_sets_without_spikein_reads(tmp_path):
+    """With spike-in sets, every sample has the spike-in row and the table every spike-in, zeros included."""
+    write_project(tmp_path, reads=[('C', {'S1': 1}, ['snRNA|Rnu1-{}06.1 (2-21)'.format(G)])],
+                  summaries={'S1': ([('snRNA', 1)], 0)}, samples=('S1',))
+    out = tmp_path / 'out'
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)) + ['--spikein-sets', str(spikein_sets(tmp_path)[0]), '--spikeins', str(out / 'spikeins.tsv')])
+    assert ('spike-in', '', 0.0) in [(r['class'], r['part'], float(r['count'])) for r in table(out / 'totals.tsv')]
+    assert (out / 'spikeins.tsv').read_text() == 'spikein\tS1\nERCC-00002\t0.0\nERCC-00003\t0.0\n__ambiguous\t0.0\n'
+
+
+@pytest.mark.parametrize('sets, label, extra, message', [
+    (None, 'Spikein|ERCC-00002', [], 'a spike-in label, but no spike-in sets'),
+    ({'a.fa': '>ERCC-00002\nACGT\n'}, 'Spikein|ERCC-00009', [], "names no record of the spike-in sets"),
+    ({'a.fa': '>ERCC-00002\nACGT\n', 'b.fa': '>ERCC-00002 again\nACGT\n'}, 'Spikein|ERCC-00002', [], 'is in the sets twice'),
+    ({'a.fa': '>cal_1\nACGT\n>cal1\nACGT\n'}, 'Spikein|cal1', [], "have the same name in UNITAS's reference"),
+    ({'a.fa': '>ERCC-00002\nACGT\n'}, 'Spikein|ERCC-00002', ['--no-output'], '--spikein-sets and --spikeins go together')])
+def test_spikein_stops(tmp_path, sets, label, extra, message):
+    write_project(tmp_path, reads=[('SP', {'S1': 1}, [label + ' (1-4)'])], summaries={'S1': ([('Spikein', 1)], 0)}, samples=('S1',))
+    paths = []
+    for name, text in (sets or {}).items():
+        paths.append(tmp_path / name)
+        paths[-1].write_text(text)
+    spikein = (['--spikein-sets'] + [str(p) for p in paths] + ([] if extra else ['--spikeins', str(tmp_path / 'spikeins.tsv')])) if paths else []
+    assert message in run(tmp_path, *spikein, samples=('S1',))
 
 
 def test_a_trna_with_an_absolute_count_alone_is_listed(tmp_path):

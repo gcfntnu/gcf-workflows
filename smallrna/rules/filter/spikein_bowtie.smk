@@ -6,7 +6,9 @@ project. Each sample's filtered reads are matched exactly over their whole lengt
 (`-v 0 --norc`), so a read counts for a spike-in only when it is an exact piece of it. A read matching more than one
 spike-in counts as `__ambiguous`. bowtie reports every alignment (`-a`): `-k` caps alignment positions, not distinct
 spike-ins, so a read matching one spike-in twice and another once would be counted for the first. Every sample gets a
-table with every spike-in, zeros included, and the project a matrix of them, delivered as `exprs/spikein_counts.tsv`.
+table with every spike-in, zeros included, and the project a matrix of them. A sample without reads after trimming has no
+hits and no reads: bowtie stops on an empty file (#637). With the biocore 2.0 route, or UNITAS with bowtie, the matrix is
+the route's spikein modality, exported and delivered as `exprs/spikein_counts.tsv` (#574).
 
 It runs whenever spike-in sets are listed (filter.spikein.ref), with either filter.spikein.quantifier, as the
 prefilter for every step that does not estimate spike-ins (miRTrace, STAR, FastQC, ...): they read the reads
@@ -38,7 +40,10 @@ if SPIKEIN_ACTIVE:
         output:
             join(SPIKEIN_BOWTIE, 'spikein.fa')
         params:
-            script = src_gcf('scripts/spikein_bowtie.py')
+            script = src_gcf('scripts/spikein_bowtie.py'),
+            # the sets' order decides the records' and so the count tables' order; Snakemake compares input files as a
+            # set, so reordering filter.spikein.ref would keep the old order (#647 review)
+            order = SPIKEIN_REF_SETS
         shell:
             'python {params.script:q} fasta {input:q} > {output:q}'
 
@@ -75,13 +80,15 @@ if SPIKEIN_ACTIVE:
         container:
             'docker://' + config['docker']['bowtie_samtools']
         shell:
-            'bowtie {params.args} -p {threads} --un {output.R1:q} {params.index:q} {input.R1:q} > {output.hits:q} 2> {log:q} '
-            '&& touch {output.R1:q}'
+            'if [ -s {input.R1:q} ]; then bowtie {params.args} -p {threads} --un {output.R1:q} {params.index:q} {input.R1:q} '
+            '> {output.hits:q} 2> {log:q} && touch {output.R1:q}; '
+            'else : > {output.R1:q}; : > {output.hits:q}; printf "no reads: bowtie not run\\n# reads processed: 0\\n" > {log:q}; fi'
 
     rule spikein_bowtie_counts:
         input:
             fasta = rules.spikein_bowtie_fasta.output,
-            hits = rules.spikein_bowtie.output.hits
+            hits = rules.spikein_bowtie.output.hits,
+            log = join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.log')  # the counts must add up to its aligned reads
         output:
             join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.tsv')
         params:
@@ -89,7 +96,7 @@ if SPIKEIN_ACTIVE:
         wildcard_constraints:
             sample = r'[^/]+'
         shell:
-            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} > {output:q}'
+            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} --log {input.log:q} > {output:q}'
 
     rule spikein_bowtie_matrix:
         input:
