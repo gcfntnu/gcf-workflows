@@ -28,6 +28,7 @@ filter, as UNITAS's defaults have it, and records what it removes instead; the c
 import argparse
 import collections
 import csv
+import os
 import sys
 from pathlib import Path
 
@@ -106,26 +107,50 @@ def fits(read, index):
     return out
 
 
-def table(dump, organism, filtered, matrices, matures_out, reads_out):
-    sequences = mature_sequences(dump, organism)
-    seen = {read for _, read, _, _ in unitas_ncrna.matrix_rows(filtered)}
-    missing = [s for s in sequences if s not in seen]
+def probe(filtered, sequences):
+    """{mature sequence: whether UNITAS's filter removed it}, from its run on `fastq`'s reads: a row for each mature
+    sequence of the dump, with one read, and no other row."""
+    out = {}
+    for line, read, count, labels in unitas_ncrna.matrix_rows(filtered):
+        where = '{}:{}'.format(filtered, line)
+        if read in out:
+            fail('{}: {} is on two rows; UNITAS collapses reads to one'.format(where, read))
+        if read not in sequences or count != 1:
+            fail('{}: {} with {:g} reads; expected the dump\'s mature sequences with one read each: not a UNITAS run on the '
+                 'dump\'s matures'.format(where, read, count))
+        if unitas_ncrna.LOW_COMPLEXITY in labels and labels != [unitas_ncrna.LOW_COMPLEXITY]:
+            fail('{}: low_complexity with other labels: {}'.format(where, labels))
+        out[read] = unitas_ncrna.LOW_COMPLEXITY in labels
+    missing = [s for s in sequences if s not in out]
     if missing:
         fail('{}: {} of the {} mature sequences are not in the matrix (e.g. {}); not a UNITAS run on the dump\'s matures'.format(
             filtered, len(missing), len(sequences), missing[0]))
-    removed = {s for s, _ in low_complexity(filtered)}
-    flagged = [s for s in sequences if s in removed]  # in the dump's order: the run's rows are tied at one read each
+    return out
+
+
+def write_tables(tables):
+    """Write [(path, header, rows)] each beside its path, then put them all in place: a run that stops leaves the
+    earlier tables as they were."""
+    for path, header, rows in tables:
+        with open('{}.tmp'.format(path), 'w', newline='') as fh:
+            writer = csv.writer(fh, delimiter='\t', lineterminator='\n')
+            writer.writerow(header)
+            writer.writerows(rows)
+    for path, _, _ in tables:
+        os.replace('{}.tmp'.format(path), path)
+
+
+def table(dump, organism, filtered, matrices, matures_out, reads_out):
+    sequences = mature_sequences(dump, organism)
+    removed = probe(filtered, sequences)
     _, hairpins = unitas_mirgff3.dump_hairpins(dump)
     feats, _ = unitas_mirgff3.features(unitas_mirgff3.dump_matures(dump, organism), hairpins)
     by_sequence = collections.defaultdict(list)
     for key, f in feats.items():
         if f['kind'] == 'mature':
             by_sequence[f['sequence']].append(key)
-    with open(matures_out, 'w', newline='') as fh:
-        writer = csv.writer(fh, delimiter='\t', lineterminator='\n')
-        writer.writerow(MATURE_COLUMNS)
-        for seq in flagged:
-            writer.writerow([seq, ','.join(by_sequence[seq])])
+    # in the dump's order: the run's rows are tied at one read each
+    mature_rows = [[seq, ','.join(by_sequence[seq])] for seq in sequences if removed[seq]]
     # every mature sequence, on the feature UNITAS counts its reads under (unitas.pl keeps the last name of a sequence)
     index = Index((key, f['sequence'], {h: hairpins[h] for h in f['hairpins']})
                   for key, f in feats.items() if f['kind'] == 'mature' and f['route_reads'])
@@ -154,10 +179,7 @@ def table(dump, organism, filtered, matrices, matures_out, reads_out):
             f = mirgff3.fields(read, p, mirgff3.PLACED)
             rows.append([read, key, p.hairpin, p.start, p.end] + [f[c] for c in READ_COLUMNS[5:-1]] + [len(placed)]
                         + [mirgff3.number(counts[read].get(s, 0.0)) for s in samples])
-    with open(reads_out, 'w', newline='') as fh:
-        writer = csv.writer(fh, delimiter='\t', lineterminator='\n')
-        writer.writerow(list(READ_COLUMNS) + samples)
-        writer.writerows(rows)
+    write_tables([(matures_out, MATURE_COLUMNS, mature_rows), (reads_out, list(READ_COLUMNS) + samples, rows)])
 
 
 def main(argv=None):

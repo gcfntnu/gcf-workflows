@@ -449,16 +449,27 @@ def removed(mdata, change):
     (lambda m: removed(m, lambda t: t.assign(count=same_in_s1(t, 9.0))), "more reads than the classes' low_complexity row in ['S1']"),
     (lambda m: removed(m, lambda t: t.assign(end=np.where((t['read'] == SAME) & (t['sample'] == 'S2'), t['end'] + 1, t['end']))),
      'must place a read on a feature one way in every sample'),
+    (lambda m: removed(m, lambda t: on_two(t, samples=('S1',))), 'must list a read on the same features in every sample, `hits` of them'),
+    (lambda m: removed(m, lambda t: on_two(t, hits=1)), 'must list a read on the same features in every sample, `hits` of them'),
+    (lambda m: removed(m, lambda t: t.assign(hits=2)), 'must list a read on the same features in every sample, `hits` of them'),
+    (lambda m: removed(m, lambda t: t.assign(hairpin='let-7z-1')), 'places a read on a hairpin that does not hold its feature'),
+    (lambda m: removed(m, lambda t: t.assign(iso_5p=np.int64(9))), "variant fields must be signed integers inside uns['placement_window']"),
 ])
 def test_each_low_complexity_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)
 
 
-def test_a_read_on_two_removed_matures_counts_once_against_the_class_row(fresh):
-    table = fresh.mod['mirna'].uns['low_complexity']
-    both = table[(table['read'] == SAME) & (table['sample'] == 'S1')].assign(mirna='miR-9001-5p')  # SAME's reads in S1 on both
-    twice = pd.concat([table, both], ignore_index=True)
-    fresh.mod['mirna'].uns['low_complexity'] = twice.assign(count=same_in_s1(twice, 5.0))         # 5 + 2 of S1's 10
+def on_two(table, samples=('S1', 'S2'), hits=2):
+    """The table with SAME's rows in `samples` also on miR-9001-5p, on its own hairpin, and SAME's `hits` set."""
+    other = table[(table['read'] == SAME) & table['sample'].isin(samples)].assign(mirna='miR-9001-5p', hairpin='miR-9001')
+    both = pd.concat([table, other], ignore_index=True)
+    return both.assign(hits=np.where(both['read'] == SAME, hits, both['hits']).astype('int64'))
+
+
+def test_a_read_on_two_matures_counts_once_against_the_class_row(fresh):
+    """A row on each feature in every sample with its reads, `hits` 2: S1's reads count once against the class row."""
+    both = on_two(fresh.mod['mirna'].uns['low_complexity'])
+    fresh.mod['mirna'].uns['low_complexity'] = both.assign(count=same_in_s1(both, 5.0))  # 5 + 2 of S1's 10
     assert smallrna_mudata.check(fresh) == []
 
 

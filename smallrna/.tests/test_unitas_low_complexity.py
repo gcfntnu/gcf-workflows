@@ -88,12 +88,31 @@ def test_the_matures_table_follows_the_dump_not_the_run(tmp_path):
     assert rows(tmp_path / 'lc/matures.tsv')[1:] == [[H9001[12:34], 'miR-9001-5p'], [SAME, 'miR-9003a-3p,miR-9003b-3p']]
 
 
-def test_a_read_on_two_rows_of_a_sample_stops(tmp_path):
+def test_a_read_on_two_rows_of_a_sample_stops_and_leaves_the_tables(tmp_path):
+    """The step stops; the tables of an earlier run stay as they were (both are written only at the end)."""
     unitas_fixture.write_dump(tmp_path / 'dump')
     filtered, matrices = write_low_complexity(tmp_path)
+    assert run_low_complexity(tmp_path, filtered, matrices).returncode == 0
+    before = [(tmp_path / 'lc' / n).read_text() for n in ('matures.tsv', 'reads.tsv')]
+    filtered, matrices = write_low_complexity(tmp_path, flagged=())
     matrices[0].write_text(matrices[0].read_text() + '{}\t5\tlow_complexity\t\n'.format(SAME))
     result = run_low_complexity(tmp_path, filtered, matrices)
     assert result.returncode != 0 and 'is on two rows' in result.stderr, result.stderr
+    assert [(tmp_path / 'lc' / n).read_text() for n in ('matures.tsv', 'reads.tsv')] == before
+
+
+def test_a_run_on_other_reads_than_the_matures_stops(tmp_path):
+    """The run on the matures has each mature sequence on one row with one read, and nothing else."""
+    unitas_fixture.write_dump(tmp_path / 'dump')
+    for change, message in ((lambda t: t + '{}\t1\tlow_complexity\t\n'.format(SAME), 'is on two rows'),
+                            (lambda t: t.replace('{}\t1\t'.format(SAME), '{}\t2\t'.format(SAME)), 'with 2 reads'),
+                            (lambda t: t + 'TGTGTGTGTGTGTGTGTGTGTG\t1\tlow_complexity\t\n', 'with 1 reads; expected the dump'),
+                            (lambda t: t.replace('{}\t1\tlow_complexity'.format(SAME), '{}\t1\tlow_complexity\tmiR'.format(SAME)),
+                             'low_complexity with other labels')):
+        filtered, matrices = write_low_complexity(tmp_path)
+        filtered.write_text(change(filtered.read_text()))
+        result = run_low_complexity(tmp_path, filtered, matrices)
+        assert result.returncode != 0 and message in result.stderr, (message, result.stderr)
 
 
 def test_a_full_cache_of_unplaced_reads_changes_nothing(tmp_path, monkeypatch):

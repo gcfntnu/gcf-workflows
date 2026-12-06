@@ -163,7 +163,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | `mirna` | str | the feature it fits: a mature, the member of its sequence whose `counted_in` is `all` (UNITAS's name for the sequence) |
   | `hairpin`, `start`, `end` | str, int64, int64 | its placement on the feature's hairpins, as an isomiR's (section 3); one per read and feature, the same in every sample |
   | `iso_5p` ... `variant` | as in section 3 | its variant fields (never missing: every row is placed) |
-  | `hits` | int64 | the features the read fits; a read that fits several has a row on each, with the same count |
+  | `hits` | int64 | the features the read fits; a read that fits several has a row on each, in every sample with its reads, with the same count |
   | `sample`, `count` | str, float64 | its reads in that sample |
 
   "Fits" is the object's placement window (`uns['placement_window']`), not UNITAS's miRNA search, which never saw these

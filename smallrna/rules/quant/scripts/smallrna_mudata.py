@@ -642,8 +642,9 @@ def level_errors(mdata):
 def low_complexity_errors(mdata):
     """The contract's rules for mod['mirna'].var['low_complexity'] and uns['low_complexity'] (#559): both or neither;
     a Boolean flag on matures only; the table's columns, its features counted matures, its samples the object's, its counts
-    positive and one per read and sample, one placement per read and feature; per sample, the distinct reads add up to
-    at most the classes' low_complexity row."""
+    positive and one per read and sample, one placement per read and feature, on a hairpin of the feature and inside
+    uns['placement_window']; a read on the same features in every sample, `hits` of them; per sample, the distinct
+    reads add up to at most the classes' low_complexity row."""
     mirna, classes = mdata.mod['mirna'], mdata.mod['classes']
     flag, table = mirna.var.get(LOW_COMPLEXITY), mirna.uns.get(LOW_COMPLEXITY)
     if flag is None and table is None:
@@ -674,6 +675,17 @@ def low_complexity_errors(mdata):
         errors.append("mirna: uns['low_complexity'] must have one row per read, feature and sample, and one count per read and sample")
     if table[list(LOW_COMPLEXITY_READS)].astype(str).drop_duplicates().duplicated(['read', 'mirna']).any():
         errors.append("mirna: uns['low_complexity'] must place a read on a feature one way in every sample")
+    if len(table):
+        per = pd.DataFrame({'read': keys['read'], 'sample': samples, 'mirna': names, 'hits': pd.to_numeric(table['hits'], errors='coerce')})
+        g = per.groupby(['read', 'sample']).agg(n=('mirna', 'size'), low=('hits', 'min'), high=('hits', 'max'),
+                                                features=('mirna', lambda m: ','.join(sorted(m))))
+        if ((g['n'] != g['low']) | (g['low'] != g['high'])).any() or (g.groupby(level='read')['features'].nunique() > 1).any():
+            errors.append("mirna: uns['low_complexity'] must list a read on the same features in every sample, `hits` of them")
+    holders = {k: set(str(h).split(',')) for k, h in zip(mirna.var_names, mirna.var['hairpins'].astype(str))}
+    if any(h not in holders.get(m, ()) for m, h in set(zip(names, table['hairpin'].astype(str)))):
+        errors.append("mirna: uns['low_complexity'] places a read on a hairpin that does not hold its feature")
+    if window_errors(mdata.uns.get('placement_window'), table):
+        errors.append("mirna: uns['low_complexity'] variant fields must be signed integers inside uns['placement_window']")
     rows = np.flatnonzero((classes.var['class'].astype(str) == LOW_COMPLEXITY).to_numpy())
     if len(rows) != 1:
         return errors + ["mirna: uns['low_complexity'] needs the classes' low_complexity row"]
