@@ -4540,15 +4540,79 @@ def test_unitas_features_of_the_annotations():
         'misc-tRF from AY172581.1-ENSRNOG00000029070.3 (6-31)': ('tRNA', 'ENSRNOG00000029070'),
         'tRF-1 from AY172581.15 (1-28)': ('tRNA', 'AY172581.15'), 'tRF-leader from AY172581.13 (27-50)': ('tRNA', 'AY172581.13'),
     }
+    mirna = lambda label: label.split('(', 1)[0] in {'miR-320a-3p', 'let-7a-5p'}  # noqa: E731  (the dump's, classes.mirna_labels)
     for annotation, expected in cases.items():
-        assert classes.unitas_feature(annotation, vocabulary) == expected, annotation
+        assert classes.unitas_feature(annotation, vocabulary, mirna) == expected, annotation
+
+
+def test_unitas_features_of_mirgenedb_names_and_added_references():
+    """#648: with the dump's miRNA labels, MirGeneDB names are miRNA, and a miRNA label is taken whole, also when its
+    mismatches hold `|`; UNITAS's heads of the added spike-in and contaminant references are the object's classes of
+    them (common class `other`), not unmapped."""
+    import classes
+    names = {'Let-7-P1b-5p', 'Mir-21-5p', 'miR-668-3p'}
+    mirna = lambda label: label.split('(', 1)[0] in names  # noqa: E731  (as unitas_mirgff3.is_mirna_label on a dump)
+    cases = {
+        'Let-7-P1b-5p': ('miRNA', 'Let-7-P1b-5p'), 'Mir-21-5p(12C->A)': ('miRNA', 'Mir-21-5p'),
+        'miR-668-3p(22A->T|23C->A)': ('miRNA', 'miR-668-3p'),
+        'Spikein|ERCC-00002 (3-25)': ('other', 'ERCC-00002'), 'Contaminant|phiX174 (101-122)': ('other', 'phiX174'),
+        'rRNA|SSU:CT476836.21467.23325 (517-535)': ('rRNA', 'SSU'),
+    }
+    for annotation, expected in cases.items():
+        assert classes.unitas_feature(annotation, {'rRNA', 'Spikein', 'Contaminant'}, mirna) == expected, annotation
+    assert classes.unitas_feature('miR-9999-5p', {'rRNA'}, mirna) == ('unmapped', 'miR-9999-5p')  # not of the dump
+
+
+def unitas_quant(base):
+    """A quant folder whose UNITAS run recorded the synthetic mouse dump (unitas_fixture), for the depth series."""
+    import unitas_fixture
+    dump = base / 'ext' / 'UNITAS_refdump_mus_musculus'
+    unitas_fixture.write_dump(dump)
+    (base / 'unitas').mkdir(parents=True, exist_ok=True)
+    (base / 'unitas/reference.tsv').write_text('field\tvalue\tsource\ndump\t{}\tconfiguration\n'.format(dump))
+    return base
+
+
+def test_unitas_sequences_take_mirna_labels_from_the_dump(tmp_path):
+    """#648: the run's dump decides which labels are miRNA; the added references' heads are classes, not unmapped."""
+    import classes
+    from unitas_fixture import LET7
+    folder = unitas_quant(tmp_path) / 'unitas/unitas/S1'
+    folder.mkdir(parents=True)
+    (folder / 'unitas.annotation_summary.txt').write_text('miRNA\t5\nSpikein\t2\nContaminant\t1\n')
+    (folder / 'unitas.full_annotation_matrix.txt').write_text(
+        'sequence\treads\tannotation(s)\n' + LET7 + '\t4\tlet-7z-5p\t\n' + 'ACGTACGTACGTACGTACGT\t1\tlet-7z-5p(3T->G|9A->C)\t\n'
+        'GGGGCCCCAAAATTTTGGGG\t2\tSpikein|ERCC-00002 (3-25)\t\n' + 'CCCCGGGGTTTTAAAACCCC\t1\tContaminant|phiX174 (1-20)\t\n')
+    assert list(classes.unitas_sequences(tmp_path, 'S1')) == [
+        (4, {('miRNA', 'let-7z-5p'): 1.0}), (1, {('miRNA', 'let-7z-5p'): 1.0}),
+        (2, {('other', 'ERCC-00002'): 1.0}), (1, {('other', 'phiX174'): 1.0})]
+
+
+def test_unitas_sequences_stop_on_a_stale_matrix_or_an_unreadable_dump(tmp_path):
+    """#653 review: a matrix older than the run's reference record is from an earlier run, maybe on another dump; a dump
+    the route's code cannot read is a ValueError, not a SystemExit (which a worker pool of the depth series would not
+    return)."""
+    import classes
+    folder = unitas_quant(tmp_path) / 'unitas/unitas/S1'
+    folder.mkdir(parents=True)
+    (folder / 'unitas.annotation_summary.txt').write_text('rRNA\t1\n')
+    matrix = folder / 'unitas.full_annotation_matrix.txt'
+    matrix.write_text('sequence\treads\tannotation(s)\nACGT\t1\trRNA|SSU:X1.1.9 (3-18)\n')
+    record = tmp_path / 'unitas/reference.tsv'
+    os.utime(matrix, ns=(record.stat().st_mtime_ns - 10**9,) * 2)
+    with pytest.raises(ValueError, match='is older than .*reference.tsv.*rerun UNITAS'):
+        list(classes.unitas_sequences(tmp_path, 'S1'))
+    dump = tmp_path / 'ext' / 'UNITAS_refdump_mus_musculus'
+    (dump / 'miRBase_hairpin_Mouse.fas').unlink()
+    with pytest.raises(ValueError, match='expected one miRBase_hairpin_<Species>.fas'):
+        classes.mirna_labels(dump, 'mus_musculus')
 
 
 def test_unitas_sequences_divide_once_per_feature_and_need_a_matrix(tmp_path):
     """#409: six annotations of one feature give it the whole read (1.0, not six sixths summed); a file that is no UNITAS
     matrix is an error, not a sample without reads."""
     import classes
-    folder = tmp_path / 'unitas/unitas/S1'
+    folder = unitas_quant(tmp_path) / 'unitas/unitas/S1'
     folder.mkdir(parents=True)
     (folder / 'unitas.annotation_summary.txt').write_text('rRNA\t1\n')
     (folder / 'unitas.full_annotation_matrix.txt').write_text(
@@ -4612,12 +4676,19 @@ def test_depth_classes_of_an_evaluated_project(tmp_path):
         (folder / 'unitas.full_annotation_matrix.txt').write_text('')
     result = subprocess.run(command, capture_output=True, text=True, timeout=60)
     assert result.returncode != 0 and 'no UNITAS full annotation matrix header' in result.stderr and not out.exists()
+    import classes
+    import unitas_fixture
+    # the dump the run recorded, with the synthetic dump's matures and hairpins: its miRNA labels (#648)
+    recorded = classes.unitas_reference(project / 'data/tmp/smallrna/quant')[0]
+    unitas_fixture.write_dump(tmp_path / 'fixture-dump')
+    (recorded / 'miRBase_mature').write_text((tmp_path / 'fixture-dump/miRBase_mature').read_text())
+    (recorded / 'miRBase_hairpin_Human.fas').write_text((tmp_path / 'fixture-dump/miRBase_hairpin_Mouse.fas').read_text())
     for s in samples:
         folder = project / 'data/tmp/smallrna/quant/unitas/unitas' / s
         folder.mkdir(parents=True, exist_ok=True)
         (folder / 'unitas.annotation_summary.txt').write_text('miRNA\t60\nrRNA\t20\n\tSSU\t20\n')
         (folder / 'unitas.full_annotation_matrix.txt').write_text(
-            'sequence\treads\tannotation(s)\nTAGCAGCACGTAAATATTGGCG\t60\tmiR-16-5p\t\nGTACGTACGTAAAGCC\t20\trRNA|SSU:X1.1.9 (3-18)\t'
+            'sequence\treads\tannotation(s)\n' + unitas_fixture.LET7 + '\t60\tlet-7z-5p\t\nGTACGTACGTAAAGCC\t20\trRNA|SSU:X1.1.9 (3-18)\t'
             'rRNA|SSU:X2.1.9 (3-18)\nACGTTTGACCAGTACG\t5\t\n')
     result = subprocess.run(command, capture_output=True, text=True, timeout=120)
     assert result.returncode == 0, result.stderr

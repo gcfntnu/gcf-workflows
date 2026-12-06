@@ -53,15 +53,17 @@ def test_native_classes_map_to_the_common_set():
 
 
 @pytest.mark.parametrize('head, native', [
-    ('miR-21-5p', 'miRNA'), ('let-7a-5p', 'miRNA'), ('miR-224-3p(11C->A)', 'miRNA'),
-    ('mmu-mir-1983-5p(1G->A)', 'miRNA (other species)'), ('osa-MIR168a-5p', 'miRNA (other species)'),
-    ('hsv1-mir-H15-3p(5C->G)', 'miRNA (other species)'), ('ebv-mir-BART19-5p', 'miRNA (other species)'),
+    ('miR-21-5p', 'miRNA'), ('let-7a-5p', 'miRNA'), ('miR-224-3p(11C->A)', 'miRNA'), ('Let-7-P1b-5p', 'miRNA'),  # #648
+    ('mmu-mir-1983-5p(1G->A)', 'mmu-mir-1983-5p(1G->A)'),  # not of the run's dump: its own name, unmapped by common()
     ('tRF-1 from tRNA-Ser-GCT-4-1 (1-17)', 'tRNA'), ('5p-tR-half from tRNA-Lys-CTT-1-2 (1-51)', 'tRNA'),
     ('3p-tR-half from MT-TE-ENSG00000210194.1 (20-70)', 'Mt_tRNA'), ('Mt_rRNA', 'Mt_rRNA'),
     ('piR-cluster:Hsap_0892_11:73927302..73932744', 'piRNA cluster'), ('lncRNA', 'lncRNA'),
-    ('tRF-leader from tRNA-Gly-GCC-2-1 (1-20)', 'tRNA'), ('tRF-leader from MT-TW (27-50)', 'Mt_tRNA')])  # #632
+    ('tRF-leader from tRNA-Gly-GCC-2-1 (1-20)', 'tRNA'), ('tRF-leader from MT-TW (27-50)', 'Mt_tRNA'),  # #632
+    ('Spikein', 'spike-in'), ('Contaminant', 'contaminant')])  # #648
 def test_unitas_annotation_heads(head, native):
-    assert classes.unitas_native(head, {'lncRNA', 'snoRNA', 'rRNA', 'tRNA', 'miRNA', 'no annotation'}) == native
+    names = {'miR-21-5p', 'let-7a-5p', 'miR-224-3p', 'Let-7-P1b-5p'}  # the dump's miRNA labels (classes.mirna_labels)
+    mirna = lambda label: label.split('(', 1)[0] in names  # noqa: E731
+    assert classes.unitas_native(head, {'lncRNA', 'snoRNA', 'rRNA', 'tRNA', 'miRNA', 'no annotation'}, mirna) == native
 
 
 def unitas_project(base, matrices, objects):
