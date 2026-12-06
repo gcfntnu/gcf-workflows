@@ -57,6 +57,13 @@ DEFAULT_LAYER = 'templated_tails'
 # the reads are placed on, and the miRBase hairpins with that sequence and their MI accessions (comma-separated; empty
 # from MirGeneDB).
 HAIRPIN_COLUMNS = ('hairpin', 'sequence', 'mirbase_hairpins', 'hairpin_accessions')
+# The genome loci of the mature features (#556), mirna_loci.py's table for the MuData writer (mod['mirna'].uns['mirna_loci']):
+# a row per mature, miRBase hairpin and locus of it; the mature's span, from the annotation's row of it or from its
+# position in the hairpin's sequence (SPAN_FROM), and the hairpin's; the Ensembl genes there.
+MIRNA_LOCI_COLUMNS = ('mirna', 'hairpin', 'mirbase_hairpin', 'hairpin_accession', 'chromosome', 'start', 'end', 'strand',
+                      'hairpin_start', 'hairpin_end', 'span_from', 'mirna_genes', 'host_genes', 'host_gene_names')
+MIRNA_LOCI_INTEGERS = ('start', 'end', 'hairpin_start', 'hairpin_end')
+SPAN_FROM = ('annotation', 'hairpin_sequence')
 
 
 def in_layer(layer, row):

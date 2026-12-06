@@ -14,7 +14,8 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from unitas_fixture import EVIDENCE_9001, H9001, HAIRPINS, LET7, OTHER, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run, switch_rows, write_route  # noqa: E402
+from unitas_fixture import (EVIDENCE_9001, GENOME_ASSEMBLY, H9001, HAIRPINS, LET7, OTHER, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, run,  # noqa: E402
+                            run_loci, switch_rows, write_genome, write_route)
 
 sys.path.insert(0, str(SCRIPTS))
 import mirgff3  # noqa: E402
@@ -88,15 +89,21 @@ def inputs(base, extra=(), per_sample=None, labels=None, route='unitas', feature
     result = run(base, tables)
     assert result.returncode == 0, result.stderr
     write_sheet(base / 'sample_info.tsv')
+    write_genome(base)
+    loci = run_loci(base)
+    assert loci.returncode == 0, loci.stderr
     return dict(gff=base / 'unitas.mirgff3.gff', features=base / 'unitas_mirna_features.tsv', sample_info=base / 'sample_info.tsv',
-                reference=base / 'reference.tsv', hairpin_table=base / 'unitas_hairpins.tsv', **write_v1(base, route, features=features))
+                reference=base / 'reference.tsv', hairpin_table=base / 'unitas_hairpins.tsv', mirna_loci=base / 'mirna_loci.tsv',
+                genome_assembly=GENOME_ASSEMBLY, gene_annotation=GENE_ANNOTATION, **write_v1(base, route, features=features))
 
 
 BUILD_ARGS = ('gff', 'features', 'sample_info', 'totals', 'ncrna_features', 'ncrna_counts', 'trf', 'reference')
+GENE_ANNOTATION = 'Ensembl 116'
 
 
 def build_object(files, route='unitas'):
-    return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route, hairpins=str(files['hairpin_table']))
+    return smallrna_mudata.build(*(None if files[k] is None else str(files[k]) for k in BUILD_ARGS), route, hairpins=str(files['hairpin_table']),
+                                 mirna_loci=str(files['mirna_loci']), genome=(files['genome_assembly'], files['gene_annotation']))
 
 
 def build_cli(files, output, **override):
@@ -224,7 +231,8 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     _, mdata = built
     assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window', 'obs_column_names'}
     assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '0'
-    assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22'}
+    assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22', 'genome_assembly': GENOME_ASSEMBLY,
+                                            'gene_annotation': GENE_ANNOTATION}
     # the shared obsm holds only mudata's own masks of which samples each modality has
     assert set(mdata.obsm) == set(mdata.mod) and all(len(m.obsm) == 0 for m in mdata.mod.values())
     assert 'accession' in mdata.mod['mirna'].var.columns and 'route_reads' not in mdata.mod['mirna'].var.columns
@@ -470,6 +478,81 @@ def test_a_substitution_must_be_the_hairpin_base_at_its_position(fresh):
     assert "placed reads whose templated part is not their hairpin's sequence" in ' | '.join(smallrna_mudata.check(fresh))
 
 
+def test_the_object_has_the_genome_loci_of_its_matures(built):
+    """#556: mod['mirna'].uns['mirna_loci'], mirna_loci.py's table with its positions as integers and empty values as
+    empty strings through the file, and the genome and gene annotation it is on in uns['reference']."""
+    base, mdata = built
+    table = mdata.mod['mirna'].uns['mirna_loci']
+    assert list(table.columns) == list(mirgff3.MIRNA_LOCI_COLUMNS)
+    assert all(table[c].dtype == np.int64 for c in mirgff3.MIRNA_LOCI_INTEGERS)
+    written = pd.read_csv(base / 'mirna_loci.tsv', sep='\t', dtype=str, keep_default_na=False)
+    assert table.astype(str).values.tolist() == written.values.tolist() and '' in set(table['host_genes'])
+    assert {k: mdata.uns['reference'][k] for k in ('genome_assembly', 'gene_annotation')} == {
+        'genome_assembly': GENOME_ASSEMBLY, 'gene_annotation': GENE_ANNOTATION}
+    let7 = table[(table['mirna'] == 'let-7z-5p') & (table['hairpin_accession'] == 'MI9000001')].iloc[0]
+    sequence = dict(zip(mdata.mod['mirna'].uns['hairpins']['hairpin'], mdata.mod['mirna'].uns['hairpins']['sequence']))
+    assert sequence['let-7z-1'][let7['start'] - let7['hairpin_start']:][:len(LET7)] == LET7
+
+
+def change_loci(mdata, change, reference=None):
+    mdata.mod['mirna'].uns['mirna_loci'] = change(mdata.mod['mirna'].uns['mirna_loci'].copy())
+    if reference:
+        mdata.uns['reference'] = dict(mdata.uns['reference'], **reference)
+    return ' | '.join(smallrna_mudata.check(mdata))
+
+
+def first(column, value):
+    return lambda t: t.assign(**{column: [value] + list(t[column][1:])})
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda t: t.drop(columns='hairpin_end'), "uns['mirna_loci'] must be a table with the columns"),
+    (lambda t: t.astype({'start': str}), "must have start, end, hairpin_start, hairpin_end as int64 and text in the other columns"),
+    (lambda t: pd.concat([t, t.iloc[[0]]], ignore_index=True), 'must list each mature, miRBase hairpin and locus once'),
+    (first('mirna', 'miR-0000'), "names miRNAs that are not mature features: ['miR-0000']"),
+    (first('hairpin', 'miR-9001'), "rows whose hairpin or miRBase hairpin is not the feature's"),
+    (first('hairpin_accession', 'MI9000003'), "rows whose hairpin or miRBase hairpin is not the feature's"),
+    (lambda t: t.assign(start=t['start'] + 1, end=t['end'] + 1), "whose spans do not hold the mature's and hairpin's sequences"),
+    (lambda t: t.assign(hairpin_end=t['hairpin_end'] + 1), "whose spans do not hold"),
+    (lambda t: t.assign(end=t['end'] - 1), "whose spans do not hold"),
+    (first('strand', '.'), "rows without a chromosome, strand and span_from"),
+    (first('span_from', 'guess'), "rows without a chromosome, strand and span_from"),
+    (first('chromosome', ''), "rows without a chromosome, strand and span_from"),  # #642 review
+    (first('chromosome', '  '), "rows without a chromosome, strand and span_from"),
+    (lambda t: t.assign(host_gene_names=t['host_gene_names'].where(t['host_genes'] == '', 'one,two,three')), 'as many host gene names as host genes'),
+    (lambda t: t.assign(mirna_genes=t['mirna_genes'].where(t['mirna_genes'] == '', ',')), 'without empty items'),
+    # #642 review: two host genes, one name and an empty one
+    (lambda t: t.assign(host_genes=['G1,G2'] + list(t['host_genes'][1:]), host_gene_names=['N1,'] + list(t['host_gene_names'][1:])),
+     'without empty items'),
+    (lambda t: t.assign(host_genes=['G1,G2'] + list(t['host_genes'][1:]), host_gene_names=['N1, '] + list(t['host_gene_names'][1:])),
+     'without empty items'),
+])
+def test_each_mirna_loci_rule_fails(fresh, change, message):
+    assert message in change_loci(fresh, change)
+
+
+def test_the_loci_go_with_a_mirbase_reference_and_its_genome(fresh):
+    assert 'must record the genome_assembly and gene_annotation' in change_loci(fresh, lambda t: t, {'genome_assembly': ''})
+    for key in ('genome_assembly', 'gene_annotation'):  # #642 review
+        assert 'must record the genome_assembly and gene_annotation' in change_loci(fresh, lambda t: t, {key: '  '})
+    assert "uns['mirna_loci'] comes with a miRBase reference only" in change_loci(fresh, lambda t: t, {'mirna_database': 'mirgenedb'})
+    fresh.uns['reference'] = dict(fresh.uns['reference'], mirna_database='mirbase')
+    fresh.mod['mirna'].uns.pop('mirna_loci')
+    assert "an object from miRBase needs uns['mirna_loci']" in ' | '.join(smallrna_mudata.check(fresh))
+
+
+def test_the_build_takes_the_loci_with_their_genome_for_a_mirbase_reference(tmp_path):
+    files = inputs(tmp_path)
+    result = build_cli(dict(files, genome_assembly=None, gene_annotation=None), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'need the genome assembly and gene annotation they are on' in result.stderr
+    result = build_cli(dict(files, mirna_loci=None, genome_assembly=None, gene_annotation=None), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'come with a miRBase reference, and only with one; the reference is mirbase' in result.stderr
+    (tmp_path / 'bad.tsv').write_text(files['mirna_loci'].read_text().replace('\t10012\t', '\tten\t'))
+    result = build_cli(dict(files, mirna_loci=tmp_path / 'bad.tsv'), tmp_path / 'x.h5mu')
+    assert result.returncode != 0 and 'start, end, hairpin_start, hairpin_end must be integers' in result.stderr
+    assert not (tmp_path / 'x.h5mu').exists()
+
+
 def test_an_isomir_on_a_hairpin_without_a_row_fails(fresh):
     set_var(fresh, 'isomir', 'hairpin', ['miR-0000'] + list(fresh.mod['isomir'].var['hairpin'][1:]))
     assert "var['hairpin'] names hairpins without a row in mirna.uns['hairpins']: ['miR-0000']" in ' | '.join(smallrna_mudata.check(fresh))
@@ -673,6 +756,41 @@ def test_loci_set_to_none_are_no_loci_for_the_export(tmp_path):
         smallrna_mudata.export(mdata, *(str(out / (name + '.tsv')) for name in names[:4]), isomir_loci=str(out / 'isomir_loci.tsv'))
     assert list(out.iterdir()) == []
 
+
+def test_mirna_loci_is_the_objects_genome_loci_table(built, tmp_path):
+    """#556: mirna_loci.tsv is mod['mirna'].uns['mirna_loci'] as stored, the positions as integers."""
+    base, mdata = built
+    result, out = export_cli(base / 'unitas.h5mu', tmp_path, mirna_loci=True)
+    assert result.returncode == 0, result.stderr
+    loci = pd.read_csv(out['mirna_loci'], sep='\t', dtype=str, keep_default_na=False)
+    stored = mdata.mod['mirna'].uns['mirna_loci']
+    assert list(loci.columns) == list(mirgff3.MIRNA_LOCI_COLUMNS) and len(loci)
+    assert loci.to_numpy().tolist() == stored.astype(str).to_numpy().tolist()
+
+
+def mirgenedb_object(files):
+    """The fixture's object as from a MirGeneDB reference: no miRBase names or hairpins, and no genome loci."""
+    mdata = build_object(files)
+    mdata.mod['mirna'].uns['hairpins'] = mdata.mod['mirna'].uns['hairpins'].assign(mirbase_hairpins='', hairpin_accessions='')
+    for column in ('mirbase_name', 'mirbase_hairpins', 'hairpin_accessions'):
+        set_var(mdata, 'mirna', column, '')
+    del mdata.mod['mirna'].uns['mirna_loci']
+    mdata.uns['reference'] = {'mirna_database': 'mirgenedb', 'mirna_release': '3.0'}
+    return mdata
+
+
+def test_a_mirgenedb_object_gives_no_genome_loci(tmp_path):
+    """#556: only a miRBase object has the loci table; asking a MirGeneDB object for mirna_loci.tsv stops before
+    anything is written, and its export without it runs."""
+    mirgenedb_object(inputs(tmp_path)).write(tmp_path / 'mirgenedb.h5mu')
+    out = tmp_path / 'out'
+    out.mkdir()
+    result, _ = export_cli(tmp_path / 'mirgenedb.h5mu', out, class_counts=True, mirna_loci=True)
+    assert result.returncode != 0 and "no mod['mirna'].uns['mirna_loci'] for mirna_loci.tsv" in result.stderr, result.stderr
+    assert list(out.iterdir()) == []
+    result, written = export_cli(tmp_path / 'mirgenedb.h5mu', out, class_counts=True)
+    assert result.returncode == 0, result.stderr
+    assert sorted(p.name for p in out.iterdir()) == sorted(p.name for p in written.values())
 
 def test_isoacceptor_rows_of_trna_features():
     """trf_counts.tsv rows: a nuclear tRNA's isoacceptor; a mitochondrial tRNA by name (rat's GenBank accession, #627),

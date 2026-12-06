@@ -15,7 +15,7 @@ include:
     join(GCFDB_DIR, 'unitas.db')
 include:
     join(GCFDB_DIR, 'mirbase.db')
-# Rat only: miRBase placed by sequence on the genome (#587); built by nothing in the workflow yet.
+# Rat only: miRBase placed by sequence on the genome (#587), for the matures' genome loci (#556) and the extended features.
 include:
     join(GCFDB_DIR, 'mirbase_genome.db')
 # GtRNAdb tRNA genes on the genome (#585); built by nothing in the workflow yet.

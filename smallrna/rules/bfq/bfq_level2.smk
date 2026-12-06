@@ -15,7 +15,9 @@ BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 
 # The tables exported from the route's object (<route>_export outputs, #560, #555): every route's, then the route's own
 BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
               'misc_rna_families')
-BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute'), 'biocore': ('isomir_loci',)}
+# The matures' genome loci (#556) with a miRBase reference: always for biocore 2.0, for UNITAS with a miRBase dump.
+BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute') + tuple(UNITAS_EXPORT_LOCI),
+                    'biocore': ('isomir_loci', 'mirna_loci')}
 
 if BFQ_ROUTE is None:
     def bfq_one_route(wildcards):
@@ -39,12 +41,24 @@ else:
     BFQ_DELIVERED.update(mudata=BFQ_MUDATA, settings=join(QUANT_INTERIM, BFQ_ROUTE, 'settings.tsv'))
 
     def bfq_leftovers(wildcards):
-        """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, or a
-        retired table that is not a link the workflow made, before the job removes the retired links (#641 review)."""
+        """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, the
+        matures' genome loci or the mirtop copy of an earlier miRBase delivery when this one has neither (MirGeneDB, #556,
+        #549), or a retired table that is not a link the workflow made, before the job removes the retired links (#641
+        review). Checked when delivery is planned, so quant_all still runs."""
         left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
         if left:
             raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
                              'delivered with it: {}; delete those, or select that route again'.format(BFQ_ROUTE, ', '.join(left)))
+        loci = join(BFQ_INTERIM, 'exprs', 'mirna_loci.tsv')
+        if 'mirna_loci' not in BFQ_DELIVERED and os.path.lexists(loci):
+            raise ValueError('a MirGeneDB delivery has no genome loci of the matures, but bfq/ holds those of an earlier miRBase '
+                             'run, which would be delivered with it: {}; delete it, or select miRBase again'.format(loci))
+        # A project switched to MirGeneDB after a miRBase run: the earlier run's mirtop copy would be delivered with the
+        # MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
+        mirtop = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
+        if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB != 'mirbase' and os.path.lexists(mirtop):
+            raise ValueError('db.unitas.mirna_db is mirgenedb, but the mirtop copy of an earlier miRBase run remains and would be '
+                             'delivered: {}; delete it, or select miRBase again'.format(mirtop))
         kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
         if kept:
             raise ValueError('{} no longer delivered (#555), but not a link the workflow made; move it out of bfq/'.format(
@@ -173,13 +187,6 @@ if BFQ_ROUTE == 'unitas' and UNITAS_MIRNA_DB == 'mirbase':
             'ln -srf {input:q} {output:q}'
 
     BFQ_ALL.extend(rules.bfq_level2_mirtop.output)
-elif BFQ_ROUTE == 'unitas':
-    # A project switched to MirGeneDB after a miRBase run: delivery takes bfq/exprs, so the earlier run's mirtop copy
-    # would be delivered with the MirGeneDB results. Stop rather than delete delivery files silently (as for spike-ins).
-    MIRTOP_STALE = join(BFQ_INTERIM, 'exprs', 'isomirs.mirtop.gff')
-    if os.path.lexists(MIRTOP_STALE):
-        raise ValueError('db.unitas.mirna_db is mirgenedb, but the mirtop copy of an earlier miRBase run remains and would be '
-                         'delivered: {}; delete it, or select miRBase again'.format(MIRTOP_STALE))
 
 if SPIKEIN_ACTIVE:
     rule bfq_level2_spikein:

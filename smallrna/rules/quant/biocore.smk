@@ -331,6 +331,7 @@ rule biocore_mudata:
         features = rules.biocore_mirgff3.output.features,
         hairpins = rules.biocore_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        mirna_loci = mirna_loci_input('biocore'),
         totals = rules.biocore_tables.output.totals,
         ncrna_features = rules.biocore_tables.output.ncrna_features,
         ncrna_counts = rules.biocore_tables.output.ncrna_counts,
@@ -341,18 +342,20 @@ rule biocore_mudata:
     params:
         script = src_gcf('scripts/smallrna_mudata.py'),
         # the object's contract revision (unitas.smk): a change rebuilds an object written under an earlier draft
-        contract_revision = smallrna_mudata_revision
+        contract_revision = smallrna_mudata_revision,
+        mirna_loci = mirna_loci_args
     container:
         'docker://' + config['docker']['scanpy']
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} --output {output:q}'
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}'
 
 
 # The tables exported from the object, as for UNITAS (unitas_export, #560, #555): miRNA counts per feature (the default
-# rule), the feature table, and the isomiRs with their placement and their loci; the RNA classes, the ncRNA features with
-# their counts and the misc ncRNA families. No tRNA fragment tables: the route has no trf modality.
+# rule), the feature table, and the isomiRs with their placement and their loci; the matures' genome loci (#556); the RNA
+# classes, the ncRNA features with their counts and the misc ncRNA families. No tRNA fragment tables: the route has no
+# trf modality.
 rule biocore_export:
     input:
         rules.biocore_mudata.output
@@ -362,6 +365,7 @@ rule biocore_export:
         isomir_counts = join(BIOCORE_DIR, 'export', 'isomir_counts.tsv'),
         isomir_anno = join(BIOCORE_DIR, 'export', 'isomir_counts_anno.tsv'),
         isomir_loci = join(BIOCORE_DIR, 'export', 'isomir_loci.tsv'),
+        mirna_loci = join(BIOCORE_DIR, 'export', 'mirna_loci.tsv'),
         class_counts = join(BIOCORE_DIR, 'export', 'class_counts.tsv'),
         ncrna_counts = join(BIOCORE_DIR, 'export', 'ncrna_counts.tsv'),
         ncrna_features = join(BIOCORE_DIR, 'export', 'ncrna_features.tsv'),
@@ -373,6 +377,7 @@ rule biocore_export:
     shell:
         'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} --isomir-loci {output.isomir_loci:q} '
+        '--mirna-loci {output.mirna_loci:q} '
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q}'
 

@@ -172,6 +172,65 @@ def write_mirbase_gff3(path):
     path.write_text('\n'.join(lines) + '\n')
 
 
+# The release's hairpins on a synthetic genome (#556, mirna_loci.py): each on chr1 in steps of 10 kb, mmu-mir-9001 on the
+# minus strand, and mmu-mir-9004c also on chr2 (minus strand), as the rat placement writes a further locus (#587): ID with
+# a suffix, its matures Derives_from the bare accession. Matures are annotated as in write_mirbase_gff3(), so miR-9002-3p
+# and miR-9003a/b-3p lie on hairpins whose annotation names another mature: their spans there come from the sequence.
+GENOME_ASSEMBLY = 'GRCm39'
+MINUS = {'mmu-mir-9001'}
+
+
+def hairpin_loci():
+    """[(name, accession, ID, seqid, start, end, strand, sequence)] of the release's hairpins on the synthetic genome."""
+    loci = [(n, a, a, 'chr1', 10000 * i, 10000 * i + len(h) - 1, '-' if n in MINUS else '+', h)
+            for i, (n, a, h) in enumerate(RELEASE_HAIRPINS, 1)]
+    return loci + [('mmu-mir-9004c', 'MI9000008', 'MI9000008_2', 'chr2', 5000, 5000 + len(H9004) - 1, '-', H9004)]
+
+
+def mature_span(locus, position, length):
+    _, _, _, _, start, end, strand, _ = locus
+    return (start + position, start + position + length - 1) if strand == '+' else (end - position - length + 1, end - position)
+
+
+def write_genome(base):
+    """base/genome.gff3 (miRBase's annotation on the genome) and base/genes.gtf (Ensembl's genes): per hairpin locus a
+    miRNA gene on its strand (none for mmu-mir-9001, which has one on the other strand); two genes that contain
+    let-7z-1 on its strand (host genes, one without a name); one that contains mmu-mir-9001 on the other strand, and one
+    that overlaps mmu-mir-9002-1 in part (neither a host gene)."""
+    lines, seen = ['##gff-version 3', '# microRNAs:               miRBase v22', '# genome-build-id:         ' + GENOME_ASSEMBLY], {}
+    for locus in hairpin_loci():
+        name, accession, identifier, seqid, start, end, strand, hairpin = locus
+        lines.append('{}\t.\tmiRNA_primary_transcript\t{}\t{}\t.\t{}\t.\tID={};Alias={};Name={}'.format(
+            seqid, start, end, strand, identifier, accession, name))
+        for mature, mimat, seq in MATURES:
+            if seq in hairpin and OWN_HAIRPINS.get(mature, name) == name:
+                at, to = mature_span(locus, hairpin.find(seq), len(seq))
+                n = seen[mimat] = seen.get(mimat, -1) + 1
+                lines.append('{}\t.\tmiRNA\t{}\t{}\t.\t{}\t.\tID={}{};Alias={};Name=mmu-{};Derives_from={}'.format(
+                    seqid, at, to, strand, mimat, '_{}'.format(n) if n else '', mimat, mature, accession))
+    (base / 'genome.gff3').write_text('\n'.join(lines) + '\n')
+    gene = '{}\tensembl\tgene\t{}\t{}\t.\t{}\t.\tgene_id "{}"; gene_version "1";{} gene_biotype "{}";'
+    genes = ['#!genome-build GRCm39', '#!genome-version ' + GENOME_ASSEMBLY]
+    for i, (name, _, _, seqid, start, end, strand, _) in enumerate(hairpin_loci(), 1):
+        if name not in MINUS:
+            genes.append(gene.format(seqid[3:], start, end, strand, 'ENSMUSG9{:07d}'.format(i), ' gene_name "Mir{}";'.format(i), 'miRNA'))
+    genes += [gene.format('1', 29990, 30200, '+', 'ENSMUSG8000005', ' gene_name "Mir9001os";', 'miRNA'),
+              gene.format('1', 9000, 12000, '+', 'ENSMUSG8000001', ' gene_name "Hostgene";', 'protein_coding'),
+              '1\tensembl\ttranscript\t9000\t12000\t.\t+\t.\tgene_id "ENSMUSG8000001"; transcript_id "ENSMUST8000001"; gene_biotype "protein_coding";',
+              gene.format('1', 9500, 10500, '+', 'ENSMUSG8000002', '', 'lncRNA'),
+              gene.format('1', 29000, 31000, '+', 'ENSMUSG8000003', ' gene_name "Antisense";', 'protein_coding'),
+              gene.format('1', 40050, 41000, '+', 'ENSMUSG8000004', ' gene_name "Partial";', 'lncRNA')]
+    (base / 'genes.gtf').write_text('\n'.join(genes) + '\n')
+
+
+def run_loci(base, *extra):
+    """mirna_loci.py on the route's tables under `base` and write_genome(base)'s files, to base/mirna_loci.tsv."""
+    return subprocess.run([sys.executable, str(SCRIPTS / 'mirna_loci.py'), '--features', str(base / 'unitas_mirna_features.tsv'),
+                           '--hairpin-table', str(base / 'unitas_hairpins.tsv'), '--gff', str(base / 'genome.gff3'),
+                           '--gtf', str(base / 'genes.gtf'), '--assembly', GENOME_ASSEMBLY, '--output', str(base / 'mirna_loci.tsv'),
+                           *extra], capture_output=True, text=True)
+
+
 def write_route(base, scales=(1, 2), mutate=None, extra=(), per_sample=None, labels=None):
     """Synthetic UNITAS outputs under `base`: the dump, each sample's miR tables and annotation matrix, mir_counts.tsv and
     isomir_counts.tsv (the workflow's own scripts) and reference.tsv. `mutate(sample, rows)` changes a sample's miR

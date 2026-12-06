@@ -2,13 +2,15 @@
 UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
 import os
 import shutil
+import subprocess
 import sys
 import time
+from pathlib import Path
 
 import pytest
 
 from test_biocore_route import CLASS_FILES, classes_id, made_before, planned_files
-from test_quant_methods import ROOT, dry_run, rule_block, snakemake
+from test_quant_methods import ROOT, configure, dry_run, rule_block, snakemake
 from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, HAIRPINS, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
                             SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
                             write_simplified)
@@ -266,6 +268,8 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', select, printshell=True, target=H5MU)
     assert returncode == 0, output
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
+    # no genome loci of the matures from MirGeneDB (#556)
+    assert 'rule mirna_loci:' not in output and '--mirna-loci' not in rule_block(output, 'unitas_mudata')
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
@@ -275,6 +279,8 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     stale.symlink_to(tmp_path / 'gone.gff')
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode != 0 and 'the mirtop copy of an earlier miRBase run remains' in output, output[-2000:]
+    returncode, output = dry_run(tmp_path, 'unitas', select)  # when delivery is planned, so quant_all still runs (#642 review)
+    assert returncode == 0, output
     stale.unlink()
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output
@@ -293,6 +299,33 @@ def test_the_mirtop_copy_is_planned_and_delivered_for_a_mirbase_dump(tmp_path):
     assert 'data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in delivered and 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff' in delivered
 
 
+def test_a_custom_reference_folder_records_its_gtf_not_the_configured_release(tmp_path):
+    """#642 review: a ref_dir folder can hold another Ensembl release than db.ensembl.release, so the object records the
+    GTF the loci came from instead of the release."""
+    custom = tmp_path / 'custom' / 'GRCm39'
+    (custom / 'anno').mkdir(parents=True)
+    (custom / 'anno/genes.gtf').write_text('#!genome-version GRCm39\n')
+    returncode, output = dry_run(tmp_path, 'unitas', update=lambda s: s.update(ref_dir=str(custom)), printshell=True, target=H5MU)
+    assert returncode == 0, output
+    assert "--genome-assembly GRCm39 --gene-annotation {}".format(custom / 'anno/genes.gtf') in rule_block(output, 'unitas_mudata')
+    assert '--gtf {}'.format(custom / 'anno/genes.gtf') in rule_block(output, 'mirna_loci')
+
+
+@pytest.mark.parametrize('how', ['ref_dir', 'GCF_REFDIR'])
+def test_a_reference_folder_named_by_override_records_its_gtf_also_at_the_release_path(tmp_path, how):
+    """#642 review: a folder that ref_dir or GCF_REFDIR names is the user's, even at the configured release's own path."""
+    folder = 'data/ext/ensembl/release-116/mus_musculus/GRCm39'
+    (tmp_path / folder / 'anno').mkdir(parents=True)
+    (tmp_path / folder / 'anno/genes.gtf').write_text('#!genome-version GRCm39\n')
+    configure(tmp_path, 'unitas', (lambda s: s.update(ref_dir=folder)) if how == 'ref_dir' else None)
+    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
+    env.update(TMPDIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / '.cache'), **({'GCF_REFDIR': folder} if how == 'GCF_REFDIR' else {}))
+    result = subprocess.run([str(Path(sys.executable).with_name('snakemake')), '--cores', '1', '-n', '-p', H5MU],
+                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
+    assert result.returncode == 0, result.stdout + result.stderr
+    assert "--genome-assembly GRCm39 --gene-annotation {}/anno/genes.gtf".format(folder) in rule_block(result.stdout + result.stderr, 'unitas_mudata')
+
+
 def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target=H5MU)
     assert returncode == 0, output
@@ -307,6 +340,12 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in gff
     assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in build
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
+    # the matures' genome loci (#556), with the genome they are on
+    assert "--mirna-loci data/tmp/smallrna/quant/unitas/mirna_loci.tsv --genome-assembly GRCm39 --gene-annotation 'Ensembl 116'" in build
+    loci = rule_block(output, 'mirna_loci')
+    assert '--features data/tmp/smallrna/quant/unitas/unitas_mirna_features.tsv' in loci and '--assembly GRCm39' in loci
+    assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in loci and '--gtf data/ext/ensembl/release-116/mus_musculus/GRCm39/anno/genes.gtf' in loci
+    assert '--gff data/ext/mirbase/mus_musculus/release-23.1/anno/genes.' in loci
     for flag, name in (('--totals', 'totals'), ('--ncrna-features', 'features'), ('--ncrna-counts', 'counts'), ('--trf', 'trf')):
         assert '{} data/tmp/smallrna/quant/unitas/ncrna/{}.tsv'.format(flag, name) in build
     assert '--class-summary' not in build and 'annotations.tsv' not in build
