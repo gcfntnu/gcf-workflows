@@ -4,10 +4,15 @@
 # is miRBase's corrected GFF3 (mirbase.db) for human and mouse, whose genome it is on, and the placement by sequence
 # (mirbase_genome.db, #587) for rat. Only from a miRBase reference: MirGeneDB's GFF3s for mouse and rat are on earlier
 # assemblies, so a MirGeneDB object has no loci yet.
+import os
 import shlex
 
 MIRNA_LOCI = join(QUANT_INTERIM, '{route}', 'mirna_loci.tsv')
-MIRNA_LOCI_GENOME = (ENS_ASSEMBLY, 'Ensembl {}'.format(ENS_RELEASE))
+MIRNA_LOCI_GTF = join(REF_DIR, 'anno', 'genes.gtf')
+# The genome and the gene annotation the object records with the table: the Ensembl release when the GTF is in that
+# release's reference folder, else the GTF's path, as a ref_dir or GCF_REFDIR folder can hold another release (#642 review)
+MIRNA_LOCI_ENSEMBL = os.path.normpath(REF_DIR) == os.path.normpath(join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY))
+MIRNA_LOCI_GENOME = (ENS_ASSEMBLY, 'Ensembl {}'.format(ENS_RELEASE) if MIRNA_LOCI_ENSEMBL else MIRNA_LOCI_GTF)
 
 
 def mirna_loci_input(route):
@@ -24,7 +29,7 @@ def mirna_loci_args(wildcards, input):
 
 def mirna_loci_inputs(wildcards):
     tables = {'unitas': rules.unitas_mirgff3.output, 'biocore': rules.biocore_mirgff3.output}[wildcards.route]
-    return {'features': tables.features, 'hairpins': tables.hairpins, 'gtf': join(REF_DIR, 'anno', 'genes.gtf'),
+    return {'features': tables.features, 'hairpins': tables.hairpins, 'gtf': MIRNA_LOCI_GTF,
             'gff': rules.mirbase_genome_gff.output.gff if ORG == 'rattus_norvegicus' else MIRBASE_GFF}
 
 

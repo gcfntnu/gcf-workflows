@@ -297,6 +297,18 @@ def test_the_mirtop_copy_is_planned_and_delivered_for_a_mirbase_dump(tmp_path):
     assert 'data/tmp/smallrna/quant/unitas/unitas.mirtop.gff' in delivered and 'data/tmp/smallrna/bfq/exprs/isomirs.mirtop.gff' in delivered
 
 
+def test_a_custom_reference_folder_records_its_gtf_not_the_configured_release(tmp_path):
+    """#642 review: a ref_dir folder can hold another Ensembl release than db.ensembl.release, so the object records the
+    GTF the loci came from instead of the release."""
+    custom = tmp_path / 'custom' / 'GRCm39'
+    (custom / 'anno').mkdir(parents=True)
+    (custom / 'anno/genes.gtf').write_text('#!genome-version GRCm39\n')
+    returncode, output = dry_run(tmp_path, 'unitas', update=lambda s: s.update(ref_dir=str(custom)), printshell=True, target=H5MU)
+    assert returncode == 0, output
+    assert "--genome-assembly GRCm39 --gene-annotation {}".format(custom / 'anno/genes.gtf') in rule_block(output, 'unitas_mudata')
+    assert '--gtf {}'.format(custom / 'anno/genes.gtf') in rule_block(output, 'mirna_loci')
+
+
 def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target=H5MU)
     assert returncode == 0, output
