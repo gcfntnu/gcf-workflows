@@ -145,6 +145,13 @@ def load_dataset(path, mirbase_release=None):
         check_lookalikes(spec['synthetic'], path)
     if genome and spec['synthetic'].get('edited') is not None:
         check_edited(spec['synthetic'], path)
+    if spec['kind'] == 'synthetic' and 'usage' in spec['synthetic']:   # #567
+        if not genome:
+            fail('{}: synthetic.usage is for the genome-wide synthetic dataset (synthetic.mode: genome)'.format(path))
+        try:
+            synthetic_genome.usage_settings(spec['synthetic']['usage'])
+        except ValueError as error:
+            fail('{}: {}'.format(path, error))
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -673,7 +680,9 @@ def check_lookalikes(syn, path):
 
 # Files and folders the benchmark itself writes in a project's benchmark folder (prepare, with the benchmark workflow's
 # config.yaml; evaluate and its writers; de, depth, imbalance): a declared input list (knockout.expected,
-# synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review).
+# synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review); nor, in a
+# declaration with synthetic.usage, the usage truth's (synthetic_genome.USAGE_FILE, #567; reserved there only, so older
+# declarations and projects with a list of that name still load, #676 review).
 # test_synthetic_genome checks that an evaluation writes no other name there.
 WRITTEN = {'dataset.yaml', 'config.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv',
            'edited_sites.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
@@ -710,9 +719,10 @@ def lookalike_pooled(scored, units, stratum=None):
     return out
 
 
-def check_list_name(name, where):
-    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself."""
-    if name in WRITTEN:
+def check_list_name(name, where, usage=False):
+    """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself; with
+    `usage` (the declaration has synthetic.usage), not the usage truth's either."""
+    if name in WRITTEN or (usage and name == synthetic_genome.USAGE_FILE):
         fail('{} is {!r}, a file the benchmark writes in a project\'s benchmark folder; give the list another name'.format(where, name))
 
 
@@ -727,7 +737,7 @@ def check_edited(syn, path):
     sites = Path(path).parent / str(d['sites'])
     if Path(str(d['sites'])).name != str(d['sites']) or not sites.is_file():
         fail('{}.sites must name a site table beside the declaration, got {!r}'.format(where, d['sites']))
-    check_list_name(str(d['sites']), where + '.sites')
+    check_list_name(str(d['sites']), where + '.sites', 'usage' in syn)
     try:
         synthetic_genome.read_sites(sites)
     except (OSError, ValueError) as error:
@@ -875,7 +885,7 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)
     synthetic_genome.write_table(bench / 'samples.tsv', synthetic_genome.SAMPLE_COLUMNS, samples)
     synthetic_genome.write_table(bench / 'mirnas.tsv', synthetic_genome.MIRNA_COLUMNS, mirnas)
-    for name, (columns, rows) in tables.items():   # lookalikes.tsv (#550)
+    for name, (columns, rows) in tables.items():   # lookalikes.tsv and edited_sites.tsv (#550), usage.tsv (#567)
         synthetic_genome.write_table(bench / name, columns, rows)
     mixed = [s for s in samples if s[1] == 'mixed']
     return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; {}, then `benchmark.py evaluate '

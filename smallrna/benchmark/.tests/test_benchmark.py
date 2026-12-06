@@ -3203,6 +3203,7 @@ def test_shipped_ratiometric_declarations_declare_their_de_design():
         spec = benchmark.load_dataset(path)  # a scenario (#453) takes its base's `de`
         assert ('de' in spec) == (spec.get('pool') == 'ratiometric' or spec['kind'] == 'mixture' or
                                   spec['name'] in ('synthetic_hsa_genome', 'synthetic_hsa_genome_null', 'synthetic_hsa_genome_unbalanced',
+                                                   'synthetic_hsa_genome_usage',
                                                    'gse317995_nextflex_v4', 'gse196633_truseq', 'gse271895_nextflex_v4_lps')), path.name
 
 
