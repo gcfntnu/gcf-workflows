@@ -40,7 +40,10 @@ if SPIKEIN_ACTIVE:
         output:
             join(SPIKEIN_BOWTIE, 'spikein.fa')
         params:
-            script = src_gcf('scripts/spikein_bowtie.py')
+            script = src_gcf('scripts/spikein_bowtie.py'),
+            # the sets' order decides the records' and so the count tables' order; Snakemake compares input files as a
+            # set, so reordering filter.spikein.ref would keep the old order (#647 review)
+            order = SPIKEIN_REF_SETS
         shell:
             'python {params.script:q} fasta {input:q} > {output:q}'
 

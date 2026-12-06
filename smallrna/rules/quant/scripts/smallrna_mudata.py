@@ -567,9 +567,11 @@ def spikein_errors(mdata):
     spikein = mdata.mod['spikein']
     var = spikein.var[list(SPIKEIN_COLUMNS)].astype(str)
     names = list(spikein.var_names)
-    if names.count(AMBIGUOUS) != 1 or names[-1] != AMBIGUOUS:
-        errors.append('spikein: the last feature, and only it, must be {}'.format(AMBIGUOUS))
+    if names.count(AMBIGUOUS) != 1 or names[-1] != AMBIGUOUS or len(names) < 2:
+        errors.append('spikein: at least one spike-in, then {} as the last feature and only there'.format(AMBIGUOUS))
     else:
+        if len(names) == 2 and _dense(spikein.X)[:, -1].any():
+            errors.append('spikein: with one spike-in, no read can be on several ({} must be zero)'.format(AMBIGUOUS))
         spikes = var.iloc[:-1]
         if (spikes['set'] == '').any() or not spikes['sequence'].str.fullmatch('[ACGTN]+').all() or (var.iloc[-1] != '').any():
             errors.append('spikein: every spike-in must have its set and a DNA sequence, and {} neither'.format(AMBIGUOUS))

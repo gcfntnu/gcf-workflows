@@ -301,7 +301,9 @@ rule unitas_ncrna:
     params:
         script = src_gcf('scripts/unitas_ncrna.py'),
         organism = config['organism'],
-        classes_id = unitas_classes_id()
+        classes_id = unitas_classes_id(),
+        # the sets' order decides the rows of spikeins.tsv; Snakemake compares input files as a set (#647 review)
+        **({'spikein_order': SPIKEIN_REF_SETS} if SPIKEIN_NATIVE else {})
     resources:
         # memory follows the reference units and labels, not the reads: 146 MB at peak for 30 public samples (#555)
         mem_mb = 2000

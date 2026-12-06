@@ -374,7 +374,19 @@ def test_each_spikein_rule_fails(fresh, change, message):
 def test_a_spikein_modality_with_ambiguous_elsewhere_fails(fresh, tmp_path):
     spikein = fresh.mod['spikein']
     fresh.mod['spikein'] = spikein[:, [3, 0, 1, 2]].copy()
-    assert 'the last feature, and only it, must be __ambiguous' in ' | '.join(smallrna_mudata.check(fresh))
+    assert 'at least one spike-in, then __ambiguous as the last feature and only there' in ' | '.join(smallrna_mudata.check(fresh))
+
+
+def test_a_spikein_modality_needs_a_spikein_and_one_cannot_be_ambiguous(fresh):
+    """#647 review: __ambiguous alone is no spike-in table; with one spike-in no read lies on several."""
+    spikein = fresh.mod['spikein']
+    fresh.mod['spikein'] = spikein[:, [3]].copy()
+    assert 'at least one spike-in, then __ambiguous' in ' | '.join(smallrna_mudata.check(fresh))
+    fresh.mod['spikein'] = spikein[:, [0, 3]].copy()  # ERCC-00002 and 0.5 ambiguous reads
+    assert 'with one spike-in, no read can be on several' in ' | '.join(smallrna_mudata.check(fresh))
+    fresh.mod['spikein'] = spikein[:, [0, 3]].copy()
+    fresh.mod['spikein'].X = _dense(fresh.mod['spikein'].X) * np.array([1.0, 0.0])
+    assert 'no read can be on several' not in ' | '.join(smallrna_mudata.check(fresh))
 
 
 def loci_of(mdata):

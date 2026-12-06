@@ -384,7 +384,8 @@ These stop the rule; nothing becomes zero or empty silently:
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
   the placed isomiRs, the loci table against the features and hairpins, no sparse `obsm`, the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 8), and the spike-ins:
-  `__ambiguous` last and only there, every spike-in with its set and sequence, `uns['counted_by']`;
+  at least one spike-in, `__ambiguous` last and only there (zero with one spike-in), every spike-in with its set and
+  sequence, `uns['counted_by']`;
 - a spike-in table whose rows are not the spike-ins of the listed sets in their order, then `__ambiguous`, or that
   names a sample the mirGFF3 lacks or misses one; a record without a name, or a name twice across the sets; with
   `--spikein-prefiltered`, route totals that already have a `spike-in` row;
