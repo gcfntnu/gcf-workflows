@@ -71,7 +71,7 @@ def rows(path):
     header, or a truncated or damaged file."""
     try:
         with gzip.open(path, 'rt', newline='') as fh:
-            reader = csv.DictReader(fh, delimiter='\t')
+            reader = csv.DictReader(fh, delimiter='\t', quoting=csv.QUOTE_NONE)  # as written: tab-joined, unquoted, one row a line
             missing = [c for c in ASSIGNED_COLUMNS if c not in (reader.fieldnames or ())]
             if missing:
                 fail('{}: no {} column'.format(path, ', '.join(missing)))

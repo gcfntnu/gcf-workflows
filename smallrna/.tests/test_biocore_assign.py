@@ -394,6 +394,16 @@ def read_table(path):
     return lines[0], {tuple(row[:-2]) if len(row) > 3 else row[0]: row[-2:] for row in lines[1:]}
 
 
+def test_the_assignment_reader_takes_one_row_a_line_and_no_quoting(tmp_path):
+    """#646 review: biocore_assign.py joins its fields with tabs, unquoted; a quote in a field must not join lines."""
+    path = tmp_path / 'a.tsv.gz'
+    with gzip.open(path, 'wt') as fh:
+        fh.write('\t'.join(biocore_assign.COLUMNS) + '\n' + 'AAA\t3\tassigned\ttemplated\t1\tMIMAT1\tmiRNA\t\t"0\n'
+                 + 'CCC\t2\tunaligned\t\t0\t\t\t\t0\n')
+    rows = list(biocore_tables.rows(path))
+    assert [(r['sequence'], r['priority_records']) for r in rows] == [('AAA', '"0'), ('CCC', '0')]
+
+
 def test_tables_share_a_read_by_its_candidates_reads_alone_over_all_samples(tmp_path):
     write_features(tmp_path)
     # MIMAT1 has 30 + 0 reads alone and MIMAT2 0 + 10: the shared sequence splits 3:1 in both samples
