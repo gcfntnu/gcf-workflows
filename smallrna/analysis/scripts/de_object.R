@@ -47,3 +47,27 @@ de_object <- function(path) {
   list(counts = x[countable, , drop = FALSE], features = data.frame(mirna_id = features[countable], counted_in = counted_in[countable]),
        sheet = sheet, layer = uns('mirna_default_layer'), route = uns('route'))
 }
+
+# The representation an isomir or usage model reads (#566), written by representation.py from the same object
+# (smallrna/docs/analytical-representations.md), with read_h5mu_modality:
+#   components: mod['components'].X as components by samples; parent and component: its var's columns, as text
+#   parents:    mod['parents'].X as parents by samples: each parent's total in the layer
+#   samples:    the obs_names of both modalities (the same, or it stops)
+#   name, source_md5, source_layer: uns['representation'] and uns['source'] (the object's MD5 and default layer)
+de_representation <- function(path) {
+  if (!file.exists(path)) stop('no such file', call. = FALSE)
+  components <- read_h5mu_modality(path, 'components')
+  parents <- read_h5mu_modality(path, 'parents')
+  samples <- as.character(components$obs_names)
+  if (!identical(as.character(parents$obs_names), samples)) stop("mod['components'] and mod['parents'] name other samples", call. = FALSE)
+  missing <- setdiff(c('parent', 'component'), names(components$var))
+  if (length(missing)) stop("mod['components'].var has no ", paste(missing, collapse = ' or '), ' column', call. = FALSE)
+  uns <- function(name) tryCatch(as.character(rhdf5::h5read(path, paste0('/uns/', name))),
+                                 error = function(e) stop("no uns['", gsub('/', "']['", name, fixed = TRUE), "'] (written by representation.py)", call. = FALSE))
+  x <- t(as.matrix(components$X))
+  dimnames(x) <- list(as.character(components$var_names), samples)
+  n <- t(as.matrix(parents$X))
+  dimnames(n) <- list(as.character(parents$var_names), samples)
+  list(components = x, parent = as.character(components$var[['parent']]), component = as.character(components$var[['component']]),
+       parents = n, samples = samples, name = uns('representation'), source_md5 = uns('source/md5'), source_layer = uns('source/layer'))
+}

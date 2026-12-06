@@ -11,10 +11,11 @@ input is #566; which rule the usage tests use is #565's decision.
 | Part | Code | Tests |
 |---|---|---|
 | The universe, the builder with its sum check, `isomir_usage`, `canonical_usage` | [`smallrna_representations.py`](../rules/quant/scripts/smallrna_representations.py) | `smallrna/.tests/test_smallrna_representations.py` |
+| The DE analysis's step: `isomir_usage` or `canonical_usage` of the object's default layer written to a file, with the object's MD5 and the layer in `uns['source']` (#566, [differential expression](differential-expression.md#isomir-and-usage-models)) | [`analysis/scripts/representation.py`](../analysis/scripts/representation.py) (rule `smallrna_representation`) | `smallrna/analysis/.tests/test_representation.py` |
 
 The module imports the object's validator (`smallrna_mudata.py`) and the layer rules (`mirgff3.py`), so a representation
 cannot count other rows than the object's layers do. It builds a representation in memory from a valid object; writing
-one to a file on request comes with its CLI and rule (#578).
+one to a file on request comes with its CLI and rule (#578). The DE analysis's step (above) writes the two it reads.
 
 ## The universe
 
@@ -116,8 +117,8 @@ A `mudata.MuData` over the object's samples:
 Nothing else is stored: no provenance block (as for the object), and no fractions. When the format was chosen, a
 representation written with mudata 0.4.1 was read in R with `read_h5mu_modality(path, 'components')` and
 `read_h5mu_modality(path, 'parents')` of [`common/scripts/read_h5mu.R`](../../common/scripts/read_h5mu.R), and its
-`uns` with `rhdf5::h5read(path, '/uns')`. The tests write it and read it back in Python only; an R test comes with the
-rule that writes representations.
+`uns` with `rhdf5::h5read(path, '/uns')`. The tests here write it and read it back in Python; the DE engine reads
+representations in this format in R (`de_object.R`, tested in `smallrna/analysis/.tests/test_de_usage.py`).
 
 ## Limits
 

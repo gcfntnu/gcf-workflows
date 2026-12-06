@@ -105,6 +105,8 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
+| `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
+| `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
 | `method` | `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2` |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
@@ -129,7 +131,10 @@ A workflow's engine documents which keys it supports, and stops on any other.
   Until a later version defines that, the engine stops on such a formula.
 - **Library size** belongs to what a workflow counts, not to a key.
   In smallrna it is a sample's total in the counted miRNA matrix, before filtering
-  ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)).
+  ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)), for every `type`.
+- **`type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is planned, as
+  `feature` would be (below); in smallrna a `usage` model's results go to a folder of their own
+  ([isomir and usage models](../smallrna/docs/differential-expression.md#isomir-and-usage-models)).
 
 ## From a model to its engine
 
@@ -153,7 +158,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 - **Quote levels that YAML would read as something else,** such as `ref_level: "no"` (YAML reads `no` as false) or
   `ref_level: "010"` (YAML reads `010` as 8).
 - **When errors appear.** `get_models()` and `model_args()` stop with a message when Snakemake plans an analysis
-  call, as does any key that selects a rule's inputs, such as `feature`.
+  call, as does any key that selects a rule's inputs, such as `feature`, `type` or `composition`.
   Everything else is the engine's to check, when its job runs.
 
 ## The engine
