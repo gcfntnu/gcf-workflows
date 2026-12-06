@@ -28,7 +28,7 @@ Routes and their sources (`quant/<route>/`):
   each sample's classes are the route's `class_counts.tsv`; the parser checks that. Reads without a feature, without
   a usable alignment or without an alignment are unassigned. With native spike-ins the baseline holds the spike-in
   reads the bowtie filter removed before the route: they are its `spike-in` class, by length from the filter's
-  alignments (filter_spikeins, #649).
+  alignments (filter_spikeins, #649). So for every route that reads the filter's reads (FILTER_SPIKEIN_ROUTES, #651).
 - biocore_htseq: `<sample>/isomir.tsv` (miRBase miRNAs) and, where the route writes them (#503), `<sample>/ncrna.tsv`,
   each sequence's reads divided between the distinct types of its features, as the earlier pipeline's class totals.
   A read can be in both (the pipeline's split per alignment record), so its unassigned reads are those of sequences
@@ -36,7 +36,8 @@ Routes and their sources (`quant/<route>/`):
 
 Common classes (CLASSES) and states per route (STATES): `reported`; `lumped` into a coarser class the route reports
 instead (miRge3's `ncrna others`, TEsmall's structural RNA and gene exons); `totals only` (TEsmall's structural RNA by
-type); `not reported`; `not available` (a route's file missing, e.g. TEsmall's rRNA BAM). A native class the mapping does not know becomes `unmapped`, with its name kept.
+type); FILTER_SPIKEIN_STATE (`other` of a route that reports none, holding only the filter's spike-in reads, #651);
+`not reported`; `not available` (a route's file missing, e.g. TEsmall's rRNA BAM). A native class the mapping does not know becomes `unmapped`, with its name kept.
 
 Baseline: each sample's filtered reads by length, from miRge3's tables or else the filtered FASTQ; `unassigned` is the
 baseline minus the reads a route assigned. Shares are of the baseline's reads.
@@ -53,6 +54,7 @@ import adapters
 # the official routes' own code (adapters puts the route scripts on the path): biocore 2.0's share rule and UNITAS's
 # class precedence, so the classes here are their objects'
 import biocore_tables
+import project_files  # the command that remakes the spike-in filter's files
 import unitas_mirgff3
 import unitas_ncrna
 
@@ -514,6 +516,7 @@ def keyed_table(path):
 
 def biocore_htseq(quant, samples, skip=frozenset()):
     out = Counts()
+    out.ncrna_tables = False  # written for human only (#503): miRNA only without them
     for sample in samples:
         folder = Path(quant) / 'biocore_htseq' / sample
         assigned = {}
@@ -523,6 +526,7 @@ def biocore_htseq(quant, samples, skip=frozenset()):
             out.add(sample, 'miRBase miRNA', len(sequence), reads)
             assigned[sequence] = reads
         if (folder / 'ncrna.tsv').is_file():
+            out.ncrna_tables = True  # its classes' states, also where no read is in them (#654 review)
             for sequence, (names, reads) in keyed_table(folder / 'ncrna.tsv').items():
                 if sequence in skip:
                     continue
@@ -629,8 +633,12 @@ def baseline(quant, samples, tables=None, fastq=None):
 
 # Routes that read the bowtie spike-in filter's reads also with native spike-ins (filter.spikein.quantifier: native),
 # where the baseline holds the spike-in reads (miRge3 and the filtered FASTQ then read the trimmed reads, project_files):
-# their spike-in reads are the filter's (#574). biocore 2.0 only (#649); the benchmark's own routes: #651.
-FILTER_SPIKEIN_ROUTES = ('biocore',)
+# their spike-in reads are the filter's (#574). Every route but UNITAS and miRge3 (project_files.route_reads, the
+# benchmark's get_filtered_fastq): biocore 2.0 (#649) and the benchmark's own routes (#651).
+FILTER_SPIKEIN_ROUTES = ('biocore', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
+# The state of the `other` class of such a route that reports no `other` class itself (TEsmall, tiny-count,
+# nf-core/smrnaseq, biocore_miraligner, biocore_htseq without ncRNA tables): the filter's spike-in reads are all it holds.
+FILTER_SPIKEIN_STATE = "spike-ins only (the spike-in filter's)"
 
 
 def filter_spikeins(quant, samples):
@@ -640,13 +648,14 @@ def filter_spikeins(quant, samples):
     input of biocore 2.0's object, so the freshness check covers it; the alignments are bound to it by that count)."""
     folder = Path(quant).parent / 'filter' / 'spikein'
     matrix = folder / 'spikein_counts.tsv'
+    if not matrix.is_file():  # made for biocore 2.0's object; a project without it makes it only when asked (#654 review)
+        raise ValueError('{}: missing; run `{}` in the project'.format(matrix, project_files.NATIVE_PREFILTER))
     recorded = adapters.read_matrix(matrix, '\t')
     out = {}
     for sample in samples:
         path = folder / 'bowtie' / '{}.hits'.format(sample)
-        if not path.is_file():
-            raise ValueError('{}: missing (temporary in the workflow); run `snakemake --notemp {}` in the project'.format(
-                path, path.relative_to(Path(quant).parents[3])))
+        if not path.is_file():  # remade with the counts: kept counts alone would rebuild without them (#654 review)
+            raise ValueError('{}: missing (temporary in the workflow); run `{}` in the project'.format(path, project_files.NATIVE_PREFILTER))
         seen, lengths = set(), collections.Counter()
         with open(path) as fh:
             for line in fh:
@@ -678,15 +687,18 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
         except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
     routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts] if native_spikeins else []
+    filtered = []  # the routes given the filter's spike-in reads
     if routes:
         try:
             spikeins = filter_spikeins(quant, samples)
         except (OSError, ValueError, IndexError, KeyError, csv.Error) as e:  # their spike-in reads would look unassigned
             spikeins = None
             notes.append('spike-in filter: not read ({}: {}); no unassigned reads for {}'.format(type(e).__name__, e, ', '.join(routes)))
-            for method in routes:
-                counts[method].unavailable['unassigned'] = 'not available (the spike-in filter\'s reads not read)'
-        for method in routes if spikeins else ():
+            for method in routes:  # its `other` class would lack them too (#654 review); its own rows stay in classes.tsv
+                for cls in ('unassigned', common(unitas_ncrna.SPIKEIN)):
+                    counts[method].unavailable[cls] = 'not available (the spike-in filter\'s reads not read)'
+        filtered = routes if spikeins else []
+        for method in filtered:
             for sample in samples:
                 for length, reads in spikeins[sample].items():
                     counts[method].add(sample, unitas_ncrna.SPIKEIN, length, reads)
@@ -706,7 +718,7 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
                     if left > 1e-9:
                         rows.append((method, sample, 'unassigned', 'unassigned', length, left))
         known = STATES[method]
-        if method == 'biocore_htseq' and not any(n not in ('miRBase miRNA',) for s in samples for n, _ in c.classes[s]):
+        if method == 'biocore_htseq' and not c.ncrna_tables:  # from the files, not from the classes found (#654 review)
             known = {'miRNA': 'reported'}  # no ncRNA tables (#503: human only)
         for cls in CLASSES:
             if cls in c.unavailable:
@@ -717,6 +729,8 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
                 state = 'reported' if any(common(n) == 'unmapped' for s in samples for n, _ in c.classes[s]) else 'not reported'
             else:
                 state = known.get(cls, 'not reported')
+                if cls == common(unitas_ncrna.SPIKEIN) and method in filtered and state == 'not reported':
+                    state = FILTER_SPIKEIN_STATE
             states.append((method, cls, state))
     notes.append('baseline: ' + source)
     return rows, states, counts, base, notes
@@ -930,7 +944,8 @@ def report_lines(rows, states, base, methods, samples, notes, plot_name=None):
              'classes: the median share of each sample\'s filtered reads, %. `n/r`: the route has no such class; `lumped`: '
              'it counts these reads in a coarser class (miRge3\'s `ncrna others`, TEsmall\'s structural RNA and gene exons); `n/a`: '
              'a file the route writes is missing; '
-             '`†`: TEsmall\'s structural RNA by type, totals without lengths, part of its lumped class. Classes come from each '
+             '`†`: TEsmall\'s structural RNA by type, totals without lengths, part of its lumped class; `‡`: only the spike-in '
+             'reads the bowtie filter removed before the route, with native spike-ins. Classes come from each '
              "route's own references and precedence, so shares partly reflect those. Every row by sample and length is in "
              '`classes.tsv`, the states in `class_states.tsv`.', '']
     if base is None:
@@ -950,7 +965,8 @@ def report_lines(rows, states, base, methods, samples, notes, plot_name=None):
                 cells.append('lumped')
             else:
                 value = share.get(m, {}).get(cls)
-                cells.append(('{:.2f}'.format(value) if value is not None else '0') + ('†' if s.startswith('totals only') else ''))
+                mark = '†' if s.startswith('totals only') else '‡' if s == FILTER_SPIKEIN_STATE else ''
+                cells.append(('{:.2f}'.format(value) if value is not None else '0') + mark)
         lines.append('| {} | {} |'.format(cls, ' | '.join(cells)))
     lines += ['', 'Notes: ' + '; '.join(notes) + '.']
     if plot_name:

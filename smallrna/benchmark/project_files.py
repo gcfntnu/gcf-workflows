@@ -26,6 +26,10 @@ WORKFLOW_CONFIG = Path(__file__).resolve().parents[1] / 'smallrna.config'
 # runs only for the other methods, so the trimmed reads are the ones every selection leaves. The prefilter reads the
 # trimming route's reads, so with --notemp both remain.
 SPIKEIN_STAGE = 'spikein/bowtie'
+# With native spike-ins a project's run keeps neither the prefilter's reads nor its alignments (temporary): this remakes
+# both for every sample, and the filter's counts from them, also where the counts are left (#654 review). The benchmark's
+# routes read the reads, its class summary the alignments and counts (classes.filter_spikeins).
+NATIVE_PREFILTER = 'snakemake --notemp --forcerun spikein_bowtie {}/spikein/spikein_counts.tsv'.format(FILTER_DIR)
 TRIM_STAGES = ('cutadapt', 'fastp', 'fastq')
 
 # The passes of each trimming route (rules/filter/cutadapt.smk, cliptrim.smk), by the folder of the reads after them.
@@ -100,7 +104,8 @@ def route_reads(project, sample, fail=_raise):
     path = filtered / SPIKEIN_STAGE / name
     if not path.is_file():
         how = '`snakemake quant_all --notemp`' if quantifier == 'bowtie' else \
-            '`snakemake --notemp {}` (with native spike-ins only biocore 2.0 of the project\'s own routes reads them)'.format(path.relative_to(project))
+            '`{}` (every sample\'s prefilter reads, alignments and counts; with native spike-ins only biocore 2.0 of the ' \
+            'project\'s own routes reads the reads)'.format(NATIVE_PREFILTER)
         fail('no spike-in prefilter reads for {}: {}; run {} in the project'.format(sample, path, how))
     return path
 
