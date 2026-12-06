@@ -145,6 +145,13 @@ def load_dataset(path, mirbase_release=None):
         check_lookalikes(spec['synthetic'], path)
     if genome and spec['synthetic'].get('edited') is not None:
         check_edited(spec['synthetic'], path)
+    if spec['kind'] == 'synthetic' and 'usage' in spec['synthetic']:   # #567
+        if not genome:
+            fail('{}: synthetic.usage is for the genome-wide synthetic dataset (synthetic.mode: genome)'.format(path))
+        try:
+            synthetic_genome.usage_settings(spec['synthetic']['usage'])
+        except ValueError as error:
+            fail('{}: {}'.format(path, error))
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -676,7 +683,7 @@ def check_lookalikes(syn, path):
 # synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review).
 # test_synthetic_genome checks that an evaluation writes no other name there.
 WRITTEN = {'dataset.yaml', 'config.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv',
-           'edited_sites.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
+           'edited_sites.tsv', 'usage.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
            'common.tsv', 'unitas_names.tsv', 'isomirs.tsv', 'per_mirna.tsv', 'per_sequence.tsv', 'filter_stages.tsv', 'other_rna.tsv',
            'agreement.tsv', 'knockout.tsv', 'de', 'depth', 'imbalance'}
 
@@ -875,7 +882,7 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)
     synthetic_genome.write_table(bench / 'samples.tsv', synthetic_genome.SAMPLE_COLUMNS, samples)
     synthetic_genome.write_table(bench / 'mirnas.tsv', synthetic_genome.MIRNA_COLUMNS, mirnas)
-    for name, (columns, rows) in tables.items():   # lookalikes.tsv (#550)
+    for name, (columns, rows) in tables.items():   # lookalikes.tsv and edited_sites.tsv (#550), usage.tsv (#567)
         synthetic_genome.write_table(bench / name, columns, rows)
     mixed = [s for s in samples if s[1] == 'mixed']
     return ('{}: {} mixed samples ({:,} reads on average), {} probe samples, {} truth miRNAs; {}, then `benchmark.py evaluate '

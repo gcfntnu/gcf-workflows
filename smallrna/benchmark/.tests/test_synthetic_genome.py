@@ -322,12 +322,12 @@ def test_loader_and_fill_for_genome_mode(tmp_path):
     assert fill.fill(spec, tmp_path, log=lambda *_: None, fetch=fetch) == 0      # a second fill skips every file
 
 
-def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=(), lookalikes=None, edited=None):
+def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=False, extra=(), lookalikes=None, edited=None, usage=None):
     """A prepared genome-wide synthetic project whose method tinyrna counts every read on its miRNA; with `declared`, the
     dataset's `de:`; `methods`, the dataset's methods, whose outputs other than tinyrna's the caller writes; with_decoys,
     DECOYS on fake sources filled in place (#412 PR 2); `lookalikes`, the declaration's (#550), with the sources' planted
-    look-alike; `edited`, the declaration's `synthetic.edited` (#550), its site table the first A in each fake mature's seed.
-    (project, the benchmark.py command)."""
+    look-alike; `edited`, the declaration's `synthetic.edited` (#550), its site table the first A in each fake mature's seed;
+    `usage`, the declaration's `synthetic.usage` (#567). (project, the benchmark.py command)."""
     ext = tmp_path / 'ext'
     files, matures = fake_mirbase(ext / 'benchmark/smallrna/syn_genome/mirbase/23.1')
     spec = {'name': 'syn_genome', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'Bioo Scientific NEXTflex Small RNA-Seq Kit v4',
@@ -337,6 +337,8 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
                         'gff': {'url': 'u', 'sha256': 'c' * 64}}}
     if declared is not None:
         spec['de'] = declared
+    if usage:
+        spec['synthetic']['usage'] = copy.deepcopy(usage)
     if with_decoys:
         spec['synthetic']['decoys'] = copy.deepcopy(DECOYS)
         if lookalikes:
@@ -1480,6 +1482,173 @@ def test_site_mirnas_the_draw_left_out_join_as_extra_truth_mirnas(tmp_path, mirb
     assert samples1[:len(samples0)] == [s[:5] + (s[5] + sum(t[5] for t in truth1 if t[0] == s[0] and t[3] in free),) + s[6:] for s in samples0]
     states = {(r[0], r[4]) for r in extra['edited_sites.tsv'][1]}
     assert {(r, 'extra, probe') for r in free} <= states and ('', 'left out: not drawn and not addable') in states
+
+
+# Differential isomiR usage (#567)
+USAGE = {'fraction': 0.3, 'log_odds': [1.1, 1.6], 'precision': 50, 'min_share': 0.03}
+
+
+def usage_design(files, usage=USAGE, mirnas=80):
+    """(universe, chosen, loadings, Reads, Usage) as generate draws them, on a fake miRBase of more miRNAs than SPEC's."""
+    spec = dict(copy.deepcopy(SPEC), mirnas=mirnas, usage=usage)
+    rng = np.random.default_rng(spec['seed'])
+    u = sg.Universe(*files, 'hsa-')
+    chosen, base, _, _ = sg.choose(u, spec, rng)
+    _, loadings = sg.structure(chosen, base, u, spec, spec['groups'], rng)
+    reads = sg.Reads(u, chosen, spec, np.random.default_rng(np.random.SeedSequence(spec['seed'], spawn_key=(4,))))
+    return u, chosen, loadings, reads, sg.Usage(usage, chosen, reads, spec['seed'])
+
+
+def test_usage_changes_one_class_odds_independently_of_the_abundance_design(tmp_path):
+    """#567: a share `fraction` of the truth miRNAs, drawn apart from the group design's changes (all four categories
+    occur), change one class's odds in the second group by exp(delta): a class other than the largest with a share of at
+    least min_share; the other classes keep their ratios; the other miRNAs keep their shares. usage.tsv's rows are the
+    draws; the design does not depend on the precision; too few miRNAs with an eligible class stop."""
+    files, _ = fake_mirbase(tmp_path / 'mirbase', n=120)
+    u, chosen, loadings, reads, usage = usage_design(files)
+    assert len(usage.changed) == round(USAGE['fraction'] * len(chosen)) == 24
+    for r in chosen:
+        a, b = usage.a[r], usage.b[r]
+        assert a is reads.shares[r] and b.sum() == pytest.approx(1) and set(np.nonzero(b)[0]) == set(np.nonzero(a)[0])
+        if r not in usage.changed:
+            assert np.array_equal(a, b)
+            continue
+        k, delta = usage.changed[r]
+        assert abs(delta) in USAGE['log_odds'] and a[k] >= USAGE['min_share'] and k != int(np.argmax(a))
+        assert (b[k] / (1 - b[k])) / (a[k] / (1 - a[k])) == pytest.approx(math.exp(delta), rel=1e-9)
+        others = [b[c] / a[c] for c in np.nonzero(a)[0] if c != k]
+        assert others and all(v == pytest.approx(others[0], rel=1e-9) for v in others)
+    assert {d > 0 for _, d in usage.changed.values()} == {True, False}
+    rows = [dict(zip(sg.USAGE_COLUMNS, row)) for row in usage.table({r: m['name'] for r, m in u.mirnas.items()}, loadings, ['control', 'case'])]
+    assert sorted(row['mature_id'] for row in rows) == sorted(chosen)
+    categories = collections.Counter(row['category'] for row in rows)
+    assert set(categories) == {'neither', 'abundance', 'usage', 'both'} and categories['usage'] + categories['both'] == 24
+    for row in rows:
+        r = row['mature_id']
+        assert row['log2fc'] == loadings[r][0] and row['usage'] == int(r in usage.changed) and row['precision'] == 50
+        assert row['category'] == {(0, 0): 'neither', (1, 0): 'abundance', (0, 1): 'usage', (1, 1): 'both'}[(int(row['log2fc'] != 0), row['usage'])]
+        assert (row['class'], row['log_odds']) == ((sg.READ_CLASSES[usage.changed[r][0]], usage.changed[r][1]) if row['usage'] else ('', 0.0))
+        assert (row['group_a'], row['group_b']) == ('control', 'case')
+        for c, (sa, sb) in zip(sg.READ_CLASSES, zip(usage.a[r], usage.b[r])):
+            assert row['share_a_' + c] == pytest.approx(sa, rel=1e-5) and row['share_b_' + c] == pytest.approx(sb, rel=1e-5)
+    # a scenario that changes the precision keeps the design (another stream); fraction 0 changes none
+    assert usage_design(files, dict(USAGE, precision=500))[4].changed == usage.changed
+    assert usage_design(files, dict(USAGE, fraction=0))[4].changed == {}
+    with pytest.raises(ValueError, match='fewer than the 24 that fraction 0.3 asks for'):
+        usage_design(files, dict(USAGE, min_share=0.5))
+
+
+def test_per_sample_shares_vary_around_the_group_shares_with_the_declared_precision(tmp_path):
+    """#567: a mixed sample's class shares are Dirichlet around its group's mean shares: over many draws their mean is
+    the group's shares and their variance share (1 - share) / (precision + 1); a class the miRNA lacks stays empty."""
+    files, _ = fake_mirbase(tmp_path / 'mirbase', n=120)
+    _, chosen, _, _, usage = usage_design(files, dict(USAGE, precision=30))
+    picked = sorted(usage.changed)[:4] + [r for r in chosen if r not in usage.changed][:4]
+    ratios = []
+    for r in picked:
+        for second, mean in ((False, usage.a[r]), (True, usage.b[r])):
+            draws = np.array([usage.draw(r, second) for _ in range(3000)])
+            assert np.allclose(draws.sum(axis=1), 1) and not draws[:, mean == 0].any()
+            assert np.allclose(draws.mean(axis=0), mean, atol=0.008)
+            for c in np.nonzero(mean >= 0.02)[0]:
+                ratios.append(draws[:, c].var() / (mean[c] * (1 - mean[c]) / 31))
+    assert len(ratios) > 20 and 0.9 < float(np.mean(ratios)) < 1.1 and 0.75 < min(ratios) and max(ratios) < 1.3
+
+
+def test_usage_leaves_everything_but_the_mixed_samples_class_splits_as_it_was(tmp_path, mirbase, monkeypatch):
+    """#567: with `usage`, the miRNAs, samples, probe samples (FASTQ record for record), the extra site miRNAs' reads per
+    class, the random reads, decoys and look-alikes (their records too) and every miRNA's total in each mixed sample are
+    the same; only the drawn truth miRNAs' class splits in the mixed samples change, each sample's drawn around its
+    group's shares (Usage.draw), and usage.tsv is written. Without `usage` the output is the one before #567 (shown at
+    the change by generating with both)."""
+    files, matures = mirbase
+    _, _, mirnas0, _ = generate(tmp_path / 'plain', files)
+    chosen = {m[0] for m in mirnas0 if float(m[MIRNA_INDEX['base_per_million']]) > 0}
+    carriers = {m[0] for m in mirnas0 if 'carrier' in m[MIRNA_INDEX['probe_classes']]}
+    u = sg.Universe(*files, 'hsa-')
+    free = [r for r in u.annotated() if r not in chosen | carriers and not u.near[r] and 'A' in u.mirnas[r]['sequence'][1:8]][:2]
+    sites = a_sites(mirnas0, matures, 2) + [(r, u.mirnas[r]['name'], u.mirnas[r]['sequence'].index('A', 1) + 1, u.mirnas[r]['sequence']) for r in free]
+    sources = fake_decoy_sources(tmp_path / 'src', matures, lookalikes=True)
+    spec0 = lookalike_spec()
+    spec0['edited'] = {'sites': 'sites.tsv', 'share': 0.3}
+    spec1 = dict(copy.deepcopy(spec0), usage=dict(USAGE, fraction=0.25))
+    calls = []
+    draw = sg.Usage.draw
+    monkeypatch.setattr(sg.Usage, 'draw', lambda self, r, second: calls.append((r, second)) or draw(self, r, second))
+    runs = {}
+    for name, spec in (('without', spec0), ('with', spec1)):
+        out, tables = tmp_path / name, {}
+        truth, samples, mirnas = sg.generate(spec, *files, 'hsa-', ADAPTER, 4, lambda s: out / '{}_R1.fastq.gz'.format(s), sources, tables, sites)
+        runs[name] = (truth, samples, mirnas, tables, out)
+    (truth0, samples0, mirnas0, tables0, out0), (truth1, samples1, mirnas1, tables1, out1) = runs['without'], runs['with']
+    assert mirnas1 == mirnas0 and samples1 == samples0 and set(free) <= {m[0] for m in mirnas1}
+    assert 'usage.tsv' not in tables0 and {n: t for n, t in tables1.items() if n != 'usage.tsv'} == tables0
+    mixed = [s[0] for s in samples0 if s[1] == 'mixed']
+    groups = {s[0]: s[2] for s in samples0}
+    n = len(chosen)   # a draw per mixed sample (in order) and drawn truth miRNA, around the second group's shares in the case samples
+    assert len(calls) == len(mixed) * n and all({r for r, _ in calls[i * n:(i + 1) * n]} == chosen and
+                                                {second for _, second in calls[i * n:(i + 1) * n]} == {groups[s] == 'case'} for i, s in enumerate(mixed))
+    for sample, *_ in samples0:
+        if sample not in mixed:   # every other sample as it was, record for record
+            assert [t for t in truth1 if t[0] == sample] == [t for t in truth0 if t[0] == sample] and \
+                fastq_records(out1, sample) == fastq_records(out0, sample), sample
+    total = lambda truth, key: collections.Counter({k: 0 for k in map(key, truth)}) + collections.Counter(
+        {k: sum(t[5] for t in truth if key(t) == k) for k in {key(t) for t in truth}})
+    in_mixed = lambda truth: [t for t in truth if t[0] in mixed]
+    assert total(in_mixed(truth1), lambda t: (t[0], t[3])) == total(in_mixed(truth0), lambda t: (t[0], t[3]))
+    by_class = lambda t: (t[0], t[3], 'canonical' if t[1] == 'edited' else t[1])
+    assert total([t for t in in_mixed(truth1) if t[3] in free], by_class) == total([t for t in in_mixed(truth0) if t[3] in free], by_class)
+    assert total([t for t in in_mixed(truth1) if t[3] in chosen], by_class) != total([t for t in in_mixed(truth0) if t[3] in chosen], by_class)
+    other = lambda truth: [t for t in in_mixed(truth) if not t[3]]   # random reads, decoys and look-alikes
+    assert other(truth1) == other(truth0) and any(t[1] == 'random' for t in other(truth0)) and any(t[7] == 'lookalike' for t in other(truth0))
+    for sample in mixed:   # the decoys' and look-alikes' records, before the extra miRNAs' reads, are the same
+        extras = sum(t[5] for t in truth0 if t[0] == sample and t[3] in free)
+        decoy = sum(t[5] for t in other(truth0) if t[0] == sample and t[1] != 'random')
+        before, after = fastq_records(out0, sample), fastq_records(out1, sample)
+        assert len(before) == len(after) and after[len(after) - extras - decoy:len(after) - extras] == before[len(before) - extras - decoy:len(before) - extras]
+    columns, rows = tables1['usage.tsv']
+    assert columns == sg.USAGE_COLUMNS and sorted(row[0] for row in rows) == sorted(chosen)   # the drawn truth miRNAs, no extra
+    assert collections.Counter(row[3] for row in rows) == {1: 4, 0: len(chosen) - 4}
+
+
+def test_usage_declaration_is_checked_and_prepare_writes_its_truth(tmp_path):
+    """#567: bad `synthetic.usage` values stop the declaration's load (and the generator); the shipped scenario keeps its
+    base's design; `prepare` writes usage.tsv, a name the benchmark reserves."""
+    def load(usage, mode='genome'):
+        synthetic = dict(copy.deepcopy(SPEC), usage=usage, mode=mode)
+        spec = {'name': 'g', 'kind': 'synthetic', 'organism': 'homo_sapiens', 'libprepkit': 'k', 'adapter': ADAPTER, 'methods': ['tinyrna'],
+                'data': 'd', 'synthetic': synthetic, 'reference': 'r',
+                'mirbase': {'release': '23.1', 'url': 'u', 'sha256': 'a', 'hairpin': {'url': 'u', 'sha256': 'b'}, 'gff': {'url': 'u', 'sha256': 'c'}}}
+        path = tmp_path / 'd.yaml'
+        path.write_text(yaml.safe_dump(spec))
+        return benchmark.load_dataset(path)
+    assert load({'fraction': 0.1, 'log_odds': [1]})['synthetic']['usage'] == {'fraction': 0.1, 'log_odds': [1]}   # defaults at use
+    assert sg.usage_settings({'fraction': 0.1, 'log_odds': [1]}) == {'fraction': 0.1, 'log_odds': [1], 'precision': 300, 'min_share': 0.05}
+    good = {'fraction': 0.1, 'log_odds': [0.7, 1.1]}
+    for usage, message in ((None, 'synthetic.usage takes fraction and log_odds'), ({'log_odds': [1]}, 'synthetic.usage takes'),
+                           (dict(good, alpha=30), 'synthetic.usage takes'), (dict(good, fraction=1.5), 'usage.fraction must be a share'),
+                           (dict(good, fraction=-0.1), 'usage.fraction'), (dict(good, fraction=True), 'usage.fraction'),
+                           (dict(good, log_odds=[]), 'usage.log_odds must list'), (dict(good, log_odds=1.1), 'usage.log_odds'),
+                           (dict(good, log_odds=['big']), 'usage.log_odds'), (dict(good, log_odds=[0.7, 0]), 'usage.log_odds'),
+                           (dict(good, log_odds=[-1]), 'usage.log_odds'), (dict(good, precision=0), 'usage.precision must be a number above 0'),
+                           (dict(good, precision=-5), 'usage.precision'), (dict(good, precision=float('inf')), 'usage.precision'),
+                           (dict(good, precision='high'), 'usage.precision'), (dict(good, min_share=1), 'usage.min_share must be a share'),
+                           (dict(good, min_share=-0.1), 'usage.min_share')):
+        with pytest.raises(SystemExit, match=re.escape(message)):
+            load(usage)
+        with pytest.raises(ValueError, match=re.escape(message)):
+            sg.usage_settings(usage)
+    with pytest.raises(SystemExit, match='synthetic.usage is for the genome-wide synthetic dataset'):
+        load(good, mode='reduced')
+    base, scenario = (benchmark.load_dataset(BENCH / 'datasets/{}.yaml'.format(n)) for n in ('synthetic_hsa_genome', 'synthetic_hsa_genome_usage'))
+    assert scenario['synthetic']['usage'] == {'fraction': 0.15, 'log_odds': [0.7, 1.1, 1.6], 'precision': 300, 'min_share': 0.05}
+    assert {k: v for k, v in scenario['synthetic'].items() if k != 'usage'} == base['synthetic'] and 'usage' not in base['synthetic']
+    project, _ = genome_project(tmp_path / 'p', usage=dict(USAGE, fraction=0.25))
+    bench = project / 'benchmark'
+    rows = benchmark.read_tsv(bench / 'usage.tsv')
+    assert (bench / 'usage.tsv').read_text().split('\n', 1)[0] == '\t'.join(sg.USAGE_COLUMNS) and len(rows) == SPEC['mirnas']
+    assert sum(row['usage'] == '1' for row in rows) == 4 and yaml.safe_load((bench / 'dataset.yaml').read_text())['synthetic']['usage']['fraction'] == 0.25
+    assert {p.name for p in bench.iterdir()} <= benchmark.WRITTEN
 
 
 def fake_de_outputs(bench, folder, formula, rows, fit):
