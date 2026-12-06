@@ -116,13 +116,23 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
     # The other routes read the spike-in prefilter's reads whenever sets are listed, otherwise the trimming route's. With
     # native spike-ins the project's run leaves no prefilter reads: project_files names the production target that makes them.
     if case == 'native-spikeins':
+        # #654 review: the command remakes every sample's reads and alignments, also where the filter's counts are left
+        counts = tmp_path / project_files.FILTER_DIR / 'spikein/spikein_counts.tsv'
         for sample in samples:
             with pytest.raises(ValueError, match='no spike-in prefilter reads') as stop:
                 project_files.route_reads(tmp_path, sample)
-            target = re.search(r'`snakemake --notemp (\S+)`', str(stop.value)).group(1)
-            returncode, output = snakemake(tmp_path, '-n', target)
-            assert returncode == 0, output
-            assert target in {name for job in plan(output) for name in job['output']}, output
+            command = re.search(r'`(snakemake --notemp [^`]+)`', str(stop.value)).group(1)
+            assert command == project_files.NATIVE_PREFILTER
+            target = relative(tmp_path, tmp_path / project_files.FILTER_DIR / project_files.SPIKEIN_STAGE / '{}_R1.fastq'.format(sample))
+            for left in (False, True):
+                if left:  # a run that kept the counts and removed the temporary files
+                    for path in [counts] + [counts.parent / 'bowtie/{}.tsv'.format(s) for s in samples]:
+                        path.parent.mkdir(parents=True, exist_ok=True)
+                        path.touch()
+                returncode, output = snakemake(tmp_path, '-n', *shlex.split(command)[1:])
+                assert returncode == 0, output
+                outputs = {name for job in plan(output) for name in job['output']}
+                assert {target, relative(tmp_path, counts.parent / 'bowtie/{}.hits'.format(sample))} <= outputs, output
             (tmp_path / target).parent.mkdir(parents=True, exist_ok=True)
             (tmp_path / target).touch()  # made: the routes read it
             assert relative(tmp_path, project_files.route_reads(tmp_path, sample)) == target

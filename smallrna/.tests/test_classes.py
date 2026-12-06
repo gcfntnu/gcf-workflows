@@ -2,6 +2,7 @@
 in its own format, the common classes, the baseline and unassigned reads, the states and the report."""
 import csv
 import gzip
+import re
 import struct
 import sys
 from pathlib import Path
@@ -10,6 +11,7 @@ import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'benchmark'))
 import classes  # noqa: E402
+import project_files  # noqa: E402
 import unitas_fixture  # noqa: E402
 from test_unitas_ncrna import G, NCRNA  # noqa: E402
 
@@ -249,18 +251,19 @@ def test_biocore_takes_the_spikein_filters_reads_by_length_with_native_spikeins(
     good = matrix.read_text()
     for text, message in (('spikein\tS1\nERCC-00002\t3\n__ambiguous\t1\n', '3 reads, 4 in'),  # not this run's alignments
                           ('spikein\tS1\nERCC-00002\t' + '1' * (csv.field_size_limit() + 1) + '\n', 'field larger than field limit'),
-                          (None, 'spikein_counts.tsv: missing; run `snakemake --notemp data/tmp/smallrna/filter/spikein/spikein_counts.tsv`')):
+                          (None, 'spikein_counts.tsv: missing; run `{}`'.format(project_files.NATIVE_PREFILTER))):
         matrix.unlink()
         if text:
             write(matrix, text)
         rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
         assert any('spike-in filter: not read' in n and message in n for n in notes), notes
         assert not [row for row in rows if row[2] == 'unassigned' or row[3] == 'spike-in'] and ('miRNA', 22) in counts['biocore'].classes['S1']
-        assert dict(((m, c), s) for m, c, s in states)[('biocore', 'unassigned')].startswith('not available')
+        state = dict(((m, c), s) for m, c, s in states)  # `other` lacks the filter's reads too (#654 review)
+        assert state[('biocore', 'unassigned')].startswith('not available') and state[('biocore', 'other')].startswith('not available')
     write(matrix, good)
     (filtered / 'bowtie/S1.hits').unlink()  # temporary in the workflow: made again by naming it
     rows, states, counts, base, notes = classes.summarize(quant, ['biocore'], ['S1'], {'S1': fastq}, native)
-    assert any('S1.hits: missing' in n and '`snakemake --notemp data/tmp/smallrna/filter/spikein/bowtie/S1.hits`' in n for n in notes), notes
+    assert any('S1.hits: missing' in n and '`{}`'.format(project_files.NATIVE_PREFILTER) in n for n in notes), notes
 
 
 @pytest.mark.parametrize('quantifier', ['native', 'bowtie'])
@@ -295,14 +298,24 @@ def test_the_benchmarks_routes_take_the_spikein_filters_reads_with_native_spikei
     assert {state[(r, 'other')] for r in routes} == {classes.FILTER_SPIKEIN_STATE}
     table = classes.report_lines(rows, states, base, routes, ['S1'], notes)
     assert '| other | 16.67‡ | 16.67‡ |' in table and not any(row.startswith('| tRNA |') for row in table), table
+    # ncRNA tables without a read in them: biocore_htseq reports those classes, at 0, and its own `other` (#654 review)
+    write(quant / 'biocore_htseq/S1/ncrna.tsv', 'feature\tcount\n')
+    rows, states, counts, base, notes = classes.summarize(quant, routes, ['S1'], {'S1': fastq}, native)
+    state = dict(((m, c), s) for m, c, s in states)
+    assert state[('biocore_htseq', 'tRNA')] == 'reported' and state[('biocore_htseq', 'other')] == 'reported'
+    assert ('biocore_htseq', 'S1', 'other', 'spike-in', 24, 2) in rows and state[('tinyrna', 'other')] == classes.FILTER_SPIKEIN_STATE
+    (tmp_path / 'data/tmp/smallrna/filter/spikein/bowtie/S1.hits').unlink()  # the filter's reads not read: `other` n/a
+    rows, states, counts, base, notes = classes.summarize(quant, routes, ['S1'], {'S1': fastq}, native)
+    state = dict(((m, c), s) for m, c, s in states)
+    assert {state[(r, c)][:13] for r in routes for c in ('other', 'unassigned')} == {'not available'}
+    assert ('tinyrna', 'S1', 'miRNA', 'miRNA', 22, 10) in rows
 
 
 def test_a_native_project_without_prefilter_reads_asks_for_the_filters_counts(tmp_path):
     """#654 review: with native spike-ins the prefilter's reads are made only when asked for; the command that makes them
     also makes the filter's counts, which give the benchmark's routes their spike-in reads."""
-    import project_files
     write(tmp_path / 'config.yaml', 'filter:\n  spikein:\n    ref: ercc\n    quantifier: native\n')
-    with pytest.raises(ValueError, match='run `snakemake --notemp data/tmp/smallrna/filter/spikein/spikein_counts.tsv`'):
+    with pytest.raises(ValueError, match=re.escape('run `{}`'.format(project_files.NATIVE_PREFILTER))):
         project_files.route_reads(tmp_path, 'S1', fail=lambda message: (_ for _ in ()).throw(ValueError(message)))
 
 

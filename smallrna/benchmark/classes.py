@@ -54,6 +54,7 @@ import adapters
 # the official routes' own code (adapters puts the route scripts on the path): biocore 2.0's share rule and UNITAS's
 # class precedence, so the classes here are their objects'
 import biocore_tables
+import project_files  # the command that remakes the spike-in filter's files
 import unitas_mirgff3
 import unitas_ncrna
 
@@ -485,6 +486,7 @@ def keyed_table(path):
 
 def biocore_htseq(quant, samples, skip=frozenset()):
     out = Counts()
+    out.ncrna_tables = False  # written for human only (#503): miRNA only without them
     for sample in samples:
         folder = Path(quant) / 'biocore_htseq' / sample
         assigned = {}
@@ -494,6 +496,7 @@ def biocore_htseq(quant, samples, skip=frozenset()):
             out.add(sample, 'miRBase miRNA', len(sequence), reads)
             assigned[sequence] = reads
         if (folder / 'ncrna.tsv').is_file():
+            out.ncrna_tables = True  # its classes' states, also where no read is in them (#654 review)
             for sequence, (names, reads) in keyed_table(folder / 'ncrna.tsv').items():
                 if sequence in skip:
                     continue
@@ -616,15 +619,13 @@ def filter_spikeins(quant, samples):
     folder = Path(quant).parent / 'filter' / 'spikein'
     matrix = folder / 'spikein_counts.tsv'
     if not matrix.is_file():  # made for biocore 2.0's object; a project without it makes it only when asked (#654 review)
-        raise ValueError('{}: missing; run `snakemake --notemp {}` in the project (it keeps the alignments, temporary in the '
-                         'workflow)'.format(matrix, matrix.relative_to(Path(quant).parents[3])))
+        raise ValueError('{}: missing; run `{}` in the project'.format(matrix, project_files.NATIVE_PREFILTER))
     recorded = adapters.read_matrix(matrix, '\t')
     out = {}
     for sample in samples:
         path = folder / 'bowtie' / '{}.hits'.format(sample)
-        if not path.is_file():
-            raise ValueError('{}: missing (temporary in the workflow); run `snakemake --notemp {}` in the project'.format(
-                path, path.relative_to(Path(quant).parents[3])))
+        if not path.is_file():  # remade with the counts: kept counts alone would rebuild without them (#654 review)
+            raise ValueError('{}: missing (temporary in the workflow); run `{}` in the project'.format(path, project_files.NATIVE_PREFILTER))
         seen, lengths = set(), collections.Counter()
         with open(path) as fh:
             for line in fh:
@@ -655,7 +656,6 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
             counts[method] = mirge3(quant, samples, tables) if method == 'mirge3' else PARSERS[method](quant, samples)
         except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
-    own = {m: {n for s in samples for n, _ in c.classes[s]} for m, c in counts.items()}  # the routes' own classes
     routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts] if native_spikeins else []
     filtered = []  # the routes given the filter's spike-in reads
     if routes:
@@ -664,8 +664,9 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
         except (OSError, ValueError, IndexError, KeyError, csv.Error) as e:  # their spike-in reads would look unassigned
             spikeins = None
             notes.append('spike-in filter: not read ({}: {}); no unassigned reads for {}'.format(type(e).__name__, e, ', '.join(routes)))
-            for method in routes:
-                counts[method].unavailable['unassigned'] = 'not available (the spike-in filter\'s reads not read)'
+            for method in routes:  # its `other` class would lack them too (#654 review); its own rows stay in classes.tsv
+                for cls in ('unassigned', common(unitas_ncrna.SPIKEIN)):
+                    counts[method].unavailable[cls] = 'not available (the spike-in filter\'s reads not read)'
         filtered = routes if spikeins else []
         for method in filtered:
             for sample in samples:
@@ -687,7 +688,7 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
                     if left > 1e-9:
                         rows.append((method, sample, 'unassigned', 'unassigned', length, left))
         known = STATES[method]
-        if method == 'biocore_htseq' and own[method] <= {'miRBase miRNA'}:  # before the filter's spike-ins (#654 review)
+        if method == 'biocore_htseq' and not c.ncrna_tables:  # from the files, not from the classes found (#654 review)
             known = {'miRNA': 'reported'}  # no ncRNA tables (#503: human only)
         for cls in CLASSES:
             if cls in c.unavailable:
