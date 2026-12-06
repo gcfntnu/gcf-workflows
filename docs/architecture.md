@@ -69,7 +69,7 @@ Each stage is a file `rules/<stage>.smk`, which includes rule files from `rules/
 | filter | Merging, subsampling, trimming and contaminant filtering of FASTQs | `FILTER_INTERIM` |
 | align | Alignment to a reference | `ALIGN_INTERIM` |
 | quant | Quantification (expression, taxonomy, single-cell counts) | `QUANT_INTERIM` |
-| analysis | Downstream analysis (exploratory, differential, clustering) | `ANALYSIS_INTERIM` |
+| analysis | Downstream analysis rules a workflow includes (exploratory, differential, clustering); independent analyses are entry files of their own ([terms](analysis-architecture.md#service-levels-and-terms)) | `ANALYSIS_INTERIM` |
 | qc | Workflow-specific QC metrics | `QC_INTERIM` |
 | bfq | Collect delivery products into `BFQ_INTERIM` and append them to `BFQ_ALL` | `BFQ_INTERIM` |
 | gcfdb / reference_db | Select and include the reference getters the workflow needs | under `EXT_DIR` |
@@ -128,7 +128,7 @@ Where to look first for a change, and which tests cover it.
 | Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/test_langmead_release.py`, `metagenome/.tests/test_bracken_database.py` ([gcfdb/README.md](../gcfdb/README.md)) |
 | Reporting and provenance | `postprocess.smk`, `misc/multiqc/` | `misc/multiqc/.tests/` ([misc/multiqc/README.md](../misc/multiqc/README.md)) |
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
-| Statistical models and analyses (Level 3) | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/.tests/test_de.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
+| Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/.tests/test_de.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
 | singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py` (the R reader in `test_anndata_r.py`), dry run |

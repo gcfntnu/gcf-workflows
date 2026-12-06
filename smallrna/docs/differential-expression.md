@@ -1,6 +1,6 @@
 # Differential expression of miRNAs
 
-A Level 3 analysis ([statistical models](../../docs/models.md)): one result per model, run as its own Snakemake call
+An independent analysis ([statistical models](../../docs/models.md)): one result per model, run as its own Snakemake call
 after production. Production never includes it.
 
 - Entry: [`analysis/de.smk`](../analysis/de.smk); defaults: [`analysis/de.defaults.yaml`](../analysis/de.defaults.yaml);

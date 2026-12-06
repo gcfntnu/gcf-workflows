@@ -254,7 +254,7 @@ There is no complete schema validation of the configuration.
 
 ## Statistical models
 
-`models:` and `models_file:` configure the statistical models of Level 3 analyses ([models.md](models.md)).
+`models:` and `models_file:` configure the statistical models of independent analyses ([models.md](models.md)).
 Analysis entry files (`<workflow>/analysis/<name>.smk`) read them, and a model name in both `models:` and the models
 file is an error when an analysis call is planned.
 Production does not include entry files; microbiome's older analysis rules, part of its production, still read
