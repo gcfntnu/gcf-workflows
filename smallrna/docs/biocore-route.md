@@ -23,6 +23,7 @@ delivery still comes from UNITAS.
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
+| `biocore_lengths` | project | [biocore_lengths.py](../rules/quant/scripts/biocore_lengths.py) (`default`) | The reads of each class row and misc ncRNA family by read length, with the same shares, for the object's `lengths` modality (#666) |
 | `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
 
 The reads are the filtered reads every step reads.
