@@ -43,6 +43,8 @@ rule mirna_loci:
     params:
         script = src_gcf('scripts/mirna_loci.py'),
         assembly = MIRNA_LOCI_GENOME[0]
+    benchmark:
+        join(QUANT_BENCHMARKS, 'mirna_loci_{route}.tsv')
     wildcard_constraints:
         route = 'unitas|biocore'
     container:

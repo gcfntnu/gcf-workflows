@@ -221,7 +221,11 @@ def test_official_route_steps_write_the_benchmark_files_the_benchmark_reads(tmp_
     assert len(samples) == 4
     for step, per_sample, kind in resources.STEPS['unitas'] + resources.STEPS['biocore']:
         expected = {f'{base}{step}/{s}.tsv' for s in samples} if per_sample else {f'{base}{step}.tsv'}
-        assert declared.get(step) == expected, step
+        if step.startswith('mirna_loci_'):  # one rule for both routes (#556), its file named by the route
+            assert expected <= declared['mirna_loci'], step
+        else:
+            assert declared.get(step) == expected, step
+    assert declared['mirna_loci'] == {f'{base}mirna_loci_unitas.tsv', f'{base}mirna_loci_biocore.tsv'}
 
 
 def settings_of(output):
