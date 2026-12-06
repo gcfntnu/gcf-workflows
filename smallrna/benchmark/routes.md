@@ -27,13 +27,17 @@ The benchmark workflow never includes `smallrna.smk` or its rules: it takes from
   reads the trimmed reads and estimates the spike-ins itself, as UNITAS does in the project. The filter's reads are
   temporary in the workflow, hence `--notemp`; without them the benchmark stops and says so. With native spike-ins the
   prefilter's reads are kept only when asked for (the message names the file).
-- **the spike-in quantifier** the project's run used (#659): UNITAS's settings record (`quant/unitas/settings.tsv`,
-  bound to its count table) names the spike-in FASTA in its `refseq` row only when UNITAS estimated the spike-ins
-  itself. A `filter.spikein.quantifier` in `config.yaml` must agree with it; without the record, `config.yaml`'s is
-  taken. A project listing sets with neither stops: the workflow's default at the time of evaluation may not be the
-  one its run had. So does a record written for another count table or older than it (a recount with the other
-  quantifier can leave the miRNA table unchanged), and one showing native spike-ins when `config.yaml` lists no sets.
-  `evaluate` checks all this before it writes any table.
+- **the spike-in setting** the project's run used (#659), from its production routes' settings records
+  (`quant/<route>/settings.tsv`, bound to their count tables; every benchmark project runs both): UNITAS's `refseq` row
+  names the spike-in FASTA only when UNITAS estimated the spike-ins itself (native), and biocore 2.0's `spike-ins` row
+  says whether the run had spike-ins at all (so not native means bowtie). A `filter.spikein.quantifier` in
+  `config.yaml` must agree with them; where the records don't show it, `config.yaml`'s is taken. The benchmark stops on:
+  - sets listed with neither: the workflow's default at the time of evaluation may not be the one the run had;
+  - sets the records say the run did not have, or records of spike-ins when `config.yaml` lists no sets;
+  - a record written for another count table or older than it (a recount with another spike-in setting can leave the
+    miRNA table unchanged).
+
+  `evaluate` resolves this and the filter rows of `settings.tsv` once, before it writes any table.
 - **the minimum read length** miRge3, mirflowz and TEsmall apply again themselves, from the filter pass's report
   (cutadapt's `-m`, fastp's `-l`), the same for every sample. A project with `filter.trim.quantifier: skip` has no
   such report, so the benchmark stops.

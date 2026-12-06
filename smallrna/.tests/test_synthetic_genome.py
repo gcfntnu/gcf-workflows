@@ -915,7 +915,7 @@ def test_a_synthetic_seed_is_set_at_prepare_and_recorded(tmp_path):
     (project / 'data/tmp/smallrna/quant/unitas/settings.tsv').unlink(missing_ok=True)
     written = {path: path.stat().st_mtime_ns for path in (project / 'benchmark').iterdir() if path.is_file()}
     result = subprocess.run(cmd + ['evaluate', '--project', str(project), '--bootstrap', '0'], capture_output=True, text=True, timeout=120)
-    assert result.returncode != 0 and 'neither config.yaml (filter.spikein.quantifier) nor a UNITAS settings record' in result.stderr
+    assert result.returncode != 0 and "neither config.yaml (filter.spikein.quantifier) nor the routes' settings records" in result.stderr
     assert {path: path.stat().st_mtime_ns for path in (project / 'benchmark').iterdir() if path.is_file()} == written
     (project / 'config.yaml').write_text(yaml.safe_dump(config))
     other = tmp_path / 'seed7'

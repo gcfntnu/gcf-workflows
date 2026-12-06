@@ -149,7 +149,7 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
                 'spike-in sets': 'ERCC92' if case.endswith('spikeins') else 'none'}
     if case.endswith('spikeins'):
         expected['spike-in quantifier'] = case.split('-')[0]
-    assert {field: value for field, value, _ in benchmark.filter_context(tmp_path)} == expected
+    assert {field: value for field, value, _ in benchmark.filter_context(tmp_path, project_files.spikein_settings(tmp_path))} == expected
 
     # The minimum length and end cuts, from the filter pass's report
     if min_length is None:
@@ -160,42 +160,55 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
     for sample in samples:
         assert project_files.end_cuts(tmp_path, project_files.trim_route(tmp_path, sample), sample) == cuts
 
-    # The spike-in quantifier the run used is UNITAS's, from its settings record as production's quant_settings writes it,
-    # which a quantifier in config.yaml must match; with neither, project_files stops rather than take a default (#659)
-    if case.endswith('spikeins'):
-        quantifier, other = case.split('-')[0], {'bowtie': 'native', 'native': 'bowtie'}[case.split('-')[0]]
-        job = next(job for job in jobs if job['rule'] == 'quant_settings' and job['wildcards'] == {'route': 'unitas'})
-        for name in job['input']:
-            (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
-            (tmp_path / name).write_text('miRNA\tSR01\n')
-        subprocess.run([sys.executable] + shlex.split(job['shell'])[1:], cwd=tmp_path, check=True)
-        record = '{}/{}'.format(project_files.QUANT_DIR, project_files.UNITAS_SETTINGS)
-        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, record)
+    # The spike-in setting the run used comes from the production routes' settings records as quant_settings writes them:
+    # UNITAS's refseq shows native, biocore 2.0's spike-ins row whether there were any; config.yaml must match them, and
+    # with neither project_files stops rather than take a default (#659, #661 review). biocore 2.0's record is planned in
+    # a project of both routes (with both, biocore 2.0 makes the prefilter reads the native case above expects missing).
+    if case in ('cutadapt', 'bowtie-spikeins', 'native-spikeins'):
+        returncode, output = dry_run(tmp_path / 'both', 'unitas,biocore', update, printshell=True, target='quant_all')
+        assert returncode == 0, output
+        biocore = next(job for job in plan(output) if job['rule'] == 'quant_settings' and job['wildcards'] == {'route': 'biocore'})
+        unitas = next(job for job in jobs if job['rule'] == 'quant_settings' and job['wildcards'] == {'route': 'unitas'})
+        for job in (unitas, biocore):
+            for name in job['input']:
+                (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
+                (tmp_path / name).write_text('miRNA\tSR01\n')
+            subprocess.run([sys.executable] + shlex.split(job['shell'])[1:], cwd=tmp_path, check=True)
+        records = ['{}/{}/settings.tsv'.format(project_files.QUANT_DIR, route) for route in ('unitas', 'biocore')]
         config_path = tmp_path / 'config.yaml'
         config = yaml.safe_load(config_path.read_text())
-        del config['filter']['spikein']['quantifier']  # the record decides, whatever the workflow's default
-        config_path.write_text(yaml.safe_dump(config))
-        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, record)
-        config['filter']['spikein']['quantifier'] = other
-        config_path.write_text(yaml.safe_dump(config))
-        with pytest.raises(ValueError, match='config.yaml says {}, but UNITAS counted with {}'.format(other, quantifier)):
-            project_files.spikein_settings(tmp_path)
-        del config['filter']['spikein']['quantifier']
-        config_path.write_text(yaml.safe_dump(config))
-        table = tmp_path / job['input'][0]
-        if quantifier == 'native':  # sets removed from config.yaml after the run: the record shows UNITAS estimated them
-            config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': None}))))
-            with pytest.raises(ValueError, match='lists no sets, but UNITAS estimated spike-ins'):
+        spikein = (config.get('filter') or {}).get('spikein') or {}
+        if case == 'cutadapt':  # sets added to config.yaml after a run without spike-ins
+            assert project_files.spikein_settings(tmp_path) == ([], None, None)
+            config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': 'ERCC92', 'quantifier': 'bowtie'}))))
+            with pytest.raises(ValueError, match="lists ERCC92, but the project's run had no spike-ins"):
                 project_files.spikein_settings(tmp_path)
-            config_path.write_text(yaml.safe_dump(config))
-        record_time = (tmp_path / record).stat().st_mtime
+            return
+        quantifier = case.split('-')[0]
+        source = records[0] if quantifier == 'native' else ', '.join(records)
+        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, source)
+        del spikein['quantifier']  # the records decide, whatever the workflow's default
+        config_path.write_text(yaml.safe_dump(config))
+        assert project_files.spikein_settings(tmp_path) == (['ERCC92'], quantifier, source)
+        spikein['quantifier'] = {'bowtie': 'native', 'native': 'bowtie'}[quantifier]
+        config_path.write_text(yaml.safe_dump(config))
+        with pytest.raises(ValueError, match="config.yaml says {}, but the project's run had {}".format(spikein['quantifier'], quantifier)):
+            project_files.spikein_settings(tmp_path)
+        del spikein['quantifier']
+        config_path.write_text(yaml.safe_dump(dict(config, filter=dict(config['filter'], spikein={'ref': None}))))  # sets removed
+        with pytest.raises(ValueError, match="lists no sets, but the project's run had {} spike-ins".format(quantifier)):
+            project_files.spikein_settings(tmp_path)
+        config_path.write_text(yaml.safe_dump(config))
+        table = tmp_path / unitas['input'][0]
+        record_ns = (tmp_path / records[0]).stat().st_mtime_ns
         table.write_text(table.read_text())  # counted again, the same miRNA counts, the record not yet rewritten
-        os.utime(table, (record_time + 10, record_time + 10))
+        os.utime(table, ns=(record_ns + 1, record_ns + 1))  # 1 ns newer: the same time as a float
         with pytest.raises(ValueError, match='older than .*counted again'):
             project_files.spikein_settings(tmp_path)
         table.write_text('miRNA\tSR01\nhsa-miR-1\t1\n')  # counted again without a new record
         with pytest.raises(ValueError, match='written for another count table'):
             project_files.spikein_settings(tmp_path)
-        (tmp_path / record).unlink()
+        for record in records:
+            (tmp_path / record).unlink()
         with pytest.raises(ValueError, match='neither config.yaml'):
             project_files.spikein_settings(tmp_path)
