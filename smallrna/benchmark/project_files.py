@@ -99,8 +99,10 @@ def route_reads(project, sample, fail=_raise):
         return filtered / trim_route(project, sample, fail) / name
     path = filtered / SPIKEIN_STAGE / name
     if not path.is_file():
+        # native: the filter's counts too, which give the benchmark's routes their spike-in reads (classes.filter_spikeins)
         how = '`snakemake quant_all --notemp`' if quantifier == 'bowtie' else \
-            '`snakemake --notemp {}` (with native spike-ins only biocore 2.0 of the project\'s own routes reads them)'.format(path.relative_to(project))
+            '`snakemake --notemp {}` (the prefilter\'s reads, alignments and counts; with native spike-ins only biocore 2.0 of the ' \
+            'project\'s own routes reads them)'.format(Path(FILTER_DIR) / 'spikein' / 'spikein_counts.tsv')
         fail('no spike-in prefilter reads for {}: {}; run {} in the project'.format(sample, path, how))
     return path
 

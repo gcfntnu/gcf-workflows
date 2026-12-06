@@ -615,6 +615,9 @@ def filter_spikeins(quant, samples):
     input of biocore 2.0's object, so the freshness check covers it; the alignments are bound to it by that count)."""
     folder = Path(quant).parent / 'filter' / 'spikein'
     matrix = folder / 'spikein_counts.tsv'
+    if not matrix.is_file():  # made for biocore 2.0's object; a project without it makes it only when asked (#654 review)
+        raise ValueError('{}: missing; run `snakemake --notemp {}` in the project (it keeps the alignments, temporary in the '
+                         'workflow)'.format(matrix, matrix.relative_to(Path(quant).parents[3])))
     recorded = adapters.read_matrix(matrix, '\t')
     out = {}
     for sample in samples:
@@ -652,6 +655,7 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
             counts[method] = mirge3(quant, samples, tables) if method == 'mirge3' else PARSERS[method](quant, samples)
         except (OSError, ValueError, IndexError, KeyError, StopIteration, struct.error, csv.Error) as e:  # csv.Error: e.g. an oversized field
             notes.append('{}: not read ({}: {})'.format(method, type(e).__name__, e))
+    own = {m: {n for s in samples for n, _ in c.classes[s]} for m, c in counts.items()}  # the routes' own classes
     routes = [m for m in FILTER_SPIKEIN_ROUTES if m in counts] if native_spikeins else []
     filtered = []  # the routes given the filter's spike-in reads
     if routes:
@@ -683,7 +687,7 @@ def summarize(quant, methods, samples, fastq=None, native_spikeins=False):
                     if left > 1e-9:
                         rows.append((method, sample, 'unassigned', 'unassigned', length, left))
         known = STATES[method]
-        if method == 'biocore_htseq' and not any(n not in ('miRBase miRNA',) for s in samples for n, _ in c.classes[s]):
+        if method == 'biocore_htseq' and own[method] <= {'miRBase miRNA'}:  # before the filter's spike-ins (#654 review)
             known = {'miRNA': 'reported'}  # no ncRNA tables (#503: human only)
         for cls in CLASSES:
             if cls in c.unavailable:
