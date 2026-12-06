@@ -4,7 +4,7 @@ An independent analysis ([statistical models](../../docs/models.md)): one result
 after production. Production never includes it, and it includes nothing of production (#656).
 
 - Entry: [`analysis/de.smk`](../analysis/de.smk); defaults: [`analysis/de.defaults.yaml`](../analysis/de.defaults.yaml);
-  engine: [`analysis/scripts/de.R`](../analysis/scripts/de.R), run in the `sartools` image (`docker.config`).
+  engine: [`analysis/scripts/de.R`](../analysis/scripts/de.R), run in the `r-analysis` image (`docker: r-analysis:` in `docker.config`; the `sartools` image before #668).
 - Tests: [`analysis/.tests/test_de.py`](../analysis/.tests/test_de.py).
 
 ## Running it
@@ -130,7 +130,9 @@ Per model, in `<de_dir>/<model>/` (in a project: `<interim>/smallrna/analysis/de
   normalization factors, the engine's path and MD5, and the R, edgeR and limma versions.
 - `de.log`: the engine's messages.
 
-A changed model or default reruns that model's job only; a changed engine (`de.R`) reruns every model's.
+A changed model or default reruns that model's job only; a changed engine (`de.R`) or image reruns every model's.
+The move from the `sartools` image to `r-analysis` (#668) therefore reruns each earlier model once. Both images have
+the same R, edgeR, limma and BLAS, so the results are the same.
 
 ## Running the engine alone
 
@@ -157,5 +159,5 @@ It stops with a message on:
 ## Tests
 
 `analysis/.tests/test_de.py` dry-runs the entry on the smallrna fixture and runs the engine on simulated counts with known differences.
-The engine tests need `DE_RSCRIPT`, an `Rscript` with edgeR, limma and jsonlite (such as the `sartools` image's), and
+The engine tests need `DE_RSCRIPT`, an `Rscript` with edgeR, limma and jsonlite (such as the `r-analysis` image's), and
 are skipped without it.

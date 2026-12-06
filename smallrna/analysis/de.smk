@@ -28,7 +28,7 @@ DE_IO = ['name', 'counts', 'features', 'samples', 'results', 'volcano', 'record'
 
 
 def de_image():
-    """The sartools image in production's order (docs/configuration.md): the configuration's docker: entries, then the
+    """The r-analysis image (#668) in production's order (docs/configuration.md): the configuration's docker: entries, then the
     GCF_SECRET file's, main.config's and docker.config's. libprep.config's kit entries set no images
     (smallrna/.tests/test_de.py checks), so the analysis selects no kit."""
     secret = os.environ.get('GCF_SECRET')
@@ -36,7 +36,7 @@ def de_image():
     for path in ([secret] if secret else []) + [join(DE_HERE, '..', '..', name) for name in ('main.config', 'docker.config')]:
         with open(path) as fh:
             layers.append((yaml.safe_load(fh) or {}).get('docker') or {})
-    return next(layer['sartools'] for layer in layers if 'sartools' in layer)
+    return next(layer['r-analysis'] for layer in layers if 'r-analysis' in layer)
 
 
 DE_IMAGE = de_image()
