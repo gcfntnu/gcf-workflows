@@ -121,7 +121,7 @@ def test_the_spikein_quantifier_is_the_runs_from_unitas_settings_record(tmp_path
     used (#659), not the workflow's current default; with neither, the benchmark stops."""
     update = lambda s: s.setdefault('filter', {}).update(spikein={'ref': 'smallrna_calibrators'})
     returncode, output = dry_run(tmp_path, 'mirge3', update, printshell=True)
-    assert returncode != 0 and 'neither config.yaml (filter.spikein.quantifier) nor a UNITAS settings record' in output, output
+    assert returncode != 0 and "neither config.yaml (filter.spikein.quantifier) nor the routes' settings records" in output, output
     table = tmp_path / 'data/tmp/smallrna/quant/unitas/mir_counts.tsv'
     table.parent.mkdir(parents=True, exist_ok=True)
     table.write_text('miRNA\tSR01\n')

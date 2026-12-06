@@ -1090,11 +1090,11 @@ def route_settings(project, route):
     return [(row['field'], row['value'], row['source']) for row in read_tsv(path) if row['field'] != 'table_sha256']
 
 
-def filter_context(project):
+def filter_context(project, spikein):
     """[(field, value, source)] of the project's filter as the evaluation read it (#659), settings.tsv's `filter` rows: the
     trimming route, the bases its first pass cut from the reads' ends and the final minimum length, from the filter's
-    reads and JSON reports, and the spike-in sets and quantifier (project_files.spikein_settings). A value the project's
-    files do not give is `not found`, with the reason as its source."""
+    reads and JSON reports, and the spike-in sets and quantifier, `spikein` (project_files.spikein_settings). A value the
+    project's files do not give is `not found`, with the reason as its source."""
     samples = list(yaml.safe_load((project / 'config.yaml').read_text())['samples'])
     rows = []
 
@@ -1115,13 +1115,10 @@ def filter_context(project):
     add('end cuts', 'filter reports (<route>_stages/<sample>.filter.json)', cuts)
     add('minimum length', 'filter reports (<route>_stages/<sample>.filter.json)',
         lambda: str(project_files.minimum_length(project, samples) or 'none'))
-    try:
-        sets, quantifier, source = project_files.spikein_settings(project)
-        rows.append(('spike-in sets', ','.join(sets) or 'none', 'config.yaml filter.spikein.ref'))
-        if sets:
-            rows.append(('spike-in quantifier', quantifier, source))
-    except ValueError as error:
-        rows.append(('spike-in quantifier', 'not found', str(error)))
+    sets, quantifier, source = spikein
+    rows.append(('spike-in sets', ','.join(sets) or 'none', 'config.yaml filter.spikein.ref'))
+    if sets:
+        rows.append(('spike-in quantifier', quantifier, source))
     return rows
 
 
@@ -1160,7 +1157,7 @@ def class_summary(project, bench, spec):
             fastq[sample] = filtered_fastq(project, sample)
         except SystemExit:  # no filtered reads where they are expected: the baseline comes from miRge3's tables or is left out
             pass
-    sets, quantifier, _ = project_files.spikein_settings(project, fail)  # native: the baseline holds the spike-in reads (#649)
+    sets, quantifier, _ = spec['spikein']  # native: the baseline holds the spike-in reads (#649)
     rows, states, counts, base, notes = classes.summarize(project / 'data/tmp/smallrna/quant', methods, samples, fastq,
                                                           native_spikeins=bool(sets) and quantifier == 'native')
     shown = [m for m in methods if m in counts]
@@ -1207,7 +1204,7 @@ def publish(project, bench, spec, header, rows, lines, extra, record):
                    '`benchmark/not_run.tsv`; `stopped`, a check before scoring failed, and the other routes are scored without it.',
                    ''] + md_table(['route', 'state', 'reason'], [list(s) for s in states])
     routes = '\n'.join('\t'.join(row) for row in [('route', 'state', 'reason'), *states]) + '\n'
-    setting_lines, settings = settings_lines(spec.get('route_settings') or {}, spec.get('variant'), filter_context(project))
+    setting_lines, settings = settings_lines(spec.get('route_settings') or {}, spec.get('variant'), spec['filter_rows'])
     evaluation.publish(bench, header, rows, lines + route_lines + class_lines + setting_lines + resource_lines, reads,
                        {**extra, 'routes.tsv': routes, 'settings.tsv': settings, 'resources.tsv': text, **class_files}, record,
                        spec['synthetic'].get('seed') if spec['kind'] == 'synthetic' else None,  # the draw of a synthetic set (#455)
@@ -1382,6 +1379,8 @@ def evaluate(args):
     if args.de:
         check_de_results(project, bench, spec)
     run_resources(project, bench, spec, None)  # benchmark files checked before any scoring table is written
+    spikein = project_files.spikein_settings(project, fail)  # and the run's spike-in setting and filter (#659), read once
+    spec = dict(spec, spikein=spikein, filter_rows=filter_context(project, spikein))
     if spec['kind'] == 'pool':
         return evaluate_pool(args, project, bench, spec, ext_dir)
     if spec['kind'] == 'biological':

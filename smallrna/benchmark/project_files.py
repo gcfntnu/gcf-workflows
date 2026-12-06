@@ -20,13 +20,15 @@ import yaml
 
 # The filter's folder in a project (the workflow's interim directory, data/tmp, and its name, smallrna).
 FILTER_DIR = 'data/tmp/smallrna/filter'
-# The spike-in quantifier a project's run used (#659) is UNITAS's, as its settings record shows (quant/unitas/settings.tsv,
-# written by quant_settings after the count table, with that table's SHA-256, #417): its refseq row names the spike-in
-# FASTA (rules/quant/unitas.smk, spikein_unitas) only when UNITAS estimated the spike-ins itself (native). Every benchmark
-# project runs UNITAS. Not the workflow's default: the evaluating checkout's may differ from the one the run had.
+# The spike-in setting a project's run used (#659), from its production routes' settings records (quant/<route>/settings.tsv,
+# written by quant_settings after the count table, with that table's SHA-256, #417); every benchmark project runs both.
+# UNITAS's refseq row names the spike-in FASTA (rules/quant/unitas.smk, spikein_unitas) only when it estimated the
+# spike-ins itself (native); biocore 2.0's spike-ins row says whether the run had spike-ins at all (rules/quant/biocore.smk,
+# biocore_settings). Not the workflow's default: the evaluating checkout's may differ from the one the run had.
 QUANT_DIR = 'data/tmp/smallrna/quant'
-UNITAS_SETTINGS, UNITAS_TABLE = 'unitas/settings.tsv', 'unitas/mir_counts.tsv'
+RECORD_TABLES = {'unitas': 'unitas/mir_counts.tsv', 'biocore': 'biocore/mir_counts.tsv'}
 UNITAS_SPIKEIN_FASTA = '_spikein_unitas_formatted.fa'
+BIOCORE_NO_SPIKEINS = 'none'
 # The benchmark's own folder (#659), beside quant/: each of its routes writes BENCHMARK_DIR/<route>/ (count tables,
 # reference and settings records, what it builds in the project), its rules' Snakemake benchmark files go to
 # BENCHMARK_DIR/benchmarks/. The production workflow's routes keep quant/<route>/ and quant/benchmarks/.
@@ -87,43 +89,62 @@ def check_layout(project, fail=_raise):
                  BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR))
 
 
-def recorded_spikein_quantifier(project, fail=_raise):
-    """'native' when UNITAS estimated the spike-ins itself in the project's run, otherwise 'bowtie', from its settings
-    record; None when the project has none. A record written for another count table fails."""
+def settings_record(project, route, fail=_raise):
+    """{field: value} of a production route's settings record, None when the project has none. A record written for another
+    count table fails, and so does one older than the table: a recount with another spike-in setting can leave the miRNA
+    table byte for byte the same (#661 review)."""
     quant = Path(project) / QUANT_DIR
-    path, table = quant / UNITAS_SETTINGS, quant / UNITAS_TABLE
+    path, table = quant / route / 'settings.tsv', quant / RECORD_TABLES[route]
     if not path.is_file():
         return None
     rows = [line.split('\t') for line in path.read_text().splitlines()]
     fields = {row[0]: row[1] for row in rows[1:] if len(row) == 3}
-    if not rows or rows[0] != ['field', 'value', 'source'] or 'refseq' not in fields or 'table_sha256' not in fields:
-        fail('{}: not a settings record with refseq and table_sha256 rows'.format(path))
+    if not rows or rows[0] != ['field', 'value', 'source'] or 'table_sha256' not in fields:
+        fail('{}: not a settings record with a table_sha256 row'.format(path))
     if not table.is_file() or hashlib.sha256(table.read_bytes()).hexdigest() != fields['table_sha256']:
         fail('{}: written for another count table than {}; run `snakemake quant_all --notemp` in the project'.format(path, table))
-    return 'native' if UNITAS_SPIKEIN_FASTA in fields['refseq'].split(',') else 'bowtie'
+    if path.stat().st_mtime_ns < table.stat().st_mtime_ns:
+        fail('{}: older than {}, which was counted again; run `snakemake quant_all --notemp` in the project'.format(path, table))
+    return fields
+
+
+def recorded_spikeins(project, fail=_raise):
+    """(setting, source) of the project's run from its settings records: 'native' (UNITAS's refseq names the spike-in
+    FASTA), 'bowtie' (spike-ins by biocore 2.0's record, not native by UNITAS's), 'none' (none by biocore 2.0's record);
+    (None, None) when the records do not show it."""
+    unitas, biocore = settings_record(project, 'unitas', fail), settings_record(project, 'biocore', fail)
+    where = lambda *routes: ', '.join('{}/{}/settings.tsv'.format(QUANT_DIR, r) for r in routes)
+    if unitas is not None and UNITAS_SPIKEIN_FASTA in unitas.get('refseq', '').split(','):
+        return 'native', where('unitas')
+    if biocore is None or 'spike-ins' not in biocore:
+        return None, None
+    if biocore['spike-ins'] == BIOCORE_NO_SPIKEINS:
+        return 'none', where('biocore')
+    return ('bowtie', where('unitas', 'biocore')) if unitas is not None and 'refseq' in unitas else (None, None)
 
 
 def spikein_settings(project, fail=_raise):
     """(sets, quantifier, source): the spike-in sets filter.spikein.ref lists in the project's config.yaml, in order, and
-    the filter.spikein.quantifier its run used, with where it was read (#659): UNITAS's settings record, which a quantifier
-    in config.yaml must match, otherwise config.yaml. Sets with neither fail: the workflow's default now may not be the
-    one the run had. Without sets, ([], None, None)."""
+    the filter.spikein.quantifier its run used, with where it was read (#659): the routes' settings records
+    (recorded_spikeins), which a quantifier in config.yaml must match, otherwise config.yaml. Sets with neither fail: the
+    workflow's default now may not be the one the run had; so do sets the records say the run did not have. Without
+    sets, as in most projects, ([], None, None): no spike-in setting to resolve, so the records are not read."""
     config = yaml.safe_load((Path(project) / 'config.yaml').read_text()) or {}
     spikein = (config.get('filter') or {}).get('spikein') or {}
     sets = [name.strip() for name in str(spikein.get('ref') or '').split(',') if name.strip()]
     if not sets:
         return sets, None, None
-    configured, recorded = spikein.get('quantifier'), recorded_spikein_quantifier(project, fail)
+    configured, (recorded, source) = spikein.get('quantifier'), recorded_spikeins(project, fail)
+    other = 'the project\'s files come from another configuration'
+    if recorded == 'none':
+        fail('filter.spikein.ref lists {}, but the project\'s run had no spike-ins ({}); {}'.format(', '.join(sets), source, other))
     if recorded is None and configured is None:
-        fail('filter.spikein.ref lists {}, but neither config.yaml (filter.spikein.quantifier) nor a UNITAS settings record '
-             '({}) says which quantifier the project\'s run used; set it in config.yaml as the run had it'.format(
-                 ', '.join(sets), Path(project) / QUANT_DIR / UNITAS_SETTINGS))
+        fail('filter.spikein.ref lists {}, but neither config.yaml (filter.spikein.quantifier) nor the routes\' settings records '
+             '(quant/unitas and quant/biocore) say which quantifier the project\'s run used; set it in config.yaml as the run '
+             'had it'.format(', '.join(sets)))
     if recorded is not None and configured is not None and configured != recorded:
-        fail('filter.spikein.quantifier: config.yaml says {}, but UNITAS counted with {} ({}); the project\'s files come from '
-             'another configuration'.format(configured, recorded, Path(project) / QUANT_DIR / UNITAS_SETTINGS))
-    if recorded is not None:
-        return sets, recorded, '{}/{}'.format(QUANT_DIR, UNITAS_SETTINGS)
-    return sets, configured, 'config.yaml'
+        fail('filter.spikein.quantifier: config.yaml says {}, but the project\'s run had {} ({}); {}'.format(configured, recorded, source, other))
+    return (sets, recorded, source) if recorded is not None else (sets, configured, 'config.yaml')
 
 
 def bowtie_spikeins(project, fail=_raise):

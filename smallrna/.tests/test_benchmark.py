@@ -903,6 +903,7 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
                                               ['spike-in sets', 'ercc'], ['spike-in quantifier', 'bowtie']], recorded
     assert recorded[-1][3] == 'config.yaml' and "the project's filter, as its run left it" in (project / 'benchmark/report.md').read_text()
 
+
     # Native spike-ins with UNITAS only in the project: the workflow runs no prefilter, and the oracle reads the trimmed reads,
     # which miRge3 reads in the benchmark.
     config['filter'] = {'spikein': {'ref': 'ERCC92', 'quantifier': 'native'}}
