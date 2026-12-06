@@ -72,11 +72,22 @@ def records(*lines):
     return [biocore_assign.Record(line) for line in lines]
 
 
+def arm_spans():
+    """{arm feature: [(reference, start, end, strand)]} of FEATURES, as read_saf() reads them from the SAF."""
+    return {f: [(reference, start, end, '+')] for f, (_, biotype, *_, reference, start, end) in FEATURES.items()
+            if biotype == biocore_assign.ARM_BIOTYPE}
+
+
 def assign(*lines):
     saf = {f: [(start, end)] for f, (*_, reference, start, end) in FEATURES.items() if reference == 'MT'}
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
-    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added)
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, arm_spans())
+
+
+def assign_records(merged):
+    """assign() of records already parsed (with_priority's), without mitochondrial spans."""
+    return biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references(), arm_spans())
 
 
 def loci(result):
@@ -93,7 +104,7 @@ def test_priority_records_join_with_an_arm_or_on_an_added_sequence_at_their_geno
     window = sam(READ, '9@51', 51, found=('MIMAT1@MI1',))  # genome 9:101, the arm
     merged, joined = biocore_assign.with_priority(genome, records(window), features(), added_references())
     assert joined == 1 and (merged[-1].reference, merged[-1].position) == ('9', 101)
-    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[2:4] == (
+    assert assign_records(merged)[2:4] == (
         ['MIMAT1'], ['miRNA'])
     # not joined: a window record without an arm, a locus the genome alignment has, an unaligned record
     for other in (sam(READ, '9@51', 1, found=('GHOST',)), sam(READ, '2', 1000, found=('GLNC',)), sam(READ, flag=4)):
@@ -102,7 +113,7 @@ def test_priority_records_join_with_an_arm_or_on_an_added_sequence_at_their_geno
     trna = records(sam(TRNA_READ, 'tRNA-Gly-GCC-1', 40, found=('tRNA-Gly-GCC-1',)))
     merged, joined = biocore_assign.with_priority(records(sam(TRNA_READ, '2', 7, found=('GLNC',))), trna, features(), added_references())
     assert joined == 1
-    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[2:4] == (
+    assert assign_records(merged)[2:4] == (
         ['tRNA-Gly-GCC-1'], ['tRNA'])
 
 
@@ -110,7 +121,7 @@ def test_a_better_priority_record_makes_the_capped_genome_records_unusable():
     genome = records(*[sam(READ, '2', 1000 + 50 * i, md='5A16', score=-6, found=('GLNC',)) for i in range(100)])
     merged, _ = biocore_assign.with_priority(genome, records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',))), features(),
                                              added_references())
-    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[:3] == (
+    assert assign_records(merged)[:3] == (
         'assigned', 'templated', ['MIMAT1'])
 
 
@@ -119,7 +130,7 @@ def test_a_gapped_genome_record_at_the_same_start_does_not_hide_an_ungapped_prio
     window = records(sam(READ, '9@51', 51, found=('MIMAT1@MI1',)))
     merged, joined = biocore_assign.with_priority(gapped, window, features(), added_references())
     assert joined == 1
-    assert biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references())[:3] == (
+    assert assign_records(merged)[:3] == (
         'assigned', 'templated', ['MIMAT1'])
     # the same alignment is not added twice
     same = records(sam(READ, '9', 101, found=('MIMAT1@MI1',)))
@@ -178,6 +189,61 @@ def test_a_read_on_an_arm_is_a_mirna_read_by_its_mature_accessions_and_nothing_e
     assert (status, candidates, classes, arms) == ('assigned', ['MIMAT1'], ['miRNA'], ['MIMAT1@MI1', 'MIMAT1@MI2'])
     # its loci: the records with the arms, not the snRNA's
     assert loci(result) == [('MIMAT1', '11', 501), ('MIMAT1', '9', 101)]
+
+
+INNER = READ[2:20]  # 18 nt inside READ, as miR-550b-3p lies inside miR-550a-3p
+
+
+def assign_on(arms, *lines):
+    """assign() with FEATURES and these arms besides: {feature: (accession, reference, start, end, strand)}."""
+    feats, spans = features(), arm_spans()
+    for f, (accession, reference, start, end, strand) in arms.items():
+        cls, level = rna_classes.classify(biocore_assign.ARM_BIOTYPE, f)
+        feats[f] = biocore_assign.Feature(biocore_assign.ARM_BIOTYPE, cls, level, accession, False)
+        spans[f] = [(reference, start, end, strand)]
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans)
+
+
+def test_a_mirna_read_goes_to_the_matures_it_fits_closest_not_to_every_arm_it_overlaps():
+    inner = {'MIMAT3@MI3': ('MIMAT3', '9', 103, 120, '+')}
+    # the inner mature's exact read also lies 2 bases inside the outer arm at each end: the inner mature alone
+    result = assign_on(inner, sam(INNER, '9', 103, found=('MIMAT1@MI1', 'MIMAT3@MI3')))
+    assert result[2:5] == (['MIMAT3'], ['miRNA'], ['MIMAT3@MI3']) and loci(result) == [('MIMAT3', '9', 103)]
+    # the outer mature's exact read: the outer mature alone
+    assert assign_on(inner, sam(READ, '9', 101, found=('MIMAT1@MI1', 'MIMAT3@MI3')))[2] == ['MIMAT1']
+    # a tandem copy's other arm 10 bases off is outside the window: the read stays with the mature it fits
+    tandem = {'MIMAT5@MI5': ('MIMAT5', '9', 111, 132, '+')}
+    result = assign_on(tandem, sam(READ, '9', 101, found=('MIMAT1@MI1', 'MIMAT5@MI5')))
+    assert result[2:5] == (['MIMAT1'], ['miRNA'], ['MIMAT1@MI1']) and loci(result) == [('MIMAT1', '9', 101)]
+
+
+def test_matures_the_read_fits_equally_well_all_remain_and_a_read_that_fits_none_keeps_every_arm():
+    # identical matures (as miR-199a-3p and miR-199b-3p) both fit exactly: both remain, for the project's split
+    identical = {'MIMAT4@MI4': ('MIMAT4', '12', 101, 122, '+')}
+    result = assign_on(identical, sam(READ, '9', 101, found=('MIMAT1@MI1',)), sam(READ, '12', 101, found=('MIMAT4@MI4',)))
+    assert result[2] == ['MIMAT1', 'MIMAT4'] and loci(result) == [('MIMAT1', '9', 101), ('MIMAT4', '12', 101)]
+    # 6 bases into one arm and 13 before the other: beyond the window of both, so both remain as before
+    beyond = {'MIMAT5@MI5': ('MIMAT5', '9', 120, 141, '+')}
+    result = assign_on(beyond, sam(READ, '9', 107, found=('MIMAT1@MI1', 'MIMAT5@MI5')))
+    assert result[2:5] == (['MIMAT1', 'MIMAT5'], ['miRNA', 'miRNA'], ['MIMAT1@MI1', 'MIMAT5@MI5'])
+
+
+def test_non_templated_3_bases_are_not_part_of_the_fit_and_a_minus_strand_read_is_measured_from_its_own_ends():
+    tailed = READ + 'AA'  # two non-templated bases after the mature
+    longer = {'MIMAT6@MI6': ('MIMAT6', '9', 101, 124, '+')}  # a mature two templated bases longer at the same start
+    result = assign_on(longer, sam(tailed, '9', 101, md='22C0G0', score=-12, found=('MIMAT1@MI1', 'MIMAT6@MI6')))
+    assert result[1:3] == ('tails', ['MIMAT1'])
+    minus = {'MIMAT7@MI7': ('MIMAT7', '9', 201, 222, '-'), 'MIMAT8@MI8': ('MIMAT8', '9', 199, 220, '-')}
+    assert assign_on(minus, sam(READ, '9', 201, flag=16, found=('MIMAT7@MI7', 'MIMAT8@MI8')))[2] == ['MIMAT7']
+    # on the minus strand the read's 3' end, its tail, lies at the left
+    result = assign_on(minus, sam(tailed, '9', 199, md='0C0G22', score=-12, flag=16, found=('MIMAT7@MI7', 'MIMAT8@MI8')))
+    assert result[1:3] == ('tails', ['MIMAT7'])
+
+
+def test_an_arm_without_rows_in_the_saf_stops():
+    with pytest.raises(SystemExit, match='arms without rows in the SAF: MIMAT1@MI1'):
+        biocore_assign.assign(records(sam(READ, '9', 101, found=('MIMAT1@MI1',))), features(), rna_classes.level('mRNA'),
+                              'MT', {}, added_references(), {})
 
 
 def test_a_read_on_a_hairpin_but_on_no_arm_is_class_hairpin():
