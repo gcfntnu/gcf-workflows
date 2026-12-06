@@ -115,9 +115,12 @@ analysis.
    `assigned_nt_len_dist.csv`, smrnaseq's and miraligner's isomiR tables, and biocore_htseq's `isomir.tsv` and, for
    human, `ncrna.tsv` (#503). The baseline is each sample's filtered reads by length, from miRge3's `mapped.csv` and
    `unmapped.csv`, which hold every filtered read, or else the filtered FASTQ; `unassigned` is the baseline minus the
-   reads a route assigned (biocore_htseq: the sequences in neither of its tables). Per route and class
+   reads a route assigned (biocore_htseq: the sequences in neither of its tables). With native spike-ins the baseline
+   holds the spike-in reads; every route but UNITAS and miRge3 reads the spike-in filter's reads, so those reads are its
+   spike-in reads (class `other`), from the filter's alignments (#649, #651). Per route and class
    `class_states.tsv` gives `reported`, `lumped` (miRge3's `ncrna others`, TEsmall's structural RNA and gene exons),
-   `totals only`, `not reported` or `not available` (a file the route writes is missing, e.g. TEsmall's rRNA BAM:
+   `totals only`, `spike-ins only (the spike-in filter's)` (`other` of a route without that class of its own, marked
+   `‡` in the report), `not reported` or `not available` (a file the route writes is missing, e.g. TEsmall's rRNA BAM:
    its rRNA and unassigned reads are then not given); the report shows the median share of each sample's filtered reads per class and
    route, every row by sample and length is in `classes.tsv`. Where matplotlib is installed, two plots follow MultiQC's UNITAS section, pooled over samples as % of
    the filtered reads, with the classes grouped (miRNA, tRNA, rRNA, snoRNA, misc ncRNA with snRNA, lncRNA, mRNA, other,

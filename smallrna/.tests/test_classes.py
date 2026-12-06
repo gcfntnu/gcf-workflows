@@ -263,6 +263,33 @@ def test_biocore_takes_the_spikein_filters_reads_by_length_with_native_spikeins(
     assert any('S1.hits: missing' in n and '`snakemake --notemp data/tmp/smallrna/filter/spikein/bowtie/S1.hits`' in n for n in notes), notes
 
 
+@pytest.mark.parametrize('quantifier', ['native', 'bowtie'])
+def test_the_benchmarks_routes_take_the_spikein_filters_reads_with_native_spikeins(tmp_path, quantifier):
+    """#651: tiny-count reads the spike-in prefilter's reads, as every benchmark route but UNITAS and miRge3; with native
+    spike-ins its spike-in reads are the filter's, not unassigned. It reports no `other` class itself, so that class's
+    state says it holds only the filter's spike-ins, and the report marks it (`‡`) rather than leaving it `n/r`."""
+    assert set(classes.FILTER_SPIKEIN_ROUTES) == set(classes.ROUTES) - {'unitas', 'mirge3'}
+    native = quantifier == 'native'
+    quant, spike = tmp_path / 'data/tmp/smallrna/quant', 'ACGT' * 6
+    write(quant / 'tinyrna/S1/assigned_nt_len_dist.csv', 'Length,A,T,G,C\n22,0,10,0,0\n')
+    reads = [MIR21] * 10 + [spike] * 2
+    fastq = write(tmp_path / 'S1.fastq', ''.join('@r{}\n{}\n+\n{}\n'.format(i, r, 'I' * len(r)) for i, r in enumerate(reads)))
+    filtered = tmp_path / 'data/tmp/smallrna/filter/spikein'
+    write(filtered / 'spikein_counts.tsv', 'spikein\tS1\nERCC-00002\t2\n__ambiguous\t0\n')
+    line = '{}\t+\tERCC-00002\t0\t{}\tIIII\t0\t\n'
+    write(filtered / 'bowtie/S1.hits', line.format('r10', spike) + line.format('r11', spike))
+    rows, states, counts, base, notes = classes.summarize(quant, ['tinyrna'], ['S1'], {'S1': fastq}, native)
+    state = dict(((m, c), s) for m, c, s in states)
+    unassigned = [row for row in rows if row[2] == 'unassigned']
+    if not native:
+        assert not [row for row in rows if row[3] == 'spike-in'] and len(unassigned) == 1 and state[('tinyrna', 'other')] == 'not reported'
+        return
+    assert ('tinyrna', 'S1', 'other', 'spike-in', 24, 2) in rows and not unassigned
+    assert state[('tinyrna', 'other')] == classes.FILTER_SPIKEIN_STATE and state[('tinyrna', 'miRNA')] == 'reported'
+    table = classes.report_lines(rows, states, base, ['tinyrna'], ['S1'], notes)
+    assert any(row.startswith('| other | ') and row.rstrip(' |').endswith('‡') for row in table), table
+
+
 def test_a_class_table_the_csv_module_cannot_read_leaves_the_route_out(tmp_path):
     """#646 review: a field over the csv module's size limit in a route's class table is noted; the summary goes on."""
     mirge3_tables(tmp_path)
