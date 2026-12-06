@@ -713,14 +713,17 @@ def test_filtered_fastq_follows_the_project_filter_route(tmp_path):
     (filtered / 'fastp/S1_R1.fastq').unlink()
     write(filtered / 'spikein/bowtie/S1_R1.fastq', '')  # left by an earlier run with spike-ins
     assert benchmark.filtered_fastq(tmp_path, 'S1') == filtered / 'cutadapt/S1_R1.fastq'
-    config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc'}}}))
+    config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc', 'quantifier': 'bowtie'}}}))
     assert benchmark.filtered_fastq(tmp_path, 'S1') == filtered / 'spikein/bowtie/S1_R1.fastq'
     config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc', 'quantifier': 'native'}}}))
     assert benchmark.filtered_fastq(tmp_path, 'S1') == filtered / 'cutadapt/S1_R1.fastq'  # UNITAS and miRge3 read these
     (filtered / 'spikein/bowtie/S1_R1.fastq').unlink()  # native with UNITAS and miRge3 only: no prefilter runs
     assert benchmark.filtered_fastq(tmp_path, 'S1') == filtered / 'cutadapt/S1_R1.fastq'
-    config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc'}}}))  # bowtie, the workflow default
+    config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc', 'quantifier': 'bowtie'}}}))
     with pytest.raises(SystemExit, match='quant_all --notemp'):
+        benchmark.filtered_fastq(tmp_path, 'S1')
+    config.write_text(yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc'}}}))  # not the workflow's default (#659)
+    with pytest.raises(SystemExit, match='neither config.yaml'):
         benchmark.filtered_fastq(tmp_path, 'S1')
 
 
@@ -796,7 +799,7 @@ def test_filter_stages_and_what_each_pass_removes(tmp_path):
     assert [(e['pool_id'], worst) for e, _, worst in lossy] == [('MIR-21', 'filter')]  # EBV-1: fewer than 20 reads
 
     # With Bowtie spike-ins the prefilter's reads come last; the fastp route has two passes; skip filters nothing.
-    write(tmp_path / 'config.yaml', yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc'}}}))
+    write(tmp_path / 'config.yaml', yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc', 'quantifier': 'bowtie'}}}))
     write(tmp_path / 'data/tmp/smallrna/filter/spikein/bowtie/S1_R1.fastq', fastq([mir1]))
     assert [st for st, _, _ in benchmark.filter_stages(tmp_path, 'S1')] == ['adapter', 'filter', 'artefacts', 'spikein']
     write(tmp_path / 'config.yaml', yaml.safe_dump({'filter': {'spikein': {'ref': None}}}))
@@ -813,7 +816,7 @@ def test_filter_stages_and_what_each_pass_removes(tmp_path):
         (filtered / folder / 'S1_R1.fastq').unlink()
     write(filtered / 'fastq/S1_R1.fastq', '')
     assert [st for st, _, _ in benchmark.filter_stages(tmp_path, 'S1')] == ['input']  # skip: no pass to compare
-    write(tmp_path / 'config.yaml', yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc'}}}))
+    write(tmp_path / 'config.yaml', yaml.safe_dump({'filter': {'spikein': {'ref': 'ercc', 'quantifier': 'bowtie'}}}))
     assert [(st, cuts) for st, _, cuts in benchmark.filter_stages(tmp_path, 'S1')] == [('input', (0, 0)), ('spikein', (0, 0))]
 
 
@@ -886,7 +889,7 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
     assert '## Filter route' in report and '| exact | 3 | 24 | 16.67% | 0.00% | 83.33% |' in report
 
     # With spike-ins the oracle reads the prefilter's reads (here one read fewer), while the trimmed reads remain.
-    config['filter'] = {'spikein': {'ref': 'ercc'}}
+    config['filter'] = {'spikein': {'ref': 'ercc', 'quantifier': 'bowtie'}}
     (project / 'config.yaml').write_text(yaml.safe_dump(config))
     for run, seqs in reads.items():
         write(project / 'data/tmp/smallrna/filter/spikein/bowtie/{}_R1.fastq'.format(run),
@@ -894,6 +897,12 @@ def test_prepare_and_evaluate_a_pool(tmp_path):
     result = subprocess.run(cmd + ['evaluate', '--project', str(project)], capture_output=True, text=True, timeout=60)
     assert result.returncode == 0, result.stderr
     assert 'SRRA\thsa-miR-1-3p\texact\t\t\t7\t8\t8' in (project / 'benchmark/per_sequence.tsv').read_text().splitlines()
+    # The project's filter as the evaluation read it, with the sources (#659)
+    recorded = [line.split('\t') for line in (project / 'benchmark/settings.tsv').read_text().splitlines() if line.startswith('filter\t')]
+    assert [row[1:3] for row in recorded] == [['trimming route', 'cutadapt'], ['end cuts', 'front 0 tail 0'], ['minimum length', '15'],
+                                              ['spike-in sets', 'ercc'], ['spike-in quantifier', 'bowtie']], recorded
+    assert recorded[-1][3] == 'config.yaml' and "the project's filter, as its run left it" in (project / 'benchmark/report.md').read_text()
+
 
     # Native spike-ins with UNITAS only in the project: the workflow runs no prefilter, and the oracle reads the trimmed reads,
     # which miRge3 reads in the benchmark.
@@ -5123,8 +5132,10 @@ def test_each_routes_counting_settings_are_reported_with_its_results(tmp_path):
     bench = project / 'benchmark'
     report = (bench / 'report.md').read_text()
     assert '- unitas: refseq `none`; options (fixed) `UNITAS defaults`' in report and '- mirge3: not recorded (quantified before #417)' in report
-    assert (bench / 'settings.tsv').read_text() == ('route\tfield\tvalue\tsource\nunitas\trefseq\tnone\tfilter.spikein\n'
-                                                   'unitas\toptions\tUNITAS defaults\tfixed\n')
+    lines = (bench / 'settings.tsv').read_text().splitlines()
+    assert lines[:3] == ['route\tfield\tvalue\tsource', 'unitas\trefseq\tnone\tfilter.spikein', 'unitas\toptions\tUNITAS defaults\tfixed']
+    assert [line.split('\t')[:2] for line in lines[3:]] == [['filter', 'trimming route'], ['filter', 'end cuts'], ['filter', 'minimum length'],
+                                                          ['filter', 'spike-in sets']]  # the project's filter (#659), no spike-ins
     assert 'settings.tsv' in json.loads((bench / 'evaluation.json').read_text())
     out = tmp_path / 'summary.md'
     result = subprocess.run([sys.executable, str(BENCH / 'benchmark.py'), 'summary', '--projects', str(project), '--output', str(out)],

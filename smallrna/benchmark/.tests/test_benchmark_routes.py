@@ -89,6 +89,23 @@ def test_with_native_spikeins_mirge3_reads_the_trimmed_reads_and_estimates_them(
     assert without in rule_block(output, 'mirflowz_quant') and trimmed not in rule_block(output, 'mirflowz_quant')
 
 
+def test_the_spikein_quantifier_is_the_runs_from_unitas_settings_record(tmp_path):
+    """Without filter.spikein.quantifier in config.yaml the routes follow what UNITAS's settings record shows the run
+    used (#659), not the workflow's current default; with neither, the benchmark stops."""
+    update = lambda s: s.setdefault('filter', {}).update(spikein={'ref': 'smallrna_calibrators'})
+    returncode, output = dry_run(tmp_path, 'mirge3', update, printshell=True)
+    assert returncode != 0 and "neither config.yaml (filter.spikein.quantifier) nor the routes' settings records" in output, output
+    table = tmp_path / 'data/tmp/smallrna/quant/unitas/mir_counts.tsv'
+    table.parent.mkdir(parents=True, exist_ok=True)
+    table.write_text('miRNA\tSR01\n')
+    (table.parent / 'settings.tsv').write_text('field\tvalue\tsource\nrefseq\t_spikein_unitas_formatted.fa\tfilter.spikein\n'
+                                               'table_sha256\t{}\t{}\n'.format(hashlib.sha256(table.read_bytes()).hexdigest(), table))
+    returncode, output = snakemake(tmp_path, '-n', '-p', 'benchmark_all')
+    assert returncode == 0, output
+    trimmed = 'data/tmp/smallrna/filter/cutadapt/SR01_R1.fastq'
+    assert 'ln -sf "$PWD"/' + trimmed in rule_block(output, 'mirge3_quant') and '--spikeIn' in rule_block(output, 'mirge3_quant')
+
+
 @pytest.mark.parametrize('trim, expected', [(None, '--minimum-length 16 '),
                                             ({'quantifier': 'fastp', 'fastp': {'args': '-f 4 -t 4 -l 18 -q 15'}}, '--minimum-length 18 ')])
 def test_the_minimum_length_comes_from_the_projects_filter_report(tmp_path, trim, expected):

@@ -75,9 +75,9 @@ def filtered_min_length():
 
 
 # The project's spike-in sets (filter.spikein.ref) and whether its quantifiers estimate them (filter.spikein.quantifier:
-# native); the FASTA files are those its run read: gcfdb's sets in EXT_DIR, a project's own files as their DNA copy in
-# the filter folder, numbered custom1, custom2, ... in the order listed.
-SPIKEIN_REF_SETS, _SPIKEIN_QUANTIFIER = project_files.spikein_settings('.')
+# native, as its run had it: UNITAS's settings record, #659); the FASTA files are those its run read: gcfdb's sets in
+# EXT_DIR, a project's own files as their DNA copy in the filter folder, numbered custom1, custom2, ... in the order listed.
+SPIKEIN_REF_SETS, _SPIKEIN_QUANTIFIER, _ = project_files.spikein_settings('.')
 SPIKEIN_NATIVE = bool(SPIKEIN_REF_SETS) and _SPIKEIN_QUANTIFIER == 'native'
 
 
