@@ -418,6 +418,25 @@ def drop_count_columns(data, samples):
 
 
 @needs_r
+@pytest.mark.parametrize('axis', ['obs', 'var'])
+def test_a_sample_or_feature_named_twice_in_the_object_stops(tmp_path, axis):
+    """The validator rules it out, but anndata writes such an object with a warning: reading it stops (R's row names are
+    unique), naming the object and the name."""
+    data = write_data(tmp_path / 'd', paired())
+    mdata = mudata.read_h5mu(write_object(data))
+    mirna = mdata.mod['mirna'].copy()
+    names = list(getattr(mirna, f'{axis}_names'))
+    names[1] = names[0]
+    setattr(mirna, f'{axis}_names', names)
+    with pytest.warns(UserWarning):
+        twice = mudata.MuData({'mirna': mirna})
+    twice.uns.update(mdata.uns)
+    twice.write(data / 'unitas.h5mu')
+    code, err = engine(data, write=False, ref_level='control')
+    assert code == 1 and f'{data}/unitas.h5mu: ' in err and names[0] in err, err
+
+
+@needs_r
 def test_the_object_holds_the_counted_samples_only(tmp_path):
     """A sample the route did not count has no obs row (the MuData contract), so a level without counted samples is no
     level of the condition."""

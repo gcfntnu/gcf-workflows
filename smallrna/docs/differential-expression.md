@@ -38,7 +38,10 @@ Each is a key, with a project's as its default, in the interim folder as product
 - **Before #564** the analysis read the delivered tables `exprs/mir_counts.tsv` and `mir_features.tsv` and a sample
   table (`de_counts`, `de_features`, `de_samples`). Those keys now stop the call with a message. The object holds the
   same counts and features and the sample sheet's columns, so the results are the same (the evidence is in #564's
-  PR); with Snakemake's default rerun triggers the new input and engine rerun each earlier model once.
+  PR); with Snakemake's default rerun triggers the new input and engine rerun each earlier model once. Samples follow
+  the object's order, not the sheet's: where the two differ, the results agree to rounding (the same rows and calls).
+  A sample the route did not count is not in the object, so `exclude` naming it stops, a level with only such samples
+  is no level, and `subset`'s column types are inferred without its values.
 - **In a project**, the only files it writes outside `de_dir` are Snakemake's own records in the project's
   `.snakemake/`.
 - **Before #656** the analysis included the project's `Snakefile` and wrote to
