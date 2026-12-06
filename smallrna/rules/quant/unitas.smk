@@ -402,14 +402,15 @@ rule unitas_low_complexity:
 # sizes; built only when it passes the contract's validator. It holds what downstream analysis needs; provenance and QC
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
-# Bump when a contract change makes objects of the earlier draft invalid (v0 drafts are rebuilt, not migrated).
-smallrna_mudata_revision = '0: classes, ncrna and trf modalities; no library sizes in obs; hairpin sequences and the matures\' genome loci in mirna uns'
+# Bump when a contract change makes objects of the earlier draft invalid or incomplete (they are rebuilt, not migrated).
+smallrna_mudata_revision = '1: the lengths modality (#666)'
 
 # The object's spike-ins (#574), when the project lists sets: UNITAS's own counts with native spike-ins; otherwise those
 # of the bowtie spike-in filter, which removed the reads before UNITAS read them.
 UNITAS_SPIKEINS = {} if not SPIKEIN_ACTIVE else {
     'spikein_counts': rules.unitas_ncrna.output.spikeins if SPIKEIN_NATIVE else rules.spikein_bowtie_matrix.output[0],
-    'spikein_sets': spikein_fasta()}
+    'spikein_sets': spikein_fasta(),
+    **({} if SPIKEIN_NATIVE else {'spikein_lengths': rules.spikein_bowtie_lengths.output[0]})}
 
 rule unitas_mudata:
     input:
@@ -425,6 +426,7 @@ rule unitas_mudata:
         reference = rules.unitas_reference.output,
         low_complexity_matures = rules.unitas_low_complexity.output.matures,
         low_complexity_reads = rules.unitas_low_complexity.output.reads,
+        lengths = rules.unitas_ncrna.output.lengths,
         **UNITAS_SPIKEINS
     output:
         join(QUANT_INTERIM, 'unitas', 'unitas.h5mu')
@@ -443,7 +445,8 @@ rule unitas_mudata:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
         '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} '
-        '--low-complexity-matures {input.low_complexity_matures:q} --low-complexity-reads {input.low_complexity_reads:q} --output {output:q}' + \
+        '--low-complexity-matures {input.low_complexity_matures:q} --low-complexity-reads {input.low_complexity_reads:q} '
+        '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(not SPIKEIN_NATIVE) if SPIKEIN_ACTIVE else '')
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA

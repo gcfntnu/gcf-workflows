@@ -364,8 +364,10 @@ rule biocore_mudata:
         ncrna_counts = rules.biocore_tables.output.ncrna_counts,
         loci = rules.biocore_mirgff3.output.isomir_loci,
         reference = rules.biocore_mirgff3.output.reference,
+        lengths = rules.biocore_lengths.output[0],
         # spike-ins (#574): counted and removed by the bowtie spike-in filter before the route, which adds their class row
-        **({'spikein_counts': rules.spikein_bowtie_matrix.output[0], 'spikein_sets': spikein_fasta()} if SPIKEIN_ACTIVE else {})
+        **({'spikein_counts': rules.spikein_bowtie_matrix.output[0], 'spikein_sets': spikein_fasta(),
+            'spikein_lengths': rules.spikein_bowtie_lengths.output[0]} if SPIKEIN_ACTIVE else {})
     output:
         join(BIOCORE_DIR, 'biocore.h5mu')
     params:
@@ -381,7 +383,8 @@ rule biocore_mudata:
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}' + \
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} '
+        '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(True) if SPIKEIN_ACTIVE else '')
 
 

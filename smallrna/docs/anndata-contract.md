@@ -1,9 +1,10 @@
-# Small-RNA MuData contract (v0)
+# Small-RNA MuData contract (v1)
 
 ## Scope
 
-Version 0 is the draft, before the contract's first release: its fields can still change without a new version, and an
-object written under an earlier draft is rebuilt from the route's outputs, not migrated.
+Version 1 adds the `lengths` modality (#666) to version 0. Both are drafts, before the contract's first release: fields
+can still change without a new version, and an object written under an earlier draft is rebuilt from the route's
+outputs, not migrated.
 
 This contract defines the canonical object of a small-RNA quantification route in `gcf-workflows`: a MuData file
 (`.h5mu`) with one AnnData modality per feature level over one sample table.
@@ -37,7 +38,7 @@ are recorded outside it; the route's mirGFF3 header keeps its tools and referenc
 
 `quant/<route>/<route>.h5mu`, with the modalities `mirna`, `isomir`, `classes`, `ncrna`, in that order, then `trf`
 when the route counts tRNA fragments (UNITAS does, biocore 2.0 does not), then `spikein` when the project lists
-spike-in sets.
+spike-in sets, then `lengths`, the reads by read length (both routes write it).
 Later levels (e.g. `isotrf`) are added after them.
 
 | Part | Content |
@@ -49,6 +50,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
 | `mod['trf']` | `X`: raw counts per tRNA feature and fragment type, sparse; `layers['absolute']`: each read in full; `var`: the feature and type |
 | `mod['spikein']` | `X`: reads per spike-in of the project's sets, and reads on several; `var`: the set and sequence; `uns['counted_by']`: the route or the spike-in filter before it |
+| `mod['lengths']` | `X`: reads per class row and misc ncRNA family by read length, sparse; `var`: the kind, row and length |
 | `uns` | contract version, route, the miRNA database and release, the layer rules, the placement window |
 
 ## 1. Observations
@@ -191,7 +193,7 @@ Later levels (e.g. `isotrf`) are added after them.
 - **`uns['mirna_loci']`** (#556, an object from miRBase): where the matures lie on the genome, to join them to genomic
   resources (variants, QTLs, host genes, promoters). One row per mature feature, miRBase hairpin and locus of that
   hairpin; a table, not `var` columns, because a mature can lie in several hairpins and a read cannot say which locus
-  made it. The genome and the gene annotation are in `uns['reference']` (section 10). Positions are int64, 1-based and
+  made it. The genome and the gene annotation are in `uns['reference']` (section 11). Positions are int64, 1-based and
   inclusive; the other columns are text, gene lists comma-separated and empty for none.
 
   | Column | Content |
@@ -380,7 +382,29 @@ Only when the project lists spike-in sets (`filter.spikein.ref`, #574).
 - Each sample's spike-ins add up to its `spike-in` row of `mod['classes']`. Spike-in amounts (e.g. the ERCC mixes'
   concentrations) are not part of the object.
 
-## 8. Consistency between levels
+## 8. The `lengths` modality
+
+The reads of each class row and misc ncRNA family by read length (#666), for the report's length distributions and for
+QC; written when the route's rule gives the writer its reads by length, which both routes' rules do.
+
+- **Features:** one per class row of `mod['classes']` or misc ncRNA family and read length with reads in some sample,
+  named `<kind>|<row>|<length>` (e.g. `class|miRNA|22`, `class|tRNA|nuclear|33`, `family|Y_RNA|31`): the class rows in
+  the order of `mod['classes']`, then the families in the order of `misc_rna_families.tsv` (`Y_RNA`, `7SK`, `7SL`,
+  `other`), each by length, ascending. A row or family without reads in any sample has no feature.
+- **`X`:** reads, float64, sparse, unnormalized: a read counts at the length of the sequence the route counted (after
+  trimming), in the class row the route put it in; a read the route shares between rows counts its share in each, so
+  values can be fractional.
+  - UNITAS: from the annotation matrices, by the class step's own precedence (`unitas_ncrna`, which writes them with
+    the classes).
+  - biocore 2.0: from the samples' assignments by its own sharing rule (`biocore_lengths`, beside `biocore_tables`).
+  - With spike-ins counted by the bowtie filter before the route, the `spike-in` row's lengths are the filter's
+    (`spikein_bowtie_lengths`): the reads it removed, by their length.
+- **`var`:** `kind` (`class` or `family`) and `row` (a `var_name` of `mod['classes']`, or the family) as text, and
+  `length` (int64, 1 or more).
+- Each sample's lengths add up to its class rows of `mod['classes']`, every row, and its families to
+  `misc_rna_families.tsv`; at each length the families add up to the misc ncRNA class rows (section 9).
+
+## 9. Consistency between levels
 
 The validator checks, for every miRNA and sample, that each `mirna` layer equals the sum of `mod['isomir'].X` over the
 rows of that miRNA its rule selects, and that `X` equals the default layer. As the rules nest, so do the layers
@@ -398,12 +422,14 @@ The classes, for every sample:
 - with `mod['trf']`, every tRNA feature's fragments add up to its count in `mod['ncrna']` (a feature without
   fragments: zero), and every fragment's parent is a tRNA feature;
 - `mod['spikein']` and a `spike-in` row of `mod['classes']` come both or neither, and the spike-ins add up to that row
-  (one row, without a part).
+  (one row, without a part);
+- with `mod['lengths']`, each class row's lengths add up to it, each misc ncRNA family's to the family in
+  `misc_rna_families.tsv`, and at each length the families to the misc ncRNA class rows.
 
 UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA, low-complexity and unannotated reads and
 its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only between the other classes.
 
-## 9. Integrity
+## 10. Integrity
 
 These stop the rule; nothing becomes zero or empty silently:
 
@@ -412,26 +438,30 @@ These stop the rule; nothing becomes zero or empty silently:
 - duplicate sample, feature or (read, miRNA) identifiers; an isomiR whose miRNA is not a feature;
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
-  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 8, `hits`
+  rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 9, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
   the placed isomiRs, the loci table against the features and hairpins, the low-complexity flag and reads against the
   features, the samples and the `low_complexity` class row, no sparse `obsm`, the
-  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 8), and the spike-ins:
+  classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 9), and the spike-ins:
   at least one spike-in, `__ambiguous` last and only there (zero with one spike-in), every spike-in with its set and
-  sequence, `uns['counted_by']`;
+  sequence, `uns['counted_by']`, and the lengths: features named and ordered as section 8 gives them;
 - a spike-in table whose rows are not the spike-ins of the listed sets in their order, then `__ambiguous`, or that
   names a sample the mirGFF3 lacks or misses one; a record without a name, or a name twice across the sets; with
   `--spikein-prefiltered`, route totals that already have a `spike-in` row;
+- a length table (`--lengths`, and with spike-ins counted before the route `--spikein-lengths`) with a kind, row or
+  sample the object lacks, a length that is not a whole number of 1 or more, a cell twice, or a `spike-in` row from the
+  route when the filter counted the spike-ins (the filter's table gives that row and only it); with spike-ins counted
+  before the route, lengths without the filter's or the filter's without the route's;
 - a class, ncRNA or tRNA-fragment table of the route (the writer's input format v1) that names a sample or feature it
   should not, misses a sample, counts a cell twice, has a count that is not a non-negative number, gives two samples
   different class rows, names a column twice or has a row with more or fewer fields than its header;
 - a mirGFF3 file whose header does not record the placement window.
 
-## 10. `uns`
+## 11. `uns`
 
 | Key | Content |
 | --- | --- |
-| `contract` | name, version (`0`), this document |
+| `contract` | name, version (`1`), this document |
 | `route` | e.g. `unitas` |
 | `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a reference folder of its own, `ref_dir` or `GCF_REFDIR`, which may hold another release) |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
@@ -478,7 +508,9 @@ modalities sharing `obs`.
   - The report logs (#664), `export/multiqc/<sample>.smallrna.json`, for gcf-multiqc's `gcf_smallrna` module (log
     version 1, gcfntnu/gcf-multiqc#13): the sample's `classes` (as `class_counts.tsv`), `misc_rna_families`,
     `mirna_table_reads`, `mirna_detected` (miRNAs with at least 3 and 10 reads) and `mirna_top10_reads` (from
-    `mir_counts.tsv`), `spikein_counted_by` with a spike-in class, and `filtered_reads`, the reads the trim route passed
+    `mir_counts.tsv`), `spikein_counted_by` with a spike-in class, `lengths` and `misc_rna_family_lengths` from
+    `mod['lengths']` (#666; every class, `{}` without reads, and the four families, as {length: reads} with the
+    lengths as decimal text, ascending), and `filtered_reads`, the reads the trim route passed
     on, from its report (cutadapt's or fastp's merged report; with `skip` the count of the reads). A sample whose classes
     do not add up to them stops the export. Delivery links them into `bfq/logs/<sample>/`.
 

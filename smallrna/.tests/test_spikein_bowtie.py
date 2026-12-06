@@ -139,6 +139,7 @@ def test_route_counts_every_spikein(tmp_path):
     mudata = rule_block(output, 'unitas_mudata')
     assert ('--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv --spikein-sets data/ext/spikein/fasta/ERCC92.fa '
             'data/ext/spikein/fasta/smallrna_calibrators.fa --spikein-set-names ERCC92 smallrna_calibrators --spikein-prefiltered') in mudata
+    assert '--spikein-lengths data/tmp/smallrna/filter/spikein/spikein_lengths.tsv' in mudata  # their reads by length (#666)
     assert '--spikein-sets' not in rule_block(output, 'unitas_ncrna')
     assert '--spikein-counts data/tmp/smallrna/quant/unitas/export/spikein_counts.tsv' in rule_block(output, 'unitas_export')
     assert 'output: data/tmp/smallrna/bfq/exprs/mir_counts.tsv' in rule_block(output, 'bfq_level2_exprs') and \

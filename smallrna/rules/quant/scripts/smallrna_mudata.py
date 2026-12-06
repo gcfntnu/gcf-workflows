@@ -1,7 +1,7 @@
 #!/usr/bin/env python
 """The smallrna MuData object of a route (`quant/<route>/<route>.h5mu`, #549; smallrna/docs/anndata-contract.md):
 modalities `mirna`, `isomir`, `classes`, `ncrna` and, when the route has tRNA fragments, `trf`, and, when the project
-lists spike-ins, `spikein`, over one sample table.
+lists spike-ins, `spikein`, then `lengths` (#666), the reads by read length, over one sample table.
 They are built from the route's mirGFF3 and miRNA features, and from its RNA classes, ncRNA features and tRNA fragments
 in the writer's input format v1 (#555). It holds what downstream analysis needs: counts, the sample design, and
 the features' and isomiRs' annotation; library sizes are sums of the classes, taken at analysis time. Provenance and QC (images, commits, files, filter reports) are
@@ -12,7 +12,8 @@ recorded elsewhere, not in the object.
         --ncrna-counts ncrna/counts.tsv [--trf ncrna/trf.tsv] [--loci isomir_loci.tsv] --reference reference.tsv \
         --hairpin-table unitas_hairpins.tsv [--mirna-loci mirna_loci.tsv --genome-assembly GRCh38 \\
         --gene-annotation 'Ensembl 116'] [--spikein-counts spikeins.tsv --spikein-sets ERCC92.fa [...]
-        --spikein-set-names ERCC92 [...] [--spikein-prefiltered]] --output unitas.h5mu
+        --spikein-set-names ERCC92 [...] [--spikein-prefiltered [--spikein-lengths spikein_lengths.tsv]]] \
+        [--lengths ncrna/lengths.tsv] --output unitas.h5mu
     smallrna_mudata.py validate unitas.h5mu
     smallrna_mudata.py export unitas.h5mu --mir-counts mir_counts.tsv --mir-features mir_features.tsv \
         --isomir-counts isomir_counts.tsv --isomir-anno isomir_counts_anno.tsv [--class-counts class_counts.tsv] \
@@ -44,11 +45,11 @@ import scipy.sparse as sp
 import mirgff3
 from rna_families import FAMILIES, FAMILY_NAMES, family  # noqa: F401 (the routes' copy too, #666)
 
-CONTRACT_VERSION = '0'
+CONTRACT_VERSION = '1'  # 1: the lengths modality (#666)
 # Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments, then `spikein`
-# when the project lists spike-ins (#574).
+# when the project lists spike-ins (#574), then `lengths` when the writer is given the reads by length (#666).
 MODALITIES = ('mirna', 'isomir', 'classes', 'ncrna')
-OPTIONAL_MODALITIES = ('trf', 'spikein')
+OPTIONAL_MODALITIES = ('trf', 'spikein', 'lengths')
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
                  'counted_in': str}
@@ -82,7 +83,15 @@ SPIKEIN_CLASS = 'spike-in'
 NO_ANNOTATION = 'no annotation'
 AMBIGUOUS = '__ambiguous'
 COUNTED_BY = ('route', 'spike-in filter')
-VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS, 'spikein': SPIKEIN_COLUMNS}
+# mod['lengths'] (#666): the reads of each class row and misc ncRNA family by read length, from the routes' length tables
+# (LENGTH_INPUT: unitas_ncrna.py --lengths, biocore_lengths.py) and, when the spike-in filter counted the spike-ins before
+# the route, the filter's (spikein_bowtie.py lengths). A feature per (kind, row, length) with reads in some sample, named
+# `<kind>|<row>|<length>`: kind `class` with a row of mod['classes'], kind `family` with a misc ncRNA family (FAMILY_NAMES).
+LENGTHS_COLUMNS = {'kind': str, 'row': str, 'length': int}
+LENGTH_KINDS = ('class', 'family')
+LENGTH_INPUT = ('sample', 'kind', 'row', 'length', 'reads')
+VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_COLUMNS, 'spikein': SPIKEIN_COLUMNS,
+               'lengths': LENGTHS_COLUMNS}
 # mod['mirna'] of a route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559):
 # var['low_complexity'], whether the filter removes the mature's own sequence, and uns['low_complexity'], the removed reads
 # that fit a mature, removed or not (placed as mirgff3.place, which is the object's window, not the route's miRNA search),
@@ -368,6 +377,45 @@ def read_spikeins(path, sets, samples):
     return var, np.vstack([counts_of(table, sample, path) for sample in samples])
 
 
+def length_name(kind, row, length):
+    return '{}|{}|{}'.format(kind, row, length)
+
+
+def read_lengths(path, samples, cvar, spikein_path=None):
+    """mod['lengths'] from a route's length table (LENGTH_INPUT) and, with `spikein_path`, the spike-in filter's, which
+    gives the spike-in row and only it (the route's then has none): var (kind, row, length), the class rows in
+    mod['classes'] order (`cvar`), then the families in FAMILY_NAMES order, each by length; X sparse. Stops on a kind,
+    row, length, sample or count the object cannot have, and on a cell given twice."""
+    cells, class_rows = {}, {c: i for i, c in enumerate(cvar.index)}
+    for source in [path] + ([spikein_path] if spikein_path else []):
+        table = read_v1(source, LENGTH_INPUT)
+        kinds, rows = table['kind'], table['row']
+        if (~kinds.isin(LENGTH_KINDS)).any():
+            fail('{}: kind must be {}, got {}'.format(source, ' or '.join(LENGTH_KINDS), sorted(set(kinds[~kinds.isin(LENGTH_KINDS)]))[:5]))
+        known = np.where(kinds == 'class', rows.isin(list(class_rows)), rows.isin(FAMILY_NAMES))
+        if not known.all():
+            fail("{}: rows neither of mod['classes'] nor a misc ncRNA family: {}".format(source, sorted(set(rows[~known]))[:5]))
+        spikein = ((kinds == 'class') & (rows == SPIKEIN_CLASS)).to_numpy()
+        if spikein_path and (spikein.any() if source == path else not spikein.all()):
+            fail('{}: the spike-in row\'s lengths come from the spike-in filter\'s table ({}), and only they'.format(source, spikein_path))
+        if (~table['length'].str.fullmatch('[1-9][0-9]*')).any():
+            fail('{}: lengths must be positive whole numbers, got {}'.format(source, sorted(set(table['length'][~table['length'].str.fullmatch('[1-9][0-9]*')]))[:5]))
+        reads = counts_of(table, 'reads', source)
+        at = positions(table['sample'], samples, source, 'the samples of the mirGFF3')
+        for i, kind, row, length, n in zip(at, kinds, rows, table['length'].astype(int), reads):
+            if (i, kind, row, length) in cells:
+                fail('{}: {} {} at length {} of sample {} twice'.format(source, kind, row, length, samples[i]))
+            cells[(i, kind, row, length)] = n
+    order = lambda k: (LENGTH_KINDS.index(k[0]), class_rows[k[1]] if k[0] == 'class' else FAMILY_NAMES.index(k[1]), k[2])  # noqa: E731
+    keys = sorted({key[1:] for key in cells}, key=order)
+    column = {k: j for j, k in enumerate(keys)}
+    var = pd.DataFrame({'kind': [k for k, _, _ in keys], 'row': [r for _, r, _ in keys],
+                        'length': np.array([n for _, _, n in keys], dtype='int64')}, index=[length_name(*k) for k in keys])
+    X = sp.csr_matrix((np.array(list(cells.values()), dtype='float64'),
+                       ([key[0] for key in cells], [column[key[1:]] for key in cells])), shape=(len(samples), len(keys)), dtype='float64')
+    return var, X
+
+
 def read_features(path):
     var = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False).set_index('mirna_id')
     var.index.name = None
@@ -465,14 +513,17 @@ def layer_sums(isomir, mirna_names):
 
 
 def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf, reference, route, loci=None, *, hairpins,
-          mirna_loci=None, genome=None, spikein_counts=None, spikein_sets=(), spikein_prefiltered=False, low_complexity=None):
+          mirna_loci=None, genome=None, spikein_counts=None, spikein_sets=(), spikein_prefiltered=False, low_complexity=None,
+          lengths=None, spikein_lengths=None):
     """The object; `trf` is None for a route without tRNA fragments, `loci` for one that records no loci; `hairpins` is
     the route's table of the hairpins its reads are placed on; `mirna_loci` the genome loci of its matures (a miRBase
     reference), with `genome` = (assembly, gene annotation) they are on. `spikein_counts`, the spike-in reads of the
     project's spike-in sets ([(set, FASTA)], in order), gives mod['spikein']: counted by the route, whose totals have
     their spike-in row, or, `spikein_prefiltered`, by the spike-in filter before it, which adds the spike-in row (#574).
     `low_complexity`, (matures, reads) of unitas_low_complexity.py, gives mod['mirna'].var['low_complexity'] and
-    uns['low_complexity'] for a route whose low-complexity filter removes reads before its miRNA search (#559)."""
+    uns['low_complexity'] for a route whose low-complexity filter removes reads before its miRNA search (#559).
+    `lengths`, the route's reads by length (LENGTH_INPUT), gives mod['lengths'] (#666); with spike-ins counted before the
+    route, `spikein_lengths`, the spike-in filter's, gives the spike-in row's."""
     import anndata as ad
     import mudata
 
@@ -492,6 +543,11 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
             at = next((i for i, c in enumerate(cvar['class']) if c == NO_ANNOTATION), len(cvar))
             cvar = pd.concat([cvar.iloc[:at], pd.DataFrame({'class': [SPIKEIN_CLASS], 'part': ['']}, index=[SPIKEIN_CLASS]), cvar.iloc[at:]])
             cx = np.insert(cx, at, sx.sum(axis=1), axis=1)
+    if (spikein_lengths is not None) != bool(lengths and spikein_counts and spikein_prefiltered):
+        fail('the read lengths of spike-ins counted before the route (--spikein-prefiltered) come from the spike-in '
+             'filter (--spikein-lengths), beside the route\'s (--lengths), and only then')
+    if lengths:
+        lvar, lx = read_lengths(lengths, samples, cvar, spikein_lengths)
     nvar, nx = read_ncrna(ncrna_features, ncrna_counts, samples)
     mvar = read_features(features)
     if low_complexity:
@@ -519,6 +575,8 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
     if spikein_counts:
         mods['spikein'] = ad.AnnData(X=sx, obs=obs.copy(), var=svar)
         mods['spikein'].uns['counted_by'] = COUNTED_BY[bool(spikein_prefiltered)]
+    if lengths:
+        mods['lengths'] = ad.AnnData(X=lx, obs=obs.copy(), var=lvar)
     with open(reference, newline='') as fh:
         ref = dict(line.rstrip('\n').split('\t')[:2] for line in list(fh)[1:] if line.strip())
     mdata = mudata.MuData(mods)
@@ -731,6 +789,59 @@ def spikein_errors(mdata):
     return errors
 
 
+def lengths_errors(mdata):
+    """mod['lengths'], when present (#666): features named `<kind>|<row>|<length>` in the writer's order (the class rows
+    of mod['classes'] in its order, then the misc ncRNA families in FAMILY_NAMES order, each by length), lengths of 1 or
+    more. Per sample, each class row's lengths add up to it in mod['classes'] (every row, zero ones included), each
+    family's to misc_rna_families.tsv (delivered_misc_rna_families), and at each length the families to the misc ncRNA
+    class rows."""
+    if 'lengths' not in mdata.mod:
+        return []
+    lengths, classes = mdata.mod['lengths'], mdata.mod['classes']
+    var = lengths.var
+    kinds, rows = var['kind'].astype(str).to_numpy(), var['row'].astype(str).to_numpy()
+    try:
+        sizes = var['length'].to_numpy(dtype='int64')
+    except (TypeError, ValueError):
+        return ["lengths: var['length'] must be whole numbers"]
+    class_rows = {c: i for i, c in enumerate(classes.var_names)}
+    if not set(kinds) <= set(LENGTH_KINDS) or (sizes < 1).any() or \
+            not all(r in class_rows if k == 'class' else r in FAMILY_NAMES for k, r in zip(kinds, rows)):
+        return ["lengths: kind must be class (a row of mod['classes']) or family (a misc ncRNA family), the length 1 or more"]
+    keys = [(LENGTH_KINDS.index(k), class_rows[r] if k == 'class' else FAMILY_NAMES.index(r), n) for k, r, n in zip(kinds, rows, sizes)]
+    if list(lengths.var_names) != [length_name(k, r, n) for k, r, n in zip(kinds, rows, sizes)] or \
+            any(a >= b for a, b in zip(keys, keys[1:])):
+        return ['lengths: features must be <kind>|<row>|<length>, once each, the class rows in the order of mod[\'classes\'], '
+                'then the families, each by length']
+    errors = []
+    X = sp.csr_matrix(lengths.X)
+    is_class, is_family = kinds == 'class', kinds == 'family'
+    to = lambda pick, n, index: sp.csr_matrix((np.ones(int(pick.sum())), (np.flatnonzero(pick), index)), shape=(len(kinds), n))  # noqa: E731
+    by_class = _dense(X @ to(is_class, len(class_rows), [class_rows[r] for r in rows[is_class]]))
+    wrong = [c for j, c in enumerate(classes.var_names) if not close(by_class[:, j], _dense(classes.X)[:, j])]
+    if wrong:
+        errors.append("lengths: the lengths of {} do not add up to mod['classes']".format(wrong[:5]))
+    by_family = _dense(X @ to(is_family, len(FAMILY_NAMES), [FAMILY_NAMES.index(r) for r in rows[is_family]]))
+    families, _ = delivered_misc_rna_families(mdata)
+    wrong = [f for j, f in enumerate(FAMILY_NAMES) if not close(by_family[:, j], _dense(families)[:, j])]
+    if wrong:
+        errors.append('lengths: the lengths of the families {} do not add up to misc_rna_families'.format(wrong))
+    misc = set(classes.var_names[(classes.var['class'].astype(str) == rna_classes_misc()).to_numpy()])
+    sizes_all = sorted(set(sizes))
+    at = {n: i for i, n in enumerate(sizes_all)}
+    misc_rows = is_class & np.isin(rows, list(misc))
+    by_length = lambda pick: _dense(X @ to(pick, len(sizes_all), [at[n] for n in sizes[pick]]))  # noqa: E731
+    if not close(by_length(is_family), by_length(misc_rows)):
+        errors.append('lengths: at some length the misc ncRNA families do not add up to the misc ncRNA class rows')
+    return errors
+
+
+def rna_classes_misc():
+    """The class the misc ncRNA families divide (rna_classes.Y_RNA_CLASS)."""
+    import rna_classes
+    return rna_classes.Y_RNA_CLASS
+
+
 def loci_errors(isomir, mirna_names):
     """mod['isomir'].uns['loci'], when present: a table of LOCI_COLUMNS, one row per read, miRNA and locus (a read and
     miRNA can have several loci), whose miRNAs are features and whose (read, miRNA) pairs are isomiRs of the modality;
@@ -935,7 +1046,7 @@ def check(mdata):
         return errors
 
     mirna, isomir = mdata.mod['mirna'], mdata.mod['isomir']
-    for name in [n for n in mods if n in ('isomir', 'ncrna', 'trf')]:
+    for name in [n for n in mods if n in ('isomir', 'ncrna', 'trf', 'lengths')]:
         if not sp.issparse(mdata.mod[name].X):
             errors.append('{}: X must be sparse'.format(name))
     if set(mirna.var['kind']) - {'mature', 'arm'}:
@@ -1023,6 +1134,7 @@ def check(mdata):
         errors.append('mirna: X must equal its default layer {}'.format(default))
     errors += level_errors(mdata)
     errors += spikein_errors(mdata)
+    errors += lengths_errors(mdata)
     errors += low_complexity_errors(mdata)
     none = (mirna.var['counted_in'].astype(str) == 'none').to_numpy()
     if none.any() and _dense(mirna.layers['all_forms'])[:, none].any():
@@ -1158,8 +1270,8 @@ def delivered_misc_rna_families(mdata):
 
 
 # The report logs (#664): a JSON file per sample, <sample>.smallrna.json, that the report's gcf_smallrna module reads
-# (gcf-multiqc, log version 1; gcfntnu/gcf-multiqc#13), so the report's numbers are those of the delivered tables. The
-# read lengths (`lengths`, `misc_rna_family_lengths`) are not in the object yet, so the logs leave them out.
+# (gcf-multiqc, log version 1; gcfntnu/gcf-multiqc#13), so the report's numbers are those of the delivered tables. With
+# mod['lengths'] (#666) also `lengths` and `misc_rna_family_lengths`.
 REPORT_TAG = "GCF small-RNA report data, from the route's MuData object"
 REPORT_VERSION = 1
 REPORT_SUFFIX = '.smallrna.json'
@@ -1214,7 +1326,8 @@ def report_logs(mdata, filtered):
     """{sample: report log} of a valid object, for the samples of `filtered` ({sample: filtered reads}), which must be
     the object's. Fields (log version 1, gcfntnu/gcf-multiqc#13): `classes` from mod['classes'] in its order, as
     class_counts.tsv; `misc_rna_families` as misc_rna_families.tsv; `mirna_table_reads`, `mirna_detected` (at least 3 and
-    10 reads) and `mirna_top10_reads` from mir_counts.tsv; `spikein_counted_by` with a spike-in class. Stops when a
+    10 reads) and `mirna_top10_reads` from mir_counts.tsv; `spikein_counted_by` with a spike-in class; with mod['lengths']
+    `lengths` (every class, {} without reads) and `misc_rna_family_lengths` (the four families). Stops when a
     sample's classes do not add up to its filtered reads, with the report's tolerance (math.isclose, 1e-6 relative and
     absolute), so the workflow fails here rather than in the report."""
     samples = [str(s) for s in mdata.obs_names]
@@ -1226,6 +1339,7 @@ def report_logs(mdata, filtered):
     family_x = _dense(families)
     mir = delivered_mir_counts(mdata).to_numpy(dtype=float)
     counted_by = mdata.mod['spikein'].uns['counted_by'] if 'spikein' in mdata.mod else None
+    by_length = report_lengths(mdata) if 'lengths' in mdata.mod else None
     logs, wrong = {}, []
     for i, sample in enumerate(samples):
         total = float(class_x[i].sum())
@@ -1241,10 +1355,31 @@ def report_logs(mdata, filtered):
                'mirna_top10_reads': json_count(np.sort(reads)[::-1][:REPORT_TOP].sum())}
         if counted_by is not None:
             log['spikein_counted_by'] = str(counted_by)
+        if by_length is not None:
+            log['lengths'] = {str(c): by_length[i].get(('class', str(c)), {}) for c in classes.var_names}
+            log['misc_rna_family_lengths'] = {f: by_length[i].get(('family', f), {}) for f in FAMILY_NAMES}
         logs[sample] = log
     if wrong:
         raise ExportError("the classes do not add up to the trim route's reads after filtering: {}".format('; '.join(wrong)))
     return logs
+
+
+def report_lengths(mdata):
+    """[{(kind, row): {length: reads}}] per sample of mod['lengths'], as the report logs give them (#666): lengths as
+    decimal text, ascending, the counts as json_count(), lengths without reads left out."""
+    lengths = mdata.mod['lengths']
+    keys = list(zip(lengths.var['kind'].astype(str), lengths.var['row'].astype(str)))
+    sizes = [str(int(n)) for n in lengths.var['length']]
+    X = sp.csr_matrix(lengths.X)
+    X.sort_indices()  # each row's features in var order: the lengths ascending
+    out = []
+    for i in range(X.shape[0]):
+        sample = collections.defaultdict(dict)
+        for j, value in zip(X.indices[X.indptr[i]:X.indptr[i + 1]], X.data[X.indptr[i]:X.indptr[i + 1]]):
+            if value:
+                sample[keys[j]][sizes[j]] = json_count(value)
+        out.append(sample)
+    return out
 
 
 def write_report_logs(logs, directory):
@@ -1340,6 +1475,8 @@ def main(argv=None):
                    help="the spike-ins were counted and removed before the route, whose totals lack them")
     b.add_argument('--low-complexity-matures', help="the matures the route's low-complexity filter removes (unitas_low_complexity.py), with the next")
     b.add_argument('--low-complexity-reads', help='the removed reads that fit a mature (unitas_low_complexity.py)')
+    b.add_argument('--lengths', help="the route's reads by length (LENGTH_INPUT); without it the object has no lengths modality")
+    b.add_argument('--spikein-lengths', help="the spike-in filter's reads by length, with --spikein-prefiltered and --lengths")
     v = sub.add_parser('validate')
     v.add_argument('h5mu')
     e = sub.add_parser('export')
@@ -1366,7 +1503,8 @@ def main(argv=None):
                       genome=(args.genome_assembly, args.gene_annotation) if args.genome_assembly or args.gene_annotation else None,
                       spikein_counts=args.spikein_counts, spikein_sets=list(zip(args.spikein_set_names, args.spikein_sets)),
                       spikein_prefiltered=args.spikein_prefiltered,
-                      low_complexity=(args.low_complexity_matures, args.low_complexity_reads) if args.low_complexity_matures else None)
+                      low_complexity=(args.low_complexity_matures, args.low_complexity_reads) if args.low_complexity_matures else None,
+                      lengths=args.lengths, spikein_lengths=args.spikein_lengths)
         try:
             validate(mdata)
         except ContractError as error:

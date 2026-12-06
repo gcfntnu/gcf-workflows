@@ -55,7 +55,8 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
         '--ncrna-counts': 'data/tmp/smallrna/quant/biocore/ncrna/counts.tsv',
         '--loci': 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv', '--reference': 'data/tmp/smallrna/quant/biocore/reference.tsv',
         '--mirna-loci': 'data/tmp/smallrna/quant/biocore/mirna_loci.tsv', '--genome-assembly': genome.split('/')[2],
-        '--gene-annotation': 'Ensembl ' + genome.split('/')[0].split('-')[1], '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
+        '--gene-annotation': 'Ensembl ' + genome.split('/')[0].split('-')[1], '--lengths': 'data/tmp/smallrna/quant/biocore/ncrna/lengths.tsv',
+        '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
     # the matures' genome loci (#556): miRBase's corrected GFF3, or the placement by sequence for rat, and the GTF
     words = shell_words(output, 'mirna_loci')
     loci = {words[i]: words[i + 1] for i in range(2, len(words) - 1, 2)}
@@ -134,8 +135,10 @@ def test_native_spikeins_leave_biocore_on_the_filters_reads_and_counts(tmp_path)
     assert collapse and '--fastq data/tmp/smallrna/filter/spikein/bowtie/SR01_R1.fastq ' in collapse[0]
     biocore = rule_block(output, 'biocore_mudata')
     assert '--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv' in biocore and '--spikein-prefiltered' in biocore
+    assert '--spikein-lengths data/tmp/smallrna/filter/spikein/spikein_lengths.tsv' in biocore  # #666
     unitas = rule_block(output, 'unitas_mudata')
     assert '--spikein-counts data/tmp/smallrna/quant/unitas/ncrna/spikeins.tsv' in unitas and '--spikein-prefiltered' not in unitas
+    assert '--spikein-lengths' not in unitas and '--lengths data/tmp/smallrna/quant/unitas/ncrna/lengths.tsv' in unitas
 
 
 def test_biocore_with_spikeins_has_no_spikein_step_of_its_own(tmp_path):
