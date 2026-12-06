@@ -518,10 +518,13 @@ def first(column, value):
     (first('strand', '.'), "rows without a chromosome, strand and span_from"),
     (first('span_from', 'guess'), "rows without a chromosome, strand and span_from"),
     (first('chromosome', ''), "rows without a chromosome, strand and span_from"),  # #642 review
+    (first('chromosome', '  '), "rows without a chromosome, strand and span_from"),
     (lambda t: t.assign(host_gene_names=t['host_gene_names'].where(t['host_genes'] == '', 'one,two,three')), 'as many host gene names as host genes'),
     (lambda t: t.assign(mirna_genes=t['mirna_genes'].where(t['mirna_genes'] == '', ',')), 'without empty items'),
     # #642 review: two host genes, one name and an empty one
     (lambda t: t.assign(host_genes=['G1,G2'] + list(t['host_genes'][1:]), host_gene_names=['N1,'] + list(t['host_gene_names'][1:])),
+     'without empty items'),
+    (lambda t: t.assign(host_genes=['G1,G2'] + list(t['host_genes'][1:]), host_gene_names=['N1, '] + list(t['host_gene_names'][1:])),
      'without empty items'),
 ])
 def test_each_mirna_loci_rule_fails(fresh, change, message):

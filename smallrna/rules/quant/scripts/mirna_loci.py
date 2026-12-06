@@ -43,6 +43,7 @@ import re
 import sys
 
 import mirgff3
+import unitas_mirgff3
 
 FEATURE_COLUMNS = ('mirna_id', 'kind', 'sequence', 'hairpins', 'mirbase_accession', 'arm')
 GTF_ATTRIBUTE = re.compile(r'\s*([^\s;]+)\s+"([^"]*)"')
@@ -146,15 +147,15 @@ def annotated_spans(annotated, mature, accession, locus, sequence, hairpin):
 def sequence_offset(feature, hairpin, sequence, known):
     """The mature's 0-based place in the hairpin's sequence, for a locus where miRBase has no row of it: where miRBase
     annotates it on a hairpin of the same sequence (`known`); else its only place in the sequence; else, of the copies on
-    its arm by the copy's midpoint (a near-palindromic hairpin has one per arm), the first on the 5p arm and the last on
-    the 3p arm (a repeat can hold several on one arm). Anything else stops."""
+    its arm as the feature writers name arms (unitas_mirgff3.arm_of(); a near-palindromic hairpin has one per arm), the
+    first on the 5p arm and the last on the 3p arm (a repeat can hold several on one arm). Anything else stops."""
     if len(known) > 1:
         fail('{}: miRBase annotates it at {} places in hairpins of the sequence of {}'.format(feature['mirna_id'], len(known), hairpin))
     if known:
         return next(iter(known))
     length = len(feature['sequence'])
     found = [m.start() for m in re.finditer('(?={})'.format(re.escape(feature['sequence'])), sequence)]
-    on_arm = [i for i in found if feature['arm'] in ('5p', '3p') and (2 * i + length < len(sequence)) == (feature['arm'] == '5p')]
+    on_arm = [i for i in found if unitas_mirgff3.arm_of(i, length, len(sequence)) == feature['arm']]
     if len(found) == 1:
         return found[0]
     if on_arm:
@@ -190,6 +191,11 @@ def main(argv=None):
     hairpins = {row['hairpin']: row for row in read_table(args.hairpin_table, mirgff3.HAIRPIN_COLUMNS)}
     loci, annotated = read_gff(args.gff, args.assembly)
     genes = read_gtf(args.gtf, args.assembly)
+    # the miRBase hairpins of each sequence over the whole table: a route may keep identical hairpins as separate rows
+    # (biocore 2.0), so the places miRBase annotates come from all of them (#642 review)
+    holders = collections.defaultdict(set)
+    for row in hairpins.values():
+        holders[row['sequence']].update(items(row['hairpin_accessions']))
     rows, without, at = {}, [], {}
     for feature in features:
         if feature['kind'] != 'mature':
@@ -202,8 +208,8 @@ def main(argv=None):
             if not row['hairpin_accessions']:
                 fail('{}: hairpin {} has no miRBase hairpins (a MirGeneDB reference?)'.format(feature['mirna_id'], hairpin))
             pairs = list(zip(items(row['mirbase_hairpins']), items(row['hairpin_accessions'])))
-            # the mature's places in the identical hairpins (one sequence per row) where miRBase annotates it
-            known = {offset(locus, start, end) for _, accession in pairs for locus in loci.get(accession, [])
+            # the mature's places in the identical hairpins where miRBase annotates it
+            known = {offset(locus, start, end) for accession in sorted(holders[row['sequence']]) for locus in loci.get(accession, [])
                      for start, end in annotated_spans(annotated, feature['mirbase_accession'], accession, locus, feature['sequence'], row['sequence'])}
             for name, accession in pairs:
                 for locus in loci.get(accession, []):

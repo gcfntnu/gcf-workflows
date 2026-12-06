@@ -1,6 +1,9 @@
 """mirna_loci.py (#556): the genome loci of a route's mature miRNAs, on the synthetic UNITAS route and genome of
 unitas_fixture.py."""
 import csv
+from pathlib import Path
+import subprocess
+import sys
 
 import pytest
 
@@ -65,6 +68,8 @@ def test_without_a_row_in_the_locus_the_place_comes_from_mirbase_else_from_the_s
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTTTACGT', set()) == 0
     assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'ACGTTTACGT', set()) == 6
     assert mirna_loci.sequence_offset(feature, 'h', 'ACGTACGTTTTTTTTT', set()) == 0  # twice on the 5p arm: the first
+    # a copy centred on the hairpin's midpoint is 5p, as the feature writers name arms (unitas_mirgff3.arm_of)
+    assert mirna_loci.sequence_offset(feature, 'h', 'TTTTACGTACGT', set()) == 4
     assert mirna_loci.sequence_offset(dict(feature, arm='3p'), 'h', 'TTTTTTTTACGTACGT', set()) == 12
     for known, arm, sequence, message in (
             ({0, 6}, '5p', 'ACGTTTACGT', 'x: miRBase annotates it at 2 places in hairpins of the sequence of h'),
@@ -73,6 +78,29 @@ def test_without_a_row_in_the_locus_the_place_comes_from_mirbase_else_from_the_s
             (set(), '5p', 'TTTT', "x: 0 times in hairpin h")):
         with pytest.raises(SystemExit, match=message):
             mirna_loci.sequence_offset(dict(feature, arm=arm), 'h', sequence, known)
+
+
+def test_identical_hairpins_in_separate_rows_share_mirbases_place(tmp_path):
+    """#642 review: a route that keeps identical hairpins as separate rows (biocore 2.0). The mature is twice on the 5p
+    arm; miRBase annotates it at the second copy on one hairpin only, and the other takes that place, not the first copy."""
+    hairpin, mature = 'GGACGTGGACGTGG' + 'C' * 14, 'ACGTGG'
+    (tmp_path / 'features.tsv').write_text('mirna_id\tkind\tsequence\thairpins\tmirbase_accession\tarm\n'
+                                           'x\tmature\t{}\th-a,h-b\tMIMAT9\t5p\n'.format(mature))
+    (tmp_path / 'hairpins.tsv').write_text('hairpin\tsequence\tmirbase_hairpins\thairpin_accessions\n'
+                                           'h-a\t{0}\th-a\tMI91\nh-b\t{0}\th-b\tMI92\n'.format(hairpin))
+    end = 1000 + len(hairpin) - 1
+    (tmp_path / 'genome.gff3').write_text('##gff-version 3\n# genome-build-id: GRCm39\n'
+                                          'chr1\t.\tmiRNA_primary_transcript\t1000\t{0}\t.\t+\t.\tID=MI91;Alias=MI91;Name=h-a\n'
+                                          'chr1\t.\tmiRNA\t1008\t1013\t.\t+\t.\tID=MIMAT9;Alias=MIMAT9;Name=x;Derives_from=MI91\n'
+                                          'chr1\t.\tmiRNA_primary_transcript\t5000\t{1}\t.\t+\t.\tID=MI92;Alias=MI92;Name=h-b\n'.format(end, end + 4000))
+    (tmp_path / 'genes.gtf').write_text('#!genome-version GRCm39\n1\tensembl\tgene\t1\t100\t.\t+\t.\tgene_id "G1"; gene_biotype "lncRNA";\n')
+    result = subprocess.run([sys.executable, str(Path(mirna_loci.__file__)), '--features', str(tmp_path / 'features.tsv'),
+                             '--hairpin-table', str(tmp_path / 'hairpins.tsv'), '--gff', str(tmp_path / 'genome.gff3'),
+                             '--gtf', str(tmp_path / 'genes.gtf'), '--assembly', 'GRCm39', '--output', str(tmp_path / 'out.tsv')],
+                            capture_output=True, text=True)
+    assert result.returncode == 0, result.stderr
+    assert sorted((r['hairpin_accession'], r['start'], r['span_from']) for r in read_loci(tmp_path / 'out.tsv')) == [
+        ('MI91', '1008', 'annotation'), ('MI92', '5008', 'hairpin_sequence')]
 
 
 @pytest.mark.parametrize('parent', ['MI9000001', 'MI9000001_2'])
