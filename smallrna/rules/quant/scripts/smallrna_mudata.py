@@ -19,17 +19,21 @@ recorded elsewhere, not in the object.
         [--ncrna-counts ncrna_counts.tsv] [--ncrna-features ncrna_features.tsv] [--misc-rna-families misc_rna_families.tsv] \
         [--trf-counts trf_counts.tsv] [--trf-fragment-counts trf_fragment_counts.tsv] \
         [--trf-fragment-absolute trf_fragment_absolute.tsv] [--isomir-loci isomir_loci.tsv] [--mirna-loci mirna_loci.tsv]
-        [--spikein-counts spikein_counts.tsv]
+        [--spikein-counts spikein_counts.tsv] [--report-logs DIR --trim-route cutadapt \
+        --trim-reports S1.json [...] --report-samples S1 [...]]
 
 `build` validates the object (validate()) before it writes it and stops on any failed rule; `validate` checks a written
-file; `export` writes the delivered tables from a valid object (#560, #555), so they cannot disagree with it. Needs anndata,
+file; `export` writes the delivered tables from a valid object (#560, #555), so they cannot disagree with it, and with
+--report-logs a report log per sample for the report (#664, report_logs()). Needs anndata,
 mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
 import collections
 import collections.abc
 import csv
+import json
 import math
+import os
 import re
 import sys
 
@@ -1169,6 +1173,104 @@ def delivered_misc_rna_families(mdata):
     return sp.csr_matrix(ncrna.X)[:, misc] @ group, pd.Index(FAMILY_NAMES)
 
 
+# The report logs (#664): a JSON file per sample, <sample>.smallrna.json, that the report's gcf_smallrna module reads
+# (gcf-multiqc, log version 1; gcfntnu/gcf-multiqc#13), so the report's numbers are those of the delivered tables. The
+# read lengths (`lengths`, `misc_rna_family_lengths`) are not in the object yet, so the logs leave them out.
+REPORT_TAG = "GCF small-RNA report data, from the route's MuData object"
+REPORT_VERSION = 1
+REPORT_SUFFIX = '.smallrna.json'
+REPORT_DETECTED = (3, 10)  # mirna_detected: the miRNAs of mir_counts.tsv with at least this many reads
+REPORT_TOP = 10  # mirna_top10_reads: the reads of the sample's this many largest miRNAs in mir_counts.tsv
+# Where the trim route's report has the reads it passes on: the merged cutadapt report (merge_cutadapt.py), the merged
+# fastp report (merge_fastp.py), or with skip (reads passed on unchanged) a file holding their number.
+TRIM_ROUTES = ('cutadapt', 'fastp', 'skip')
+CUTADAPT_TAG = 'Cutadapt report, merged from the passes in gcf_passes'
+
+
+def filtered_reads(path, trim_route):
+    """A sample's reads after trimming and filtering, from its trim route's report (TRIM_ROUTES), not from the object, so
+    the report's read accounting checks the object against them."""
+    try:
+        with open(path) as fh:
+            if trim_route == 'skip':
+                value = fh.read().strip()
+                value = int(value) if value.isascii() and value.isdigit() else value
+            else:
+                report = json.load(fh)
+                if trim_route == 'cutadapt':
+                    if report.get('tag') != CUTADAPT_TAG:
+                        raise ExportError('{}: not a merged cutadapt report (tag {!r})'.format(path, CUTADAPT_TAG))
+                    value = report['read_counts']['output']
+                else:
+                    value = report['summary']['after_filtering']['total_reads']
+    except (OSError, ValueError, KeyError, TypeError, AttributeError) as error:
+        raise ExportError('{}: no reads after filtering in this {} report ({}: {})'.format(
+            path, trim_route, type(error).__name__, error)) from None
+    if isinstance(value, bool) or not isinstance(value, int) or value < 0:
+        raise ExportError('{}: the {} report gives {!r} reads after filtering, not a count'.format(path, trim_route, value))
+    return value
+
+
+def read_filtered(trim_route, reports, samples):
+    """{sample: filtered reads} from the trim reports, one per sample, in the order of `samples`."""
+    if trim_route not in TRIM_ROUTES:
+        raise ExportError('--trim-route must be one of {}, got {!r}'.format(', '.join(TRIM_ROUTES), trim_route))
+    if len(reports) != len(samples) or len(set(samples)) != len(samples):
+        raise ExportError('--trim-reports and --report-samples must name each sample once, in the same order')
+    return {sample: filtered_reads(path, trim_route) for sample, path in zip(samples, reports)}
+
+
+def json_count(value):
+    """A count for JSON: whole numbers as integers, others as the float itself (shortest exact form)."""
+    value = float(value)
+    return int(value) if value.is_integer() else value
+
+
+def report_logs(mdata, filtered):
+    """{sample: report log} of a valid object, for the samples of `filtered` ({sample: filtered reads}), which must be
+    the object's. Fields (log version 1, gcfntnu/gcf-multiqc#13): `classes` from mod['classes'] in its order, as
+    class_counts.tsv; `misc_rna_families` as misc_rna_families.tsv; `mirna_table_reads`, `mirna_detected` (at least 3 and
+    10 reads) and `mirna_top10_reads` from mir_counts.tsv; `spikein_counted_by` with a spike-in class. Stops when a
+    sample's classes do not add up to its filtered reads, with the report's tolerance (math.isclose, 1e-6 relative and
+    absolute), so the workflow fails here rather than in the report."""
+    samples = [str(s) for s in mdata.obs_names]
+    if sorted(filtered) != sorted(samples):
+        raise ExportError('report logs: the trim reports are of samples {}, the object has {}'.format(sorted(filtered), samples))
+    classes = mdata.mod['classes']
+    class_x = _dense(classes.X)
+    families, _ = delivered_misc_rna_families(mdata)
+    family_x = _dense(families)
+    mir = delivered_mir_counts(mdata).to_numpy(dtype=float)
+    counted_by = mdata.mod['spikein'].uns['counted_by'] if 'spikein' in mdata.mod else None
+    logs, wrong = {}, []
+    for i, sample in enumerate(samples):
+        total = float(class_x[i].sum())
+        if not math.isclose(total, filtered[sample], rel_tol=1e-6, abs_tol=1e-6):
+            wrong.append('{} (classes {}, filtered reads {})'.format(sample, mirgff3.number(total), filtered[sample]))
+        reads = mir[:, i]
+        log = {'tag': REPORT_TAG, 'version': REPORT_VERSION, 'route': str(mdata.uns['route']), 'sample': sample,
+               'filtered_reads': filtered[sample],
+               'classes': [[str(c), json_count(n)] for c, n in zip(classes.var_names, class_x[i])],
+               'misc_rna_families': [[f, json_count(n)] for f, n in zip(FAMILY_NAMES, family_x[i])],
+               'mirna_table_reads': json_count(reads.sum()),
+               'mirna_detected': {str(k): int((reads >= k).sum()) for k in REPORT_DETECTED},
+               'mirna_top10_reads': json_count(np.sort(reads)[::-1][:REPORT_TOP].sum())}
+        if counted_by is not None:
+            log['spikein_counted_by'] = str(counted_by)
+        logs[sample] = log
+    if wrong:
+        raise ExportError("the classes do not add up to the trim route's reads after filtering: {}".format('; '.join(wrong)))
+    return logs
+
+
+def write_report_logs(logs, directory):
+    os.makedirs(directory, exist_ok=True)
+    for sample, log in logs.items():
+        with open(os.path.join(directory, sample + REPORT_SUFFIX), 'w') as out:
+            json.dump(log, out, indent=1)
+            out.write('\n')
+
+
 # export's optional outputs, and what the object needs for those it can lack (the trf modality, uns['loci'])
 EXPORT_OPTIONAL = ('class_counts', 'ncrna_counts', 'ncrna_features', 'misc_rna_families', 'trf_counts', 'trf_fragment_counts',
                    'trf_fragment_absolute', 'isomir_loci', 'mirna_loci', 'spikein_counts', 'mirna_low_complexity')
@@ -1180,12 +1282,17 @@ NEEDED = {'trf': 'trf modality', 'loci': "mod['isomir'].uns['loci']", 'mirna_loc
 
 def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_counts=None, ncrna_counts=None,
            ncrna_features=None, misc_rna_families=None, trf_counts=None, trf_fragment_counts=None,
-           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None, spikein_counts=None, mirna_low_complexity=None):
+           trf_fragment_absolute=None, isomir_loci=None, mirna_loci=None, spikein_counts=None, mirna_low_complexity=None,
+           report_logs_dir=None, filtered=None):
     """Writes the delivered tables from a valid object. The tRNA tables need its trf modality, isomir_loci.tsv its
     mod['isomir'].uns['loci'], mirna_loci.tsv its mod['mirna'].uns['mirna_loci'] (a miRBase reference, #556) and
     spikein_counts.tsv its spikein modality (#574), mirna_low_complexity.tsv its mod['mirna'].uns['low_complexity']
-    (#559): asking for one the object lacks stops before anything is written."""
+    (#559): asking for one the object lacks stops before anything is written. With `report_logs_dir`, also the report
+    logs (#664) into it, from `filtered` ({sample: reads after filtering}); a sample whose classes do not add up to them
+    stops before anything is written."""
     validate(mdata)
+    if bool(report_logs_dir) != (filtered is not None):
+        raise ExportError('the report logs need their directory and the filtered reads of every sample')
     asked = {k: v for k, v in dict(trf_counts=trf_counts, trf_fragment_counts=trf_fragment_counts,
                                    trf_fragment_absolute=trf_fragment_absolute, isomir_loci=isomir_loci,
                                    mirna_loci=mirna_loci, spikein_counts=spikein_counts,
@@ -1199,6 +1306,7 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
             ' or '.join(sorted({NEEDED[NEEDS[k]] for k in lacking})), ', '.join(k + '.tsv' for k in lacking)))
     samples = mdata.obs_names
     trf_table = delivered_trf_counts(mdata) if trf_counts else None  # stops on a tRNA it cannot place, before writing
+    logs = report_logs(mdata, filtered) if report_logs_dir else None  # stops on classes that do not add up, before writing
     delivered_mir_counts(mdata).to_csv(mir_counts, sep='\t', float_format=mirgff3.number)
     delivered_mir_features(mdata).to_csv(mir_features, sep='\t')
     write_isomir_counts(mdata, isomir_counts)
@@ -1225,6 +1333,8 @@ def export(mdata, mir_counts, mir_features, isomir_counts, isomir_anno, class_co
         write_counts(mdata.mod['spikein'].X, mdata.mod['spikein'].var_names, samples, spikein_counts, 'spikein')
     if mirna_low_complexity:
         write_low_complexity(mdata, mirna_low_complexity)
+    if logs is not None:
+        write_report_logs(logs, report_logs_dir)
 
 
 def main(argv=None):
@@ -1254,6 +1364,10 @@ def main(argv=None):
         e.add_argument('--' + name, required=True)
     for name in EXPORT_OPTIONAL:
         e.add_argument('--' + name.replace('_', '-'), help='{}.tsv'.format(name))
+    e.add_argument('--report-logs', help='a directory for the report logs, <sample>{} (#664), with the next three'.format(REPORT_SUFFIX))
+    e.add_argument('--trim-route', choices=TRIM_ROUTES, help="the trim route whose reports give the samples' reads after filtering")
+    e.add_argument('--trim-reports', nargs='+', default=[], help="the samples' trim reports (TRIM_ROUTES), in the order of --report-samples")
+    e.add_argument('--report-samples', nargs='+', default=[], help="the samples of --trim-reports, the object's")
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
@@ -1278,8 +1392,12 @@ def main(argv=None):
         try:
             mdata = mudata.read_h5mu(args.h5mu)
             if args.command == 'export':
+                if bool(args.report_logs) != bool(args.trim_route) or bool(args.report_logs) != bool(args.trim_reports):
+                    fail('--report-logs needs --trim-route, --trim-reports and --report-samples, and they need it')
+                filtered = read_filtered(args.trim_route, args.trim_reports, args.report_samples) if args.report_logs else None
                 export(mdata, args.mir_counts, args.mir_features, args.isomir_counts, args.isomir_anno,
-                       **{name: getattr(args, name) for name in EXPORT_OPTIONAL})
+                       **{name: getattr(args, name) for name in EXPORT_OPTIONAL}, report_logs_dir=args.report_logs,
+                       filtered=filtered)
             else:
                 validate(mdata)
         except ContractError as error:

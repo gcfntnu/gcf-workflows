@@ -364,10 +364,11 @@ rule biocore_mudata:
 # The tables exported from the object, as for UNITAS (unitas_export, #560, #555): miRNA counts per feature (the default
 # rule), the feature table, and the isomiRs with their placement and their loci; the matures' genome loci (#556); the RNA
 # classes, the ncRNA features with their counts and the misc ncRNA families; with spike-ins the reads per spike-in
-# (#574). No tRNA fragment tables: the route has no trf modality.
+# (#574); a report log per sample (#664). No tRNA fragment tables: the route has no trf modality.
 rule biocore_export:
     input:
-        rules.biocore_mudata.output
+        mudata = rules.biocore_mudata.output,
+        trim_reports = expand(trim_report_pattern(), sample=SAMPLES)
     output:
         mir_counts = join(BIOCORE_DIR, 'export', 'mir_counts.tsv'),
         mir_features = join(BIOCORE_DIR, 'export', 'mir_features.tsv'),
@@ -379,19 +380,25 @@ rule biocore_export:
         ncrna_counts = join(BIOCORE_DIR, 'export', 'ncrna_counts.tsv'),
         ncrna_features = join(BIOCORE_DIR, 'export', 'ncrna_features.tsv'),
         misc_rna_families = join(BIOCORE_DIR, 'export', 'misc_rna_families.tsv'),
-        **({'spikein_counts': join(BIOCORE_DIR, 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {})
+        **({'spikein_counts': join(BIOCORE_DIR, 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {}),
+        report_logs = expand(join(BIOCORE_DIR, 'export', 'multiqc', '{sample}.smallrna.json'), sample=SAMPLES)
     params:
-        script = src_gcf('scripts/smallrna_mudata.py')
+        script = src_gcf('scripts/smallrna_mudata.py'),
+        report_logs = join(BIOCORE_DIR, 'export', 'multiqc'),
+        trim_route = config['filter']['trim']['quantifier'],
+        samples = SAMPLES
     benchmark:
         join(QUANT_BENCHMARKS, 'biocore_export.tsv')
     container:
         'docker://' + config['docker']['scanpy']
     shell:
-        'python {params.script:q} export {input:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
+        'python {params.script:q} export {input.mudata:q} --mir-counts {output.mir_counts:q} --mir-features {output.mir_features:q} '
         '--isomir-counts {output.isomir_counts:q} --isomir-anno {output.isomir_anno:q} --isomir-loci {output.isomir_loci:q} '
         '--mirna-loci {output.mirna_loci:q} '
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
-        '--misc-rna-families {output.misc_rna_families:q}' + (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '')
+        '--misc-rna-families {output.misc_rna_families:q}' + (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '') + \
+        ' --report-logs {params.report_logs:q} --trim-route {params.trim_route} --trim-reports {input.trim_reports:q} '
+        '--report-samples {params.samples:q}'
 
 
 # The route's outputs and its object, as unitas_all (the exported tables are reached through delivery, #628 step 3)

@@ -3,6 +3,7 @@ as sums of the isomiRs under their rules, the shared sample table, UNITAS's tota
 what analysis needs (no provenance), and each validator rule failing. Needs mudata (not in the `scanpy` image yet); skipped without it."""
 import collections
 import csv
+import json
 from pathlib import Path
 import subprocess
 import sys
@@ -1054,6 +1055,111 @@ def test_a_mirgenedb_object_gives_no_genome_loci(tmp_path):
     result, written = export_cli(tmp_path / 'mirgenedb.h5mu', out, class_counts=True)
     assert result.returncode == 0, result.stderr
     assert sorted(p.name for p in out.iterdir()) == sorted(p.name for p in written.values())
+
+
+# The report logs (#664): one per sample for the report's gcf_smallrna module (gcfntnu/gcf-multiqc#13, log version 1),
+# from the object, checked against the reads the trim route passed on (its report, not the object).
+
+def whole_classes(mdata, row):
+    """The fixture's classes add up to fractions; a trim route passes on whole reads, so `row` takes the difference."""
+    classes = mdata.mod['classes']
+    x = _dense(classes.X).astype(float)
+    x[:, list(classes.var_names).index(row)] += np.ceil(x.sum(axis=1)) - x.sum(axis=1)
+    classes.X = sp.csr_matrix(x) if sp.issparse(classes.X) else x
+    assert smallrna_mudata.check(mdata) == []
+    return [int(n) for n in x.sum(axis=1)]
+
+
+def write_trim_report(path, trim, reads):
+    """A trim route's report of `reads` passed on: the merged cutadapt or fastp report, or with skip the number."""
+    if trim == 'cutadapt':
+        path.write_text(json.dumps({'tag': smallrna_mudata.CUTADAPT_TAG, 'read_counts': {'input': reads + 7, 'output': reads}}))
+    elif trim == 'fastp':
+        path.write_text(json.dumps({'summary': {'before_filtering': {'total_reads': reads + 7}, 'after_filtering': {'total_reads': reads}}}))
+    else:
+        path.write_text('{}\n'.format(reads))
+    return path
+
+
+def export_logs(h5mu, out, trim, reads, samples=SAMPLES):
+    """`export` with the tables the logs repeat and --report-logs out/logs, from trim reports of `reads` in out/trim."""
+    (out / 'trim').mkdir(parents=True)
+    reports = [write_trim_report(out / 'trim' / (s + ('.reads' if trim == 'skip' else '.json')), trim, n) for s, n in zip(samples, reads)]
+    tables = {k: out / '{}.tsv'.format(k) for k in ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'misc_rna_families')}
+    cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'export', str(h5mu)]
+    for k, path in tables.items():
+        cmd += ['--' + k.replace('_', '-'), str(path)]
+    cmd += ['--report-logs', str(out / 'logs'), '--trim-route', trim, '--trim-reports'] + [str(p) for p in reports]
+    cmd += ['--report-samples'] + list(samples)
+    return subprocess.run(cmd, capture_output=True, text=True), tables
+
+
+@pytest.mark.parametrize('route, trim, row', [('unitas', 'cutadapt', 'no annotation|unannotated'),
+                                              ('biocore', 'fastp', 'no annotation|unaligned')])
+def test_the_report_logs_are_the_delivered_tables(tmp_path, route, trim, row):
+    """Each sample's log has the classes and misc ncRNA families of class_counts.tsv and misc_rna_families.tsv, the
+    miRNA statistics of mir_counts.tsv, the filtered reads of its trim report, which the classes add up to, and who
+    counted the spike-ins exactly when there is a spike-in class (UNITAS here counts them itself)."""
+    mdata = build_object(inputs(tmp_path / 'in', route=route), route=route)
+    reads = whole_classes(mdata, row)
+    mdata.write(tmp_path / 'route.h5mu')
+    result, tables = export_logs(tmp_path / 'route.h5mu', tmp_path / 'out', trim, reads)
+    assert result.returncode == 0, result.stderr
+    classes, families, mir = (read_counts(tables[k]) for k in ('class_counts', 'misc_rna_families', 'mir_counts'))
+    assert sorted(p.name for p in (tmp_path / 'out/logs').iterdir()) == sorted(s + '.smallrna.json' for s in SAMPLES)
+    for sample, n in zip(SAMPLES, reads):
+        log = json.loads((tmp_path / 'out/logs' / (sample + '.smallrna.json')).read_text())
+        assert (log['tag'], log['version'], log['route'], log['sample'], log['filtered_reads']) == (smallrna_mudata.REPORT_TAG, 1, route, sample, n)
+        assert log['classes'] == [[c, v] for c, v in classes[sample].items()] and sum(v for _, v in log['classes']) == n
+        assert log['misc_rna_families'] == [[f, v] for f, v in families[sample].items()]
+        assert np.isclose(log['mirna_table_reads'], mir[sample].sum()) and 0 < log['mirna_table_reads'] <= classes.loc['miRNA', sample]
+        assert log['mirna_detected'] == {'3': int((mir[sample] >= 3).sum()), '10': int((mir[sample] >= 10).sum())}
+        assert np.isclose(log['mirna_top10_reads'], mir[sample].nlargest(10).sum())
+        assert log.get('spikein_counted_by') == ('route' if route == 'unitas' else None)
+        assert all(isinstance(v, int) for v in log['mirna_detected'].values())
+
+
+def test_spikeins_removed_before_the_route_are_counted_by_the_filter_in_the_logs(tmp_path):
+    """#574: with the bowtie spike-in filter the spike-in class is the filter's, and the logs say so."""
+    files = dict(inputs(tmp_path, route='biocore'), **write_spikeins(tmp_path), spikein_prefiltered=True)
+    mdata = build_object(files, route='biocore')
+    totals = _dense(mdata.mod['classes'].X).sum(axis=1)
+    logs = smallrna_mudata.report_logs(mdata, dict(zip(SAMPLES, totals)))
+    assert [logs[s]['spikein_counted_by'] for s in SAMPLES] == ['spike-in filter'] * len(SAMPLES)
+    with pytest.raises(smallrna_mudata.ExportError, match='the trim reports are of samples'):
+        smallrna_mudata.report_logs(mdata, dict(zip(SAMPLES[:1], totals)))
+
+
+def test_classes_that_do_not_add_up_to_the_filtered_reads_stop_the_export_before_it_writes(tmp_path):
+    """A sample whose classes are not the reads its trim route passed on stops the export (the report would stop on
+    it), and nothing is written; within the report's tolerance it passes."""
+    mdata = build_object(inputs(tmp_path / 'in'))
+    reads = whole_classes(mdata, 'no annotation|unannotated')
+    mdata.write(tmp_path / 'unitas.h5mu')
+    result, _ = export_logs(tmp_path / 'unitas.h5mu', tmp_path / 'out', 'skip', [reads[0], reads[1] + 1])
+    assert result.returncode != 0
+    assert "the classes do not add up to the trim route's reads after filtering: {} (classes {}, filtered reads {})".format(
+        SAMPLES[1], reads[1], reads[1] + 1) in result.stderr, result.stderr
+    assert sorted(p.name for p in (tmp_path / 'out').iterdir()) == ['trim']
+    logs = smallrna_mudata.report_logs(mdata, {SAMPLES[0]: reads[0] * (1 + 1e-7), SAMPLES[1]: reads[1]})
+    assert logs[SAMPLES[0]]['filtered_reads'] == reads[0] * (1 + 1e-7)
+
+
+@pytest.mark.parametrize('trim, text, message', [
+    ('cutadapt', json.dumps({'tag': 'Cutadapt report', 'read_counts': {'output': 5}}), 'not a merged cutadapt report'),
+    ('fastp', json.dumps({'summary': {'before_filtering': {'total_reads': 5}}}), 'no reads after filtering in this fastp report'),
+    ('fastp', json.dumps({'summary': {'after_filtering': {'total_reads': 5.5}}}), 'gives 5.5 reads after filtering, not a count'),
+    ('skip', '12 reads\n', "gives '12 reads' reads after filtering, not a count")])
+def test_the_filtered_reads_come_from_the_trim_routes_report(tmp_path, trim, text, message):
+    """cutadapt: the merged report's read_counts.output; fastp: the merged report's reads after filtering; skip: the
+    number of reads passed on unchanged. Anything else stops."""
+    for route, reads in (('cutadapt', 11), ('fastp', 12), ('skip', 13)):
+        path = write_trim_report(tmp_path / route, route, reads)
+        assert smallrna_mudata.filtered_reads(path, route) == reads
+    bad = tmp_path / 'bad'
+    bad.write_text(text)
+    with pytest.raises(smallrna_mudata.ExportError, match=message):
+        smallrna_mudata.filtered_reads(bad, trim)
 
 def test_isoacceptor_rows_of_trna_features():
     """trf_counts.tsv rows: a nuclear tRNA's isoacceptor; a mitochondrial tRNA by name (rat's GenBank accession, #627),
