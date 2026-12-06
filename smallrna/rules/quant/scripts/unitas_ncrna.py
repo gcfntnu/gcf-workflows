@@ -245,8 +245,9 @@ def matrix_rows(path):
 
 
 def summary(path):
-    """({top-level class: reads}, reads mapped to piRNA producing loci) of a unitas.annotation_summary.txt."""
-    top, pirna, current = {}, 0.0, None
+    """({top-level class: reads}, reads mapped to piRNA producing loci) of a unitas.annotation_summary.txt. UNITAS
+    leaves the rows under a row of 0 reads empty (the tRF types of a sample without tRNA reads, #644): read as 0."""
+    top, pirna, current, parents = {}, 0.0, None, []  # parents: (indent, reads) of the rows enclosing this one
     with open(path) as fh:
         for line, text in enumerate(fh, 1):
             text = text.rstrip('\n')
@@ -255,7 +256,11 @@ def summary(path):
             name, tab, value = text.rpartition('\t')
             if not tab:
                 fail('{}:{}: expected <class>\\t<reads>'.format(path, line))
-            count = number(value, '{}:{}'.format(path, line))
+            indent = len(name) - len(name.lstrip(' '))
+            while parents and parents[-1][0] >= indent:
+                parents.pop()
+            count = 0.0 if value == '' and parents and parents[-1][1] == 0 else number(value, '{}:{}'.format(path, line))
+            parents.append((indent, count))
             if not name.startswith(' '):
                 if name in top:
                     fail('{}:{}: {} twice'.format(path, line, name))

@@ -181,6 +181,31 @@ def test_stops_on_a_piRNA_part_that_differs(tmp_path):
     assert 'S1: no annotation, piRNA cluster 3.0 in the annotation matrix, 2.0 in' in run(tmp_path)
 
 
+# UNITAS leaves the rows under a row of 0 reads empty (#644): a sample with tRNA reads but none mitochondrial, and one
+# without tRNA reads at all
+TRNA_ROWS = ("tRNA\t{0}\n   genomic_tRNA\t{0}\n      5'tR-halves\t{1}\n      tRF-1\t{1}\n   Mt_tRNA\t0\n"
+             "      5'tR-halves\t\n      tRF-1\t\n")
+
+
+@pytest.mark.parametrize('reads, types', [(4, '4'), (0, '')])
+def test_empty_rows_under_a_row_without_reads_are_none(tmp_path, reads, types):
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text('miRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(reads, types) +
+                    'no annotation\t3\n   mapped to piRNA producing loci\t1\n')
+    assert unitas_ncrna.summary(path) == ({'miRNA': 5, 'tRNA': reads, 'no annotation': 3}, 1)
+
+
+@pytest.mark.parametrize('text, line', [
+    ("tRNA\t4\n   genomic_tRNA\t4\n      5'tR-halves\t\n", 3),  # under a row with reads
+    ('miRNA\t\n   miRNA:mus_musculus\t\n', 1),  # a class
+    ('no annotation\t3\n   mapped to piRNA producing loci\t\n', 2)])
+def test_an_empty_row_elsewhere_stops(tmp_path, text, line):
+    path = tmp_path / 'unitas.annotation_summary.txt'
+    path.write_text(text)
+    with pytest.raises(SystemExit, match="{}:{}: '' is not a read count".format(path, line)):
+        unitas_ncrna.summary(path)
+
+
 def test_stops_on_summaries_of_other_samples(tmp_path):
     write_project(tmp_path)
     assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
