@@ -1,3 +1,4 @@
+import glob
 import shlex
 
 # Delivery takes one quantification route (#555). quant.method may list both routes, so that quant_all runs them side
@@ -47,12 +48,20 @@ else:
     def bfq_leftovers(wildcards):
         """Nothing; stops when bfq/ holds what another route delivers, from a delivery before quant.method changed, the
         matures' genome loci or the mirtop copy of an earlier miRBase delivery when this one has neither (MirGeneDB, #556,
-        #549), or a retired table that is not a link the workflow made, before the job removes the retired links (#641
-        review). Checked when delivery is planned, so quant_all still runs."""
+        #549), the genome alignment of a run before #670, or a retired table that is not a link the workflow made, before
+        the job removes the retired links (#641 review). Checked when delivery is planned, so quant_all still runs."""
         left = [path for route, paths in BFQ_ROUTE_ONLY.items() if route != BFQ_ROUTE for path in paths if os.path.lexists(path)]
         if left:
             raise ValueError('quant.method delivers {}, but bfq/ holds an earlier delivery of another route, which would be '
                              'delivered with it: {}; delete those, or select that route again'.format(BFQ_ROUTE, ', '.join(left)))
+        # Small RNA no longer aligns to the genome (#670). Delivery copies bfq/ whole, and the report reads bfq/logs, so an
+        # earlier run's BAM and STAR log would be delivered and reported with this one.
+        aligned = [path for path in [join(BFQ_INTERIM, 'align')] + sorted(glob.glob(join(glob.escape(BFQ_INTERIM), 'logs', '*', '*.Log.final.out')))
+                   if os.path.lexists(path)]
+        if aligned:
+            raise ValueError('small RNA no longer aligns to the genome or delivers a BAM (#670), but bfq/ holds the alignment of '
+                             'an earlier run, which would be delivered and reported with this one: {}; delete those'.format(
+                                 ', '.join(aligned)))
         loci = join(BFQ_INTERIM, 'exprs', 'mirna_loci.tsv')
         if 'mirna_loci' not in BFQ_DELIVERED and os.path.lexists(loci):
             raise ValueError('a MirGeneDB delivery has no genome loci of the matures, but bfq/ holds those of an earlier miRBase '
@@ -150,27 +159,7 @@ rule bfq_level2_mirtrace:
         for src, dst in zip(input, output):
             shell('ln -srf {src} {dst}')
 
-rule bfq_level2_aligned:
-    input:
-        expand(join(ALIGN_INTERIM, 'star', '{sample}.sorted.bam'), sample=SAMPLES)
-    output:
-        expand(join(BFQ_INTERIM, 'align', '{sample}.sorted.bam'), sample=SAMPLES)
-    run:
-        for src, dst in zip(input, output):
-            shell('ln -srf {src} {dst}')
-
-rule bfq_level2_logs:
-    input:
-        expand(join(ALIGN_INTERIM, 'star', '{sample}.Log.final.out'), sample=SAMPLES)
-    output:     
-        expand(join(BFQ_INTERIM, 'logs', '{sample}', '{sample}.Log.final.out'), sample=SAMPLES)
-    run:
-        for src, dst in zip(input, output):
-            shell('ln -srf {src} {dst}')
-
-BFQ_LEVEL2_ALL = [rules.bfq_level2_logs.output,
-                  rules.bfq_level2_mirtrace.output,
-                  rules.bfq_level2_aligned.output]
+BFQ_LEVEL2_ALL = [rules.bfq_level2_mirtrace.output]
 if BFQ_ROUTE is None:
     BFQ_LEVEL2_ALL.append(rules.bfq_route.output)
 else:

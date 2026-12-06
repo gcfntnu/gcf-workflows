@@ -39,24 +39,18 @@ def set_dedup(value):
     return lambda settings: settings.setdefault('filter', {}).update(dedup=value)
 
 
-@pytest.mark.parametrize('aligner', ['bowtie2', 'bwa'])
-def test_genome_aligner_other_than_star_fails(tmp_path, aligner):
-    returncode, output = dry_run(tmp_path, set_aligner(aligner))
-    assert returncode != 0
-    assert f"align.genome.aligner: smallrna supports only star, got '{aligner}'" in output
-
-
 def test_dedup_true_fails(tmp_path):
     returncode, output = dry_run(tmp_path, set_dedup(True))
     assert returncode != 0
     assert 'filter.dedup: read deduplication is not supported in smallrna' in output
 
 
-@pytest.mark.parametrize('update', [set_aligner('star'), set_dedup(False)], ids=['star', 'dedup-false'])
+# Small RNA no longer aligns to the genome (#670): a project's align settings from before are ignored.
+@pytest.mark.parametrize('update', [set_aligner('bowtie2'), set_dedup(False)], ids=['earlier-align-settings', 'dedup-false'])
 def test_supported_settings_plan_delivery(tmp_path, update):
     returncode, output = dry_run(tmp_path, update)
     assert returncode == 0, output
-    assert 'rule star_align:' in output
+    assert 'rule bfq_level2_exprs:' in output
 
 
 def set_spikein(ref):

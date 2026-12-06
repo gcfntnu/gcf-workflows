@@ -2,7 +2,7 @@
 
 **Status: active.** Maintained and covered by a CI dry run and an AnnData regression test. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
 
-Small RNA sequencing: adapter clipping and trimming, spike-in (calibrator) handling, genome alignment, miRNA, isomiR and tRNA-fragment quantification, and AnnData assembly.
+Small RNA sequencing: adapter clipping and trimming, spike-in (calibrator) handling, miRNA, isomiR and tRNA-fragment quantification, and AnnData assembly.
 Entry point: [`smallrna.smk`](smallrna.smk). For how BFQ runs a workflow and what it delivers, see the [README](../README.md#how-a-workflow-runs-under-bfq).
 
 ## Library-prep kits
@@ -59,7 +59,6 @@ The fastp report `logs/<sample>/<sample>.fastp.json` combines both passes; each 
 | --- | --- | --- |
 | gcfdb | `rules/gcfdb.smk` | Reference selection |
 | filter | `rules/quant/spikein.smk`, `rules/filter/cutadapt.smk`, `rules/filter/cliptrim.smk`, `rules/filter/spikein_bowtie.smk`, shared `common/` rules | Spike-in sets; FASTQ merging; adapter removal and filtering; spike-in counts and removal |
-| align | `rules/align/star.smk` | STAR, the only supported aligner |
 | quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (delivered); biocore 2.0 ([route](docs/biocore-route.md), count tables only) |
 | qc | `rules/qc/`, shared `common/` rules | FastQC; miRTrace contamination check and miRNA complexity on the filtered reads |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
@@ -97,7 +96,6 @@ Spike-ins are a project setting: listing sets in `filter.spikein.ref` (gcfdb set
 
 ```text
 multiqc_<project>.html, .multiqc_config.yaml
-align/<sample>.sorted.bam
 exprs/unitas.h5mu, settings.tsv
 exprs/mir_counts.tsv, mir_features.tsv, isomir_counts.tsv, isomir_counts_anno.tsv, class_counts.tsv, ncrna_counts.tsv, ncrna_features.tsv, misc_rna_families.tsv
 exprs/trf_counts.tsv, trf_fragment_counts.tsv, trf_fragment_absolute.tsv, mirna_low_complexity.tsv  (UNITAS)
@@ -107,10 +105,11 @@ exprs/spikein_counts.tsv  (with spike-in sets in filter.spikein.ref)
 figs/gene_high_mqc.yaml, pca_mqc.yaml, spikein_mqc.yaml (with spike-ins)
 logs/unitas/<sample>  (relative links to quant/unitas/unitas/<sample>)
 logs/mirtrace/mirtrace-results.json, mirtrace-report.html, mirtrace-stats-{length,contamination_basic,mirna-complexity}.tsv
-logs/<sample>/<sample>.cutadapt.json, _fastqc.html, _fastqc.zip, .Log.final.out  (fastp route: .fastp.json, .fastp.html)
+logs/<sample>/<sample>.cutadapt.json, _fastqc.html, _fastqc.zip  (fastp route: .fastp.json, .fastp.html)
 provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route: provenance/fastp/)
 ```
 
+- No genome alignment or BAM: the routes align the reads themselves where they need to, and the FASTQ allows anything else (#670). Delivery stops while an earlier run's `align/` folder or STAR logs (`logs/<sample>/<sample>.Log.final.out`) remain in `bfq/`; a project's `align.*` settings are ignored.
 - A biocore 2.0 delivery has `biocore.h5mu` and `isomir_loci.tsv` (where each isomiR's reads lie) instead of `unitas.h5mu` and the three tRNA tables, and no mirtop copy or `logs/unitas`.
 - `<route>.h5mu` is the route's MuData object ([MuData contract](docs/anndata-contract.md)); in R, `read_h5mu_modality` of `common/scripts/read_h5mu.R` reads a modality. It holds what analysis needs (counts, the sample sheet's design columns, feature and isomiR annotation), not provenance or QC; library sizes are sums of the classes, taken at analysis time. The feature tables in `exprs/` are exported from it (rule `<route>_export`), a row per feature and a column per sample, so they cannot disagree with it (#560, #555); the contract describes each. `spikein_counts.tsv` is its `spikein` modality (#574). `settings.tsv` records the settings that decided the route's counting (#417).
 - `class_counts.tsv` has the reads per class; `misc_rna_families.tsv` the misc ncRNA class by family (`Y_RNA`, `7SK`, `7SL`, `other`); UNITAS's `trf_counts.tsv` the tRNA reads per isoacceptor (nuclear `tRNA-<amino acid>-<anticodon>`, gene copies summed) and per mitochondrial tRNA, tRF-1 and tRNA-leader included, adding up to the tRNA class (#558).
@@ -136,7 +135,6 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 | `blockers` | `[]`; NEXTflex v4 only | Project |
 | `db.unitas.release`, `db.unitas.mirna_db`, `db.unitas.mirgenedb_release` | `05-12-2026`, `mirbase`, `05-12-2026-mirgenedb` | [main.config](../main.config) |
 | `db.mirbase.release` | `23.1`; must equal the UNITAS dump's miRBase release | `main.config` |
-| `align.genome.aligner`, `align.star.args` | `star` (the only accepted value); STAR options for short reads | `smallrna.config` |
 
 Unsupported values of these keys stop the workflow at load. Precedence between these sources is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
 

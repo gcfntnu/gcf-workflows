@@ -160,7 +160,7 @@ class ConfigurationTests(unittest.TestCase):
 
     def test_smallrna_defaults_keep_kit_trimming(self):
         config, _ = self.load_fixture('smallrna')
-        self.assertEqual(config['align']['genome']['aligner'], 'star')
+        self.assertNotIn('align', config)  # small RNA no longer aligns to the genome (#670)
         self.assertIsNone(config['filter']['spikein']['ref'])
         self.assertEqual(config['filter']['spikein']['quantifier'], 'bowtie')
         self.assertEqual(config['filter']['ribosomal']['ref'], 'ncbi')
