@@ -66,6 +66,7 @@ import sys
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'scripts'))
 import mirgff3  # noqa: E402  (the official routes' layer rules)
+from project_files import route_dir  # noqa: E402  (quant/<route> for the production routes, the benchmark's own folder for the others, #659)
 
 COMMON_COLUMNS = ('method', 'sample', 'mature_name', 'mature_id', 'count')
 
@@ -107,7 +108,7 @@ def export_order(method, quant_dir):
     quant = Path(quant_dir)
     obj = quant / OBJECTS[method]
     built = obj.stat().st_mtime_ns
-    sources = [quant / TABLES[method][0]] + [p for pattern in OBJECT_SOURCES[method] for p in sorted(quant.glob(pattern))]
+    sources = [route_dir(quant, method) / TABLES[method][0]] + [p for pattern in OBJECT_SOURCES[method] for p in sorted(quant.glob(pattern))]
     newer = [p for p in sources if p.stat().st_mtime_ns > built]
     if newer:
         return '{} is older than {}{}'.format(obj.relative_to(quant), newer[0].relative_to(quant),
@@ -121,7 +122,7 @@ def export_order(method, quant_dir):
 def export_features(method, quant_dir):
     """{feature ID: miRBase accession} of a route's exported mir_features.tsv (mod['mirna'].var): the mature features'
     `mirbase_accession`; arm features have none."""
-    path = Path(quant_dir) / method / 'export' / 'mir_features.tsv'
+    path = route_dir(quant_dir, method) / 'export' / 'mir_features.tsv'
     with open(path, newline='') as fh:
         reader = csv.DictReader(fh, delimiter='\t')
         missing = {'mirna_id', 'kind', 'mirbase_accession'} - set(reader.fieldnames or ())
@@ -135,9 +136,9 @@ def exported(method, quant_dir):
     under the feature IDs, matched by their miRBase accession."""
     accession = export_features(method, quant_dir)
     rows = []
-    for feature, counts in read_matrix(Path(quant_dir) / method / 'export' / 'mir_counts.tsv', '\t').items():
+    for feature, counts in read_matrix(route_dir(quant_dir, method) / 'export' / 'mir_counts.tsv', '\t').items():
         if feature not in accession:
-            raise ValueError('{}: feature {} is not in mir_features.tsv'.format(Path(quant_dir) / method / 'export' / 'mir_counts.tsv', feature))
+            raise ValueError('{}: feature {} is not in mir_features.tsv'.format(route_dir(quant_dir, method) / 'export' / 'mir_counts.tsv', feature))
         rows += [(method, s, feature, accession[feature], c) for s, c in counts.items()]
     return rows
 
@@ -155,7 +156,7 @@ def biocore(quant_dir, name_to_id, **_):
 def mirge3(quant_dir, name_to_id, **_):
     """The workflow's miR.Counts.csv (built from miRge3's mapped.csv, #349), not miRge3's own miR.Counts.mirge3.csv."""
     rows = []
-    for feature, counts in read_matrix(Path(quant_dir) / 'mirge3' / 'miR.Counts.csv', ',').items():
+    for feature, counts in read_matrix(route_dir(quant_dir, 'mirge3') / 'miR.Counts.csv', ',').items():
         if feature.lower() in ('mirna', 'mirna_name'):
             continue
         first = feature.split('/')[0]
@@ -179,7 +180,7 @@ def mirflowz_names(gff):
 def mirflowz(quant_dir, name_to_id, mirflowz_gff=None, **_):
     locus_names = mirflowz_names(mirflowz_gff) if mirflowz_gff else {}
     totals = {}
-    for feature, counts in read_matrix(Path(quant_dir) / 'mirflowz' / 'all_mirna_counts.tab', '\t').items():
+    for feature, counts in read_matrix(route_dir(quant_dir, 'mirflowz') / 'all_mirna_counts.tab', '\t').items():
         name = feature.split('|')[0]
         for sample, count in counts.items():
             totals[(name, sample)] = totals.get((name, sample), 0) + count
@@ -189,7 +190,7 @@ def mirflowz(quant_dir, name_to_id, mirflowz_gff=None, **_):
 def tesmall(quant_dir, name_to_id, **_):
     """TEsmall's joined table (ftype, fid, samples); mature miRNAs only, by miRBase name."""
     rows = []
-    with open(Path(quant_dir) / 'tesmall' / 'tesmall_counts.tsv', newline='') as fh:
+    with open(route_dir(quant_dir, 'tesmall') / 'tesmall_counts.tsv', newline='') as fh:
         reader = csv.reader(fh, delimiter='\t')
         samples = next(reader)[2:]
         for row in reader:
@@ -201,7 +202,7 @@ def tesmall(quant_dir, name_to_id, **_):
 def tinyrna(quant_dir, name_to_id, **_):
     """The workflow's tinyrna_counts.tsv (tiny-count feature counts joined over samples); loci summed per accession."""
     shares, names = {}, {}
-    with open(Path(quant_dir) / 'tinyrna' / 'tinyrna_counts.tsv', newline='') as fh:
+    with open(route_dir(quant_dir, 'tinyrna') / 'tinyrna_counts.tsv', newline='') as fh:
         reader = csv.reader(fh, delimiter='\t')
         samples = next(reader)[3:]
         for row in reader:
@@ -216,17 +217,17 @@ def tinyrna(quant_dir, name_to_id, **_):
 
 def smrnaseq(quant_dir, name_to_id, **_):
     """nf-core/smrnaseq's mirtop table as the route writes it (miRNA, samples), by miRBase name."""
-    return named_counts('smrnaseq', Path(quant_dir) / 'smrnaseq' / 'mirna.tsv', name_to_id)
+    return named_counts('smrnaseq', route_dir(quant_dir, 'smrnaseq') / 'mirna.tsv', name_to_id)
 
 
 def biocore_htseq(quant_dir, name_to_id, **_):
     """The biocore_htseq route's joined mature counts (miRNA, samples), by miRBase name."""
-    return named_counts('biocore_htseq', Path(quant_dir) / 'biocore_htseq' / 'htseq_counts.tsv', name_to_id)
+    return named_counts('biocore_htseq', route_dir(quant_dir, 'biocore_htseq') / 'htseq_counts.tsv', name_to_id)
 
 
 def biocore_miraligner(quant_dir, name_to_id, **_):
     """The biocore_miraligner route's joined mature counts (miRNA, samples), by miRBase name."""
-    return named_counts('biocore_miraligner', Path(quant_dir) / 'biocore_miraligner' / 'mirna.tsv', name_to_id)
+    return named_counts('biocore_miraligner', route_dir(quant_dir, 'biocore_miraligner') / 'mirna.tsv', name_to_id)
 
 
 def named_counts(method, path, name_to_id):
@@ -251,13 +252,14 @@ def named_counts(method, path, name_to_id):
 ADAPTERS = {'unitas': unitas, 'biocore': biocore, 'mirge3': mirge3, 'mirflowz': mirflowz, 'tesmall': tesmall, 'tinyrna': tinyrna, 'smrnaseq': smrnaseq,
             'biocore_htseq': biocore_htseq, 'biocore_miraligner': biocore_miraligner}
 
-# Each method's count table under the project's quant directory: (path, delimiter, columns before the samples). The
-# records bind to it (table_sha256 in reference.tsv or settings.tsv); an official route is scored from its export
-# (EXPORTED), whose samples table_samples() reads.
-TABLES = {'unitas': ('unitas/mir_counts.tsv', '\t', 1), 'biocore': ('biocore/mir_counts.tsv', '\t', 1), 'mirge3': ('mirge3/miR.Counts.csv', ',', 1),
-          'mirflowz': ('mirflowz/all_mirna_counts.tab', '\t', 1), 'tesmall': ('tesmall/tesmall_counts.tsv', '\t', 2),
-          'tinyrna': ('tinyrna/tinyrna_counts.tsv', '\t', 3), 'smrnaseq': ('smrnaseq/mirna.tsv', '\t', 1),
-          'biocore_htseq': ('biocore_htseq/htseq_counts.tsv', '\t', 1), 'biocore_miraligner': ('biocore_miraligner/mirna.tsv', '\t', 1)}
+# Each method's count table in its folder (route_dir: quant/<route>/ for the production routes, the benchmark's own
+# folder for the others, #659): (path, delimiter, columns before the samples). The records bind to it (table_sha256
+# in reference.tsv or settings.tsv); an official route is scored from its export (EXPORTED), whose samples
+# table_samples() reads.
+TABLES = {'unitas': ('mir_counts.tsv', '\t', 1), 'biocore': ('mir_counts.tsv', '\t', 1), 'mirge3': ('miR.Counts.csv', ',', 1),
+          'mirflowz': ('all_mirna_counts.tab', '\t', 1), 'tesmall': ('tesmall_counts.tsv', '\t', 2),
+          'tinyrna': ('tinyrna_counts.tsv', '\t', 3), 'smrnaseq': ('mirna.tsv', '\t', 1),
+          'biocore_htseq': ('htseq_counts.tsv', '\t', 1), 'biocore_miraligner': ('mirna.tsv', '\t', 1)}
 # Methods whose reference.tsv is written by quant_reference after their count table, with that table's SHA-256.
 TABLE_BOUND_RECORDS = ('mirflowz', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
 # Methods renamed since (#434). A project prepared earlier names them in its benchmark/dataset.yaml; evaluating it stops
@@ -268,17 +270,17 @@ RENAMED = {'htseq': 'biocore_htseq', 'miraligner': 'biocore_miraligner'}
 def table_samples(method, quant_dir):
     """The sample columns of the count table a method is scored from, in their order: an official route's exported
     mir_counts.tsv, another method's TABLES entry."""
-    path, sep, skip = ('{}/export/mir_counts.tsv'.format(method), '\t', 1) if method in EXPORTED else TABLES[method]
-    with open(Path(quant_dir) / path, newline='') as fh:
+    path, sep, skip = ('export/mir_counts.tsv', '\t', 1) if method in EXPORTED else TABLES[method]
+    with open(route_dir(quant_dir, method) / path, newline='') as fh:
         header = next(csv.reader(fh, delimiter=sep), [])
     return header[skip:]  # as written: the adapters score under the literal column names
 
 
 def method_record(method, quant_dir, names, name='reference.tsv'):
-    """{name: value} for the named fields of a method's quant/<method>/reference.tsv (written by unitas_reference,
+    """{name: value} for the named fields of a method's reference.tsv in its folder (route_dir; written by unitas_reference,
     mirge3_reference and quant_reference): unique field and value columns, rows as wide as the header, and exactly one
     non-empty row per name; ValueError otherwise."""
-    path = Path(quant_dir) / method / name  # reference.tsv, or settings.tsv (#417)
+    path = route_dir(quant_dir, method) / name  # reference.tsv, or settings.tsv (#417)
     with open(path, newline='') as fh:
         rows = list(csv.reader(fh, delimiter='\t'))
     header = rows[0] if rows else []
@@ -305,7 +307,7 @@ def method_mirbase(method, quant_dir):
 
 def table_sha256(method, quant_dir):
     """SHA-256 of a method's count table."""
-    with open(Path(quant_dir) / TABLES[method][0], 'rb') as fh:
+    with open(route_dir(quant_dir, method) / TABLES[method][0], 'rb') as fh:
         return hashlib.sha256(fh.read()).hexdigest()
 
 
@@ -335,7 +337,7 @@ def exported_isomirs(method, quant_dir):
     `read|mirna`, and isomir_counts_anno.tsv), the rows mirgff3.DEFAULT_LAYER counts, which add up to `X` (the object's
     contract, section 7). No labels: the object's canonical call is the read against the miRBase mature, which the
     synthetic scores would find always right (as for biocore_htseq)."""
-    base = Path(quant_dir) / method / 'export'
+    base = route_dir(quant_dir, method) / 'export'
     accession = export_features(method, quant_dir)
     counted = {}
     with open(base / 'isomir_counts_anno.tsv', newline='') as fh:
@@ -368,7 +370,7 @@ def biocore_isomirs(quant_dir, name_to_id, **_):
 
 
 def mirge3_isomirs(quant_dir, name_to_id, **_):
-    base = Path(quant_dir) / 'mirge3'
+    base = route_dir(quant_dir, 'mirge3')
     database = method_record('mirge3', quant_dir, ('mirna_database',))['mirna_database']
     merge_files = sorted(base.glob('lib/*/annotation.Libs/*_merges_{}.csv'.format(MIRGE3_DATABASES.get(database.lower(), database))))
     if len(merge_files) != 1:
@@ -424,7 +426,7 @@ def mirflowz_isomirs(quant_dir, name_to_id, mirflowz_gff=None, mature=None, **_)
     locus_names, strands = mirflowz_names(mirflowz_gff), mirflowz_strands(mirflowz_gff)
     id_to_seq = {accession: seq for accession, seq in (mature or {}).values()}
     rows = []
-    for feature, counts in read_matrix(Path(quant_dir) / 'mirflowz' / 'all_mirna_counts.tab', '\t').items():
+    for feature, counts in read_matrix(route_dir(quant_dir, 'mirflowz') / 'all_mirna_counts.tab', '\t').items():
         fields = feature.split('|')
         name = fields[0]
         if strands.get(name) not in ('+', '-'):
@@ -439,7 +441,7 @@ def mirflowz_isomirs(quant_dir, name_to_id, mirflowz_gff=None, mature=None, **_)
 
 
 def smrnaseq_isomirs(quant_dir, name_to_id, **_):
-    path = Path(quant_dir) / 'smrnaseq' / 'joined_samples_mirtop.tsv'
+    path = route_dir(quant_dir, 'smrnaseq') / 'joined_samples_mirtop.tsv'
     rows, seen = [], set()
     with open(path, newline='') as fh:
         reader = csv.reader(fh, delimiter='\t')
@@ -464,7 +466,7 @@ def smrnaseq_isomirs(quant_dir, name_to_id, **_):
 def biocore_miraligner_isomirs(quant_dir, name_to_id, **_):
     rows = []
     for sample in table_samples('biocore_miraligner', quant_dir):
-        path = Path(quant_dir) / 'biocore_miraligner' / sample / 'isomir.tsv'
+        path = route_dir(quant_dir, 'biocore_miraligner') / sample / 'isomir.tsv'
         totals = collections.defaultdict(float)
         with open(path) as fh:
             header = fh.readline().rstrip('\n').split('\t')
@@ -488,7 +490,7 @@ def biocore_miraligner_isomirs(quant_dir, name_to_id, **_):
 def biocore_htseq_isomirs(quant_dir, name_to_id, **_):
     rows = []
     for sample in table_samples('biocore_htseq', quant_dir):
-        path = Path(quant_dir) / 'biocore_htseq' / sample / 'isomir.tsv'
+        path = route_dir(quant_dir, 'biocore_htseq') / sample / 'isomir.tsv'
         with open(path) as fh:
             header = fh.readline().rstrip('\n').split('\t')
             if header != ['isomiR', 'count']:

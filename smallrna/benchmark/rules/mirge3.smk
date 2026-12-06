@@ -44,10 +44,10 @@ def mirge3_links(wildcards, input):
                                                    shlex.quote(join(MIRGE3_FASTQ_DIR, sample + '.fastq')))
                        for sample in SAMPLES)
 
-MIRGE3_FASTQ_DIR = join(QUANT_INTERIM, 'mirge3', 'fastq')
+MIRGE3_FASTQ_DIR = join(BENCHMARK_INTERIM, 'mirge3', 'fastq')
 
 # Root passed to miRge3 as --libraries-path: this project's library, links to the shared one plus its spike-in index.
-MIRGE3_PROJECT_LIB = join(QUANT_INTERIM, 'mirge3', 'lib')
+MIRGE3_PROJECT_LIB = join(BENCHMARK_INTERIM, 'mirge3', 'lib')
 
 rule mirge3_project_library:
     """This project's miRge3 library: links to the shared library and, with filter.spikein.quantifier: native, a spike-in
@@ -62,13 +62,13 @@ rule mirge3_project_library:
         library = MIRGE3_LIBRARY
     output:
         library = directory(join(MIRGE3_PROJECT_LIB, MIRGE_ORG)),
-        record = join(QUANT_INTERIM, 'mirge3', 'spikein.tsv')
+        record = join(BENCHMARK_INTERIM, 'mirge3', 'spikein.tsv')
     params:
         script = src_gcf('scripts/mirge3_project_library.py'),
         shared = MIRGE3_EXT,
         sets = ','.join(SPIKEIN_REF_SETS) if SPIKEIN_NATIVE else 'none'
     benchmark:
-        join(QUANT_BENCHMARKS, 'mirge3_project_library.tsv')
+        join(BENCHMARK_FILES, 'mirge3_project_library.tsv')
     container:
         'docker://' + config['docker']['mirge3']
     shell:
@@ -79,7 +79,7 @@ rule mirge3_reference:
         library = MIRGE3_LIBRARY,
         verification = MIRGE3_VERIFICATION
     output:
-        join(QUANT_INTERIM, 'mirge3', 'reference.tsv')
+        join(BENCHMARK_INTERIM, 'mirge3', 'reference.tsv')
     params:
         script = src_gcf('scripts/mirge3_reference.py'),
         library = MIRGE3_EXT,
@@ -98,12 +98,12 @@ rule mirge3_quant:
         reference = rules.mirge3_reference.output
     output:
         # miRge3's own miRNA table, kept for comparison; miR.Counts.csv is made from mapped.csv (mirge3_counts, #349)
-        mirtable = join(QUANT_INTERIM, 'mirge3', 'miR.Counts.mirge3.csv'),
-        mapped = join(QUANT_INTERIM, 'mirge3', 'mapped.csv'),
-        mirtable_ext = join(QUANT_INTERIM, 'mirge3', 'isomirs.csv'),
-        annotation = join(QUANT_INTERIM, 'mirge3', 'annotation.report.csv'),
-        umapped = join(QUANT_INTERIM, 'mirge3', 'unmapped.csv'),
-        a2i = join(QUANT_INTERIM, 'mirge3', 'a2IEditing.report.newform.csv')
+        mirtable = join(BENCHMARK_INTERIM, 'mirge3', 'miR.Counts.mirge3.csv'),
+        mapped = join(BENCHMARK_INTERIM, 'mirge3', 'mapped.csv'),
+        mirtable_ext = join(BENCHMARK_INTERIM, 'mirge3', 'isomirs.csv'),
+        annotation = join(BENCHMARK_INTERIM, 'mirge3', 'annotation.report.csv'),
+        umapped = join(BENCHMARK_INTERIM, 'mirge3', 'unmapped.csv'),
+        a2i = join(BENCHMARK_INTERIM, 'mirge3', 'a2IEditing.report.newform.csv')
     params:
         fastq = ','.join(join(MIRGE3_FASTQ_DIR, sample + '.fastq') for sample in SAMPLES),
         fastq_dir = MIRGE3_FASTQ_DIR,
@@ -114,11 +114,11 @@ rule mirge3_quant:
         db = MIRGE3_DATABASES[MIRGE3_DB],
         args = MIRGE3_ARGS,
         specific_args = get_args,
-        tmp_out = join(QUANT_INTERIM, 'mirge3', MIRGE3_DB),
-        out = join(QUANT_INTERIM, 'mirge3'),
+        tmp_out = join(BENCHMARK_INTERIM, 'mirge3', MIRGE3_DB),
+        out = join(BENCHMARK_INTERIM, 'mirge3'),
         collect = src_gcf('scripts/mirge3_collect.py'),
         # Names other rules own in the miRge3 folder; miRge3 writing one of them stops the job (mirge3_collect.py)
-        reserved = ' '.join(os.path.basename(p) for p in (MIRGE3_FASTQ_DIR, MIRGE3_PROJECT_LIB, join(QUANT_INTERIM, 'mirge3', MIRGE3_DB),
+        reserved = ' '.join(os.path.basename(p) for p in (MIRGE3_FASTQ_DIR, MIRGE3_PROJECT_LIB, join(BENCHMARK_INTERIM, 'mirge3', MIRGE3_DB),
                             'spikein.tsv', 'reference.tsv', 'miR.Counts.mirge3.csv', 'unmapped.fasta'))
     threads:
         8
@@ -129,7 +129,7 @@ rule mirge3_quant:
         # Snakemake caps a reservation at --resources mem_mb, so a very large project runs miRge3 alone.
         mem_mb = mem_from_reads(6000, 2, base_mb=4000)
     benchmark:
-        join(QUANT_BENCHMARKS, 'mirge3_quant.tsv')
+        join(BENCHMARK_FILES, 'mirge3_quant.tsv')
     container:
         'docker://' + config['docker']['mirge3']
     shell:
@@ -159,22 +159,22 @@ rule mirge3_counts:
         mirtable = rules.mirge3_quant.output.mirtable,
         library = rules.mirge3_project_library.output.library
     output:
-        join(QUANT_INTERIM, 'mirge3', 'miR.Counts.csv')
+        join(BENCHMARK_INTERIM, 'mirge3', 'miR.Counts.csv')
     params:
         script = src_gcf('scripts/mirge3_counts.py'),
         merges = join(MIRGE3_PROJECT_LIB, MIRGE_ORG, 'annotation.Libs',
                       '{}_merges_{}.csv'.format(MIRGE_ORG, MIRGE3_DATABASES[MIRGE3_DB]))
     benchmark:
-        join(QUANT_BENCHMARKS, 'mirge3_counts.tsv')
+        join(BENCHMARK_FILES, 'mirge3_counts.tsv')
     shell:
         'python {params.script:q} --mapped {input.mapped:q} --merges {params.merges:q} '
         '--mirge3-table {input.mirtable:q} > {output:q}'
 
 rule mirge3_unmapped:
     input:
-        join(QUANT_INTERIM, 'mirge3', 'unmapped.csv')
+        join(BENCHMARK_INTERIM, 'mirge3', 'unmapped.csv')
     output:
-        join(QUANT_INTERIM, 'mirge3', 'unmapped.fasta')
+        join(BENCHMARK_INTERIM, 'mirge3', 'unmapped.fasta')
     run:
         with open(input[0]) as fh:
             txt = fh.read().splitlines()
@@ -187,4 +187,4 @@ rule mirge3_unmapped:
 rule mirge3_all:
     input:
         rules.mirge3_reference.output,
-        join(QUANT_INTERIM, 'mirge3', 'miR.Counts.csv')
+        join(BENCHMARK_INTERIM, 'mirge3', 'miR.Counts.csv')

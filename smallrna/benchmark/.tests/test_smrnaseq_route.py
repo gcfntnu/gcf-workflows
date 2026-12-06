@@ -11,7 +11,7 @@ from bench_fixture import MIRBASE_GFF, corrected_mirbase_gff, dry_run, rule_bloc
 
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPTS = ROOT / 'smallrna/benchmark/rules/scripts'
-OUT = 'data/tmp/smallrna/quant/smrnaseq'
+OUT = 'data/tmp/smallrna/benchmark/smrnaseq'
 INDEX = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 ANNOTATION = 'UID\tRead\tmiRNA\tVariant\tiso_5p\tiso_3p\tiso_add3p\tiso_snp\tiso_5p_nt\tiso_3p_nt\tiso_add3p_nt\tiso_snp_nt'
 

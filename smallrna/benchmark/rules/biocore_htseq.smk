@@ -45,7 +45,7 @@ gcfdb/biocore_htseq.db.
 include:
     '../gcfdb/biocore_htseq.db'
 
-BIOCORE_HTSEQ_OUT = join(QUANT_INTERIM, 'biocore_htseq')
+BIOCORE_HTSEQ_OUT = join(BENCHMARK_INTERIM, 'biocore_htseq')
 BIOCORE_HTSEQ_MIN_LENGTH = 15  # collapsed sequences shorter than this are not aligned
 BIOCORE_HTSEQ_BOWTIE2 = '-k 10 -f'
 BIOCORE_HTSEQ_COUNT = '-f sam -a 0 -s yes -t miRNA -i Name --secondary-alignments score --supplementary-alignments score'
@@ -116,7 +116,7 @@ rule biocore_htseq_gff:
     params:
         script = src_gcf('scripts/htseq_counts.py')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_gff.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_gff.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -131,7 +131,7 @@ rule biocore_htseq_collapse:
     log:
         join(BIOCORE_HTSEQ_OUT, '{sample}', 'collapse.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_collapse', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_collapse', '{sample}.tsv')
     container:
         'docker://' + config['docker']['fastx_toolkit']
     shell:
@@ -156,7 +156,7 @@ rule biocore_htseq_align:
     log:
         join(BIOCORE_HTSEQ_OUT, '{sample}', 'bowtie2.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_align', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_align', '{sample}.tsv')
     container:
         'docker://' + config['docker']['biocore_htseq_bowtie2']
     shell:
@@ -180,7 +180,7 @@ rule biocore_htseq_annotate:
     log:
         join(BIOCORE_HTSEQ_OUT, '{sample}', 'htseq-count.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_annotate', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_annotate', '{sample}.tsv')
     container:
         'docker://' + config['docker']['htseq']
     shell:
@@ -205,7 +205,7 @@ rule biocore_htseq_count:
     resources:
         mem_mb = 1000
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_count', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_count', '{sample}.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -222,7 +222,7 @@ rule biocore_htseq_counts:
         script = src_gcf('scripts/htseq_counts.py'),
         samples = SAMPLES
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_htseq_counts.tsv')
+        join(BENCHMARK_FILES, 'biocore_htseq_counts.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -245,7 +245,7 @@ if BIOCORE_HTSEQ_CLASSES:
         resources:
             mem_mb = 1000  # about 50 MB on a plasma sample
         benchmark:
-            join(QUANT_BENCHMARKS, 'biocore_htseq_ncrna', '{sample}.tsv')
+            join(BENCHMARK_FILES, 'biocore_htseq_ncrna', '{sample}.tsv')
         container:
             'docker://' + config['docker']['default']
         shell:
@@ -262,7 +262,7 @@ if BIOCORE_HTSEQ_CLASSES:
             script = src_gcf('scripts/htseq_counts.py'),
             samples = SAMPLES
         benchmark:
-            join(QUANT_BENCHMARKS, 'biocore_htseq_ncrna_types.tsv')
+            join(BENCHMARK_FILES, 'biocore_htseq_ncrna_types.tsv')
         container:
             'docker://' + config['docker']['default']
         shell:

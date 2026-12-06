@@ -233,7 +233,7 @@ def test_prepare_and_evaluate_a_mixture(tmp_path):
     counts = {'unitas': model_counts(0.5, rows), 'mirge3': model_counts(0.5, rows, lambda s, f, c: c.update(more_spleen=c['more_spleen'] // (2 if 0 < f < 1 else 1)))}
     write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(names) + '\n' + ''.join(
         '{}\t{}\n'.format(NAMES[m], '\t'.join('{:g}'.format(counts['unitas'][s][m]) for s in names)) for m in sorted(PROFILE)))
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
         'mmu-{},{}\n'.format(NAMES[m], ','.join('{:g}'.format(counts['mirge3'][s][m]) for s in names)) for m in sorted(PROFILE)))
     official_outputs(quant)  # the objects' exported tables the benchmark reads
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'mus_musculus', 'Mouse', {}))
@@ -330,7 +330,7 @@ def evaluated_mixture(tmp_path):
     counts = model_counts(0.5, rows)
     write(quant / 'unitas/mir_counts.tsv', '\t' + '\t'.join(names) + '\n' + ''.join(
         '{}\t{}\n'.format(NAMES[m], '\t'.join('{:g}'.format(counts[s][m]) for s in names)) for m in sorted(PROFILE)))
-    write(quant / 'mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
+    write(quant.parent / 'benchmark/mirge3/miR.Counts.csv', 'miRNA,' + ','.join(names) + '\n' + ''.join(
         'mmu-{},{}\n'.format(NAMES[m], ','.join('{:g}'.format(counts[s][m]) for s in names)) for m in sorted(PROFILE)))
     official_outputs(quant)  # the objects' exported tables the benchmark reads
     write_records(quant, ['unitas', 'mirge3'], dump=unitas_dump(ext, 'mus_musculus', 'Mouse', {}))

@@ -4,6 +4,8 @@ reports, the project's spike-in settings and the records its run wrote, found by
 The benchmark meets the production workflow only through these files: `benchmark.py evaluate` reads them for the
 oracle and the filter losses, and the benchmark workflow (benchmark.smk) runs its routes on the reads the project's
 own routes read. The filter's reads are temporary in the workflow, so the project runs `snakemake quant_all --notemp`.
+The benchmark's own routes write in a folder of their own, BENCHMARK_DIR (#659), never under the production
+workflow's quant/.
 
 Every function takes `fail(message)`, which must not return: by default it raises ValueError (the benchmark workflow),
 benchmark.py passes its own, which exits with the message.
@@ -27,6 +29,12 @@ QUANT_DIR = 'data/tmp/smallrna/quant'
 RECORD_TABLES = {'unitas': 'unitas/mir_counts.tsv', 'biocore': 'biocore/mir_counts.tsv'}
 UNITAS_SPIKEIN_FASTA = '_spikein_unitas_formatted.fa'
 BIOCORE_NO_SPIKEINS = 'none'
+# The benchmark's own folder (#659), beside quant/: each of its routes writes BENCHMARK_DIR/<route>/ (count tables,
+# reference and settings records, what it builds in the project), its rules' Snakemake benchmark files go to
+# BENCHMARK_DIR/benchmarks/. The production workflow's routes keep quant/<route>/ and quant/benchmarks/.
+BENCHMARK_DIR = 'data/tmp/smallrna/benchmark'
+PRODUCTION_ROUTES = ('unitas', 'biocore')
+BENCHMARK_ROUTES = ('mirge3', 'mirflowz', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
 
 # The reads the oracle counts (rules/filter/cliptrim.smk): with Bowtie spike-ins (filter.spikein.ref lists sets, a
 # project setting the workflow defaults to none, and filter.spikein.quantifier is bowtie) the prefilter's reads,
@@ -56,6 +64,31 @@ CUSTOM_SPIKEIN = re.compile(r'\.(fa|fasta)$')
 
 def _raise(message):
     raise ValueError(message)
+
+
+def route_dir(quant_dir, route):
+    """A route's output folder, from the project's quant directory: quant/<route>/ for a production route, the
+    benchmark's own BENCHMARK_DIR/<route>/ beside it for the others (#659). Its parent holds the route's Snakemake
+    benchmark files (benchmarks/)."""
+    quant = Path(quant_dir)
+    return quant / route if route in PRODUCTION_ROUTES else quant.parent / Path(BENCHMARK_DIR).name / route
+
+
+def check_layout(project, fail=_raise):
+    """Stops on benchmark route outputs under the production workflow's quant/, where they were before #659: route
+    folders and their rules' Snakemake benchmark files. Nothing is read from there; the message names the move."""
+    quant = Path(project) / QUANT_DIR
+    left = [quant / route for route in BENCHMARK_ROUTES if (quant / route).exists()]
+    left += sorted(path for path in (quant / 'benchmarks').glob('*') if path.name.startswith(tuple(r + '_' for r in BENCHMARK_ROUTES)))
+    if left:
+        fail('benchmark route outputs under the production workflow\'s quant folder, where they were before #659: {}. '
+             'The benchmark reads and writes them under {} since. Remove them and run benchmark_all again (after a dry '
+             'run); or, only to evaluate them again as they are, move them there: `mkdir -p {}/benchmarks`, then '
+             '`mv {}/<route> {}/` and `mv {}/benchmarks/<route>_* {}/benchmarks/`, none onto a path already there. '
+             'Snakemake keeps no records of moved outputs, so it does not rerun them when a setting changes later '
+             '(smallrna/benchmark/routes.md). Evaluations written before stay as they are'.format(
+                 ', '.join(str(path.relative_to(project)) for path in left[:4]) + (' and {} more'.format(len(left) - 4) if len(left) > 4 else ''),
+                 BENCHMARK_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR, QUANT_DIR, BENCHMARK_DIR))
 
 
 def settings_record(project, route, fail=_raise):

@@ -214,3 +214,20 @@ def test_project_files_finds_what_production_plans(tmp_path, case):
             (tmp_path / record).unlink()
         with pytest.raises(ValueError, match='neither config.yaml'):
             project_files.spikein_settings(tmp_path)
+
+
+def test_route_dir_puts_the_benchmarks_routes_in_its_own_folder(tmp_path):
+    """#659: the production routes keep quant/<route>, the benchmark's routes are in its own folder beside it, the
+    routes benchmark.smk accepts; route outputs left under quant/ by the earlier layout stop."""
+    quant = tmp_path / project_files.QUANT_DIR
+    assert project_files.route_dir(quant, 'unitas') == quant / 'unitas' and project_files.route_dir(quant, 'biocore') == quant / 'biocore'
+    for route in project_files.BENCHMARK_ROUTES:
+        assert project_files.route_dir(quant, route) == tmp_path / project_files.BENCHMARK_DIR / route
+    accepted = re.search(r"^BENCHMARK_ROUTES_ALL = (\(.*\))$", (ROOT / 'smallrna/benchmark/benchmark.smk').read_text(), re.M).group(1)
+    assert eval(accepted) == project_files.BENCHMARK_ROUTES
+    assert benchmark.PRODUCTION_ROUTES == project_files.PRODUCTION_ROUTES
+    (quant / 'unitas').mkdir(parents=True)
+    project_files.check_layout(tmp_path)  # the production routes' own
+    (quant / 'biocore_htseq').mkdir()
+    with pytest.raises(ValueError, match=r'before #659: data/tmp/smallrna/quant/biocore_htseq\. .*`mv data/tmp/smallrna/quant/<route>'):
+        project_files.check_layout(tmp_path)

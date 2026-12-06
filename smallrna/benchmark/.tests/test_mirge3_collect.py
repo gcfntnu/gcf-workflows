@@ -100,7 +100,7 @@ def test_rule_clears_a_failed_run_and_collects(tmp_path):
     returncode, output = dry_run(tmp_path, 'mirge3', printshell=True)
     assert returncode == 0, output
     quant = ' '.join(rule_block(output, 'mirge3_quant').split())
-    assert 'rm -rf data/tmp/smallrna/quant/mirge3/fastq data/tmp/smallrna/quant/mirge3/mirbase && mkdir -p' in quant
-    assert ('mirge3_collect.py --run-root data/tmp/smallrna/quant/mirge3/mirbase --output data/tmp/smallrna/quant/mirge3 '
-            '--mirtable data/tmp/smallrna/quant/mirge3/miR.Counts.mirge3.csv --reserved ' + ' '.join(RESERVED)) in quant
+    assert 'rm -rf data/tmp/smallrna/benchmark/mirge3/fastq data/tmp/smallrna/benchmark/mirge3/mirbase && mkdir -p' in quant
+    assert ('mirge3_collect.py --run-root data/tmp/smallrna/benchmark/mirge3/mirbase --output data/tmp/smallrna/benchmark/mirge3 '
+            '--mirtable data/tmp/smallrna/benchmark/mirge3/miR.Counts.mirge3.csv --reserved ' + ' '.join(RESERVED)) in quant
     assert 'mv ' not in quant.split('miRge3.0', 1)[1]

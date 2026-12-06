@@ -92,7 +92,8 @@ analysis.
      their mean CPM, and `both.<stratum>` (in `agreement.tsv`, and a table of its own in the report).
    Before scoring, it sets a method aside as `stopped` when its count table is missing or does not have exactly the
    project's samples (a missing sample would count as zero), or, for pools and biological datasets, when the method's
-   `quant/<method>/reference.tsv` is missing or names another miRNA database or release than the dataset's
+   `reference.tsv` (in `quant/<route>/`, or `benchmark/<route>/` for the benchmark's routes, #659) is missing or
+   names another miRNA database or release than the dataset's
    `mirbase.release` (#407); the other methods are scored without it (#448). It stops when the project's configured
    samples differ from the benchmark's, or when no method can be scored. UNITAS, biocore 2.0 and miRge3 record their
    reference's release; `quant_reference` records it for mirflowz, TEsmall, tiny-count and biocore_htseq (`db.mirbase.release`,
@@ -155,7 +156,7 @@ analysis.
    failed, with the check's message). `routes.tsv` and the report's Routes section list them, and the summary shows
    the state in the route's cells.
    **Counting settings** (#417): each route records the settings that decide its counting with its count table
-   (`quant/<route>/settings.tsv`, written by the workflow's `quant_settings` rule from the values its commands use, with
+   (`settings.tsv` in the route's folder, written by the workflow's `quant_settings` rule from the values its commands use, with
    the table's SHA-256): e.g. tiny-count's mismatches and hit normalisations, TEsmall's class order, miRge3's
    arguments and project rule, mirflowz's run configuration. The report's Routes section lists them per evaluated
    route (`fixed` ones set in the rule or script), and `settings.tsv` holds them all. A record written for another
@@ -166,7 +167,8 @@ analysis.
    (the production routes' settings records, otherwise `config.yaml`; [routes.md](routes.md)). A value the files do not give is
    `not found`, with the reason as its source.
    The last section of `report.md` is each method's runtime and memory (#386, `resources.py`), from the Snakemake
-   benchmark files its rules write under `quant/benchmarks/`. Per method:
+   benchmark files its rules write under `quant/benchmarks/` (the benchmark's routes under `benchmark/benchmarks/`,
+   #659). Per method:
    - the wall time and CPU time of its quantification jobs, summed;
    - the largest job's peak memory;
    - the run's input reads per second of summed wall time.
@@ -641,7 +643,7 @@ variant is recorded as `variant` in `benchmark/dataset.yaml` and named in the re
 (`structural_RNA,miRNA,hairpin,exon,TE,intron,piRNA_cluster`), biocore_miraligner's `ties` `best` (#524). miRge3's `--crThreshold` is no variant: the scored
 table is rebuilt from miRge3's alignments (exact and isomiR reads of miRNAs with 2 exact reads in the project), which
 the threshold does not reach; mirflowz's multimapper handling is not configurable. `evaluate` scores a variant only when
-its route's settings record (`quant/<route>/settings.tsv`) has the setting at the variant's value. Every declaration lists the
+its route's settings record (`settings.tsv` in the route's folder) has the setting at the variant's value. Every declaration lists the
 nine routes (#448; biocore 2.0 since [#643](https://github.com/gcfntnu/gcf-workflows/issues/643)); the ones left out at `prepare` are `not run` in the evaluation. Run `quant_all` with
 `--notemp`: the oracle count reads the workflow's filtered reads, those of the project's filter route (`filter/cutadapt/`
 with the kit default; the spike-in prefilter's when the project's `filter.spikein.ref` lists sets removed by Bowtie,

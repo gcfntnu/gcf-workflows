@@ -22,7 +22,7 @@ isomiRs longer than the mature sequence are missed (#403).
 
 SMRNASEQ_SPECIES = {'homo_sapiens': 'hsa', 'mus_musculus': 'mmu', 'rattus_norvegicus': 'rno'}
 SMRNASEQ_SELECTED = 'smrnaseq' in BENCHMARK_ROUTES
-SMRNASEQ_OUT = join(QUANT_INTERIM, 'smrnaseq')
+SMRNASEQ_OUT = join(BENCHMARK_INTERIM, 'smrnaseq')
 SMRNASEQ_REF = join(SMRNASEQ_OUT, 'reference')
 SMRNASEQ_INDEX = ('1.ebwt', '2.ebwt', '3.ebwt', '4.ebwt', 'rev.1.ebwt', 'rev.2.ebwt')
 
@@ -51,7 +51,7 @@ rule smrnaseq_hairpin:
         script = src_gcf('scripts/smrnaseq_hairpin.py'),
         species = SMRNASEQ_SPS
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_hairpin.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_hairpin.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -70,7 +70,7 @@ rule smrnaseq_hairpin_index:
     log:
         join(SMRNASEQ_REF, 'bowtie', 'hairpin.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_hairpin_index.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_hairpin_index.tsv')
     container:
         'docker://' + config['docker']['smrnaseq_bowtie']
     shell:
@@ -91,7 +91,7 @@ rule smrnaseq_collapse:
     log:
         join(SMRNASEQ_OUT, 'collapsed', '{sample}.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_collapse', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_collapse', '{sample}.tsv')
     container:
         'docker://' + config['docker']['smrnaseq_seqcluster']
     shell:
@@ -115,7 +115,7 @@ rule smrnaseq_align:
     log:
         join(SMRNASEQ_OUT, 'bam', '{sample}.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_align', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_align', '{sample}.tsv')
     container:
         'docker://' + config['docker']['smrnaseq_bowtie']
     shell:
@@ -138,7 +138,7 @@ rule smrnaseq_mirtop:
     log:
         join(SMRNASEQ_OUT, 'mirtop', '{sample}', 'mirtop.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_mirtop', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_mirtop', '{sample}.tsv')
     container:
         'docker://' + config['docker']['smrnaseq_mirtop']
     shell:
@@ -156,7 +156,7 @@ rule smrnaseq_counts:
     params:
         script = src_gcf('scripts/smrnaseq_counts.py')
     benchmark:
-        join(QUANT_BENCHMARKS, 'smrnaseq_counts.tsv')
+        join(BENCHMARK_FILES, 'smrnaseq_counts.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:

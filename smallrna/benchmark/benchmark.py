@@ -398,7 +398,7 @@ def reference_dir(spec, ext_dir):
 # their exported objects (adapters.EXPORTED, built by EXPORT_TARGETS); the declared routes besides them run in the
 # benchmark workflow (benchmark.smk, #598) on those reads. The project selects them also when the dataset evaluates
 # none of them, since `quant_all` needs a route.
-PRODUCTION_ROUTES = ('unitas', 'biocore')
+PRODUCTION_ROUTES = project_files.PRODUCTION_ROUTES
 EXPORT_TARGETS = ' '.join('{}_export'.format(route) for route in PRODUCTION_ROUTES)
 QUANT_RUN = 'snakemake quant_all {} --notemp'.format(EXPORT_TARGETS)
 BENCHMARK_SMK = Path(__file__).resolve().with_name('benchmark.smk')
@@ -478,7 +478,8 @@ def check_variant(spec):
             fail('settings variant {}: {} is not scored'.format(key, route))
         rows = spec['route_settings'][route]
         if rows is None:
-            fail('settings variant {}: {} has no settings record (quant/{}/settings.tsv), so its setting cannot be confirmed'.format(key, route, route))
+            fail('settings variant {}: {} has no settings record ({}/settings.tsv), so its setting cannot be confirmed'.format(
+                key, route, adapters.route_dir('quant', route)))
         recorded = [v for _, v, source in rows if source == key]
         if [str(v).strip().lower() for v in recorded] != [str(value).strip().lower()]:
             fail('settings variant {}: {} counted with {}, not {}'.format(key, route, ', '.join(recorded) or 'no such setting recorded', value))
@@ -1082,8 +1083,8 @@ def run_resources(project, bench, spec, reads):
 
 def route_settings(project, route):
     """[(field, value, source)] of a route's counting settings, recorded with its count table by quant_settings
-    (quant/<route>/settings.tsv, #417), or None for a project quantified before they were recorded."""
-    path = project / 'data/tmp/smallrna/quant' / route / 'settings.tsv'
+    (<route folder>/settings.tsv, #417), or None for a project quantified before they were recorded."""
+    path = adapters.route_dir(project / project_files.QUANT_DIR, route) / 'settings.tsv'
     if not path.is_file():
         return None
     return [(row['field'], row['value'], row['source']) for row in read_tsv(path) if row['field'] != 'table_sha256']
@@ -1124,8 +1125,9 @@ def filter_context(project, spikein):
 def settings_lines(settings, variant=None, filter_rows=()):
     """report.md's lines on the evaluated routes' counting settings (#417) and the project's filter as the evaluation
     read it (#659, filter_context), and settings.tsv's text; `variant`, the settings `prepare --set` changed."""
-    lines = ['', 'Counting settings (#417), as each route recorded them with its count table (`quant/<route>/settings.tsv`; all in '
-             '`settings.tsv`); `fixed` ones are set in the rule or script, the others by the configuration or the kit:', '']
+    lines = ['', 'Counting settings (#417), as each route recorded them with its count table (`settings.tsv` in its folder, '
+             '`quant/<route>/` or the benchmark\'s `benchmark/<route>/`; all in `settings.tsv`); `fixed` ones are set in the rule '
+             'or script, the others by the configuration or the kit:', '']
     if variant:
         lines[1:1] = ['', '**A settings variant** (`prepare --set`): {}. `summary` compares it with a project of the same dataset run '
                       'with the defaults.'.format('; '.join('{} `{}`'.format(k, v) for k, v in sorted(variant.items())))]
@@ -1263,6 +1265,7 @@ def check_methods(project, spec, config):
     if renamed:
         fail('the project names {} in benchmark/dataset.yaml, since renamed {} (#434): rerun those routes under the new names, '
              'rename them in benchmark/dataset.yaml and evaluate again'.format(', '.join(renamed), ', '.join(adapters.RENAMED[m] for m in renamed)))
+    project_files.check_layout(project, fail)  # benchmark route outputs from before #659 under quant/ stop the evaluation
     quant = project / 'data/tmp/smallrna/quant'
     samples = scored_samples(spec, project / 'benchmark')
     configured = set(config.get('samples') or {})
@@ -1278,7 +1281,7 @@ def check_methods(project, spec, config):
         try:
             found = adapters.table_samples(method, quant)
         except FileNotFoundError as e:
-            stopped[method] = 'count table missing ({}); {}'.format(Path(e.filename).relative_to(quant), rerun(method))
+            stopped[method] = 'count table missing ({}); {}'.format(Path(e.filename).relative_to(quant.parent), rerun(method))
             continue
         if len(set(found)) != len(found) or set(found) != samples:
             missing, extra = sorted(samples - set(found)), sorted(set(found) - samples)
@@ -1289,7 +1292,7 @@ def check_methods(project, spec, config):
             try:
                 order = adapters.export_order(method, quant)
             except FileNotFoundError as e:
-                stopped[method] = '{} missing; {}'.format(Path(e.filename).relative_to(quant), rerun(method))
+                stopped[method] = '{} missing; {}'.format(Path(e.filename).relative_to(quant.parent), rerun(method))
                 continue
             if order:
                 problems.append('{}, as a run stopped between them leaves it; {}'.format(order, rerun(method)))
@@ -1299,7 +1302,7 @@ def check_methods(project, spec, config):
                 recorded = (adapters.method_record(method, quant, ('table_sha256',))['table_sha256']
                             if method in adapters.TABLE_BOUND_RECORDS else None)
             except FileNotFoundError as e:
-                stopped[method] = 'reference record missing ({}); {}'.format(Path(e.filename).relative_to(quant), rerun(method))
+                stopped[method] = 'reference record missing ({}); {}'.format(Path(e.filename).relative_to(quant.parent), rerun(method))
                 continue
             except ValueError as e:
                 stopped[method] = '{}; {}'.format(e, rerun(method))
@@ -1309,7 +1312,7 @@ def check_methods(project, spec, config):
             expected = str(spec['mirbase']['release'])
             if database != 'mirbase' or release != expected:
                 problems.append('annotated with {} {}, but the dataset declares miRBase {}'.format(database, release, expected))
-        settings = quant / method / 'settings.tsv'  # the route's counting settings (#417), bound to its table like the record
+        settings = adapters.route_dir(quant, method) / 'settings.tsv'  # the route's counting settings (#417), bound to its table like the record
         if settings.is_file():
             try:
                 if adapters.method_record(method, quant, ('table_sha256',), 'settings.tsv')['table_sha256'] != adapters.table_sha256(method, quant):
@@ -1487,7 +1490,7 @@ def isomir_table(args, project, bench, spec, methods, mature, gff, common, pendi
 
 
 def mirflowz_annotation(project):
-    """mirflowz's extended annotation that the project's mirflowz run counted with, from its quant/mirflowz/reference.tsv:
+    """mirflowz's extended annotation that the project's mirflowz run counted with, from its benchmark/mirflowz/reference.tsv:
     `<reference>/gff-<mirna_gff_id>/annotation/` (#440); a record written before #440 has no mirna_gff_id, and its run
     read the annotation from the reference's `prepared/`."""
     quant = project / 'data/tmp/smallrna/quant'
@@ -1495,7 +1498,7 @@ def mirflowz_annotation(project):
         reference = Path(adapters.method_record('mirflowz', quant, ('reference',))['reference'])
     except (OSError, ValueError) as e:
         fail('{}; name the annotation with --mirflowz-gff'.format(e))
-    ids = [row['value'] for row in read_tsv(quant / 'mirflowz/reference.tsv') if row['field'] == 'mirna_gff_id']
+    ids = [row['value'] for row in read_tsv(adapters.route_dir(quant, 'mirflowz') / 'reference.tsv') if row['field'] == 'mirna_gff_id']
     name = 'extended_mirna_annotation_{}_nt.gff3'.format(EXTENSION)
     path = reference / 'gff-{}'.format(ids[0]) / 'annotation' / name if ids else reference / 'prepared' / name
     if not path.is_file():

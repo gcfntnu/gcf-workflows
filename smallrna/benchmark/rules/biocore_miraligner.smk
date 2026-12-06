@@ -23,7 +23,7 @@ Per sample the native `<sample>.mirna`, `mature.tsv`, `isomir.tsv` (every row, k
 include:
     '../gcfdb/biocore_miraligner.db'
 
-BIOCORE_MIRALIGNER_OUT = join(QUANT_INTERIM, 'biocore_miraligner')
+BIOCORE_MIRALIGNER_OUT = join(BENCHMARK_INTERIM, 'biocore_miraligner')
 BIOCORE_MIRALIGNER_ARGS = '-sub 1 -trim 3 -add 3'
 BIOCORE_MIRALIGNER_CONF = config['quant'].get('biocore_miraligner')
 if BIOCORE_MIRALIGNER_CONF is None:  # absent, or a key without settings
@@ -52,7 +52,7 @@ rule biocore_miraligner_collapse:
     log:
         join(BIOCORE_MIRALIGNER_OUT, '{sample}', 'collapse.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_miraligner_collapse', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_miraligner_collapse', '{sample}.tsv')
     container:
         'docker://' + config['docker']['fastx_toolkit']
     shell:
@@ -79,7 +79,7 @@ rule biocore_miraligner_align:
     log:
         join(BIOCORE_MIRALIGNER_OUT, '{sample}', 'miraligner.log')
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_miraligner_align', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_miraligner_align', '{sample}.tsv')
     container:
         'docker://' + config['docker']['seqbuster']
     shell:
@@ -103,7 +103,7 @@ rule biocore_miraligner_count:
     resources:
         mem_mb = 1000
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_miraligner_count', '{sample}.tsv')
+        join(BENCHMARK_FILES, 'biocore_miraligner_count', '{sample}.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -120,7 +120,7 @@ rule biocore_miraligner_counts:
         script = src_gcf('scripts/miraligner_counts.py'),
         samples = SAMPLES
     benchmark:
-        join(QUANT_BENCHMARKS, 'biocore_miraligner_counts.tsv')
+        join(BENCHMARK_FILES, 'biocore_miraligner_counts.tsv')
     container:
         'docker://' + config['docker']['default']
     shell:

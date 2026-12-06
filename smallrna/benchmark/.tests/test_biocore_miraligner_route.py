@@ -14,7 +14,7 @@ from bench_fixture import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rule_block
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/miraligner_counts.py'
 DB = f'data/ext/biocore_miraligner/mirbase-23.1/mus_musculus/gff-{MIRBASE_GFF_ID}/db.v1'  # named by the corrected GFF3 (#440)
-OUT = 'data/tmp/smallrna/quant/biocore_miraligner'
+OUT = 'data/tmp/smallrna/benchmark/biocore_miraligner'
 
 spec = importlib.util.spec_from_file_location('biocore_miraligner_counts', SCRIPT)
 biocore_miraligner_counts = importlib.util.module_from_spec(spec)

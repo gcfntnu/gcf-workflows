@@ -16,7 +16,7 @@ from bench_fixture import MIRBASE_GFF, MIRBASE_GFF_ID, dry_run, rat, rule_block
 ROOT = Path(__file__).resolve().parents[3]
 SCRIPT = ROOT / 'smallrna/benchmark/rules/scripts/tinyrna.py'
 GENOME = 'data/ext/tesmall/mirbase-23.1_ensembl-116/mus_musculus/genome'
-OUT = 'data/tmp/smallrna/quant/tinyrna'
+OUT = 'data/tmp/smallrna/benchmark/tinyrna'
 
 spec = importlib.util.spec_from_file_location('tinyrna', SCRIPT)
 tinyrna = importlib.util.module_from_spec(spec)

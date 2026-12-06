@@ -1,6 +1,6 @@
 #-*- mode:snakemake -*-
-"""The records the evaluation reads with each benchmark route's count table (#407, #417): quant/<route>/reference.tsv,
-the miRNA release a route annotated with, and quant/<route>/settings.tsv, the settings that decide its counting, in the
+"""The records the evaluation reads with each benchmark route's count table (#407, #417): benchmark/<route>/reference.tsv,
+the miRNA release a route annotated with, and benchmark/<route>/settings.tsv, the settings that decide its counting, in the
 layout of the production workflow's UNITAS records. Both carry the SHA-256 of the table they were written after."""
 import json
 
@@ -22,7 +22,7 @@ def quant_reference_record(route):
 
 
 rule quant_reference:
-    """Which miRBase release a route annotated with (quant/<route>/reference.tsv, the layout of UNITAS's and miRge3's
+    """Which miRBase release a route annotated with (benchmark/<route>/reference.tsv, the layout of UNITAS's and miRge3's
     records), read by the benchmark before scoring (#407). The route's count table is its input, so the record is
     written only after that table was (re)built for the current configuration, and it carries the table's SHA-256
     (table_sha256), so the benchmark accepts it only for that very table."""
@@ -32,7 +32,7 @@ rule quant_reference:
                            'biocore_htseq': rules.biocore_htseq_counts.output[0],
                            'biocore_miraligner': rules.biocore_miraligner_counts.output[0]}[wildcards.route]
     output:
-        join(QUANT_INTERIM, '{route}', 'reference.tsv')
+        join(BENCHMARK_INTERIM, '{route}', 'reference.tsv')
     params:
         database = lambda wildcards: quant_reference_record(wildcards.route)[0],
         release = lambda wildcards: quant_reference_record(wildcards.route)[1],
@@ -63,14 +63,14 @@ ROUTE_SETTINGS = {'mirge3': mirge3_settings, 'mirflowz': mirflowz_settings, 'tes
 
 
 rule quant_settings:
-    """The settings that decide a route's counting (quant/<route>/settings.tsv, #417), read by the benchmark with its
+    """The settings that decide a route's counting (benchmark/<route>/settings.tsv, #417), read by the benchmark with its
     results: each route's *_settings() in rules/<route>.smk, built from the variables its commands use, and for
     mirflowz the keys MIRFLOWZ_RECORDED of the configuration it ran with. Written after the count table, with its SHA-256."""
     input:
         table = lambda wildcards: quant_table(wildcards.route),
         config = lambda wildcards: rules.mirflowz_quant.output.config if wildcards.route == 'mirflowz' else []
     output:
-        join(QUANT_INTERIM, '{route}', 'settings.tsv')
+        join(BENCHMARK_INTERIM, '{route}', 'settings.tsv')
     params:
         script = src_gcf('scripts/quant_settings.py'),
         settings = lambda wildcards: json.dumps([list(row) for row in ROUTE_SETTINGS[wildcards.route]()]),

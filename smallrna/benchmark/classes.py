@@ -3,7 +3,8 @@
 Each route's own class assignment, read from the files it writes per read sequence, mapped to one common set of
 classes, with read lengths, so routes can be compared beyond miRNA. Nothing is quantified again.
 
-Routes and their sources (`quant/<route>/`):
+Routes and their sources (`quant/<route>/` for UNITAS and biocore 2.0, the benchmark's `benchmark/<route>/` for the
+others, #659; project_files.route_dir):
 - UNITAS: `unitas/<sample>/unitas.full_annotation_matrix.txt` (sequence, reads, annotations), read as the route's
   object counts it (unitas_ncrna.py, #555), with that script's own code and the dump the run recorded
   (`quant/unitas/reference.tsv`): a read's labels go to the units of the classes with the lowest level, shared in
@@ -384,7 +385,7 @@ def mirge3_tables(quant):
     """(mapped rows, unmapped rows, class columns, sample columns) of miRge3's mapped.csv and unmapped.csv."""
     tables = []
     for name in ('mapped.csv', 'unmapped.csv'):
-        path = Path(quant) / 'mirge3' / name
+        path = project_files.route_dir(quant, 'mirge3') / name
         try:
             with open(path, newline='') as fh:
                 reader = csv.reader(fh)
@@ -399,7 +400,7 @@ def mirge3(quant, samples, tables=None, skip=frozenset()):
     out = Counts()
     mapped, _ = tables or mirge3_tables(quant)
     if mapped is None:
-        raise FileNotFoundError(str(Path(quant) / 'mirge3' / 'mapped.csv'))
+        raise FileNotFoundError(str(project_files.route_dir(quant, 'mirge3') / 'mapped.csv'))
     header, rows = mapped
     classes = [i for i, c in enumerate(header) if c in adapters.MIRGE3_ANNOTATION and c not in ('Sequence', 'annotFlag')]
     columns = {s: header.index(s) for s in samples if s in header}
@@ -444,7 +445,7 @@ def bam_read_lengths(path):
 def tesmall(quant, samples):
     out = Counts()
     for sample in samples:
-        folder = Path(quant) / 'tesmall' / sample
+        folder = project_files.route_dir(quant, 'tesmall') / sample
         with open(folder / '{}.anno.rlen.info'.format(sample), newline='') as fh:
             rows = list(csv.reader(fh, delimiter='\t'))
         header = rows[0]
@@ -475,7 +476,7 @@ def tesmall(quant, samples):
 def tinyrna(quant, samples, skip=frozenset()):  # no sequences: `skip` cannot apply
     out = Counts()
     for sample in samples:
-        with open(Path(quant) / 'tinyrna' / sample / 'assigned_nt_len_dist.csv', newline='') as fh:
+        with open(project_files.route_dir(quant, 'tinyrna') / sample / 'assigned_nt_len_dist.csv', newline='') as fh:
             reader = csv.reader(fh)
             next(reader, None)
             for row in reader:
@@ -518,7 +519,7 @@ def biocore_htseq(quant, samples, skip=frozenset()):
     out = Counts()
     out.ncrna_tables = False  # written for human only (#503): miRNA only without them
     for sample in samples:
-        folder = Path(quant) / 'biocore_htseq' / sample
+        folder = project_files.route_dir(quant, 'biocore_htseq') / sample
         assigned = {}
         for sequence, (_, reads) in keyed_table(folder / 'isomir.tsv').items():
             if sequence in skip:
@@ -571,8 +572,8 @@ def biocore(quant, samples, skip=frozenset()):
 
 def smrnaseq(quant, samples, skip=frozenset()):
     out = Counts()
-    joined = Path(quant) / 'smrnaseq' / 'joined_samples_mirtop.tsv'
-    paths = [joined] if joined.is_file() else [Path(quant) / 'smrnaseq' / 'mirtop' / s / 'counts' / 'mirtop.tsv' for s in samples]
+    joined = project_files.route_dir(quant, 'smrnaseq') / 'joined_samples_mirtop.tsv'
+    paths = [joined] if joined.is_file() else [project_files.route_dir(quant, 'smrnaseq') / 'mirtop' / s / 'counts' / 'mirtop.tsv' for s in samples]
     for path in paths:
         seen = set()
         with open(path, newline='') as fh:

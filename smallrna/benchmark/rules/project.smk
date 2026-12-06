@@ -21,11 +21,17 @@ SAMPLES = [str(name) for name in config.get('samples', {}).keys()]
 if not SAMPLES:
     raise ValueError('the project\'s config.yaml lists no samples')
 
+# The benchmark's own folder (#659): each route writes BENCHMARK_INTERIM/<route>/, beside the production workflow's
+# quant/, which the benchmark never writes (the filter check above puts both under the same interim directory).
+# Outputs of an earlier layout under quant/ stop it, with the move to make.
+BENCHMARK_INTERIM = project_files.BENCHMARK_DIR
+project_files.check_layout('.')
+
 # Snakemake benchmark files of the routes' rules (runtime and memory, read by the benchmark's evaluate, #386):
 # <rule>/<sample>.tsv per sample, <rule>.tsv per project. The shared reference builds of gcfdb/mirflowz.db,
 # gcfdb/tesmall.db, gcfdb/biocore_htseq.db and gcfdb/biocore_miraligner.db write theirs in the reference they built
 # (<reference>/benchmarks/<rule>.tsv), not here.
-QUANT_BENCHMARKS = join(QUANT_INTERIM, 'benchmarks')
+BENCHMARK_FILES = join(BENCHMARK_INTERIM, 'benchmarks')
 
 
 def mem_from_reads(floor_mb, per_mb, base_mb=0, key='fastq'):

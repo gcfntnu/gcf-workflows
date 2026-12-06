@@ -373,7 +373,7 @@ def genome_project(tmp_path, declared=None, methods=('tinyrna',), with_decoys=Fa
     ids = sorted({i for i, _ in counts})
     table = ['Feature ID\tClassifier\tFeature Name\t' + '\t'.join(samples)]
     table += ['{}\tmiRNA\tname-{}\t'.format(i, i) + '\t'.join('{:g}'.format(counts.get((i, s), 0)) for s in samples) for i in ids]
-    quant = project / 'data/tmp/smallrna/quant/tinyrna'
+    quant = project / 'data/tmp/smallrna/benchmark/tinyrna'
     quant.mkdir(parents=True)
     (quant / 'tinyrna_counts.tsv').write_text('\n'.join(table) + '\n')
     # the record quant_reference writes (#407): the miRBase release, bound to this count table
@@ -427,7 +427,7 @@ def test_isomirs_in_genome_mode(tmp_path):
     for (name, _, _), c in reads.items():
         for s, v in c.items():
             mirnas[name][s] += v
-    smrnaseq = project / 'data/tmp/smallrna/quant/smrnaseq'
+    smrnaseq = project / 'data/tmp/smallrna/benchmark/smrnaseq'
     smrnaseq.mkdir(parents=True)
     (smrnaseq / 'joined_samples_mirtop.tsv').write_text('\n'.join(mirtop) + '\n')
     (smrnaseq / 'mirna.tsv').write_text('miRNA\t' + '\t'.join(samples) + '\n' + ''.join(
@@ -1287,7 +1287,7 @@ def test_prepare_and_evaluate_with_lookalikes(tmp_path):
     probes = {r['sample'] for r in truth if r['sample'].startswith('P_decoy_') and r['sample'].split('_')[2].endswith('-lookalike')}
     assert probes == {'P_decoy_{}_1'.format(u) for u in LOOKALIKES['load']}
     # tolerant: the look-alike probe reads counted on the mature each resembles
-    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    table_path = project / 'data/tmp/smallrna/benchmark/tinyrna/tinyrna_counts.tsv'
     lines = table_path.read_text().splitlines()
     samples = lines[0].split('\t')[3:]
     counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}
@@ -1551,7 +1551,7 @@ def test_de_scores_calls_on_lookalike_entries_and_edited_site_mirnas(tmp_path, e
     resembles = {r['read']: r['resembles'].split(',')[0] for r in looks}
     truth = benchmark.read_tsv(bench / 'truth.tsv')
     # tolerant: every look-alike read counted on the mature it resembles (errors aside), in every sample
-    table_path = project / 'data/tmp/smallrna/quant/tinyrna/tinyrna_counts.tsv'
+    table_path = project / 'data/tmp/smallrna/benchmark/tinyrna/tinyrna_counts.tsv'
     lines = table_path.read_text().splitlines()
     samples = lines[0].split('\t')[3:]
     counts = {line.split('\t')[0]: [float(v) for v in line.split('\t')[3:]] for line in lines[1:]}

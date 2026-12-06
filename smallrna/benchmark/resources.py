@@ -1,6 +1,7 @@
 """Runtime and memory of each quantification method (#386), from the Snakemake benchmark files its rules write under
-`data/tmp/smallrna/quant/benchmarks/` (QUANT_BENCHMARKS, in the smallrna workflow's rules/quant.smk and the benchmark
-workflow's rules/project.smk): `<rule>/<sample>.tsv` for a rule run per sample, `<rule>.tsv` for one run per project.
+`data/tmp/smallrna/quant/benchmarks/` for the production routes (QUANT_BENCHMARKS, the smallrna workflow's
+rules/quant.smk) and `data/tmp/smallrna/benchmark/benchmarks/` for the benchmark's (BENCHMARK_FILES, its
+rules/project.smk, #659): `<rule>/<sample>.tsv` for a rule run per sample, `<rule>.tsv` for one run per project.
 
 Per job Snakemake records the wall time (`s`), the CPU time (`cpu_time`) and the peak memory (`max_rss`, MB) of the
 job's process tree, containers included. The wall time is exact, I/O waits included (e.g. a reference read over a
@@ -23,7 +24,8 @@ benchmark files are in the reference they built (`<reference>/benchmarks/<rule>.
 """
 import csv
 import math
-from pathlib import Path
+
+from project_files import route_dir
 
 # method: [(rule, per sample, kind)]; kind `quant` is required and summed, `reference` (built in the project) and
 # `classes` (biocore_htseq's ncRNA tables, #503) are listed when present
@@ -86,7 +88,7 @@ def read_benchmark(path):
 
 def jobs(quant, method, samples):
     """([(kind, step, sample or '', measurement)], [missing quant files]) of a method's benchmark files."""
-    base = Path(quant) / 'benchmarks'
+    base = route_dir(quant, method).parent / 'benchmarks'  # quant/benchmarks or the benchmark's own (#659)
     found, missing = [], []
     for step, per_sample, kind in STEPS[method]:
         for sample in (samples if per_sample else ['']):
