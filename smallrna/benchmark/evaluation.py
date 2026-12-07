@@ -59,10 +59,11 @@ def reads_processed(project):
     return total
 
 
-# Tables published with some evaluations (bootstrap intervals, #413; runtime and memory, #386; usage scores, #567);
+# Tables published with some evaluations (bootstrap intervals, #413; runtime and memory, #386; usage scores, #567;
+# isomiR abundance scores, #697);
 # listed with their SHA-256 in evaluation.json.
 EXTRA_FILES = ('de.md', 'metrics_ci.tsv', 'differences.tsv', 'routes.tsv', 'settings.tsv', 'resources.tsv', 'classes.tsv',
-               'class_states.tsv', 'class_truth.tsv', 'usage_scores.tsv')
+               'class_states.tsv', 'class_truth.tsv', 'usage_scores.tsv', 'isomir_abundance_scores.tsv')
 
 
 def publish(bench, header, rows, lines, reads_processed=None, extra=None, bootstrap=None, synthetic_seed=None, de_analysis=None):

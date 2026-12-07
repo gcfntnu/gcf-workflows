@@ -27,7 +27,9 @@ import csv
 import hashlib
 import io
 import json
+import math
 from pathlib import Path
+import statistics
 
 ROOT = Path(__file__).resolve().parents[2]
 HERE = Path(__file__).resolve().parent
@@ -62,9 +64,16 @@ RESULTS_RECORD = 'results.md5'
 GROUPS = 'groups.tsv'            # per row: the samples' Sample_Group in the object the fits read
 ROW_RECORD = 'row.md5'           # per row: usage_groups.py, the object, groups.tsv and the route's mir_features.tsv
 SCORES = 'usage_scores.tsv'      # in benchmark/, published with the evaluation (evaluation.EXTRA_FILES)
+# #697: the isomiR abundance model (de.R --type=isomir) on each row's `isomir` representation, beside the usage fits
+ABUNDANCE = 'abundance'          # its folder, benchmark/usage/<row>/abundance/
+ABUNDANCE_TYPE = 'isomir'        # de.R's type
+ABUNDANCE_SOURCE = 'isomir'      # the composition whose representation it reads
+ABUNDANCE_OUTPUTS = ('results.tsv', 'record.json')   # de.R's that are scored or checked, in results.md5's order
+FITS = COMPOSITIONS + (ABUNDANCE,)
+ABUNDANCE_SCORES = 'isomir_abundance_scores.tsv'     # in benchmark/, published with the evaluation (evaluation.EXTRA_FILES)
 # The rules of usage.smk, for the targeted reruns evaluate --usage names
 RULES = {'fit': 'benchmark_usage', 'representation': 'benchmark_usage_representation', 'truth': 'benchmark_usage_truth',
-         'groups': 'benchmark_usage_groups'}
+         'groups': 'benchmark_usage_groups', 'abundance': 'benchmark_usage_abundance'}
 Problem = collections.namedtuple('Problem', 'rule targets text')   # rule None: the files are missing, Snakemake makes them
 
 # What the benchmark reads from de.R's usage tables (test_production_agreement.py checks them against de.R)
@@ -128,6 +137,21 @@ def model_args(fields, composition):
     return dict(fields, composition=composition)
 
 
+def fit_args(fields, fit):
+    """{key: value} of de.R's model arguments for one fit: a composition's usage model, or ABUNDANCE's isomiR abundance
+    model (the usage model's fields with type isomir, no composition), as its record.json gives them."""
+    return dict(fields, type=ABUNDANCE_TYPE) if fit == ABUNDANCE else model_args(fields, fit)
+
+
+def fit_outputs(fit):
+    return ABUNDANCE_OUTPUTS if fit == ABUNDANCE else OUTPUTS
+
+
+def representation_folder(fit):
+    """The composition folder whose representation a fit reads (and whose record checks it)."""
+    return ABUNDANCE_SOURCE if fit == ABUNDANCE else fit
+
+
 def classes_text(truth, mixed):
     """truth/classes.tsv: per mixed sample (`mixed`: {sample: group}, in order), miRNA and read class, the true reads
     (truth.tsv's rows with a mature_id); an edited read counts as canonical, as usage.tsv's shares do (#550)."""
@@ -163,37 +187,41 @@ def check_record(path, expected):
     return ['{} differs from the one {} records'.format(what, path) for (what, current), (recorded, _) in zip(expected, rows) if recorded != current]
 
 
-def results_target(row, composition):
-    return 'benchmark/{}/{}/{}/{}'.format(FOLDER, row, composition, RESULTS_RECORD)
+def results_target(row, fit):
+    return 'benchmark/{}/{}/{}/{}'.format(FOLDER, row, fit, RESULTS_RECORD)
 
 
-def stale(bench, row, composition, object_path, fields, classes):
-    """Why the usage step's results for `row` and `composition` are not those of the current inputs, objects and code
-    ([] when they are), as Problems naming the usage.smk rule to force and the target its rerun reaches: de.R's
-    record.json against the model (fields), the object (object_path), the engine and the representation the step wrote;
-    the representation's record against its code (and the truth object's against usage_truth.py and the current
-    truth/classes.tsv text, `classes`); the results' record against the tables."""
-    folder = Path(bench) / FOLDER / row / composition
+def stale(bench, row, fit, object_path, fields, classes):
+    """Why the usage step's results for `row` and `fit` (a composition's usage model, or ABUNDANCE) are not those of the
+    current inputs, objects and code ([] when they are), as Problems naming the usage.smk rule to force and the target
+    its rerun reaches: de.R's record.json against the model (fields), the object (object_path), the engine and the
+    representation the step wrote; the representation's record against its code (and the truth object's against
+    usage_truth.py and the current truth/classes.tsv text, `classes`); the results' record against the tables."""
+    folder = Path(bench) / FOLDER / row / fit
+    source_folder = Path(bench) / FOLDER / row / representation_folder(fit)
     made_by = RULES['truth'] if row == TRUTH else RULES['representation']
-    target = [results_target(row, composition)]
-    # a new truth object: both fits, and the truth row's groups, which usage_groups.py reads from it
-    truth_targets = [results_target(TRUTH, c) for c in COMPOSITIONS] + ['benchmark/{}/{}'.format(FOLDER, TRUTH_RECORD),
-                                                                       'benchmark/{}/{}/{}'.format(FOLDER, TRUTH, ROW_RECORD)]
-    missing = [str(folder / name) for name in OUTPUTS + (RESULTS_RECORD, REPRESENTATION_RECORD) if not (folder / name).is_file()]
+    fit_rule = RULES['abundance'] if fit == ABUNDANCE else RULES['fit']
+    target = [results_target(row, fit)]
+    # a new truth object: every fit, and the truth row's groups, which usage_groups.py reads from it
+    truth_targets = [results_target(TRUTH, c) for c in FITS] + ['benchmark/{}/{}'.format(FOLDER, TRUTH_RECORD),
+                                                                'benchmark/{}/{}/{}'.format(FOLDER, TRUTH, ROW_RECORD)]
+    missing = [str(folder / name) for name in fit_outputs(fit) + (RESULTS_RECORD,) if not (folder / name).is_file()]
+    if not (source_folder / REPRESENTATION_RECORD).is_file():
+        missing.append(str(source_folder / REPRESENTATION_RECORD))
     if row == TRUTH and not (Path(bench) / FOLDER / TRUTH_RECORD).is_file():
         missing.append(str(Path(bench) / FOLDER / TRUTH_RECORD))
     if missing:
         return [Problem(None, target + (truth_targets if row == TRUTH else []), 'missing: ' + ', '.join(missing))]
-    problems = [Problem(RULES['fit'], target, text) for text in
-                check_record(folder / RESULTS_RECORD, [(str(folder / name), md5(folder / name)) for name in OUTPUTS])]
+    problems = [Problem(fit_rule, target, text) for text in
+                check_record(folder / RESULTS_RECORD, [(str(folder / name), md5(folder / name)) for name in fit_outputs(fit)])]
     try:
         record = json.loads((folder / 'record.json').read_text())
     except ValueError as error:
-        return problems + [Problem(RULES['fit'], target, '{}: {}'.format(folder / 'record.json', error))]
-    if record.get('arguments') != model_args(fields, composition):
-        problems.append(Problem(RULES['fit'], target, '{} has other model arguments than {}'.format(folder / 'record.json', Path(bench) / FOLDER / MODEL)))
+        return problems + [Problem(fit_rule, target, '{}: {}'.format(folder / 'record.json', error))]
+    if record.get('arguments') != fit_args(fields, fit):
+        problems.append(Problem(fit_rule, target, '{} has other model arguments than {}'.format(folder / 'record.json', Path(bench) / FOLDER / MODEL)))
     engine = record.get('engine') or {}
-    problems += [Problem(RULES['fit'], target, 'de.R\'s {} ({}) changed since the fit'.format(key, path.name))
+    problems += [Problem(fit_rule, target, 'de.R\'s {} ({}) changed since the fit'.format(key, path.name))
                  for key, path in zip(ENGINE_KEYS, ENGINE_FILES) if (engine.get(key) or {}).get('md5') != md5(path)]
     source = record.get('input') or {}
     if (source.get('object') or {}).get('md5') != md5(Path(object_path)):
@@ -201,7 +229,7 @@ def stale(bench, row, composition, object_path, fields, classes):
     representation = (source.get('representation') or {}).get('md5')
     code = REPRESENTATION_FILES if row != TRUTH else (TRUTH_SCRIPT,)
     problems += [Problem(made_by, target, text) for text in
-                 check_record(folder / REPRESENTATION_RECORD, [('{} ({})'.format(p.name, 'code'), md5(p)) for p in code] +
+                 check_record(source_folder / REPRESENTATION_RECORD, [('{} ({})'.format(p.name, 'code'), md5(p)) for p in code] +
                               [('the representation de.R read', representation)])]
     if row == TRUTH:
         problems += [Problem(RULES['truth'], truth_targets, text) for text in
@@ -215,7 +243,7 @@ def row_stale(bench, row, object_path, features_md5=None):
     (`features_md5`, the MD5 of the bytes evaluate read), as Problems ([] when it is), with the row's fits as targets:
     usage.smk's fits take row.md5 as an input, so they run again after it."""
     folder = Path(bench) / FOLDER / row
-    target = [results_target(row, c) for c in COMPOSITIONS] + ['benchmark/{}/{}/{}'.format(FOLDER, row, ROW_RECORD)]
+    target = [results_target(row, c) for c in FITS] + ['benchmark/{}/{}/{}'.format(FOLDER, row, ROW_RECORD)]
     missing = [str(folder / name) for name in (GROUPS, ROW_RECORD) if not (folder / name).is_file()]
     if missing:
         return [Problem(None, target, 'missing: ' + ', '.join(missing))]
@@ -379,4 +407,176 @@ def report_lines(point, rows, compositions, keys, truth_rows, absent, shas):
     if missing:
         lines += ['', 'Truth miRNAs without a parent (not tested):', ''] + missing
     lines += ['', 'parents.tsv SHA-256: ' + '; '.join('{} `{}` `{}`'.format(r, c, s) for (r, c), s in sorted(shas.items())) + '.']
+    return lines
+
+
+# --- isomiR abundance (#697) ----------------------------------------------------------------------------------------
+# de.R --type=isomir's results.tsv: the tested components of each contrast (test_production_agreement.py checks de.R)
+RESULT_COLUMNS = ('contrast', 'component', 'parent', 'logFC', 'AveExpr', 't', 'P.Value', 'adj.P.Val', 'significant')
+SHARE = 'share_{}_'              # usage.tsv's columns of a class's mean share in group a or b
+Unit = collections.namedtuple('Unit', 'mature_id read_class read expected')
+ABUNDANCE_NAMES = ('units', 'tested', 'null_p05', 'calls', 'called', 'called_abundance', 'called_usage', 'called_both', 'false_calls',
+                   'wrong_direction', 'fdr', 'fc_bias', 'offset', 'fc_error', 'fc_shift_vs_truth', 'fc_error_vs_truth',
+                   'other_tested', 'other_called', 'outside_tested', 'outside_called', 'same_sequence_tested', 'same_sequence_called')
+ABUNDANCE_KEYS = tuple('isomir_abundance.' + n for n in ABUNDANCE_NAMES)
+ABUNDANCE_SCORE_COLUMNS = ('row', 'mature_id', 'mature_name', 'category', 'class', 'expected_log2fc', 'component', 'logFC', 'P.Value',
+                           'adj.P.Val', 'significant', 'status')
+CALLED = 1.0                     # |expected log2 fold change| from which a unit counts in `called` (2-fold, as de.py's)
+
+
+def read_results(text, path='results.tsv'):
+    """de.R --type=isomir's results.tsv: [{column: value}], one contrast, each component once; ValueError otherwise."""
+    reader = csv.DictReader(io.StringIO(text), delimiter='\t')
+    missing = [c for c in RESULT_COLUMNS if c not in (reader.fieldnames or ())]
+    if missing:
+        raise ValueError('{}: no column {}'.format(path, ', '.join(missing)))
+    rows = list(reader)
+    contrasts = sorted({r['contrast'] for r in rows})
+    if len(contrasts) > 1:
+        raise ValueError('{}: {} contrasts ({}); the usage scenario has one'.format(path, len(contrasts), ', '.join(contrasts)))
+    twice = sorted(c for c, n in collections.Counter(r['component'] for r in rows).items() if n > 1)
+    if twice:
+        raise ValueError('{}: components listed twice: {}'.format(path, ', '.join(twice[:5])))
+    return rows
+
+
+def abundance_units(truth_rows, truth, mixed):
+    """{(mature_id, read class): Unit} that the isomiR abundance scores count (#697): each truth miRNA's read class (a
+    usage.tsv share column) with an error-free read in a mixed sample (truth.tsv's rows, `mixed` the mixed samples),
+    that read (the class's designed sequence; reads with a sequencing error, and edited reads, are no unit's), and its
+    expected log2 fold change between the groups, group_b over group_a as the model's contrast: the miRNA's `log2fc`
+    plus log2(share_b / share_a) of the class, the mean shares (usage.tsv). That is the change of the class's expected
+    reads, so of a mean, not of the mean log that limma fits; the truth row shows what the method makes of it. An
+    edited read counts as canonical in the shares, so a declaration that changes the edited share between the groups
+    (synthetic.edited.group) gives a canonical read a change this does not model: the caller stops on it. ValueError
+    when a class has two error-free reads, two classes of a miRNA one read, or a class with reads a share of 0."""
+    usage = {r['mature_id']: r for r in truth_rows}
+    columns = list(truth_rows[0]) if truth_rows else []
+    classes = [c[len(SHARE.format('a')):] for c in columns if c.startswith(SHARE.format('a'))]
+    reads = {}
+    for row in truth:
+        if row['sample'] in mixed and row['mature_id'] in usage and row['class'] in classes and int(row['errors']) == 0:
+            key = (row['mature_id'], row['class'])
+            if reads.setdefault(key, row['sequence']) != row['sequence']:
+                raise ValueError('truth.tsv: {} has two error-free {} reads'.format(*key))
+    by_read = {}
+    for (i, c), read in reads.items():
+        if by_read.setdefault((i, read), c) != c:
+            raise ValueError('truth.tsv: one read of {} is in two classes, {} and {}'.format(i, by_read[(i, read)], c))
+    units = {}
+    for (i, c), read in sorted(reads.items()):
+        a, b = float(usage[i][SHARE.format('a') + c]), float(usage[i][SHARE.format('b') + c])
+        if not (a > 0 and b > 0):
+            raise ValueError('usage.tsv: {} has {} reads, but a share of 0 in a group'.format(i, c))
+        units[(i, c)] = Unit(i, c, read, float(usage[i]['log2fc']) + math.log2(b / a))
+    return units
+
+
+def median(values):
+    values = [v for v in values if v is not None]
+    return round(statistics.median(values), 4) if values else float('nan')
+
+
+def abundance_score(results, units, truth_rows, unit_of, rank=None, by_class=False, reference=None):
+    """(metrics, scores rows, {unit: logFC}) of one row's isomiR abundance results (read_results) against `units`
+    (abundance_units). A component is `<head>|<parent>`: for the truth row (`by_class`) the head is the read class and
+    the parent the truth miRNA; for a route the head is the read, the parent counts the truth miRNA `unit_of(parent)`,
+    and a component is the unit whose designed read it is. As in usage.score, a truth miRNA with several parents is
+    scored by the first by `rank(parent)` among those with tested components, the others' are SAME_SEQUENCE; a parent
+    that is no truth miRNA's is OUTSIDE; any other component (a read with a sequencing error, an edited read, a read of
+    another miRNA or class) is `other`. All three are counted apart from the scores.
+
+    Over the units (as de.py's scores of the miRNA model, with d the expected change): `tested`; `null_p05`, the share
+    of the tested units with d = 0 whose p-value is below 0.05; `calls`; `called`, the share of the units with |d| at
+    least CALLED called in its direction (an untested unit is not called), also per category of the unit's miRNA;
+    `false_calls`, the share of the tested units with d = 0 called; `wrong_direction`, calls against a non-zero d;
+    `fdr`, the share of calls on d = 0 or against d; `fc_bias`, the median of sign(d) (logFC - d) over the tested units
+    with d other than 0, negative when changes are compressed; `offset`, the median logFC of those with d = 0;
+    `fc_error`, the median absolute deviation of logFC - d around its median. Against the truth row's fits
+    (`reference`, {unit: logFC}), over the units both test: `fc_shift_vs_truth`, the median of the differences, and
+    `fc_error_vs_truth`, their median absolute deviation from it."""
+    truth = {r['mature_id']: r for r in truth_rows}
+    rank = rank or (lambda parent: parent)
+    parents = collections.defaultdict(set)
+    for r in results:
+        if unit_of(r['parent']) in truth:
+            parents[unit_of(r['parent'])].add(r['parent'])
+    chosen = {i: min(found, key=rank) for i, found in parents.items()}
+    by_read = {(u.mature_id, u.read): key for key, u in units.items()}
+    found, apart = {}, []
+    for r in results:
+        parent, component = r['parent'], r['component']
+        if not component.endswith('|' + parent):
+            raise ValueError('component {!r} is not one of its parent {!r}'.format(component, parent))
+        head, i = component[:-len(parent) - 1], unit_of(parent)
+        key = (i, head) if by_class else by_read.get((i, head))
+        status = OUTSIDE if i not in truth else SAME_SEQUENCE if parent != chosen[i] else TESTED if key in units else 'other'
+        if status == TESTED:
+            found[key] = r
+        else:
+            apart.append((status, i, r))
+    lfc = {k: number(r['logFC']) for k, r in found.items()}
+    p_value = {k: number(r['P.Value']) for k, r in found.items()}
+    call = {k: r['significant'] == 'TRUE' for k, r in found.items()}
+    d = {k: u.expected for k, u in units.items()}
+    category = {k: truth[k[0]]['category'] for k in units}
+    null = [k for k in found if d[k] == 0]
+    calls = [k for k in found if call[k]]
+    wrong = [k for k in calls if d[k] != 0 and not lfc[k] * d[k] > 0]
+    right = lambda keys: share([k in found and call[k] and lfc[k] * d[k] > 0 for k in keys])
+    big = [k for k in units if abs(d[k]) >= CALLED]
+    errors = [lfc[k] - d[k] for k in found]
+    centre = statistics.median(errors) if errors else 0.0
+    out = {'units': len(units), 'tested': len(found), 'null_p05': share([p_value[k] < P for k in null]), 'calls': len(calls),
+           'called': right(big), 'false_calls': share([call[k] for k in null]), 'wrong_direction': len(wrong),
+           'fdr': round(sum(1 for k in calls if d[k] == 0 or k in wrong) / len(calls), 4) if calls else float('nan'),
+           'fc_bias': median([math.copysign(1, d[k]) * (lfc[k] - d[k]) for k in found if d[k] != 0]),
+           'offset': median([lfc[k] for k in null]), 'fc_error': median([abs(x - centre) for x in errors]),
+           'fc_shift_vs_truth': float('nan'), 'fc_error_vs_truth': float('nan')}
+    out.update({'called_' + c: right([k for k in big if category[k] == c]) for c in ('abundance', 'usage', 'both')})
+    if reference is not None:
+        differences = [lfc[k] - reference[k] for k in found if k in reference]
+        shift = statistics.median(differences) if differences else 0.0
+        out.update({'fc_shift_vs_truth': median(differences), 'fc_error_vs_truth': median([abs(x - shift) for x in differences])})
+    for status, key in ((OUTSIDE, 'outside'), (SAME_SEQUENCE, 'same_sequence'), ('other', 'other')):
+        out[key + '_tested'] = sum(1 for s, _, _ in apart if s == status)
+        out[key + '_called'] = sum(1 for s, _, r in apart if s == status and r['significant'] == 'TRUE')
+    fields = lambda r: [r['component'], r['logFC'], r['P.Value'], r['adj.P.Val'], r['significant']]
+    rows = [[k[0], truth[k[0]]['mature_name'], category[k], k[1], round(d[k], 4)] +
+            (fields(found[k]) + [TESTED] if k in found else ['', '', '', '', '', 'not tested']) for k in sorted(units, key=lambda k: (truth[k[0]]['mature_name'], k[1]))]
+    rows += [[i, truth[i]['mature_name'] if i in truth else '', '', '', ''] + fields(r) + [status]
+             for status, i, r in sorted(apart, key=lambda item: (item[0], item[2]['component']))]
+    return {'isomir_abundance.' + k: out[k] for k in ABUNDANCE_NAMES}, rows, lfc
+
+
+ABUNDANCE_INTRO = (
+    'The isomiR abundance model (#697): each row\'s `isomir` representation through the DE analysis\'s isomir type (de.R `--type=isomir`, '
+    'limma-voom on the isomiR components with the miRNA model\'s library sizes and normalisation factors, the defaults of '
+    'smallrna/analysis/de.defaults.yaml), {group_b} against {group_a}. A unit is a truth miRNA\'s read class with an error-free read; '
+    'its expected log2 fold change is the miRNA\'s log2fc plus log2(share_b / share_a) of the class (usage.tsv): 0 for the classes of '
+    '`neither` miRNAs, the miRNA\'s change for those of `abundance` miRNAs, and the share\'s change, with the renormalised siblings, '
+    'for `usage` and `both`. That is a change of the expected reads; limma fits mean log counts, which differ from it when a class\'s '
+    'spread differs between the groups (a falling share has the larger log spread), so `truth`, the same model on the true reads of '
+    'each class, shows what the method makes of it, and a route is best read against it (`*_vs_truth`). A route\'s unit is the '
+    'component of the class\'s designed read on the parent that counts the miRNA. Of the units: `units`, `tested`; `null_p05`, the share '
+    'of the tested units with no change whose p-value is below 0.05; `calls`; `called`, the share of the units changed at least 2-fold '
+    'called in their direction (not tested counts as not called), also per category; `false_calls`, the share of the tested units '
+    'without a change called; `wrong_direction`; `fdr`, calls without a change or against it over all calls; `fc_bias`, the median of '
+    'sign(d) (logFC - d) over the changed units (negative: compressed); `offset`, the median logFC of the unchanged; `fc_error`, the median '
+    'absolute deviation of logFC - d around its median; `fc_shift_vs_truth` and `fc_error_vs_truth`, the same of the differences to the '
+    'truth\'s logFC over the units both test. Apart: components of reads with a sequencing error, edited reads and reads of another '
+    'miRNA or class (`other`), of a parent that is no truth miRNA (`outside`), and of a truth miRNA\'s other parents (`same_sequence`). '
+    'Every unit and component is in benchmark/{scores}. No intervals.')
+
+
+def abundance_report_lines(point, rows, truth_rows, shas):
+    """The report's section of the isomiR abundance scores: a table (metrics as rows, `rows` as columns) and each row's
+    results.tsv SHA-256 (`shas`: {row: digest})."""
+    groups = truth_rows[0]
+    text = lambda v: '' if v is None or (isinstance(v, float) and v != v) else '{:g}'.format(v) if isinstance(v, float) else str(v)
+    lines = ['', '## isomiR abundance (#697)', '',
+             ABUNDANCE_INTRO.format(group_a=groups['group_a'], group_b=groups['group_b'], scores=ABUNDANCE_SCORES), '',
+             '| metric | ' + ' | '.join(rows) + ' |', '|---' * (len(rows) + 1) + '|']
+    lines += ['| {} | '.format(k[len('isomir_abundance.'):]) + ' | '.join(text(point[r].get(k)) for r in rows) + ' |' for k in ABUNDANCE_KEYS]
+    lines += ['', 'results.tsv SHA-256: ' + '; '.join('{} `{}`'.format(r, s) for r, s in sorted(shas.items())) + '.']
     return lines

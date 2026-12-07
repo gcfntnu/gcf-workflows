@@ -305,6 +305,25 @@ analysis.
    `--usage` removes it); the report gives each `parents.tsv`'s SHA-256. The look-alike reads rise with the nuisance factor, which correlates with
    the group: a route that counts look-alikes as a miRNA's isomiRs can show usage changes the design did not make,
    which score as false calls.
+
+   **isomiR abundance** (#697): `usage.smk` also runs, per row, the DE analysis's isomir type (`de.R --type=isomir`:
+   limma-voom on the components with the miRNA model's library sizes and normalisation factors) on the row's `isomir`
+   representation, with `model.tsv`'s fields and its own type, into `benchmark/usage/<row>/abundance/`; `evaluate
+   --usage` checks it as it checks the usage fits and scores it. A unit is a truth miRNA's read class with an
+   error-free read in the mixed samples (`truth.tsv`); its expected log2 fold change is the miRNA's `log2fc` plus
+   log2(share_b / share_a) of the class (`usage.tsv`), so 0 for the classes of `neither` miRNAs. That is a change of
+   expected reads, while limma fits mean log counts, which differ from it when a class's spread differs between the
+   groups: the `truth` row shows what the method makes of it, and the routes are best read against it. The truth row's
+   components are the classes; a route's unit is the component of the class's designed read on the parent that counts
+   the miRNA. `metrics.tsv` holds `isomir_abundance.<metric>`, without intervals: `units`, `tested`, `null_p05`,
+   `calls`; `called` (units changed at least 2-fold called in their direction, an untested one not called), also
+   `called_abundance`, `called_usage` and `called_both`; `false_calls` (share of the unchanged units called),
+   `wrong_direction` and `fdr`; `fc_bias`, `offset` and `fc_error` against the expected changes, as the miRNA model's
+   (`de.py`); `fc_shift_vs_truth` and `fc_error_vs_truth` against the truth row's fold changes; and apart, `other_*`
+   (reads with a sequencing error, edited reads, reads of another miRNA or class), `outside_*` and `same_sequence_*`.
+   `benchmark/isomir_abundance_scores.tsv` has every unit and component per row. Edited reads count as canonical in the
+   shares, so `evaluate --usage` stops for a declaration that changes the edited share between the groups
+   (`synthetic.edited.group`).
 5. **Summary.** `benchmark.py summary` reads several evaluated projects and writes one overview, a Markdown file or a
    single self-contained HTML file (no external resources), by the output's extension:
 
