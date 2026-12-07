@@ -36,7 +36,7 @@ mirflowz is made with reduce_reference.py and named in the declaration.
 Usage: benchmark.py fill --dataset YAML --ext-dir DIR [--mirbase-release R]
        benchmark.py prepare --dataset YAML --project DIR --ext-dir DIR [--mirbase-release R] [--methods LIST] [--reads N] [--lanes]
                             [--set quant.ROUTE.SETTING=VALUE ...]
-       benchmark.py evaluate --project DIR [--de] [--mirflowz-gff GFF3] [--bootstrap N] [--seed S]
+       benchmark.py evaluate --project DIR [--de] [--usage] [--mirflowz-gff GFF3] [--bootstrap N] [--seed S]
        benchmark.py summary --projects DIR [DIR ...] --output FILE.md|FILE.html
        benchmark.py depth --project DIR [--output DIR] [--depths 500k,1M,...] [--seed S] [--cpm X] [--plot] [--classes [--jobs N]]
 """
@@ -84,6 +84,7 @@ import summary as summarizer  # noqa: E402
 import uncertainty  # noqa: E402
 import synthetic  # noqa: E402
 import synthetic_genome  # noqa: E402
+import usage as usage_step  # noqa: E402
 
 PREFIX = {'homo_sapiens': 'hsa-', 'mus_musculus': 'mmu-', 'rattus_norvegicus': 'rno-'}
 EXTENSION = 6
@@ -152,6 +153,11 @@ def load_dataset(path, mirbase_release=None):
             synthetic_genome.usage_settings(spec['synthetic']['usage'])
         except ValueError as error:
             fail('{}: {}'.format(path, error))
+        names = [str(g) for g in (spec['synthetic'].get('groups') or {})]
+        bad = [g for g in names if g == usage_step.PROBE_GROUP or not de.LEVEL_NAME.fullmatch(g)]
+        if bad:   # each is a Sample_Group value in the sample table and the usage model's ref_level (#567)
+            fail('{}: with synthetic.usage, the groups are the samples\' Sample_Group: name them with letters, digits, ., _ or - '
+                 '(not {!r}, the probe samples\' group), got {}'.format(path, usage_step.PROBE_GROUP, ', '.join(map(repr, bad))))
     if spec['kind'] == 'biological' and 'other_rna' in spec:
         check_other_rna(spec['other_rna'], path)
     if spec['kind'] == 'pool' and spec['pool'] not in ('equimolar', 'ratiometric'):
@@ -427,18 +433,21 @@ def rerun(method):
         'run the benchmark workflow there (`benchmark_all`)'
 
 
-def write_project(project, spec, ext_dir, samples, read_length, methods, mirflowz_reference=None, r1=None):
+def write_project(project, spec, ext_dir, samples, read_length, methods, mirflowz_reference=None, r1=None, groups=None):
     """smallrna project: config.yaml, PEP sample table and a Snakefile including the worktree's workflow, with the
     production routes as quant.method, and benchmark/config.yaml with the other routes of `methods`, for the benchmark
     workflow (#598). `r1` gives a sample's read files (comma-separated, merged by the workflow); by default
-    `<name>/<sample>_R1.fastq.gz`."""
+    `<name>/<sample>_R1.fastq.gz`. `groups` ({sample: group}, the usage scenario's, #567) adds the column Sample_Group to
+    the sample table and the configuration's samples, so the routes' objects carry it in obs; without, both are as
+    before."""
     r1 = r1 or {s: '{}/{}_R1.fastq.gz'.format(spec['name'], s) for s in samples}
     routes = [m for m in methods if m not in PRODUCTION_ROUTES]
     config = {'workflow': 'smallrna', 'project_id': ['BENCH-0000-001'], 'organism': spec['organism'],
               'libprepkit': spec['libprepkit'], 'read_geometry': [read_length], 'machine': '', 'ext_dir': str(ext_dir),
               'fastq_dir': 'data/raw/fastq',
               'quant': {'method': ','.join(PRODUCTION_ROUTES), 'batch': {'method': 'skip'}},
-              'samples': {s: {'R1': r1[s], 'R2': '', 'paired_end': 0, 'Sample_ID': s} for s in samples}}
+              'samples': {s: {'R1': r1[s], 'R2': '', 'paired_end': 0, 'Sample_ID': s, **({'Sample_Group': groups[s]} if groups else {})}
+                          for s in samples}}
     overlay = {'benchmark': {'routes': ','.join(routes)}}
     if {'mirflowz', 'tesmall', 'tinyrna', 'biocore_htseq'} & set(methods) and mirflowz_reference:  # the routes on the mirflowz reference
         ref = mirflowz_reference
@@ -459,8 +468,8 @@ def write_project(project, spec, ext_dir, samples, read_length, methods, mirflow
     (project / 'pep').mkdir(parents=True, exist_ok=True)
     (project / 'config.yaml').write_text(yaml.safe_dump(config, sort_keys=False))
     (project / 'pep/pep_config.yaml').write_text('pep_version: 2.0.0\nsample_table: sample_table.csv\n')
-    (project / 'pep/sample_table.csv').write_text('sample_name,R1,paired_end\n' + ''.join(
-        '{},{},0\n'.format(s, '"{}"'.format(r1[s]) if ',' in r1[s] else r1[s]) for s in samples))
+    (project / 'pep/sample_table.csv').write_text('sample_name,R1,paired_end{}\n'.format(',Sample_Group' if groups else '') + ''.join(
+        '{},{},0{}\n'.format(s, '"{}"'.format(r1[s]) if ',' in r1[s] else r1[s], ',' + groups[s] if groups else '') for s in samples))
     workflow = Path(__file__).resolve().parents[1] / 'smallrna.smk'
     (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\ninclude: {!r}\n'.format(str(workflow)))
     bench = project / 'benchmark'
@@ -681,8 +690,8 @@ def check_lookalikes(syn, path):
 # Files and folders the benchmark itself writes in a project's benchmark folder (prepare, with the benchmark workflow's
 # config.yaml; evaluate and its writers; de, depth, imbalance): a declared input list (knockout.expected,
 # synthetic.edited.sites) must not take one of these names, or a later step would overwrite it (#577 review); nor, in a
-# declaration with synthetic.usage, the usage truth's (synthetic_genome.USAGE_FILE, #567; reserved there only, so older
-# declarations and projects with a list of that name still load, #676 review).
+# declaration with synthetic.usage, the usage truth's (synthetic_genome.USAGE_FILE, #567) and the usage step's folder
+# (usage.FOLDER; reserved there only, so older declarations and projects with a list of that name still load, #676 review).
 # test_synthetic_genome checks that an evaluation writes no other name there.
 WRITTEN = {'dataset.yaml', 'config.yaml', 'truth.tsv', 'samples.tsv', 'mirnas.tsv', 'pool.tsv', 'not_run.tsv', 'lookalikes.tsv',
            'edited_sites.tsv', 'metrics.tsv', 'report.md', 'evaluation.json', '.evaluation.lock', *evaluation.EXTRA_FILES,
@@ -721,8 +730,8 @@ def lookalike_pooled(scored, units, stratum=None):
 
 def check_list_name(name, where, usage=False):
     """Fail unless `name` (an input list beside a declaration) is a file name the benchmark does not write itself; with
-    `usage` (the declaration has synthetic.usage), not the usage truth's either."""
-    if name in WRITTEN or (usage and name == synthetic_genome.USAGE_FILE):
+    `usage` (the declaration has synthetic.usage), not the usage truth's or the usage step's folder either."""
+    if name in WRITTEN or (usage and name in (synthetic_genome.USAGE_FILE, usage_step.FOLDER)):
         fail('{} is {!r}, a file the benchmark writes in a project\'s benchmark folder; give the list another name'.format(where, name))
 
 
@@ -881,7 +890,10 @@ def prepare_synthetic_genome(spec, project, ext_dir, methods, args):
     truth, samples, mirnas = synthetic_genome.generate(syn, *files, PREFIX[spec['organism']], spec['adapter'], umi,
                                                        lambda sample: project_fastq(project, spec, sample), sources, tables, sites)
     read_length = max(len(row[4]) for row in truth) + 2 * umi + len(spec['adapter'])
-    bench = write_project(project, spec, ext_dir, [s[0] for s in samples], read_length, methods)
+    # #567: the usage scenario's samples carry their group (a mixed sample's, PROBE_GROUP for the others) into the
+    # routes' objects, which the usage step (usage.smk) tests on
+    groups = {s[0]: s[2] if s[1] == 'mixed' else usage_step.PROBE_GROUP for s in samples} if 'usage' in syn else None
+    bench = write_project(project, spec, ext_dir, [s[0] for s in samples], read_length, methods, groups=groups)
     synthetic_genome.write_table(bench / 'truth.tsv', synthetic_genome.TRUTH_COLUMNS, truth)
     synthetic_genome.write_table(bench / 'samples.tsv', synthetic_genome.SAMPLE_COLUMNS, samples)
     synthetic_genome.write_table(bench / 'mirnas.tsv', synthetic_genome.MIRNA_COLUMNS, mirnas)
@@ -1388,6 +1400,9 @@ def evaluate(args):
             print('benchmark.py: {} stopped, scored without it: {}'.format(route, reason), file=sys.stderr)
     if args.de:
         check_de_results(project, bench, spec)
+    if getattr(args, 'usage', False) and not (spec['kind'] == 'synthetic' and 'usage' in spec['synthetic']):
+        fail('--usage (differential isomiR usage, #567) is for a genome-wide synthetic dataset that declares synthetic.usage, '
+             'such as datasets/synthetic_hsa_genome_usage.yaml')
     run_resources(project, bench, spec, None)  # benchmark files checked before any scoring table is written
     spikein = project_files.spikein_settings(project, fail)  # and the run's spike-in setting and filter (#659), read once
     spec = dict(spec, spikein=spikein, filter_rows=filter_context(project, spikein))
@@ -1467,6 +1482,71 @@ def check_de_results(project, bench, spec):
     if missing:
         fail('no {} in {}: run `benchmark.py evaluate --project {}`, then `snakemake -s {} -d {} --use-apptainer`, then evaluate '
              '--de'.format(' or '.join(missing), bench / 'de', project, Path(__file__).resolve().with_name('de.smk'), project))
+
+
+USAGE_SMK = Path(__file__).resolve().with_name('usage.smk')
+
+
+def usage_inputs(bench, methods, truth, samples):
+    """The usage step's inputs (#567, usage.py) of a declaration with synthetic.usage: (texts {name under benchmark/usage/:
+    text}, the model's fields, {row: its object, relative to the project}, usage.tsv's rows). The rows are `truth` and
+    the official routes among the evaluated `methods`; `truth` and `samples` are truth.tsv's and samples.tsv's rows."""
+    path = bench / synthetic_genome.USAGE_FILE
+    truth_rows = read_tsv(path) if path.is_file() else []
+    if not truth_rows:
+        fail('{} is missing or empty: prepare writes the usage truth for a declaration with synthetic.usage; prepare the project '
+             'again'.format(path))
+    try:
+        fields = usage_step.model_fields(yaml.safe_load(usage_step.DEFAULTS.read_text()) or {}, truth_rows[0]['group_a'])
+    except ValueError as error:
+        fail(str(error))
+    objects = {usage_step.TRUTH: 'benchmark/{}/{}'.format(usage_step.FOLDER, usage_step.TRUTH_OBJECT)}
+    objects.update((m, 'data/tmp/smallrna/quant/' + adapters.OBJECTS[m]) for m in methods if m in adapters.OBJECTS)
+    mixed = {row['sample']: row['group'] for row in samples if row['kind'] == 'mixed'}
+    texts = {usage_step.MODEL: usage_step.fields_text(fields), usage_step.ROWS: usage_step.fields_text(list(objects.items()), ('row', 'object')),
+             usage_step.CLASSES: usage_step.classes_text(truth, mixed)}
+    return texts, fields, objects, truth_rows
+
+
+def usage_scores(project, bench, texts, fields, objects, truth_rows, id_to_seq):
+    """`evaluate --usage` (#567): stops before anything is written unless each row's and composition's results come
+    from the current model, object, representation code and de.R, and are the tables recorded (usage.stale). Then
+    ({row: metrics}, scores.tsv's rows, {(row, composition): the truth miRNAs without a parent}, {(row, composition):
+    parents.tsv's SHA-256}). A route's parent counts the truth miRNA of its miRBase accession (mir_features.tsv), as the
+    evaluation collapses identical sequences (biological.aliases); of several, the one with the truth's accession is
+    scored (usage.score). The truth's parents are the truth miRNAs."""
+    problems = ['{} {}: {}'.format(row, c, problem) for row in objects for c in usage_step.COMPOSITIONS
+                for problem in usage_step.stale(bench, row, c, project / objects[row], fields, texts[usage_step.CLASSES])]
+    if problems:
+        fail('the usage step\'s results are not those of this evaluation; nothing was written: run `benchmark.py evaluate` without '
+             '--usage (it writes the current inputs), then `snakemake -s {} -d {}`, then evaluate --usage:\n  {}'.format(
+                 USAGE_SMK, project, '\n  '.join(problems[:20] + (['and {} more'.format(len(problems) - 20)] if len(problems) > 20 else []))))
+    alias, _ = biological.aliases(id_to_seq)
+    names = {r['mature_id']: r['mature_name'] for r in truth_rows}
+    values, table, absent, shas = collections.defaultdict(dict), [], {}, {}
+    for row in objects:
+        if row == usage_step.TRUTH:
+            unit_of, rank = (lambda parent: parent), None
+        else:
+            try:
+                accession = adapters.export_features(row, project / 'data/tmp/smallrna/quant')
+            except (OSError, ValueError) as error:
+                fail(str(error))
+            own = lambda parent, accession=accession: accession.get(parent, '')
+            unit_of = lambda parent, own=own: alias.get(own(parent), own(parent))
+            rank = lambda parent, own=own, unit_of=unit_of: (own(parent) != unit_of(parent), own(parent), parent)
+        for c in usage_step.COMPOSITIONS:
+            path = bench / usage_step.FOLDER / row / c / 'parents.tsv'
+            data = path.read_bytes()
+            try:
+                metrics, rows = usage_step.score(usage_step.read_parents(data.decode(), path), truth_rows, unit_of, c, rank)
+            except ValueError as error:
+                fail('{} {}: {}'.format(row, c, error))
+            values[row].update(metrics)
+            table += [[row, c] + r for r in rows]
+            absent[(row, c)] = [names[r[0]] for r in rows if r[6] == usage_step.ABSENT]
+            shas[(row, c)] = hashlib.sha256(data).hexdigest()
+    return values, table, absent, shas
 
 
 def common_table(args, project, bench, spec, ext_dir, methods, mature, gff, pending=None):
@@ -2136,8 +2216,21 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     for s in sets if s.suffix and s.arm is None], point, rows, 'truth')
         de_lines += de.arm_lines([(s.suffix[1:], s.folder, de_reports[s.suffix][2], de_reports[s.suffix][1], de_reports[s.suffix][0])
                                   for s in sets if s.suffix == '' or s.arm], point, rows, 'truth', preset=True)
+    usage_texts, usage_keys, usage_lines, usage_table = None, [], [], None
+    if 'usage' in spec['synthetic']:   # the usage step's inputs (#567) and, with --usage, the scores of its calls
+        usage_texts, fields, objects, truth_rows = usage_inputs(bench, methods, truth, samples)
+        if getattr(args, 'usage', False):
+            values, usage_table, without, shas = usage_scores(project, bench, usage_texts, fields, objects, truth_rows, id_to_seq)
+            for name, scored in values.items():
+                point[name].update(scored)
+            usage_keys = usage_step.metric_keys(usage_step.COMPOSITIONS, truth_rows)
+            usage_lines = usage_step.report_lines(point, [r for r in rows if r in objects], usage_step.COMPOSITIONS, usage_keys, truth_rows,
+                                                  without, shas)
+        else:
+            usage_lines = ['', 'Differential isomiR usage (#567): run `snakemake -s {} -d <project>`, then `evaluate --usage`.'.format(USAGE_SMK)]
     table_keys = keys + de.metric_keys(reference='truth') + look_keys if de_results else keys  # the report's table: other sets have their section
     keys = keys + de_keys + [k + suffix for suffix in (de_results or {}) for k in look_keys]   # look-alike calls: no intervals
+    keys += usage_keys   # their own section, without intervals
     rnd = lambda v: round(v, 4) if isinstance(v, float) and not math.isnan(v) else ('' if isinstance(v, float) else v)
     metric_rows = [[k] + [rnd(point[name].get(k, float('nan'))) for name in rows] for k in keys]
     per = []
@@ -2148,6 +2241,11 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         write_tsv(path, header, table)
     if de_texts:
         write_de_inputs(bench, de_texts)
+    for name, text in (usage_texts or {}).items():   # an unchanged input keeps its time, so usage.smk does not run again
+        (bench / usage_step.FOLDER / name).parent.mkdir(parents=True, exist_ok=True)
+        de.write_changed(bench / usage_step.FOLDER / name, text)
+    if usage_table is not None:
+        write_tsv(bench / usage_step.FOLDER / usage_step.SCORES, usage_step.SCORE_COLUMNS, usage_table)
     mixed = len(ev.mixed)
     lines = ['# {}'.format(spec['name']), '',
              '{} ({}), genome-wide synthetic reads (#412): {} mixed samples in two groups, {} probe samples; {} truth miRNAs, '
@@ -2230,6 +2328,7 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
             absent.append('- {}: '.format(name) + ', '.join('{} ({:.0f})'.format(label(i), v) for v, i in top if v > 0))
     if absent:
         lines += ['', '## Reads on miRNAs absent from the truth (top 5, mixed samples)', ''] + absent
+    lines += usage_lines
     lines += de.short_lines(metric_rows, rows, table_keys or ()) if de_lines else []
 
     def compute(units, pairs, dev_units, scored):
@@ -3365,6 +3464,8 @@ def main():
     e.add_argument('--project', required=True)
     e.add_argument('--de', action='store_true', help="datasets that declare `de:`: score de.smk's differential "
                    'expression (#414, #447); its results must come from the inputs this evaluation writes')
+    e.add_argument('--usage', action='store_true', help="datasets that declare synthetic.usage: score usage.smk's differential "
+                   'isomiR usage (#567); its results must come from the inputs this evaluation writes')
     e.add_argument('--bootstrap', type=nonnegative, default=uncertainty.RESAMPLES, metavar='N',
                    help='bootstrap resamples for the metrics\' 95%% intervals (#413); 0 for none (default %(default)s)')
     e.add_argument('--seed', type=int, default=uncertainty.SEED, help='seed of the bootstrap (default %(default)s)')
