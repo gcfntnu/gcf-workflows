@@ -15,10 +15,15 @@ records that carry an arm or lie on an added sequence join the read's genome rec
 position with every feature there (biocore_priority.py), unless the genome alignment already has that alignment. Its
 other records take no part, so a read without an arm or added sequence is assigned from its genome alignment alone.
 
+A nuclear tRNA gene's feature covers its leader and trailer as well (#679; their SAF rows are the feature table's
+leader and trailer). A record that overlaps the gene only there keeps the feature only when the gene's rows hold the
+whole read (a tRF-1 or leader read), so a read that merely touches a flank stays with its own features.
+
 Per read:
 1. Usable records: the read's best-scoring alignments (AS) without indels or clipping that are templated (no
    mismatch) or have at most TAIL_MAX mismatches, all in the read's last TAIL bases (tails). When none is, the tRNA
-   rule: a record on a tRNA feature, best-scoring, without indels, whose mismatches, after setting aside those in the
+   rule: a record on a tRNA feature (on a nuclear gene's body: modified bases are the mature tRNA's, so a mismatch in a
+   leader or trailer is a sequencing error, #679), best-scoring, without indels, whose mismatches, after setting aside those in the
    last 3 bases of a read ending in CCA (the non-templated CCA), number at most TRNA_MAX (modified bases read as
    mismatches). The read's form is the test that passed: templated, tails or trna. When none of the best-scoring
    records passes a test, the read's best-scoring tail records whose read fits a mature arm (step 2's fit, the tail
@@ -201,7 +206,7 @@ def usable(records, is_trna, fits_arm):
     if tails:
         return 'tails', tails
     cca = records[0].read.endswith('CCA')
-    trna = [r for r, d in top if d is not None and any(is_trna(f) for f in r.features)
+    trna = [r for r, d in top if d is not None and any(is_trna(r, f) for f in r.features)
             and len([x for x in d if not (cca and x < 3)]) <= TRNA_MAX]
     if trna:
         return 'trna', trna
@@ -241,12 +246,24 @@ def fit(record, spans):
     return best
 
 
-def assign(records, features, structured, mt_sequence, mt_spans, added_references, arm_spans):
+def assign(records, features, structured, mt_sequence, mt_spans, added_references, arm_spans, trna_parts):
     """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 1-4): features is
     {feature: Feature}, structured the level of the first host class (mRNA), arm_spans {arm feature: [(reference,
-    start, end, strand)]} (read_saf); loci are (candidate, Record) for the records behind each candidate."""
-    def is_trna(feature):
-        return features[feature].cls == 'tRNA'
+    start, end, strand)]} and trna_parts {nuclear tRNA feature: (reference, [body (start, end)], [every row])}
+    (read_saf); loci are (candidate, Record) for the records behind each candidate. A record that overlaps a tRNA gene
+    only in its flanks loses that feature unless the gene's rows hold the whole read (module text)."""
+    def on_body(record, feature):
+        reference, body, _ = trna_parts[feature]
+        return record.reference == reference and any(overlap(s, e, record) for s, e in body)
+
+    def held(record, feature):
+        reference, _, rows = trna_parts[feature]
+        return record.reference == reference and sum(overlap(s, e, record) for s, e in rows) == len(record.read)
+
+    def is_trna(record, feature):
+        return features[feature].cls == 'tRNA' and (feature not in trna_parts or on_body(record, feature))
+    for r in records:
+        r.features = [f for f in r.features if f not in trna_parts or on_body(r, f) or held(r, f)]
     if not any(r.mapped for r in records):
         return 'unaligned', '', [], [], [], []
     for r in records:
@@ -310,10 +327,27 @@ def read_features(path, classes):
     return out
 
 
-def read_saf(path, features, mt_sequence):
+def read_flanks(path):
+    """{nuclear tRNA feature: {(start, end)}}: its leader and trailer rows (#679), from the feature table's leader and
+    trailer columns."""
+    out = {}
+    with open(path, newline='') as fh:
+        reader = csv.DictReader(fh, delimiter='\t')
+        if not {'leader', 'trailer'} <= set(reader.fieldnames or ()):
+            fail('{}: no leader and trailer columns: features from an extended_features.py before #679'.format(path))
+        for row in reader:
+            for part in (row['leader'], row['trailer']):
+                if part:
+                    start, end = part.split('-')
+                    out.setdefault(row['feature'], set()).add((int(start), int(end)))
+    return out
+
+
+def read_saf(path, features, mt_sequence, flanks):
     """({mitochondrial feature: [(start, end)]}, the references of the added features, {arm feature: [(reference,
-    start, end, strand)]})."""
-    mt_spans, references, arm_spans = {}, set(), {}
+    start, end, strand)]}, {nuclear tRNA feature: (reference, [body (start, end)], [every row])}, flanks read_flanks'):
+    a flank that is not a row of its feature, or a feature with flanks and no other row, stops."""
+    mt_spans, references, arm_spans, rows = {}, set(), {}, {}
     with open(path, newline='') as fh:
         for row in csv.DictReader(fh, delimiter='\t'):
             if row['Chr'] == mt_sequence:
@@ -322,7 +356,16 @@ def read_saf(path, features, mt_sequence):
                 references.add(row['Chr'])
             if row['GeneID'] in features and features[row['GeneID']].biotype == ARM_BIOTYPE:
                 arm_spans.setdefault(row['GeneID'], []).append((row['Chr'], int(row['Start']), int(row['End']), row['Strand']))
-    return mt_spans, references, arm_spans
+            if row['GeneID'] in flanks:
+                rows.setdefault(row['GeneID'], []).append((row['Chr'], int(row['Start']), int(row['End'])))
+    trna_parts = {}
+    for feature, parts in flanks.items():
+        found = rows.get(feature, [])
+        body = [(s, e) for _, s, e in found if (s, e) not in parts]
+        if not parts <= {(s, e) for _, s, e in found} or not body or len({c for c, _, _ in found}) != 1:
+            fail('{}: the rows of {} are not its gene and its flanks {} on one sequence'.format(path, feature, sorted(parts)))
+        trna_parts[feature] = (found[0][0], sorted(body), sorted((s, e) for _, s, e in found))
+    return mt_spans, references, arm_spans, trna_parts
 
 
 def main():
@@ -333,7 +376,7 @@ def main():
     args = parser.parse_args()
     features = read_features(args.features, args.classes)
     structured = rna_classes.level('mRNA', args.classes)
-    mt_spans, added_references, arm_spans = read_saf(args.saf, features, args.mt_sequence)
+    mt_spans, added_references, arm_spans, trna_parts = read_saf(args.saf, features, args.mt_sequence, read_flanks(args.features))
     tmp, loci_tmp = args.output + '.tmp', args.loci + '.tmp'
     with open(args.counts, newline='') as counts_fh, gzip.open(tmp, 'wt') as out, gzip.open(loci_tmp, 'wt') as loci_out:
         counts = csv.reader(counts_fh, delimiter='\t')
@@ -353,7 +396,7 @@ def main():
             mapped = sum(r.mapped for r in records)
             records, joined = with_priority(records, on_priority, features, added_references)
             status, form, candidates, classes, arms, loci = assign(records, features, structured, args.mt_sequence, mt_spans,
-                                                                   added_references, arm_spans)
+                                                                   added_references, arm_spans, trna_parts)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms), str(joined))) + '\n')
             class_of = dict(zip(candidates, classes))

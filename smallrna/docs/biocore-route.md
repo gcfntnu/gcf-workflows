@@ -4,6 +4,13 @@ biocore 2.0 counts every RNA class from one alignment per sample: miRNAs by matu
 the [class map](../rules/quant/rna_classes.tsv) by feature.
 It aligns to the extended genome (the genome with the 45S rDNA unit and the mature tRNAs added, #585) and annotates
 with the route's features (#620): Ensembl genes, miRBase arms placed on the genome, the added sequences.
+A nuclear tRNA gene's feature also covers its leader (the 50 bases before it) and its trailer (from its 3' end to the
+first run of four or more T within 50 bases, the Pol III terminator, else 50 bases), on its strand (#679). So their
+reads (tRF-leader, tRF-1) count for the tRNA gene, as UNITAS counts its flank records for theirs.
+A read that overlaps the gene only in a flank counts for it only when the gene's rows hold the whole read, so a read
+that merely touches a flank keeps its own features (the feature table's `leader` and `trailer` columns tell the
+assignment which rows are flanks).
+Mitochondrial tRNA genes have no flanks: the mitochondrial genes abut.
 The design and its evaluation are in #526.
 
 Today the route writes count tables, its isomiRs as mirGFF3, the classes in the MuData writer's input format and the
@@ -49,6 +56,8 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
    mismatch) or have tails (at most 2 mismatches, all in the read's last 3 bases).
    If none is, the tRNA rule applies: a best-scoring record on a tRNA feature with at most 1 mismatch, after setting
    aside those in the last 3 bases of a read ending in CCA.
+   On a nuclear tRNA gene the record must lie on the gene itself: modified bases are the mature tRNA's, so a mismatch
+   in a leader or trailer is a sequencing error (#679).
    The read's form (`templated`, `tails`, `trna`) is the test it passed.
    When none of the best-scoring records passes, the read's best-scoring tail records whose read fits a miRBase arm's
    mature (step 2's fit, the tail set aside) are its usable records (#678). So a miRNA read with a non-templated tail

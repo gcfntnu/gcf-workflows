@@ -8,13 +8,21 @@ genomic tRNA genes, the 45S unit's parts and the added mature tRNAs), named by i
 mature accessions across hairpins, and a hairpin placed at several loci gives its arms one feature over all of them.
 Accessions are the rows' Alias: IDs of further rows carry a suffix (`MIMAT0000001_1`, `MI0000001_2`; #587).
 An arm on a sequence the genome names without `chr` (`chr1` for `1`, `chrM` for `MT`) gets the genome's name.
+A nuclear genomic tRNA gene (gene_biotype tRNA, compartment nuclear: GtRNAdb's genes) has two further rows under its
+own gene_id, on its strand (#679): its leader, the FLANK bases before its 5' end, and its trailer, from the base after
+its 3' end to the end of the first run of at least TERMINATOR_T T (the Pol III terminator) within FLANK bases, else
+FLANK bases; both clipped to the sequence. Their reads (tRF-leader, tRF-1) count for the tRNA gene, as in UNITAS,
+whose flank records these follow (50-nt leaders; trailers to the terminator). Mitochondrial tRNA genes have none:
+the mitochondrial genes abut (#555).
 
 Features (--out-features, TSV, one row per feature): feature, name, biotype (the GTF's gene_biotype; `mature_miRNA`
 for an arm), source (the row's `source` attribute, else --gtf-source; `miRBase <--release>` for an arm), added (1 for
 a gene on a sequence the genome (--genome) lacks: the extended genome's added sequences), mature_sequence (the added
 sequence of a genomic tRNA gene's mature tRNA: named by GtRNAdb's genes, and given to the Ensembl gene an added
 mitochondrial tRNA copies), copy_of (the genome genes an added tRNA sequence copies, comma-separated:
-its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession.
+its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession,
+leader and trailer (a nuclear tRNA gene's flank rows in the SAF, `<start>-<end>` on its sequence, else empty: the
+assignment tells a gene's flanks from its body by them).
 
 Arms (--out-arms, TSV, one row per arm locus): feature, name, sequence, start, end, strand, mismatches (between the
 genome's sequence at the arm and miRBase's mature sequence of the arm's accession, --mature), masked (1 when the arm overlaps a span of the
@@ -36,10 +44,12 @@ import re
 import sys
 
 MAX_MISMATCHES = 2
+FLANK, TERMINATOR_T = 50, 4  # tRNA leaders and trailers (#679)
+TERMINATOR = re.compile('T{{{},}}'.format(TERMINATOR_T))
 GTF_ATTRIBUTE = re.compile(r'\s*([^\s;]+)\s+"([^"]*)"')
 COMPLEMENT = str.maketrans('ACGTN', 'TGCAN')
 FEATURE_COLUMNS = ('feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
-                   'mirbase_hairpin', 'mirbase_hairpin_accession')
+                   'mirbase_hairpin', 'mirbase_hairpin_accession', 'leader', 'trailer')
 ARM_COLUMNS = ('feature', 'name', 'sequence', 'start', 'end', 'strand', 'mismatches', 'masked')
 
 
@@ -115,16 +125,38 @@ def genome_names(name):
     return [name, 'chr' + name] + (['chrM'] if name == 'MT' else [])
 
 
-def check_arms(genome, arms, mature, mask):
+def flanks(sequence, start, end, strand):
+    """[(part, start, end, terminated)] of a tRNA gene at start-end (1-based, inclusive) on strand: its leader and
+    trailer (module text) on the sequence, clipped to it and left out when empty; terminated: the trailer ends at a
+    terminator."""
+    if strand == '+':
+        leader = (max(1, start - FLANK), start - 1)
+        window = sequence[end:end + FLANK]  # on the gene's strand, from its 3' end outwards
+        run = TERMINATOR.search(window)
+        trailer = (end + 1, end + (run.end() if run else len(window)))
+    else:
+        leader = (end + 1, min(len(sequence), end + FLANK))
+        window = sequence[max(0, start - 1 - FLANK):start - 1].translate(COMPLEMENT)[::-1]
+        run = TERMINATOR.search(window)
+        trailer = (start - (run.end() if run else len(window)), start - 1)
+    return [(part, a, b, part == 'trailer' and run is not None) for part, (a, b) in (('leader', leader), ('trailer', trailer)) if a <= b]
+
+
+def check_arms(genome, arms, mature, mask, trnas=()):
     """Read the genome one sequence at a time; give each arm the genome's sequence name and its mismatches with its
-    mature sequence, and whether it overlaps the mask. Returns the genome's sequence names."""
-    by_name = {}
+    mature sequence, and whether it overlaps the mask; give each tRNA gene (trnas: dicts with sequence, start, end and
+    strand) its flanks (flanks()). Returns the genome's sequence names."""
+    by_name, trnas_on = {}, {}
     for arm in arms:
         by_name.setdefault(arm['sequence'], []).append(arm)
+    for trna in trnas:
+        trnas_on.setdefault(trna['sequence'], []).append(trna)
     names, problems = set(), []
 
     def check(name, parts):
         sequence = ''.join(parts).upper()
+        for trna in trnas_on.get(name, ()):
+            trna['flanks'] = flanks(sequence, trna['start'], trna['end'], trna['strand'])
         for alias in genome_names(name):
             for arm in by_name.pop(alias, []):
                 arm['sequence'] = name
@@ -151,7 +183,8 @@ def check_arms(genome, arms, mature, mask):
                     check(name, parts)
                 name, parts = line[1:].split()[0], []
                 names.add(name)
-                keep = any(alias in by_name for alias in genome_names(name))  # only sequences with arms are held
+                # only sequences with arms or tRNA genes are held
+                keep = name in trnas_on or any(alias in by_name for alias in genome_names(name))
             elif keep:
                 parts.append(line.strip())
     if keep:
@@ -164,8 +197,9 @@ def check_arms(genome, arms, mature, mask):
     return names
 
 
-def read_genes(path, genome, gtf_source):
-    """[(feature row, SAF row)] of the GTF's gene rows."""
+def read_genes(path, gtf_source):
+    """[(feature row, SAF row)] of the GTF's gene rows; main sets `added` once the genome's names are known, and gives
+    the nuclear tRNA genes (`trna`) their flanks."""
     genes, seen = [], set()
     with open(path) as fh:
         for number, line in enumerate(fh, 1):
@@ -182,9 +216,10 @@ def read_genes(path, genome, gtf_source):
                 fail('{} line {}: gene_id {} is given twice'.format(path, number, gene_id))
             seen.add(gene_id)
             feature = {'feature': gene_id, 'name': attributes.get('gene_name', gene_id), 'biotype': biotype,
-                       'source': attributes.get('source', gtf_source), 'added': int(fields[0] not in genome),
+                       'source': attributes.get('source', gtf_source), 'added': None,
                        'mature_sequence': attributes.get('mature_sequence', ''),
-                       'copy_of': attributes.get('members', attributes.get('ensembl_gene_id', ''))}
+                       'copy_of': attributes.get('members', attributes.get('ensembl_gene_id', '')),
+                       'trna': biotype == 'tRNA' and attributes.get('compartment') == 'nuclear'}
             genes.append((feature, (gene_id, fields[0], fields[3], fields[4], fields[6])))
     return genes
 
@@ -205,8 +240,13 @@ def main():
     args = parser.parse_args()
     mature = read_mature(args.mature)
     arms = read_arms(args.arms, mature)
-    genome = check_arms(args.genome, arms, mature, read_mask(args.mask))
-    genes = read_genes(args.gtf, genome, args.gtf_source)
+    genes = read_genes(args.gtf, args.gtf_source)
+    trnas = [{'sequence': row[1], 'start': int(row[2]), 'end': int(row[3]), 'strand': row[4], 'flanks': [], 'id': row[0]}
+             for feature, row in genes if feature['trna']]
+    genome = check_arms(args.genome, arms, mature, read_mask(args.mask), trnas)  # genes on added sequences: no flanks
+    flank_rows = {trna['id']: trna['flanks'] for trna in trnas}
+    for feature, row in genes:
+        feature['added'] = int(row[1] not in genome)
     by_id = {feature['feature']: feature for feature, _ in genes}
     for feature, _ in genes:  # Ensembl's Mt_tRNA genes learn their added copy from it (GtRNAdb's genes name theirs)
         for gene_id in filter(None, feature['copy_of'].split(',')):
@@ -214,15 +254,17 @@ def main():
                 by_id[gene_id]['mature_sequence'] = feature['feature']
     features, saf = [], []
     for feature, row in genes:
-        features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', ''])
+        parts = {part: '{}-{}'.format(start, end) for part, start, end, _ in flank_rows.get(row[0], ())}
+        features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', '', parts.get('leader', ''), parts.get('trailer', '')])
         saf.append(row)
+        saf += [(row[0], row[1], start, end, row[4]) for _, start, end, _ in flank_rows.get(row[0], ())]
     seen = set()
     for arm in arms:
         saf.append((arm['feature'], arm['sequence'], arm['start'], arm['end'], arm['strand']))
         if arm['feature'] not in seen:
             seen.add(arm['feature'])
             features.append([arm['feature'], arm['name'], 'mature_miRNA', 'miRBase ' + args.release, 0, '', '',
-                             arm['accession'], arm['hairpin'], arm['hairpin_accession']])
+                             arm['accession'], arm['hairpin'], arm['hairpin_accession'], '', ''])
     clash = seen & {feature['feature'] for feature, _ in genes}
     if clash:
         fail('arm features named like genes: {}'.format(', '.join(sorted(clash))))
@@ -236,10 +278,13 @@ def main():
     for path, _, _ in outputs:
         os.replace(path + '.tmp', path)
     near = [arm for arm in arms if arm['mismatches']]
+    parts = [flank for trna in trnas for flank in trna['flanks']]
     print('genes: {} ({} on added sequences); arms: {} loci of {} features, {} exact, {} with 1-{} mismatches ({}), {} in '
-          'masked spans'.format(len(genes), sum(f['added'] for f, _ in genes), len(arms), len(seen), len(arms) - len(near),
-                                len(near), MAX_MISMATCHES, ', '.join(sorted({arm['name'] for arm in near})) or '-',
-                                sum(arm['masked'] for arm in arms)))
+          'masked spans; tRNA flanks of {} nuclear tRNA genes: {} leaders, {} trailers ({} at a terminator)'.format(
+              len(genes), sum(f['added'] for f, _ in genes), len(arms), len(seen), len(arms) - len(near), len(near),
+              MAX_MISMATCHES, ', '.join(sorted({arm['name'] for arm in near})) or '-', sum(arm['masked'] for arm in arms),
+              sum(trna['sequence'] in genome for trna in trnas), sum(p[0] == 'leader' for p in parts),
+              sum(p[0] == 'trailer' for p in parts), sum(p[3] for p in parts)))
 
 
 if __name__ == '__main__':

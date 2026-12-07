@@ -1,6 +1,7 @@
 """extended_features.py (#620): featureCounts' SAF of the extended genome's genes and miRBase's mature arms, the table
 of the features, and the arms' check on the genome."""
 import csv
+import importlib.util
 from pathlib import Path
 import random
 import shutil
@@ -31,6 +32,8 @@ ACCESSIONS = {'hsa-miR-1-5p': 'MIMAT0000001', 'hsa-miR-1-3p': 'MIMAT0000002', 'h
 PARALOG = GENOME['1'][199:221]                                 # chr1:200-221 +, the paralog's arm in the genome
 MATURE['hsa-miR-2-5p'] = PARALOG[:-1] + ('A' if PARALOG[-1] != 'A' else 'C')  # the paralog differs in its last base
 GENOME['2'] = GENOME['2'][:99] + MATURE['hsa-miR-2-5p'] + GENOME['2'][121:]   # chr2's copy is exact
+# the minus-strand tRNA gene at chr1:250-290: on its strand, 6 bases after its 3' end, then 4 T (AAAA at 240-243 on +)
+GENOME['1'] = GENOME['1'][:238] + 'CAAAAGCGCGC' + GENOME['1'][249:]
 
 
 def gff_row(seqname, kind, start, end, strand, attributes):
@@ -109,13 +112,15 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         self.assertEqual(read_tsv(self.tmp / 'out.saf'), [dict(zip(('GeneID', 'Chr', 'Start', 'End', 'Strand'), row)) for row in (
             ('G1', '1', '1', '150', '+'), ('G2', '2', '10', '80', '-'), ('G9', 'MT', '40', '112', '+'), ('tRNA-Ala-AGC-1-1', '1', '250', '290', '-'),
+            ('tRNA-Ala-AGC-1-1', '1', '291', '300', '-'), ('tRNA-Ala-AGC-1-1', '1', '240', '249', '-'),  # leader (clipped), trailer
             ('45S-18S', 'rDNA_45S', '1', '100', '+'), ('tRNA-Ala-AGC-1-1_CCA', 'tRNA-Ala-AGC-1-1_CCA', '1', '75', '+'),
             ('MT-TF_CCA', 'MT-TF_CCA', '1', '73', '+'),
             ('MIMAT0000001@MI0000001', '1', '20', '41', '+'), ('MIMAT0000002@MI0000001', '1', '60', '81', '-'),
             ('MIMAT0000003@MI0000002', '2', '100', '121', '+'), ('MIMAT0000003@MI0000003', '1', '200', '221', '+'),
             ('MIMAT0000004@MI0000004', 'MT', '10', '31', '+'))])
         self.assertIn('genes: 7 (3 on added sequences); arms: 5 loci of 5 features, 4 exact, 1 with 1-2 mismatches '
-                      '(hsa-miR-2-5p), 1 in masked spans', result.stdout)
+                      '(hsa-miR-2-5p), 1 in masked spans; tRNA flanks of 1 nuclear tRNA genes: 1 leaders, 1 trailers (1 at a '
+                      'terminator)', result.stdout)
 
     def test_features_name_their_biotype_source_added_sequence_and_mirbase_accessions(self):
         result = self.run_script()
@@ -123,10 +128,13 @@ class ExtendedFeaturesTest(unittest.TestCase):
         rows = {row['feature']: row for row in read_tsv(self.tmp / 'out.tsv')}
         self.assertEqual(rows['G1'], {'feature': 'G1', 'name': 'Host1', 'biotype': 'lncRNA', 'source': 'Ensembl 0', 'added': '0',
                                       'mature_sequence': '', 'copy_of': '', 'mirbase_accession': '', 'mirbase_hairpin': '',
-                                      'mirbase_hairpin_accession': ''})
+                                      'mirbase_hairpin_accession': '', 'leader': '', 'trailer': ''})
         self.assertEqual(rows['G2']['name'], 'G2')  # a gene without gene_name keeps its id
         self.assertEqual([rows[f]['added'] for f in ('tRNA-Ala-AGC-1-1', '45S-18S', 'tRNA-Ala-AGC-1-1_CCA')], ['0', '1', '1'])
         self.assertEqual(rows['tRNA-Ala-AGC-1-1']['mature_sequence'], 'tRNA-Ala-AGC-1-1_CCA')
+        # its flank rows (minus strand: the leader above it, clipped; the trailer below it), for the assignment (#679)
+        self.assertEqual((rows['tRNA-Ala-AGC-1-1']['leader'], rows['tRNA-Ala-AGC-1-1']['trailer']), ('291-300', '240-249'))
+        self.assertEqual({rows[f][c] for f in ('G1', 'tRNA-Ala-AGC-1-1_CCA', 'MIMAT0000002@MI0000001') for c in ('leader', 'trailer')}, {''})
         self.assertEqual(rows['G9']['mature_sequence'], 'MT-TF_CCA')  # an Ensembl Mt_tRNA gene learns its copy from it
         # an added tRNA names the genome genes it copies: GtRNAdb's members, or the Ensembl gene of a mitochondrial one
         self.assertEqual([rows[f]['copy_of'] for f in ('tRNA-Ala-AGC-1-1_CCA', 'MT-TF_CCA')], ['tRNA-Ala-AGC-1-1,tRNA-Ala-AGC-1-2', 'G9'])
@@ -145,6 +153,51 @@ class ExtendedFeaturesTest(unittest.TestCase):
         self.assertEqual(arms, {'MIMAT0000001@MI0000001': ('1', '0', '0'), 'MIMAT0000002@MI0000001': ('1', '0', '0'),
                                 'MIMAT0000003@MI0000002': ('2', '0', '0'), 'MIMAT0000003@MI0000003': ('1', '1', '0'),
                                 'MIMAT0000004@MI0000004': ('MT', '0', '1')})
+
+    def test_trna_flanks_are_rows_of_the_gene_and_only_of_nuclear_genomic_trna_genes(self):
+        """Leader and trailer (#679) are further SAF rows of the tRNA gene's own feature, with no feature of their own;
+        mitochondrial tRNA genes (Ensembl's Mt_tRNA, or compartment mitochondrial) and the added mature tRNAs get none."""
+        gtf = (GTF + gtf_row('2', 'gene', 150, 170, '+', 'gene_id "tRNA-Gly-GCC-1-1"; gene_biotype "tRNA"; compartment "nuclear";')
+               + gtf_row('MT', 'gene', 1, 20, '+', 'gene_id "tRNA-Phe-GAA-M-1"; gene_biotype "tRNA"; compartment "mitochondrial";'))
+        genome = dict(GENOME, **{'2': GENOME['2'][:170] + 'GCGCGTTTTTGC' + GENOME['2'][182:]})  # 5 T from 176
+        result = self.run_script(gtf=gtf, genome=genome)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        saf = [(row['GeneID'], row['Chr'], row['Start'], row['End'], row['Strand']) for row in read_tsv(self.tmp / 'out.saf')]
+        self.assertEqual([row for row in saf if row[0] == 'tRNA-Gly-GCC-1-1'],
+                         [('tRNA-Gly-GCC-1-1', '2', '150', '170', '+'), ('tRNA-Gly-GCC-1-1', '2', '100', '149', '+'),
+                          ('tRNA-Gly-GCC-1-1', '2', '171', '180', '+')])  # the whole run of T
+        for gene in ('G9', 'tRNA-Phe-GAA-M-1', 'tRNA-Ala-AGC-1-1_CCA', 'MT-TF_CCA'):
+            self.assertEqual(len([row for row in saf if row[0] == gene]), 1, gene)
+        features = [row['feature'] for row in read_tsv(self.tmp / 'out.tsv')]
+        self.assertEqual(len(features), len(set(features)))
+        self.assertFalse([f for f in features if 'leader' in f or 'trailer' in f])
+
+    def test_flanks_follow_the_strand_stop_at_a_terminator_and_are_clipped_to_the_sequence(self):
+        spec = importlib.util.spec_from_file_location('extended_features', SCRIPT)
+        module = importlib.util.module_from_spec(spec)
+        spec.loader.exec_module(module)
+        flanks = module.flanks
+        sequence = 'G' * 100 + 'A' * 20 + 'C' * 10 + 'GGTTTTCC' + 'G' * 200  # a gene at 101-120 (+): trailer to the run
+        self.assertEqual(flanks(sequence, 101, 120, '+'), [('leader', 51, 100, False), ('trailer', 121, 136, True)])
+        # no run of 4 T within 50 bases: 50 bases (a run of 3 is no terminator; a run beyond 50 bases is not reached)
+        sequence = 'G' * 100 + 'A' * 20 + 'TTT' + 'G' * 60 + 'TTTT' + 'G' * 100
+        self.assertEqual(flanks(sequence, 101, 120, '+')[1], ('trailer', 121, 170, False))
+        # a run of 4 T inside the 50 bases that runs on beyond them ends the trailer at the 50th base; with only 3 of its
+        # T inside, the run is no terminator there
+        sequence = 'G' * 120 + 'C' * 46 + 'TTTTTT' + 'G' * 50
+        self.assertEqual(flanks(sequence, 101, 120, '+')[1], ('trailer', 121, 170, True))
+        sequence = 'G' * 120 + 'C' * 47 + 'TTTTTT' + 'G' * 50
+        self.assertEqual(flanks(sequence, 101, 120, '+')[1], ('trailer', 121, 170, False))
+        sequence = 'G' * 120 + 'C' * 46 + 'TTTTTT' + 'G' * 50
+        self.assertEqual(flanks(sequence, 101, 120, '+')[1], ('trailer', 121, 170, True))
+        # minus strand: the trailer lies before the gene on the genome, its terminator a run of A there
+        sequence = 'C' * 60 + 'AAAA' + 'GG' + 'T' * 20 + 'C' * 80
+        self.assertEqual(flanks(sequence, 67, 86, '-'), [('leader', 87, 136, False), ('trailer', 61, 66, True)])
+        # clipped to the sequence; a gene at its first base has no leader, one at its last no trailer
+        self.assertEqual(flanks('G' * 40, 11, 30, '+'), [('leader', 1, 10, False), ('trailer', 31, 40, False)])
+        self.assertEqual(flanks('G' * 40, 1, 20, '+'), [('trailer', 21, 40, False)])
+        self.assertEqual(flanks('G' * 40, 21, 40, '+'), [('leader', 1, 20, False)])
+        self.assertEqual(flanks('G' * 40, 1, 20, '-'), [('leader', 21, 40, False)])
 
     def test_a_hairpin_at_several_loci_gives_its_arm_one_feature(self):
         """A placed hairpin (#587) can lie at several loci, its further rows with suffixed IDs: its arm's rows share a
