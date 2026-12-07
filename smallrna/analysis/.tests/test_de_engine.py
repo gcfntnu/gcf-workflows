@@ -66,7 +66,7 @@ def between():
             for i in range(3) for r in range(2)]
 
 
-DEFAULTS = {'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp', 'filter': 'filterByExpr',
+DEFAULTS = {'type': 'mirna', 'condition': 'Sample_Group', 'method': 'limma-voom', 'normalization': 'tmmwsp', 'filter': 'filterByExpr',
             'alpha': '0.05', 'adjust': 'BH', 'lfc': '0'}
 
 

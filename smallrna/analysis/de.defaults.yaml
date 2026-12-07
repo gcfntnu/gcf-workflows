@@ -1,5 +1,6 @@
 # Defaults of the differential-expression analysis (de.smk, docs/models.md): the values a model leaves out.
 # The engine (scripts/de.R) has none of its own.
+type: mirna
 condition: Sample_Group
 method: limma-voom
 normalization: tmmwsp
