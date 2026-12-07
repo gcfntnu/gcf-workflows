@@ -23,7 +23,15 @@ Per read:
    mismatches). The read's form is the test that passed: templated, tails or trna.
 2. miRNA first: a read with a usable record on a mature arm (biotype mature_miRNA) is a miRNA read, its candidates
    the mature accessions of those arms (miRBase reuses an accession across hairpins and loci; the rat placement has
-   two hairpins at one place), and nothing else.
+   two hairpins at one place), and nothing else. featureCounts gives a record every arm it overlaps, so the arms are
+   narrowed to the matures the read fits (#677): at a locus of the arm (the SAF's rows), the read starts and its
+   templated part ends within mirgff3.MAX_OFFSET bases of the mature's ends, the window of the isomiR layers; the
+   read's non-templated 3' bases (from its first mismatch among the last TAIL bases) are not part of the 3' offset.
+   The arms with the smallest sum of the two offsets remain, ties all of them, over all the read's usable records: the
+   choice is between the read's loci as well as between the arms one record overlaps. When no arm fits, every
+   overlapped arm remains (the read lies beyond the window of each). A mature whose sequence lies inside another's at
+   another locus (miR-550b-3p in miR-550a-3p) or at a neighbouring tandem copy's other arm (miR-941) thus keeps its
+   own reads, which the project's split would otherwise give to the mature with reads of its own.
 3. Otherwise, among the usable records with a feature, the extended genome's added sequences (the 45S unit, the mature
    tRNAs) win: when one of these records lies on an added sequence, the genomic ones are set aside (#585: rRNA reads
    tie with short genomic fragments that no mask reaches). Records without a feature take no part (an antisense
@@ -43,12 +51,13 @@ accessions and `miRNA`, or features and their classes), arms (a miRNA read's arm
 priority_records (the records the priority alignment added). The
 project step shares a read with several candidates (biocore_tables.py).
 
-Loci (--loci, gzipped TSV): the records behind an assigned read's candidates, one row per candidate and record:
+Loci (--loci, gzipped TSV): the records behind an assigned read's candidates (a miRNA read's: those of its remaining arms),
+one row per candidate and record:
 sequence, class, candidate, reference, start, end (1-based, inclusive; the read's span, its tail included) and strand.
 A record on an added sequence has that sequence's coordinates, not the genome's.
 
 Stops: a SAM record of a read that is not next in the counts, a priority SAM out of step with it, a read whose records are not together, a count without
-records, a feature the table lacks, a biotype without a row in the class map (rna_classes.py).
+records, a feature the table lacks, an arm without rows in the SAF, a biotype without a row in the class map (rna_classes.py).
 
 Usage: biocore_assign.py --sam FC.sam --priority-sam FC.priority.sam --counts collapsed.tsv --features features.tsv
                          --saf features.saf --classes rna_classes.tsv --mt-sequence MT
@@ -62,6 +71,7 @@ import os
 import re
 import sys
 
+import mirgff3
 import rna_classes
 
 TAIL, TAIL_MAX = 3, 2
@@ -188,10 +198,34 @@ def overlap(start, end, record):
     return max(0, min(end, stop) - max(start, record.position) + 1)
 
 
-def assign(records, features, structured, mt_sequence, mt_spans, added_references):
+def fit(record, spans):
+    """How far the read is from fitting an arm's mature (module text, step 2): the smallest sum of the 5' and 3'
+    offsets over the arm's loci (spans: (reference, start, end, strand)) that the record overlaps on its strand (genome
+    coordinates: with_priority moves a window's record to its genome position), or
+    None when no locus has the read within mirgff3.MAX_OFFSET of both ends. Non-templated 3' bases (from the record's
+    first mismatch among the read's last TAIL bases) are not part of the 3' offset."""
+    tail = [x for x in record.mismatches_from_3p() or [] if x < TAIL]
+    added = max(tail) + 1 if tail else 0
+    first, last = record.position, record.position + len(record.read) - 1
+    strand = '-' if record.flag & 16 else '+'
+    best = None
+    for reference, start, end, arm_strand in spans:
+        if reference != record.reference or arm_strand != strand or last < start or first > end:
+            continue
+        if strand == '+':
+            offsets = (first - start, last - added - end)
+        else:
+            offsets = (end - last, start - (first + added))
+        if all(abs(o) <= mirgff3.MAX_OFFSET for o in offsets):
+            distance = sum(abs(o) for o in offsets)
+            best = distance if best is None else min(best, distance)
+    return best
+
+
+def assign(records, features, structured, mt_sequence, mt_spans, added_references, arm_spans):
     """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 1-4): features is
-    {feature: Feature}, structured the level of the first host class (mRNA); loci are (candidate, Record) for the
-    records behind each candidate."""
+    {feature: Feature}, structured the level of the first host class (mRNA), arm_spans {arm feature: [(reference,
+    start, end, strand)]} (read_saf); loci are (candidate, Record) for the records behind each candidate."""
     def is_trna(feature):
         return features[feature].cls == 'tRNA'
     if not any(r.mapped for r in records):
@@ -206,10 +240,18 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
     kept = [r for r in kept if r.features]
     if not kept:
         return 'no feature', form, [], [], [], []
-    arms = sorted({f for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE})
-    if arms:
+    on_arms = [(f, r) for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE]
+    if on_arms:
+        missing = sorted({f for f, _ in on_arms if not arm_spans.get(f)})
+        if missing:
+            fail('read {}: arms without rows in the SAF: {}'.format(kept[0].read, ', '.join(missing)))
+        fits = [(fit(r, arm_spans[f]), f, r) for f, r in on_arms]
+        closest = min((d for d, _, _ in fits if d is not None), default=None)
+        if closest is not None:
+            on_arms = [(f, r) for d, f, r in fits if d == closest]
+        arms = sorted({f for f, _ in on_arms})
         accessions = sorted({features[f].accession for f in arms})
-        loci = {(features[f].accession, id(r)): r for r in kept for f in r.features if features[f].biotype == ARM_BIOTYPE}
+        loci = {(features[f].accession, id(r)): r for f, r in on_arms}
         return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms, [(a, r) for (a, _), r in loci.items()]
     if any(r.reference in added_references for r in kept):
         kept = [r for r in kept if r.reference in added_references]
@@ -248,15 +290,18 @@ def read_features(path, classes):
 
 
 def read_saf(path, features, mt_sequence):
-    """({mitochondrial feature: [(start, end)]}, the references of the added features)."""
-    mt_spans, references = {}, set()
+    """({mitochondrial feature: [(start, end)]}, the references of the added features, {arm feature: [(reference,
+    start, end, strand)]})."""
+    mt_spans, references, arm_spans = {}, set(), {}
     with open(path, newline='') as fh:
         for row in csv.DictReader(fh, delimiter='\t'):
             if row['Chr'] == mt_sequence:
                 mt_spans.setdefault(row['GeneID'], []).append((int(row['Start']), int(row['End'])))
             if row['GeneID'] in features and features[row['GeneID']].added:
                 references.add(row['Chr'])
-    return mt_spans, references
+            if row['GeneID'] in features and features[row['GeneID']].biotype == ARM_BIOTYPE:
+                arm_spans.setdefault(row['GeneID'], []).append((row['Chr'], int(row['Start']), int(row['End']), row['Strand']))
+    return mt_spans, references, arm_spans
 
 
 def main():
@@ -267,7 +312,7 @@ def main():
     args = parser.parse_args()
     features = read_features(args.features, args.classes)
     structured = rna_classes.level('mRNA', args.classes)
-    mt_spans, added_references = read_saf(args.saf, features, args.mt_sequence)
+    mt_spans, added_references, arm_spans = read_saf(args.saf, features, args.mt_sequence)
     tmp, loci_tmp = args.output + '.tmp', args.loci + '.tmp'
     with open(args.counts, newline='') as counts_fh, gzip.open(tmp, 'wt') as out, gzip.open(loci_tmp, 'wt') as loci_out:
         counts = csv.reader(counts_fh, delimiter='\t')
@@ -287,7 +332,7 @@ def main():
             mapped = sum(r.mapped for r in records)
             records, joined = with_priority(records, on_priority, features, added_references)
             status, form, candidates, classes, arms, loci = assign(records, features, structured, args.mt_sequence, mt_spans,
-                                                                   added_references)
+                                                                   added_references, arm_spans)
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms), str(joined))) + '\n')
             class_of = dict(zip(candidates, classes))
