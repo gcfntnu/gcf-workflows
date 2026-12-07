@@ -10,6 +10,8 @@ canonical), in benchmark/usage/<row>/<composition>/:
   the truth, usage_truth.py writes the truth object and both representations from truth/classes.tsv;
 - de.R --type=usage with the model `benchmark.py evaluate` wrote (benchmark/usage/model.tsv), in the `r-analysis`
   image: components.tsv, parents.tsv, volcano.pdf and record.json.
+Per row, in benchmark/usage/<row>/abundance/ (#697): de.R --type=isomir, the isomiR abundance model, on the row's
+`isomir` representation, with the same model fields but its own type: results.tsv, volcano.pdf and record.json.
 Each step then writes an MD5 record (md5sum's format) of the code it ran and the files it wrote, which `evaluate
 --usage` checks with de.R's record.json against the current inputs, objects and code.
 
@@ -61,6 +63,8 @@ rule all:  # every output of every job: Snakemake does not rerun a job for a mis
         expand(USAGE + '/{row}/{composition}/{name}', row=list(OBJECTS), composition=usage_step.COMPOSITIONS,
                name=usage_step.OUTPUTS + ('volcano.pdf', usage_step.RESULTS_RECORD, usage_step.REPRESENTATION_RECORD)),
         expand(USAGE + '/{row}/{name}', row=list(OBJECTS), name=(usage_step.GROUPS, usage_step.ROW_RECORD)),
+        expand(USAGE + '/{row}/{fit}/{name}', row=list(OBJECTS), fit=usage_step.ABUNDANCE,
+               name=usage_step.ABUNDANCE_OUTPUTS + ('volcano.pdf', usage_step.RESULTS_RECORD)),
         [USAGE + '/' + usage_step.TRUTH_RECORD] if usage_step.TRUTH in OBJECTS else []
 
 
@@ -171,3 +175,35 @@ rule benchmark_usage:
         '--results={output.components:q} --parents={output.parents:q} --volcano={output.volcano:q} --record={output.record:q} '
         '{params.args:q} > {log:q} 2>&1 '
         '&& md5sum {output.components:q} {output.parents:q} {output.record:q} > {output.results:q}'
+
+
+rule benchmark_usage_abundance:  # #697: the isomiR abundance model on the row's isomir representation
+    input:
+        object = lambda wildcards: OBJECTS[wildcards.row],
+        representation = USAGE + '/{row}/' + usage_step.ABUNDANCE_SOURCE + '/' + usage_step.REPRESENTATION,
+        model = USAGE + '/' + usage_step.MODEL,
+        row = USAGE + '/{row}/' + usage_step.ROW_RECORD,  # the row's groups and accession table: a new one runs it again
+        engine = ENGINE  # de.R, the adapter and the reader it sources: an edit runs it again
+    output:
+        results = USAGE + '/{row}/' + usage_step.ABUNDANCE + '/results.tsv',
+        volcano = USAGE + '/{row}/' + usage_step.ABUNDANCE + '/volcano.pdf',
+        record = USAGE + '/{row}/' + usage_step.ABUNDANCE + '/record.json',
+        md5 = USAGE + '/{row}/' + usage_step.ABUNDANCE + '/' + usage_step.RESULTS_RECORD
+    params:
+        script = ENGINE[0],
+        args = ['--{}={}'.format(key, usage_step.ABUNDANCE_TYPE if key == 'type' else value) for key, value in MODEL_FIELDS]
+    threads: 1
+    resources:
+        mem_mb = 2000
+    log:
+        USAGE + '/{row}/' + usage_step.ABUNDANCE + '/abundance.log'
+    wildcard_constraints:
+        row = ROWS
+    container:
+        'docker://' + IMAGES['r-analysis']
+    shell:
+        'Rscript {params.script:q} --name={wildcards.row:q}_' + usage_step.ABUNDANCE + ' --object={input.object:q} '
+        '--representation={input.representation:q} '
+        '--results={output.results:q} --volcano={output.volcano:q} --record={output.record:q} '
+        '{params.args:q} > {log:q} 2>&1 '
+        '&& md5sum {output.results:q} {output.record:q} > {output.md5:q}'

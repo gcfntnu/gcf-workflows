@@ -8,6 +8,7 @@ import ast
 import importlib.util
 import os
 from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -61,6 +62,14 @@ def test_the_usage_step_reads_what_de_r_writes():
     assert set(usage.PARENT_COLUMNS) <= set(test_de_usage_tables.PARENT_COLUMNS)
     assert set(usage.COMPONENT_COLUMNS) <= set(test_de_usage_tables.COMPONENT_COLUMNS)
     assert set(usage.STATUSES) == test_de_usage_tables.STATUSES and usage.TESTED == test_de_usage_tables.TESTED
+
+
+def test_the_abundance_scores_read_what_de_r_writes_for_the_isomir_type():
+    """usage.read_results needs the columns of de.R's isomir results.tsv (#697): its table's columns, the IDs first."""
+    source = (ROOT / 'smallrna/analysis/scripts/de.R').read_text()
+    assert 'list(component = rownames(top), parent = unname(parent_of[rownames(top)]))' in source
+    table = re.search(r'data\.frame\(contrast = name, ids_of, (.*?), check\.names = FALSE\)', source, re.S).group(1)
+    assert ['contrast', 'component', 'parent'] + [part.split('=')[0].strip() for part in table.split(',')] == list(usage.RESULT_COLUMNS)
 
 
 def test_the_usage_step_runs_the_analysis_entrys_files_and_images(tmp_path):
