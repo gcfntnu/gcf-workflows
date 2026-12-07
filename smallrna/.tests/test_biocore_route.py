@@ -161,6 +161,25 @@ def test_biocore_records_its_settings_after_its_mirna_table(tmp_path):
     assert words[words.index('--table') + 1] == 'data/tmp/smallrna/quant/biocore/mir_counts.tsv'
 
 
+def test_biocore_plans_its_competing_origin_evidence_apart_from_the_assignment(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore', printshell=True)
+    assert returncode == 0, output
+    assert output.count('rule biocore_competitors:') == 4 and output.count('rule biocore_competitor_summary:') == 1
+    # per sample, on the annotated SAMs the assignment reads (#693)
+    words = shell_words(output, 'biocore_competitors')
+    assert words[1].endswith('smallrna/rules/quant/scripts/biocore_competitors.py') and words[2] == 'evidence'
+    base = 'data/tmp/smallrna/quant/biocore/{}/'.format(words[words.index('--sam') + 1].split('/')[-2])
+    assert words[words.index('--sam') + 1] == base + 'annotated.sam'
+    assert words[words.index('--priority-sam') + 1] == base + 'annotated.priority.sam'
+    assert words[words.index('--output') + 1] == base + 'competitors.tsv.gz'
+    # per project, on the mirGFF3's shares, the assignments' records and the evidence, with Bowtie 2's cap
+    words = shell_words(output, 'biocore_competitor_summary')
+    assert words[2] == 'summary' and words[words.index('--gff') + 1] == 'data/tmp/smallrna/quant/biocore/biocore.mirgff3.gff'
+    assert words[words.index('--samples') + 1:words.index('--max-records')] == ['SR01', 'SR02', 'SR03', 'SR04']
+    assert words[words.index('--max-records') + 1] == '100' and '-k 100' in ' '.join(shell_words(output, 'biocore_align'))
+    assert words[words.index('--output') + 1] == 'data/tmp/smallrna/quant/biocore/competitors.tsv'
+
+
 def test_unitas_projects_plan_no_biocore_step(tmp_path):
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
