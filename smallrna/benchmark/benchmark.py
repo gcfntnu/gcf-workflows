@@ -47,6 +47,7 @@ import csv
 import errno
 import gzip
 import hashlib
+import io
 import json
 import math
 import os
@@ -153,7 +154,11 @@ def load_dataset(path, mirbase_release=None):
             synthetic_genome.usage_settings(spec['synthetic']['usage'])
         except ValueError as error:
             fail('{}: {}'.format(path, error))
-        names = [str(g) for g in (spec['synthetic'].get('groups') or {})]
+        names = list(spec['synthetic'].get('groups') or {})
+        typed = [g for g in names if not isinstance(g, str)]
+        if typed:   # YAML reads 1, 2.5, yes or null as a number, a boolean or null: written into the sample table, they would not be text
+            fail('{}: with synthetic.usage, the groups are the samples\' Sample_Group, text: synthetic.groups has {}; quote them'.format(
+                path, ', '.join('{!r} ({})'.format(g, type(g).__name__) for g in typed)))
         bad = [g for g in names if g == usage_step.PROBE_GROUP or not de.LEVEL_NAME.fullmatch(g)]
         if bad:   # each is a Sample_Group value in the sample table and the usage model's ref_level (#567)
             fail('{}: with synthetic.usage, the groups are the samples\' Sample_Group: name them with letters, digits, ., _ or - '
@@ -1489,8 +1494,9 @@ USAGE_SMK = Path(__file__).resolve().with_name('usage.smk')
 
 def usage_inputs(bench, methods, truth, samples):
     """The usage step's inputs (#567, usage.py) of a declaration with synthetic.usage: (texts {name under benchmark/usage/:
-    text}, the model's fields, {row: its object, relative to the project}, usage.tsv's rows). The rows are `truth` and
-    the official routes among the evaluated `methods`; `truth` and `samples` are truth.tsv's and samples.tsv's rows."""
+    text}, the model's fields, {row: (its object, its mir_features.tsv or ''), relative to the project}, usage.tsv's
+    rows). The rows are `truth` and the official routes among the evaluated `methods`; `truth` and `samples` are
+    truth.tsv's and samples.tsv's rows."""
     path = bench / synthetic_genome.USAGE_FILE
     truth_rows = read_tsv(path) if path.is_file() else []
     if not truth_rows:
@@ -1500,51 +1506,96 @@ def usage_inputs(bench, methods, truth, samples):
         fields = usage_step.model_fields(yaml.safe_load(usage_step.DEFAULTS.read_text()) or {}, truth_rows[0]['group_a'])
     except ValueError as error:
         fail(str(error))
-    objects = {usage_step.TRUTH: 'benchmark/{}/{}'.format(usage_step.FOLDER, usage_step.TRUTH_OBJECT)}
-    objects.update((m, 'data/tmp/smallrna/quant/' + adapters.OBJECTS[m]) for m in methods if m in adapters.OBJECTS)
+    rows = {usage_step.TRUTH: ('benchmark/{}/{}'.format(usage_step.FOLDER, usage_step.TRUTH_OBJECT), '')}
+    quant = 'data/tmp/smallrna/quant/'
+    rows.update((m, (quant + adapters.OBJECTS[m], str(Path(quant) / m / 'export' / 'mir_features.tsv'))) for m in methods if m in adapters.OBJECTS)
     mixed = {row['sample']: row['group'] for row in samples if row['kind'] == 'mixed'}
-    texts = {usage_step.MODEL: usage_step.fields_text(fields), usage_step.ROWS: usage_step.fields_text(list(objects.items()), ('row', 'object')),
+    texts = {usage_step.MODEL: usage_step.fields_text(fields),
+             usage_step.ROWS: usage_step.fields_text([(r, o, f) for r, (o, f) in rows.items()], usage_step.ROW_COLUMNS),
              usage_step.CLASSES: usage_step.classes_text(truth, mixed)}
-    return texts, fields, objects, truth_rows
+    return texts, fields, rows, truth_rows
 
 
-def usage_scores(project, bench, texts, fields, objects, truth_rows, id_to_seq):
+def usage_recovery(project, bench, texts, problems):
+    """The message of a stale usage step (Problems of usage.stale and usage.row_stale): each problem, then what makes the
+    results current: `evaluate` without --usage when the step's inputs on disk are not this evaluation's, then usage.smk
+    with the rules that made the stale files forced (and with them the fits downstream), for the targets they reach."""
+    shown = ['{} {}'.format(where, p.text) for where, p in problems[:20]] + (['and {} more'.format(len(problems) - 20)] if len(problems) > 20 else [])
+    rules = sorted({p.rule for _, p in problems if p.rule})
+    targets = sorted({t for _, p in problems for t in p.targets})
+    steps = []
+    changed = [name for name, text in texts.items() if not (bench / usage_step.FOLDER / name).is_file()
+               or (bench / usage_step.FOLDER / name).read_text() != text]
+    if changed:
+        steps.append('`benchmark.py evaluate --project {}` without --usage: it writes the step\'s current inputs ({})'.format(project, ', '.join(changed)))
+    upstream = [rule for rule in rules if rule != usage_step.RULES['fit']]
+    steps.append('`snakemake -s {} -d {} {}{}` with the container settings of the project\'s quant_all{}'.format(
+        USAGE_SMK, project, ' '.join(targets), ' --forcerun ' + ' '.join(rules) if rules else '',
+        ' (the fits downstream of {} run again with {})'.format(', '.join(upstream), 'it' if len(upstream) == 1 else 'them') if upstream else ''))
+    steps.append('`benchmark.py evaluate --project {} --usage` again'.format(project))
+    return ('the usage step\'s results are not those of this evaluation; nothing was written:\n  {}\nTo bring them up to date, run '
+            '{}'.format('\n  '.join(shown), ', then '.join(steps)))
+
+
+def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to_seq):
     """`evaluate --usage` (#567): stops before anything is written unless each row's and composition's results come
-    from the current model, object, representation code and de.R, and are the tables recorded (usage.stale). Then
-    ({row: metrics}, scores.tsv's rows, {(row, composition): the truth miRNAs without a parent}, {(row, composition):
-    parents.tsv's SHA-256}). A route's parent counts the truth miRNA of its miRBase accession (mir_features.tsv), as the
-    evaluation collapses identical sequences (biological.aliases); of several, the one with the truth's accession is
-    scored (usage.score). The truth's parents are the truth miRNAs."""
-    problems = ['{} {}: {}'.format(row, c, problem) for row in objects for c in usage_step.COMPOSITIONS
-                for problem in usage_step.stale(bench, row, c, project / objects[row], fields, texts[usage_step.CLASSES])]
+    from the current model, object, representation code and de.R, and are the tables recorded (usage.stale), and each
+    row's groups are those of its current object and its mir_features.tsv the one recorded (usage.row_stale); then
+    unless the samples each fit used, with their groups in its object, are the design's (usage.group_problems against
+    samples.tsv's rows, `samples`). Then ({row: metrics}, the scores' rows, {(row, composition): the truth miRNAs
+    without a parent}, {(row, composition): parents.tsv's SHA-256}). A route's parent counts the truth miRNA of its
+    miRBase accession (mir_features.tsv, read once: checked and parsed from the same bytes), as the evaluation collapses
+    identical sequences (biological.aliases); of several, the one with the truth's accession is scored (usage.score).
+    The truth's parents are the truth miRNAs."""
+    features = {}
+    for row, (_, path) in rows.items():
+        if path:
+            try:
+                features[row] = (project / path).read_bytes()
+            except OSError as error:
+                fail('{}: {}'.format(project / path, error.strerror))
+    problems = [('{} {}:'.format(row, c), problem) for row in rows for c in usage_step.COMPOSITIONS
+                for problem in usage_step.stale(bench, row, c, project / rows[row][0], fields, texts[usage_step.CLASSES])]
+    problems += [('{}:'.format(row), problem) for row in rows
+                 for problem in usage_step.row_stale(bench, row, project / rows[row][0], usage_step.md5(features[row]) if row in features else None)]
     if problems:
-        fail('the usage step\'s results are not those of this evaluation; nothing was written: run `benchmark.py evaluate` without '
-             '--usage (it writes the current inputs), then `snakemake -s {} -d {}`, then evaluate --usage:\n  {}'.format(
-                 USAGE_SMK, project, '\n  '.join(problems[:20] + (['and {} more'.format(len(problems) - 20)] if len(problems) > 20 else []))))
+        fail(usage_recovery(project, bench, texts, problems))
+    wrong = []
+    for row in rows:
+        groups = usage_step.read_groups((bench / usage_step.FOLDER / row / usage_step.GROUPS).read_text())
+        for c in usage_step.COMPOSITIONS:
+            used = (json.loads((bench / usage_step.FOLDER / row / c / 'record.json').read_text()).get('samples') or {}).get('used') or []
+            wrong += ['{} {}: {}'.format(row, c, problem) for problem in usage_step.group_problems(groups, used, samples)]
+    if wrong:
+        fail('the usage fits did not test the design\'s groups (benchmark/samples.tsv); nothing was written. The groups come from the '
+             'objects\' sample table (pep/sample_table.csv, Sample_Group), which prepare writes from the declaration:\n  ' + '\n  '.join(wrong))
     alias, _ = biological.aliases(id_to_seq)
     names = {r['mature_id']: r['mature_name'] for r in truth_rows}
     values, table, absent, shas = collections.defaultdict(dict), [], {}, {}
-    for row in objects:
+    for row in rows:
         if row == usage_step.TRUTH:
             unit_of, rank = (lambda parent: parent), None
         else:
             try:
-                accession = adapters.export_features(row, project / 'data/tmp/smallrna/quant')
-            except (OSError, ValueError) as error:
+                accession = adapters.features_accessions(io.StringIO(features[row].decode()), project / rows[row][1])
+            except ValueError as error:
                 fail(str(error))
             own = lambda parent, accession=accession: accession.get(parent, '')
             unit_of = lambda parent, own=own: alias.get(own(parent), own(parent))
             rank = lambda parent, own=own, unit_of=unit_of: (own(parent) != unit_of(parent), own(parent), parent)
         for c in usage_step.COMPOSITIONS:
-            path = bench / usage_step.FOLDER / row / c / 'parents.tsv'
-            data = path.read_bytes()
+            folder = bench / usage_step.FOLDER / row / c
+            data = (folder / 'parents.tsv').read_bytes()   # scored from the bytes checked against results.md5
+            if usage_step.md5(data) != usage_step.read_md5sum(folder / usage_step.RESULTS_RECORD)[usage_step.OUTPUTS.index('parents.tsv')][0]:
+                fail(usage_recovery(project, bench, texts, [('{} {}:'.format(row, c), usage_step.Problem(
+                    usage_step.RULES['fit'], [usage_step.results_target(row, c)], '{} changed while it was read'.format(folder / 'parents.tsv')))]))
             try:
-                metrics, rows = usage_step.score(usage_step.read_parents(data.decode(), path), truth_rows, unit_of, c, rank)
+                metrics, scored = usage_step.score(usage_step.read_parents(data.decode(), folder / 'parents.tsv'), truth_rows, unit_of, c, rank)
             except ValueError as error:
                 fail('{} {}: {}'.format(row, c, error))
             values[row].update(metrics)
-            table += [[row, c] + r for r in rows]
-            absent[(row, c)] = [names[r[0]] for r in rows if r[6] == usage_step.ABSENT]
+            table += [[row, c] + r for r in scored]
+            absent[(row, c)] = [names[r[0]] for r in scored if r[6] == usage_step.ABSENT]
             shas[(row, c)] = hashlib.sha256(data).hexdigest()
     return values, table, absent, shas
 
@@ -2218,13 +2269,13 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                                   for s in sets if s.suffix == '' or s.arm], point, rows, 'truth', preset=True)
     usage_texts, usage_keys, usage_lines, usage_table = None, [], [], None
     if 'usage' in spec['synthetic']:   # the usage step's inputs (#567) and, with --usage, the scores of its calls
-        usage_texts, fields, objects, truth_rows = usage_inputs(bench, methods, truth, samples)
+        usage_texts, fields, usage_rows, truth_rows = usage_inputs(bench, methods, truth, samples)
         if getattr(args, 'usage', False):
-            values, usage_table, without, shas = usage_scores(project, bench, usage_texts, fields, objects, truth_rows, id_to_seq)
+            values, usage_table, without, shas = usage_scores(project, bench, usage_texts, fields, usage_rows, truth_rows, samples, id_to_seq)
             for name, scored in values.items():
                 point[name].update(scored)
             usage_keys = usage_step.metric_keys(usage_step.COMPOSITIONS, truth_rows)
-            usage_lines = usage_step.report_lines(point, [r for r in rows if r in objects], usage_step.COMPOSITIONS, usage_keys, truth_rows,
+            usage_lines = usage_step.report_lines(point, [r for r in rows if r in usage_rows], usage_step.COMPOSITIONS, usage_keys, truth_rows,
                                                   without, shas)
         else:
             usage_lines = ['', 'Differential isomiR usage (#567): run `snakemake -s {} -d <project>`, then `evaluate --usage`.'.format(USAGE_SMK)]
@@ -2244,8 +2295,6 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
     for name, text in (usage_texts or {}).items():   # an unchanged input keeps its time, so usage.smk does not run again
         (bench / usage_step.FOLDER / name).parent.mkdir(parents=True, exist_ok=True)
         de.write_changed(bench / usage_step.FOLDER / name, text)
-    if usage_table is not None:
-        write_tsv(bench / usage_step.FOLDER / usage_step.SCORES, usage_step.SCORE_COLUMNS, usage_table)
     mixed = len(ev.mixed)
     lines = ['# {}'.format(spec['name']), '',
              '{} ({}), genome-wide synthetic reads (#412): {} mixed samples in two groups, {} probe samples; {} truth miRNAs, '
@@ -2351,6 +2400,8 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         GENOME_CI_KEYS + isomirs.synthetic_keys(iso_classes) + [k for k in de_keys if k in table_keys])
     if de_lines:  # the downstream layer's own document (#527)
         extra['de.md'] = de.de_document(spec['name'], de_lines)
+    if usage_table is not None:  # published with the metrics; an evaluation without --usage removes an earlier one (#567)
+        extra[usage_step.SCORES] = '\t'.join(usage_step.SCORE_COLUMNS) + '\n' + ''.join('\t'.join(map(str, r)) + '\n' for r in usage_table)
     publish(project, bench, spec, ['metric'] + rows, metric_rows, lines + ci_lines, extra, record)
     print(bench / 'report.md')
 

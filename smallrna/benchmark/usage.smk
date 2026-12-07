@@ -1,8 +1,10 @@
 #-*- mode:snakemake -*-
 """Differential isomiR usage on a benchmark evaluation (#567; usage.py): the DE analysis's usage model (#566) on each
 row's object and composition, with the analysis entry's scripts and images (docker.config), not the entry itself.
-Per row (each official route the evaluation scores, and `truth`) and composition (isomir, canonical), in
-benchmark/usage/<row>/<composition>/:
+Per row (each official route the evaluation scores, and `truth`), in benchmark/usage/<row>/: groups.tsv, the samples'
+Sample_Group in the object (usage_groups.py, `scanpy` image), which evaluate --usage checks against samples.tsv, with
+row.md5 (usage_groups.py, the object, groups.tsv and a route's export/mir_features.tsv, whose accessions evaluate maps
+the parents by). Per row and composition (isomir, canonical), in benchmark/usage/<row>/<composition>/:
 - the representation: representation.py on the route's object (quant/<route>/<route>.h5mu) in the `scanpy` image; for
   the truth, usage_truth.py writes the truth object and both representations from truth/classes.tsv;
 - de.R --type=usage with the model `benchmark.py evaluate` wrote (benchmark/usage/model.tsv), in the `r-analysis`
@@ -36,7 +38,9 @@ for name in (usage_step.MODEL, usage_step.ROWS, usage_step.CLASSES):
                             'it writes the inputs of the usage step'.format(Path(USAGE, name), Path.cwd()))
 try:
     MODEL_FIELDS = usage_step.read_fields(Path(USAGE, usage_step.MODEL).read_text())
-    OBJECTS = dict(usage_step.read_fields(Path(USAGE, usage_step.ROWS).read_text(), ('row', 'object')))
+    ROW_TABLE = usage_step.read_fields(Path(USAGE, usage_step.ROWS).read_text(), usage_step.ROW_COLUMNS)
+    OBJECTS = {row: obj for row, obj, _ in ROW_TABLE}
+    FEATURES = {row: features for row, _, features in ROW_TABLE}
 except ValueError as error:
     raise WorkflowError('{}: {}; run `benchmark.py evaluate` again'.format(USAGE, error))
 # the routes' objects carry the samples' groups from the project's sample table, which prepare writes for a usage
@@ -55,7 +59,32 @@ rule all:  # every output of every job: Snakemake does not rerun a job for a mis
     input:
         expand(USAGE + '/{row}/{composition}/{name}', row=list(OBJECTS), composition=usage_step.COMPOSITIONS,
                name=usage_step.OUTPUTS + ('volcano.pdf', usage_step.RESULTS_RECORD, usage_step.REPRESENTATION_RECORD)),
+        expand(USAGE + '/{row}/{name}', row=list(OBJECTS), name=(usage_step.GROUPS, usage_step.ROW_RECORD)),
         [USAGE + '/' + usage_step.TRUTH_RECORD] if usage_step.TRUTH in OBJECTS else []
+
+
+rule benchmark_usage_groups:
+    input:
+        object = lambda wildcards: OBJECTS[wildcards.row],
+        features = lambda wildcards: [FEATURES[wildcards.row]] if FEATURES[wildcards.row] else [],
+        script = str(usage_step.GROUPS_SCRIPT)  # an edit writes the groups again
+    output:
+        groups = USAGE + '/{row}/' + usage_step.GROUPS,
+        record = USAGE + '/{row}/' + usage_step.ROW_RECORD
+    params:
+        script = str(usage_step.GROUPS_SCRIPT)
+    threads: 1
+    resources:
+        mem_mb = 4000
+    log:
+        USAGE + '/{row}/groups.log'
+    wildcard_constraints:
+        row = ROWS
+    container:
+        'docker://' + IMAGES['scanpy']
+    shell:
+        'python {params.script:q} --object={input.object:q} --output={output.groups:q} > {log:q} 2>&1 '
+        '&& md5sum {params.script:q} {input.object:q} {output.groups:q} {input.features:q} > {output.record:q}'
 
 
 rule benchmark_usage_representation:
@@ -104,8 +133,7 @@ rule benchmark_usage_truth:
         'docker://' + IMAGES['scanpy']
     shell:
         'python {params.script:q} --classes={input.classes:q} --object={output.object:q} --isomir={output.isomir:q} '
-        '--canonical={output.canonical:q} > {log:q} 2>&1 '
-        '&& md5sum {params.script:q} {input.classes:q} {output.object:q} > {output.record:q} '
+        '--canonical={output.canonical:q} --record={output.record:q} > {log:q} 2>&1 '
         '&& md5sum {params.script:q} {output.isomir:q} > {output.isomir_record:q} '
         '&& md5sum {params.script:q} {output.canonical:q} > {output.canonical_record:q}'
 

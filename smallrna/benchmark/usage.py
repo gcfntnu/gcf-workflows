@@ -11,14 +11,16 @@ The step, as differential expression's (de.py, de.smk):
 
 - `benchmark.py evaluate` writes the step's inputs to benchmark/usage/: model.tsv (de.R's model arguments: the analysis
   defaults of smallrna/analysis/de.defaults.yaml, type usage, the condition Sample_Group with the first group as the
-  reference level, and the probe samples left out), rows.tsv (each row and its object: the official routes the
-  evaluation scores, quant/<route>/<route>.h5mu, and `truth`, the truth object usage.smk builds) and
-  truth/classes.tsv (the true reads of each mixed sample by miRNA and read class).
-- usage.smk writes, per row and composition (isomir, canonical), the representation (representation.py for a route,
+  reference level, and the probe samples left out), rows.tsv (each row, its object and its accession table: the
+  official routes the evaluation scores, quant/<route>/<route>.h5mu and quant/<route>/export/mir_features.tsv, and
+  `truth`, the truth object usage.smk builds) and truth/classes.tsv (the true reads of each mixed sample by miRNA and
+  read class).
+- usage.smk writes, per row, the samples' groups as the fits read them from the object (usage_groups.py, groups.tsv)
+  and, per row and composition (isomir, canonical), the representation (representation.py for a route,
   usage_truth.py for the truth) and de.R's components.tsv, parents.tsv and record.json, each step with an MD5 record
-  (md5sum's format) of the code it ran and the files it wrote.
-- `benchmark.py evaluate --usage` checks those records against the current inputs, objects and code (stale), then
-  scores parents.tsv (score).
+  (md5sum's format) of the code it ran, the files it read and the files it wrote.
+- `benchmark.py evaluate --usage` checks those records against the current inputs, objects and code (stale, row_stale)
+  and the fits' groups against samples.tsv (group_problems), then scores parents.tsv (score).
 """
 import collections
 import csv
@@ -39,10 +41,12 @@ REPRESENTATION_FILES = (ANALYSIS / 'scripts' / 'representation.py',) + tuple(
     ROOT / 'smallrna' / 'rules' / 'quant' / 'scripts' / name
     for name in ('smallrna_representations.py', 'mirgff3.py', 'smallrna_mudata.py', 'rna_classes.py', 'rna_families.py'))
 TRUTH_SCRIPT = HERE / 'usage_truth.py'
+GROUPS_SCRIPT = HERE / 'usage_groups.py'
 
 FOLDER = 'usage'                 # benchmark/usage/
 MODEL = 'model.tsv'
 ROWS = 'rows.tsv'
+ROW_COLUMNS = ('row', 'object', 'features')   # rows.tsv's; `features` is empty for the truth
 TRUTH = 'truth'                  # the truth's row, and its folder benchmark/usage/truth/
 CLASSES = 'truth/classes.tsv'    # the truth object's input
 TRUTH_OBJECT = 'truth/truth.h5mu'
@@ -55,7 +59,13 @@ OUTPUTS = ('components.tsv', 'parents.tsv', 'record.json')   # de.R's that are s
 REPRESENTATION = 'representation.h5mu'
 REPRESENTATION_RECORD = 'representation.md5'
 RESULTS_RECORD = 'results.md5'
-SCORES = 'scores.tsv'
+GROUPS = 'groups.tsv'            # per row: the samples' Sample_Group in the object the fits read
+ROW_RECORD = 'row.md5'           # per row: usage_groups.py, the object, groups.tsv and the route's mir_features.tsv
+SCORES = 'usage_scores.tsv'      # in benchmark/, published with the evaluation (evaluation.EXTRA_FILES)
+# The rules of usage.smk, for the targeted reruns evaluate --usage names
+RULES = {'fit': 'benchmark_usage', 'representation': 'benchmark_usage_representation', 'truth': 'benchmark_usage_truth',
+         'groups': 'benchmark_usage_groups'}
+Problem = collections.namedtuple('Problem', 'rule targets text')   # rule None: the files are missing, Snakemake makes them
 
 # What the benchmark reads from de.R's usage tables (test_production_agreement.py checks them against de.R)
 PARENT_COLUMNS = ('contrast', 'parent', 'status', 'components_tested', 'P.Value', 'adj.P.Val', 'significant', 'top_component', 'top_logFC')
@@ -103,13 +113,13 @@ def fields_text(fields, header=('field', 'value')):
 
 
 def read_fields(text, header=('field', 'value')):
-    """[(key, value)] of a two-column table written by fields_text."""
+    """[(value, ...)] of a table written by fields_text with the columns `header`."""
     lines = text.splitlines()
-    if not lines or tuple(lines[0].split('\t')) != header:
+    if not lines or tuple(lines[0].split('\t')) != tuple(header):
         raise ValueError('expected the columns {}'.format(', '.join(header)))
     rows = [tuple(line.split('\t')) for line in lines[1:] if line]
-    if any(len(row) != 2 for row in rows):
-        raise ValueError('a line has other than two fields')
+    if any(len(row) != len(header) for row in rows):
+        raise ValueError('a line has other than {} fields'.format(len(header)))
     return rows
 
 
@@ -153,38 +163,87 @@ def check_record(path, expected):
     return ['{} differs from the one {} records'.format(what, path) for (what, current), (recorded, _) in zip(expected, rows) if recorded != current]
 
 
+def results_target(row, composition):
+    return 'benchmark/{}/{}/{}/{}'.format(FOLDER, row, composition, RESULTS_RECORD)
+
+
 def stale(bench, row, composition, object_path, fields, classes):
     """Why the usage step's results for `row` and `composition` are not those of the current inputs, objects and code
-    ([] when they are): de.R's record.json against the model (fields), the object (object_path), the engine and the
-    representation the step wrote; the representation's record against its code (and the truth object's against
-    usage_truth.py and the current truth/classes.tsv text, `classes`); the results' record against the tables."""
+    ([] when they are), as Problems naming the usage.smk rule to force and the target its rerun reaches: de.R's
+    record.json against the model (fields), the object (object_path), the engine and the representation the step wrote;
+    the representation's record against its code (and the truth object's against usage_truth.py and the current
+    truth/classes.tsv text, `classes`); the results' record against the tables."""
     folder = Path(bench) / FOLDER / row / composition
+    made_by = RULES['truth'] if row == TRUTH else RULES['representation']
+    target = [results_target(row, composition)]
+    # a new truth object: both fits, and the truth row's groups, which usage_groups.py reads from it
+    truth_targets = [results_target(TRUTH, c) for c in COMPOSITIONS] + ['benchmark/{}/{}'.format(FOLDER, TRUTH_RECORD),
+                                                                       'benchmark/{}/{}/{}'.format(FOLDER, TRUTH, ROW_RECORD)]
     missing = [str(folder / name) for name in OUTPUTS + (RESULTS_RECORD, REPRESENTATION_RECORD) if not (folder / name).is_file()]
     if row == TRUTH and not (Path(bench) / FOLDER / TRUTH_RECORD).is_file():
         missing.append(str(Path(bench) / FOLDER / TRUTH_RECORD))
     if missing:
-        return ['missing: ' + ', '.join(missing)]
-    problems = check_record(folder / RESULTS_RECORD, [(str(folder / name), md5(folder / name)) for name in OUTPUTS])
+        return [Problem(None, target + (truth_targets if row == TRUTH else []), 'missing: ' + ', '.join(missing))]
+    problems = [Problem(RULES['fit'], target, text) for text in
+                check_record(folder / RESULTS_RECORD, [(str(folder / name), md5(folder / name)) for name in OUTPUTS])]
     try:
         record = json.loads((folder / 'record.json').read_text())
     except ValueError as error:
-        return problems + ['{}: {}'.format(folder / 'record.json', error)]
-    expected = model_args(fields, composition)
-    if record.get('arguments') != expected:
-        problems.append('{} has other model arguments than {}'.format(folder / 'record.json', Path(bench) / FOLDER / MODEL))
+        return problems + [Problem(RULES['fit'], target, '{}: {}'.format(folder / 'record.json', error))]
+    if record.get('arguments') != model_args(fields, composition):
+        problems.append(Problem(RULES['fit'], target, '{} has other model arguments than {}'.format(folder / 'record.json', Path(bench) / FOLDER / MODEL)))
     engine = record.get('engine') or {}
-    problems += ['de.R\'s {} ({}) changed since the fit'.format(key, path.name) for key, path in zip(ENGINE_KEYS, ENGINE_FILES)
-                 if (engine.get(key) or {}).get('md5') != md5(path)]
+    problems += [Problem(RULES['fit'], target, 'de.R\'s {} ({}) changed since the fit'.format(key, path.name))
+                 for key, path in zip(ENGINE_KEYS, ENGINE_FILES) if (engine.get(key) or {}).get('md5') != md5(path)]
     source = record.get('input') or {}
     if (source.get('object') or {}).get('md5') != md5(Path(object_path)):
-        problems.append('{} changed since the fit'.format(object_path))
+        problems.append(Problem(made_by, target, '{} changed since the fit'.format(object_path)))
     representation = (source.get('representation') or {}).get('md5')
     code = REPRESENTATION_FILES if row != TRUTH else (TRUTH_SCRIPT,)
-    problems += check_record(folder / REPRESENTATION_RECORD, [('{} ({})'.format(p.name, 'code'), md5(p)) for p in code] +
-                             [('the representation de.R read', representation)])
+    problems += [Problem(made_by, target, text) for text in
+                 check_record(folder / REPRESENTATION_RECORD, [('{} ({})'.format(p.name, 'code'), md5(p)) for p in code] +
+                              [('the representation de.R read', representation)])]
     if row == TRUTH:
-        problems += check_record(Path(bench) / FOLDER / TRUTH_RECORD, [('usage_truth.py', md5(TRUTH_SCRIPT)), (CLASSES, md5(classes)),
-                                                                     ('the truth object de.R read', (source.get('object') or {}).get('md5'))])
+        problems += [Problem(RULES['truth'], truth_targets, text) for text in
+                     check_record(Path(bench) / FOLDER / TRUTH_RECORD, [('usage_truth.py', md5(TRUTH_SCRIPT)), (CLASSES, md5(classes)),
+                                                                       ('the truth object de.R read', (source.get('object') or {}).get('md5'))])]
+    return problems
+
+
+def row_stale(bench, row, object_path, features_md5=None):
+    """Why a row's groups.tsv is not that of the current object, usage_groups.py and (a route's) mir_features.tsv
+    (`features_md5`, the MD5 of the bytes evaluate read), as Problems ([] when it is)."""
+    folder = Path(bench) / FOLDER / row
+    target = ['benchmark/{}/{}/{}'.format(FOLDER, row, ROW_RECORD)]
+    missing = [str(folder / name) for name in (GROUPS, ROW_RECORD) if not (folder / name).is_file()]
+    if missing:
+        return [Problem(None, target, 'missing: ' + ', '.join(missing))]
+    expected = [('usage_groups.py (code)', md5(GROUPS_SCRIPT)), (str(object_path), md5(Path(object_path))), (str(folder / GROUPS), md5(folder / GROUPS))]
+    if features_md5 is not None:
+        expected.append(('the accession table (mir_features.tsv)', features_md5))
+    return [Problem(RULES['groups'], target, text) for text in check_record(folder / ROW_RECORD, expected)]
+
+
+def read_groups(text):
+    """{sample: its Sample_Group} of a groups.tsv (usage_groups.py); ValueError unless it has its columns."""
+    return dict(read_fields(text, ('sample', GROUP_COLUMN)))
+
+
+def group_problems(groups, used, samples):
+    """Why the samples a fit used (`used`, record.json's samples.used) and their groups in its object (`groups`,
+    groups.tsv) are not the design's (`samples`, samples.tsv's rows): every mixed sample used, with its group, and no
+    probe sample used ([] when they are)."""
+    mixed = {s['sample']: s['group'] for s in samples if s['kind'] == 'mixed'}
+    problems = []
+    other = [s for s in used if s not in mixed]
+    if other:
+        problems.append('samples used that are no mixed sample of samples.tsv (the model leaves out Sample_Group {}): {}'.format(PROBE_GROUP, ', '.join(other)))
+    wrong = ['{} ({} in the object, {} in samples.tsv)'.format(s, groups.get(s, 'none'), mixed[s]) for s in used if s in mixed and groups.get(s) != mixed[s]]
+    if wrong:
+        problems.append('samples whose group in the fit is not their group in samples.tsv: ' + ', '.join(wrong))
+    unused = [s for s in mixed if s not in used]
+    if unused:
+        problems.append('mixed samples the fit did not use: ' + ', '.join(unused))
     return problems
 
 
@@ -221,8 +280,8 @@ def share(flags):
 
 
 def odds_key(value):
-    """A metric suffix for a |log odds ratio| of usage.tsv: power_lo0.7."""
-    return 'power_lo{:g}'.format(abs(float(value)))
+    """A metric suffix for a |log odds ratio| of usage.tsv, in the float's round-trip form: power_lo0.7, power_lo1.0."""
+    return 'power_lo{!r}'.format(abs(float(value)))
 
 
 def metric_keys(compositions, truth_rows):
@@ -298,7 +357,7 @@ INTRO = (
     'a probe sample\'s carrier, an extra site miRNA of `edited`) are apart: `outside_tested`, `outside_called`; so are '
     'a truth miRNA\'s other parents where a route counts the matures of one sequence apart (biocore 2.0; the one with '
     'the truth\'s accession is scored): `same_sequence_tested`, `same_sequence_called`. Every parent and truth miRNA '
-    'is in benchmark/usage/scores.tsv. No intervals.')
+    'is in benchmark/usage_scores.tsv. No intervals.')
 
 
 def report_lines(point, rows, compositions, keys, truth_rows, absent, shas):

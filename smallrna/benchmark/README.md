@@ -257,12 +257,15 @@ analysis.
    call is significant (Simes over its tested components, BH over the parents, below 0.05); which component moved is
    not scored. `prepare` writes each sample's group to the sample table (`Sample_Group`: a mixed sample's group, `probe`
    for the probe samples), so the routes' objects carry it; a declaration without `usage` gets the sample table as
-   before. `evaluate` writes the step's inputs to `benchmark/usage/`: `model.tsv` (the analysis defaults of
+   before. With `usage`, the group names of `synthetic.groups` must be text: quote one YAML would read as a number or a
+   boolean (`'1'`, `'yes'`); `prepare` stops on it. `evaluate` writes the step's inputs to `benchmark/usage/`: `model.tsv` (the analysis defaults of
    `smallrna/analysis/de.defaults.yaml`, `type=usage`, `condition=Sample_Group` with the first group as `ref_level`, and
-   `subset=Sample_Group != "probe"`), `rows.tsv` (each row and its object) and `truth/classes.tsv` (each mixed sample's
-   true reads by miRNA and read class, an edited read counted as canonical). `usage.smk` then runs, per row and
-   composition (`isomir`, `canonical`), the analysis entry's scripts in its images (`representation.py` in `scanpy`,
-   `de.R --type=usage` in `r-analysis`) into `benchmark/usage/<row>/<composition>/`, and `evaluate --usage` scores them:
+   `subset=Sample_Group != "probe"`), `rows.tsv` (each row, its object and a route's `export/mir_features.tsv`) and
+   `truth/classes.tsv` (each mixed sample's true reads by miRNA and read class, an edited read counted as canonical).
+   `usage.smk` then writes, per row, `benchmark/usage/<row>/groups.tsv`, the samples' `Sample_Group` in the object as
+   the fits read it (`usage_groups.py`), and runs, per row and composition (`isomir`, `canonical`), the analysis entry's
+   scripts in its images (`representation.py` in `scanpy`, `de.R --type=usage` in `r-analysis`) into
+   `benchmark/usage/<row>/<composition>/`, and `evaluate --usage` scores them:
 
    ```bash
    python smallrna/benchmark/benchmark.py evaluate --project <project>
@@ -271,9 +274,12 @@ analysis.
    ```
 
    Run `usage.smk` with the same container settings as the project's `quant_all`. Each of its jobs writes an MD5
-   record of the code it ran and the files it wrote; `evaluate --usage` stops before writing anything unless those
-   records and de.R's `record.json` match the current model, objects, representation code and `de.R`, as `--de` does
-   (add `--de` too when the project's DE is scored: each evaluate writes `metrics.tsv` anew). The rows are the
+   record of the code it ran, the files it read and the files it wrote; `evaluate --usage` stops before writing anything
+   unless those records and de.R's `record.json` match the current model, objects, accession tables
+   (`mir_features.tsv`), representation code and `de.R`, as `--de` does, naming the `usage.smk` rules to force
+   (`--forcerun`, which reruns the fits downstream too) and the targets; and unless each fit used every mixed sample,
+   with its group in `samples.tsv`, and no probe sample (add `--de` too when the project's DE is scored: each evaluate
+   writes `metrics.tsv` anew). The rows are the
    official routes the evaluation scores and `truth`: the same test on the true reads of each class (`usage_truth.py`
    writes the truth's object and representations, the miRNA's true total as N), what the method allows on these
    samples. Per row and composition, `metrics.tsv` holds `usage.<composition>.<metric>`, without intervals:
@@ -285,7 +291,7 @@ analysis.
      into usage);
    - `calls`, `false_calls` (calls with unchanged usage) and `fdr`, their share of the calls, at BH 0.05;
    - `power`, the share of `usage` and `both` miRNAs called (one not tested is not called), overall and per declared
-     |log odds ratio| (`power_lo<x>`);
+     |log odds ratio| (`power_lo<x>`, the value as Python writes the float: `power_lo0.7`, `power_lo1.0`);
    - `outside_tested`, `outside_called`: a route's parents that are no truth miRNA (another miRNA, an arm, a probe
      sample's carrier, an extra site miRNA of `edited`, which has no designed change but is not in `usage.tsv`), apart
      from the scores, so a call on one is in no `fdr`;
@@ -294,8 +300,9 @@ analysis.
 
    A route's parent counts the truth miRNA of its miRBase accession (`mir_features.tsv`), identical sequences collapsed
    as the evaluation does; of several parents of one truth miRNA, the one with the truth's accession (the sequence's
-   first) is scored, whatever its status. `benchmark/usage/scores.tsv` has every truth miRNA and parent per row and composition; the
-   report gives each `parents.tsv`'s SHA-256. The look-alike reads rise with the nuisance factor, which correlates with
+   first) is scored, whatever its status. `benchmark/usage_scores.tsv` has every truth miRNA and parent per row and
+   composition, published with `metrics.tsv` and `report.md` and listed in `evaluation.json` (an evaluation without
+   `--usage` removes it); the report gives each `parents.tsv`'s SHA-256. The look-alike reads rise with the nuisance factor, which correlates with
    the group: a route that counts look-alikes as a miRNA's isomiRs can show usage changes the design did not make,
    which score as false calls.
 5. **Summary.** `benchmark.py summary` reads several evaluated projects and writes one overview, a Markdown file or a
