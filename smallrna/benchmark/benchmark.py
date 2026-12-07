@@ -1528,7 +1528,7 @@ def usage_recovery(project, bench, texts, problems):
                or (bench / usage_step.FOLDER / name).read_text() != text]
     if changed:
         steps.append('`benchmark.py evaluate --project {}` without --usage: it writes the step\'s current inputs ({})'.format(project, ', '.join(changed)))
-    upstream = [rule for rule in rules if rule != usage_step.RULES['fit']]
+    upstream = [rule for rule in rules if rule not in (usage_step.RULES['fit'], usage_step.RULES['abundance'])]
     steps.append('`snakemake -s {} -d {} {}{}` with the container settings of the project\'s quant_all{}'.format(
         USAGE_SMK, project, ' '.join(targets), ' --forcerun ' + ' '.join(rules) if rules else '',
         ' (the fits downstream of {} run again with {})'.format(', '.join(upstream), 'it' if len(upstream) == 1 else 'them') if upstream else ''))
@@ -1537,16 +1537,23 @@ def usage_recovery(project, bench, texts, problems):
             '{}'.format('\n  '.join(shown), ', then '.join(steps)))
 
 
-def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to_seq):
-    """`evaluate --usage` (#567): stops before anything is written unless each row's and composition's results come
-    from the current model, object, representation code and de.R, and are the tables recorded (usage.stale), and each
-    row's groups are those of its current object and its mir_features.tsv the one recorded (usage.row_stale); then
-    unless the samples each fit used, with their groups in its object, are the design's (usage.group_problems against
-    samples.tsv's rows, `samples`). Then ({row: metrics}, the scores' rows, {(row, composition): the truth miRNAs
-    without a parent}, {(row, composition): parents.tsv's SHA-256}). A route's parent counts the truth miRNA of its
-    miRBase accession (mir_features.tsv, read once: checked and parsed from the same bytes), as the evaluation collapses
-    identical sequences (biological.aliases); of several, the one with the truth's accession is scored (usage.score).
-    The truth's parents are the truth miRNAs."""
+def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to_seq, truth, edited):
+    """`evaluate --usage` (#567): stops before anything is written unless each row's and fit's results (each
+    composition's usage model and the isomiR abundance model, #697) come from the current model, object,
+    representation code and de.R, and are the tables recorded (usage.stale), and each row's groups are those of its
+    current object and its mir_features.tsv the one recorded (usage.row_stale); then unless the samples each fit used,
+    with their groups in its object, are the design's (usage.group_problems against samples.tsv's rows, `samples`), and
+    unless the declaration keeps the edited share between the groups (`edited`, synthetic.edited: the abundance scores'
+    expected changes count an edited read as canonical, usage.abundance_units). Then ({row: metrics}, the usage scores'
+    rows, {(row, composition): the truth miRNAs without a parent}, {(row, composition): parents.tsv's SHA-256}, the
+    abundance scores' rows, {row: its results.tsv's SHA-256}). A route's parent counts the truth miRNA of its miRBase
+    accession (mir_features.tsv, read once: checked and parsed from the same bytes), as the evaluation collapses
+    identical sequences (biological.aliases); of several, the one with the truth's accession is scored (usage.score,
+    usage.abundance_score, which takes the parents of the isomir composition's parents.tsv: the same representation). The truth's parents are the truth miRNAs; `truth` is truth.tsv's rows."""
+    if float((edited or {}).get('group', 0) or 0) != 0:
+        fail('the isomiR abundance scores (#697) take each read class\'s expected change from usage.tsv\'s shares, in which an edited '
+             'read counts as canonical; synthetic.edited.group changes the edited share between the groups, which they do not model; '
+             'declare the usage scenario without it')
     features = {}
     for row, (_, path) in rows.items():
         if path:
@@ -1554,7 +1561,7 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
                 features[row] = (project / path).read_bytes()
             except OSError as error:
                 fail('{}: {}'.format(project / path, error.strerror))
-    problems = [('{} {}:'.format(row, c), problem) for row in rows for c in usage_step.COMPOSITIONS
+    problems = [('{} {}:'.format(row, c), problem) for row in rows for c in usage_step.FITS
                 for problem in usage_step.stale(bench, row, c, project / rows[row][0], fields, texts[usage_step.CLASSES])]
     problems += [('{}:'.format(row), problem) for row in rows
                  for problem in usage_step.row_stale(bench, row, project / rows[row][0], usage_step.md5(features[row]) if row in features else None)]
@@ -1563,7 +1570,7 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
     wrong = []
     for row in rows:
         groups = usage_step.read_groups((bench / usage_step.FOLDER / row / usage_step.GROUPS).read_text())
-        for c in usage_step.COMPOSITIONS:
+        for c in usage_step.FITS:
             used = (json.loads((bench / usage_step.FOLDER / row / c / 'record.json').read_text()).get('samples') or {}).get('used') or []
             wrong += ['{} {}: {}'.format(row, c, problem) for problem in usage_step.group_problems(groups, used, samples)]
     if wrong:
@@ -1571,8 +1578,14 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
              'objects\' sample table (pep/sample_table.csv, Sample_Group), which prepare writes from the declaration:\n  ' + '\n  '.join(wrong))
     alias, _ = biological.aliases(id_to_seq)
     names = {r['mature_id']: r['mature_name'] for r in truth_rows}
+    mixed = {row['sample'] for row in samples if row['kind'] == 'mixed'}
+    try:
+        units = usage_step.abundance_units(truth_rows, truth, mixed)
+    except ValueError as error:
+        fail('the isomiR abundance scores (#697): {}'.format(error))
     values, table, absent, shas = collections.defaultdict(dict), [], {}, {}
-    for row in rows:
+    abundance_table, abundance_shas, reference = [], {}, None
+    for row in sorted(rows, key=lambda r: r != usage_step.TRUTH):   # the truth first: the routes' abundance fits are read against it
         if row == usage_step.TRUTH:
             unit_of, rank = (lambda parent: parent), None
         else:
@@ -1590,14 +1603,34 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
                 fail(usage_recovery(project, bench, texts, [('{} {}:'.format(row, c), usage_step.Problem(
                     usage_step.RULES['fit'], [usage_step.results_target(row, c)], '{} changed while it was read'.format(folder / 'parents.tsv')))]))
             try:
-                metrics, scored = usage_step.score(usage_step.read_parents(data.decode(), folder / 'parents.tsv'), truth_rows, unit_of, c, rank)
+                parsed = usage_step.read_parents(data.decode(), folder / 'parents.tsv')
+                metrics, scored = usage_step.score(parsed, truth_rows, unit_of, c, rank)
             except ValueError as error:
                 fail('{} {}: {}'.format(row, c, error))
             values[row].update(metrics)
             table += [[row, c] + r for r in scored]
             absent[(row, c)] = [names[r[0]] for r in scored if r[6] == usage_step.ABSENT]
             shas[(row, c)] = hashlib.sha256(data).hexdigest()
-    return values, table, absent, shas
+            if c == usage_step.ABUNDANCE_SOURCE:   # every parent of the representation the abundance fit read
+                representation_parents = [p['parent'] for p in parsed]
+        folder = bench / usage_step.FOLDER / row / usage_step.ABUNDANCE
+        data = (folder / 'results.tsv').read_bytes()   # scored from the bytes checked against results.md5
+        if usage_step.md5(data) != usage_step.read_md5sum(folder / usage_step.RESULTS_RECORD)[usage_step.ABUNDANCE_OUTPUTS.index('results.tsv')][0]:
+            fail(usage_recovery(project, bench, texts, [('{} {}:'.format(row, usage_step.ABUNDANCE), usage_step.Problem(
+                usage_step.RULES['abundance'], [usage_step.results_target(row, usage_step.ABUNDANCE)], '{} changed while it was read'.format(folder / 'results.tsv')))]))
+        try:
+            metrics, scored, fold_changes = usage_step.abundance_score(usage_step.read_results(data.decode(), folder / 'results.tsv'), units, truth_rows,
+                                                                       unit_of, rank, by_class=row == usage_step.TRUTH,
+                                                                       reference=None if row == usage_step.TRUTH else reference,
+                                                                       parents=representation_parents)
+        except ValueError as error:
+            fail('{} {}: {}'.format(row, usage_step.ABUNDANCE, error))
+        if row == usage_step.TRUTH:
+            reference = fold_changes
+        values[row].update(metrics)
+        abundance_table += [[row] + r for r in scored]
+        abundance_shas[row] = hashlib.sha256(data).hexdigest()
+    return values, table, absent, shas, abundance_table, abundance_shas
 
 
 def common_table(args, project, bench, spec, ext_dir, methods, mature, gff, pending=None):
@@ -2267,16 +2300,19 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
                     for s in sets if s.suffix and s.arm is None], point, rows, 'truth')
         de_lines += de.arm_lines([(s.suffix[1:], s.folder, de_reports[s.suffix][2], de_reports[s.suffix][1], de_reports[s.suffix][0])
                                   for s in sets if s.suffix == '' or s.arm], point, rows, 'truth', preset=True)
-    usage_texts, usage_keys, usage_lines, usage_table = None, [], [], None
+    usage_texts, usage_keys, usage_lines, usage_table, abundance_table = None, [], [], None, None
     if 'usage' in spec['synthetic']:   # the usage step's inputs (#567) and, with --usage, the scores of its calls
         usage_texts, fields, usage_rows, truth_rows = usage_inputs(bench, methods, truth, samples)
         if getattr(args, 'usage', False):
-            values, usage_table, without, shas = usage_scores(project, bench, usage_texts, fields, usage_rows, truth_rows, samples, id_to_seq)
+            values, usage_table, without, shas, abundance_table, abundance_shas = usage_scores(
+                project, bench, usage_texts, fields, usage_rows, truth_rows, samples, id_to_seq, truth, spec['synthetic'].get('edited'))
             for name, scored in values.items():
                 point[name].update(scored)
             usage_keys = usage_step.metric_keys(usage_step.COMPOSITIONS, truth_rows)
             usage_lines = usage_step.report_lines(point, [r for r in rows if r in usage_rows], usage_step.COMPOSITIONS, usage_keys, truth_rows,
                                                   without, shas)
+            usage_lines += usage_step.abundance_report_lines(point, [r for r in rows if r in usage_rows], truth_rows, abundance_shas)
+            usage_keys += list(usage_step.ABUNDANCE_KEYS)
         else:
             usage_lines = ['', 'Differential isomiR usage (#567): run `snakemake -s {} -d <project>`, then `evaluate --usage`.'.format(USAGE_SMK)]
     table_keys = keys + de.metric_keys(reference='truth') + look_keys if de_results else keys  # the report's table: other sets have their section
@@ -2402,6 +2438,9 @@ def evaluate_synthetic_genome(args, project, bench, spec, ext_dir):
         extra['de.md'] = de.de_document(spec['name'], de_lines)
     if usage_table is not None:  # published with the metrics; an evaluation without --usage removes an earlier one (#567)
         extra[usage_step.SCORES] = '\t'.join(usage_step.SCORE_COLUMNS) + '\n' + ''.join('\t'.join(map(str, r)) + '\n' for r in usage_table)
+    if abundance_table is not None:  # #697, published as the usage scores are
+        extra[usage_step.ABUNDANCE_SCORES] = '\t'.join(usage_step.ABUNDANCE_SCORE_COLUMNS) + '\n' + ''.join(
+            '\t'.join(map(str, r)) + '\n' for r in abundance_table)
     publish(project, bench, spec, ['metric'] + rows, metric_rows, lines + ci_lines, extra, record)
     print(bench / 'report.md')
 

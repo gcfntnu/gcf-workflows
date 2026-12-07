@@ -152,6 +152,92 @@ def test_a_truth_mirna_with_several_parents_is_scored_by_one():
     assert rows[0][5:7] == ['a1', 'not testable: one component kept'] and metrics['usage.isomir.tested'] == 0
 
 
+# #697: usage.tsv rows with the shares, and truth.tsv rows, for the isomiR abundance units. miR-c's 3p_add_A rises
+# from 0.1 to 0.4 of its reads, its canonical read falls from 0.9 to 0.6.
+SHARES = ('canonical', '3p_add_A', '3p_trim_1')
+ABUNDANCE_ROWS = [dict({'mature_id': i, 'mature_name': n, 'log2fc': fc, 'category': c, 'group_a': 'control', 'group_b': 'case'},
+                       **{'share_{}_{}'.format(g, k): v for g, values in (('a', a), ('b', b)) for k, v in zip(SHARES, values)})
+                  for i, n, fc, c, a, b in (('MIMAT1', 'miR-a', '0.0', 'neither', (0.8, 0.2, 0), (0.8, 0.2, 0)),
+                                            ('MIMAT2', 'miR-b', '1.0', 'abundance', (0.5, 0.5, 0), (0.5, 0.5, 0)),
+                                            ('MIMAT3', 'miR-c', '0.0', 'usage', (0.9, 0.1, 0), (0.6, 0.4, 0)))]
+READS = [dict(zip(('sample', 'class', 'mature_id', 'sequence', 'count', 'errors'), r)) for r in (
+    ('M1', 'canonical', 'MIMAT1', 'AAAA', '9', '0'), ('M1', 'canonical', 'MIMAT1', 'AAAT', '1', '1'), ('M2', 'canonical', 'MIMAT1', 'AAAA', '7', '0'),
+    ('M1', '3p_add_A', 'MIMAT1', 'AAAAA', '2', '0'), ('M1', 'canonical', 'MIMAT2', 'CCCC', '5', '0'), ('M1', '3p_add_A', 'MIMAT2', 'CCCCA', '5', '0'),
+    ('M1', 'canonical', 'MIMAT3', 'GGGG', '9', '0'), ('M2', '3p_add_A', 'MIMAT3', 'GGGGA', '4', '0'), ('M2', 'edited', 'MIMAT3', 'GGGC', '1', '0'),
+    ('P1', '3p_trim_1', 'MIMAT1', 'AAA', '5', '0'), ('M1', 'random', '', 'TTTTT', '3', '0'))]
+
+
+def test_abundance_units_take_each_class_s_designed_read_and_expected_change():
+    """A unit per truth miRNA and class with an error-free read in a mixed sample: log2fc plus the share's change; a
+    read with a sequencing error, an edited read and a probe sample's reads make none (#697)."""
+    units = usage.abundance_units(ABUNDANCE_ROWS, READS, {'M1', 'M2'})
+    assert {k: (u.read, round(u.expected, 4)) for k, u in units.items()} == {
+        ('MIMAT1', 'canonical'): ('AAAA', 0.0), ('MIMAT1', '3p_add_A'): ('AAAAA', 0.0), ('MIMAT2', 'canonical'): ('CCCC', 1.0),
+        ('MIMAT2', '3p_add_A'): ('CCCCA', 1.0), ('MIMAT3', 'canonical'): ('GGGG', -0.585), ('MIMAT3', '3p_add_A'): ('GGGGA', 2.0)}
+    with pytest.raises(ValueError, match='MIMAT1 has two error-free canonical reads'):
+        usage.abundance_units(ABUNDANCE_ROWS, READS + [dict(READS[0], sequence='AAAC')], {'M1', 'M2'})
+    with pytest.raises(ValueError, match='one read of MIMAT2 is in two classes'):
+        usage.abundance_units(ABUNDANCE_ROWS, READS + [dict(READS[4], **{'class': '3p_trim_1', 'sample': 'M2'})], {'M1', 'M2'})
+    with pytest.raises(ValueError, match='MIMAT1 has 3p_trim_1 reads, but a share of 0 in a group'):
+        usage.abundance_units(ABUNDANCE_ROWS, READS, {'M1', 'M2', 'P1'})
+
+
+def test_abundance_scores_count_each_unit_by_its_designed_read():
+    """A route's components by read and parent: a unit's designed read on the parent that counts its miRNA is scored;
+    a read with an error is `other`, a truth miRNA's second parent `same_sequence`, a parent of no truth miRNA `outside`.
+    The metrics as de.py's, against the expected changes and against the truth's fold changes (#697)."""
+    units = usage.abundance_units(ABUNDANCE_ROWS, READS, {'M1', 'M2'})
+    results = usage.read_results(results_text([
+        ('AAAA|a', 'a', '0.1', '0.3', '0.6', 'FALSE'), ('AAAAA|a', 'a', '0.9', '0.001', '0.01', 'TRUE'),   # unchanged: a false call
+        ('AAAT|a', 'a', '0.2', '0.5', '0.6', 'FALSE'),                                                       # a sequencing error
+        ('CCCC|b', 'b', '1.2', '0.001', '0.01', 'TRUE'), ('CCCCA|b', 'b', '-0.5', '0.01', '0.04', 'TRUE'),   # right; against d
+        ('CCCC|b2', 'b2', '1.0', '0.001', '0.01', 'TRUE'),                                                   # miR-b's second parent
+        ('GGGGA|c', 'c', '1.8', '0.0001', '0.001', 'TRUE'), ('TTTT|x', 'x', '0', '0.5', '0.6', 'FALSE')]))  # miR-c's canonical untested
+    of = {'a': 'MIMAT1', 'b': 'MIMAT2', 'b2': 'MIMAT2', 'c': 'MIMAT3', 'x': 'MIMAT99'}.get
+    reference = {('MIMAT1', 'canonical'): 0.0, ('MIMAT2', 'canonical'): 1.0, ('MIMAT3', '3p_add_A'): 2.0}
+    metrics, rows, lfc = usage.abundance_score(results, units, ABUNDANCE_ROWS, of, reference=reference)
+    expected = {'units': 6, 'tested': 5, 'null_p05': 0.5, 'calls': 4, 'called': 0.6667, 'called_abundance': 0.5, 'called_usage': 1.0,
+                'false_calls': 0.5, 'wrong_direction': 1, 'fdr': 0.5, 'fc_bias': -0.2, 'offset': 0.5, 'fc_error': 0.3,
+                'fc_shift_vs_truth': 0.1, 'fc_error_vs_truth': 0.1, 'other_tested': 1, 'other_called': 0, 'outside_tested': 1,
+                'outside_called': 0, 'same_sequence_tested': 1, 'same_sequence_called': 1}
+    nan = metrics.pop('isomir_abundance.called_both')
+    assert nan != nan and metrics == {'isomir_abundance.' + k: v for k, v in expected.items()}
+    assert list(usage.ABUNDANCE_KEYS) == ['isomir_abundance.' + k for k in usage.ABUNDANCE_NAMES] and len(rows[0]) == len(usage.ABUNDANCE_SCORE_COLUMNS) - 1
+    assert [(r[0], r[3], r[5], r[10]) for r in rows] == [
+        ('MIMAT1', '3p_add_A', 'AAAAA|a', usage.TESTED), ('MIMAT1', 'canonical', 'AAAA|a', usage.TESTED),
+        ('MIMAT2', '3p_add_A', 'CCCCA|b', usage.TESTED), ('MIMAT2', 'canonical', 'CCCC|b', usage.TESTED),
+        ('MIMAT3', '3p_add_A', 'GGGGA|c', usage.TESTED), ('MIMAT3', 'canonical', '', 'not tested'),
+        ('MIMAT1', '', 'AAAT|a', 'other'), ('MIMAT99', '', 'TTTT|x', usage.OUTSIDE), ('MIMAT2', '', 'CCCC|b2', usage.SAME_SEQUENCE)]
+    assert lfc[('MIMAT2', 'canonical')] == 1.2
+    # the parent is chosen from all the representation's parents, as for the usage scores (#698 review): b, the first,
+    # has no tested component here, so miR-b's units are not tested and b2's components are apart
+    alias = [r for r in results if r['parent'] != 'b']
+    metrics, rows, _ = usage.abundance_score(alias, units, ABUNDANCE_ROWS, of, parents=['a', 'b', 'b2', 'c'])
+    assert [(r[0], r[3], r[10]) for r in rows if r[0] == 'MIMAT2'] == [('MIMAT2', '3p_add_A', 'not tested'), ('MIMAT2', 'canonical', 'not tested'),
+                                                                       ('MIMAT2', '', usage.SAME_SEQUENCE)]
+    assert metrics['isomir_abundance.tested'] == 3 and metrics['isomir_abundance.same_sequence_called'] == 1
+    metrics, _, _ = usage.abundance_score(alias, units, ABUNDANCE_ROWS, of)   # without the list: b2, the only parent seen
+    assert metrics['isomir_abundance.tested'] == 4 and metrics['isomir_abundance.same_sequence_tested'] == 0
+    # the truth row: components by class, its parents the truth miRNAs; a class without a unit (edited) is other
+    truth = usage.read_results(results_text([('canonical|MIMAT1', 'MIMAT1', '0', '0.9', '0.9', 'FALSE'), ('edited|MIMAT3', 'MIMAT3', '0', '0.9', '0.9', 'FALSE'),
+                                             ('3p_add_A|MIMAT3', 'MIMAT3', '2', '0.001', '0.01', 'TRUE')]))
+    metrics, _, lfc = usage.abundance_score(truth, units, ABUNDANCE_ROWS, lambda parent: parent, by_class=True)
+    assert (metrics['isomir_abundance.tested'], metrics['isomir_abundance.other_tested'], metrics['isomir_abundance.called_usage']) == (2, 1, 1.0)
+    assert lfc == {('MIMAT1', 'canonical'): 0.0, ('MIMAT3', '3p_add_A'): 2.0}
+    with pytest.raises(ValueError, match="component 'AAAA|b' is not one of its parent 'a'"):
+        usage.abundance_score(usage.read_results(results_text([('AAAA|b', 'a', '0', '1', '1', 'FALSE')])), units, ABUNDANCE_ROWS, of)
+
+
+def test_abundance_results_that_cannot_be_scored_stop():
+    with pytest.raises(ValueError, match='results.tsv: no column adj.P.Val, significant'):
+        usage.read_results('\t'.join(usage.COMPONENT_COLUMNS) + '\n')
+    with pytest.raises(ValueError, match='2 contrasts'):
+        usage.read_results(results_text([('A|a', 'a', '0', '1', '1', 'FALSE')]) + results_text([('B|a', 'a', '0', '1', '1', 'FALSE')], 'other').split('\n', 1)[1])
+    with pytest.raises(ValueError, match=re.escape('components listed twice: A|a')):
+        usage.read_results(results_text([('A|a', 'a', '0', '1', '1', 'FALSE')] * 2))
+    assert usage.read_results(results_text([])) == []
+
+
 def md5sum(path, files):
     write(path, ''.join('{}  {}\n'.format(usage.md5(Path(f)), f) for f in files))
 
@@ -192,6 +278,28 @@ def fit_outputs(project, row, composition, parents, fields=FIELDS, used=()):
     md5sum(project / folder / usage.RESULTS_RECORD, [project / folder / n for n in usage.OUTPUTS])
 
 
+def results_text(rows, contrast='Sample_Groupcase-Sample_Groupcontrol'):
+    """de.R --type=isomir's results.tsv: (component, parent, logFC, P.Value, adj.P.Val, significant) per row."""
+    return '\n'.join(['\t'.join(usage.RESULT_COLUMNS)] + ['\t'.join([contrast, c, parent, lfc, '5', '1', p, adj, significant])
+                                                         for c, parent, lfc, p, adj, significant in rows]) + '\n'
+
+
+def abundance_outputs(project, row, results, fields=FIELDS, used=()):
+    """What usage.smk's benchmark_usage_abundance writes for a row (#697), consistent with the project's current object,
+    model and code, on the row's isomir representation (fit_outputs writes it first)."""
+    folder = Path('benchmark', usage.FOLDER, row, usage.ABUNDANCE)
+    representation = project / 'benchmark' / usage.FOLDER / row / usage.ABUNDANCE_SOURCE / usage.REPRESENTATION
+    assert representation.is_file(), 'write the isomir fit first'
+    obj = project / usage_rows(project)[row][0]
+    write(project / folder / 'results.tsv', results)
+    write(project / folder / 'volcano.pdf', 'pdf')
+    record = {'model': '{}_{}'.format(row, usage.ABUNDANCE), 'arguments': usage.fit_args(fields, usage.ABUNDANCE), 'samples': {'used': list(used)},
+              'input': {'object': {'md5': usage.md5(obj)}, 'representation': {'md5': usage.md5(representation)}},
+              'engine': {k: {'md5': usage.md5(p)} for k, p in zip(usage.ENGINE_KEYS, usage.ENGINE_FILES)}}
+    write(project / folder / 'record.json', json.dumps(record))
+    md5sum(project / folder / usage.RESULTS_RECORD, [project / folder / n for n in usage.ABUNDANCE_OUTPUTS])
+
+
 def test_the_records_bind_the_results_to_the_inputs_and_the_code(tmp_path):
     """Each stale result names the usage.smk rule that made it and the target its rerun reaches (#687 review)."""
     project = tmp_path
@@ -216,8 +324,8 @@ def test_the_records_bind_the_results_to_the_inputs_and_the_code(tmp_path):
     assert stale('unitas', other) == [(fit, unitas, '{} has other model arguments than {}'.format(bench / 'usage/unitas/isomir/record.json',
                                                                                                   bench / 'usage/model.tsv'))]
     assert stale('truth', text=classes + 'M2\tcase\tMIMAT1\tcanonical\t1\n') == [(usage.RULES['truth'], [
-        'benchmark/usage/truth/isomir/results.md5', 'benchmark/usage/truth/canonical/results.md5', 'benchmark/usage/truth/object.md5',
-        'benchmark/usage/truth/row.md5'],
+        'benchmark/usage/truth/isomir/results.md5', 'benchmark/usage/truth/canonical/results.md5', 'benchmark/usage/truth/abundance/results.md5',
+        'benchmark/usage/truth/object.md5', 'benchmark/usage/truth/row.md5'],
         '{} differs from the one {} records'.format(usage.CLASSES, bench / usage.FOLDER / usage.TRUTH_RECORD))]
     # a table changed after the fit, an object built again
     parents = bench / 'usage/unitas/isomir/parents.tsv'
@@ -244,13 +352,41 @@ def test_the_records_bind_the_results_to_the_inputs_and_the_code(tmp_path):
     write(bench / 'usage/unitas/isomir/record.json', json.dumps(record))
     md5sum(bench / 'usage/unitas/isomir' / usage.RESULTS_RECORD, [bench / 'usage/unitas/isomir' / n for n in usage.OUTPUTS])
     assert stale('unitas') == [(fit, unitas, "de.R's adapter (de_object.R) changed since the fit")]
+    # #697: the abundance fit, bound like the usage fits, on the isomir representation, with its own type and rule
+    abundance = lambda row, fields=FIELDS: usage.stale(bench, row, usage.ABUNDANCE, route if row == 'unitas' else truth, fields, classes)
+    assert abundance('unitas')[0].text.startswith('missing: ')
+    for row in ('truth', 'unitas'):
+        abundance_outputs(project, row, results_text([]))
+    assert abundance('unitas') == [] and abundance('truth') == []
+    target = ['benchmark/usage/unitas/abundance/results.md5']
+    assert abundance('unitas', other) == [(usage.RULES['abundance'], target, '{} has other model arguments than {}'.format(
+        bench / 'usage/unitas/abundance/record.json', bench / 'usage/model.tsv'))]
+    assert usage.fit_args(FIELDS, usage.ABUNDANCE) == dict(FIELDS, type='isomir') and 'composition' not in usage.fit_args(FIELDS, usage.ABUNDANCE)
+    (bench / 'usage/unitas/abundance/results.tsv').write_text(results_text([('ACGT|miR-a', 'miR-a', '1', '0.1', '0.2', 'FALSE')]))
+    assert abundance('unitas') == [(usage.RULES['abundance'], target, '{} differs from the one {} records'.format(
+        bench / 'usage/unitas/abundance/results.tsv', bench / 'usage/unitas/abundance' / usage.RESULTS_RECORD))]
+    abundance_outputs(project, 'unitas', results_text([]))
+    source = bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD   # the isomir representation's record: the one de.R read
+    lines = source.read_text().splitlines()
+    source.write_text('\n'.join(lines[:-1] + ['0' * 32 + lines[-1][32:]]) + '\n')
+    assert [(p.rule, p.text) for p in abundance('unitas')] == [(usage.RULES['representation'],
+                                                                'the representation de.R read differs from the one {} records'.format(source))]
+    fit_outputs(project, 'unitas', 'isomir', parents_text(PARENTS[:2]))
+    abundance_outputs(project, 'unitas', results_text([]))
+    # a missing file is a target itself (#698 review): a job that is no target reruns only for the outputs requested of it
+    (bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD).rename(bench / 'kept.md5')
+    assert abundance('unitas') == [(None, target + ['benchmark/usage/unitas/isomir/representation.md5'],
+                                    'missing: {}'.format(bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD))]
+    (bench / 'kept.md5').rename(bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD)
     (bench / 'usage/unitas/isomir/components.tsv').unlink()
-    assert stale('unitas') == [(None, unitas, 'missing: {}'.format(bench / 'usage/unitas/isomir/components.tsv'))]
+    assert stale('unitas') == [(None, unitas + ['benchmark/usage/unitas/isomir/components.tsv'],
+                                'missing: {}'.format(bench / 'usage/unitas/isomir/components.tsv'))]
     assert usage.stale(bench, 'unitas', 'canonical', route, FIELDS, classes)[0].text.startswith('missing: ')
     # a row's groups: its object, its groups.tsv, its accession table (the MD5 of the bytes evaluate read)
     row_stale = lambda row, digest=usage.md5(project / features): usage.row_stale(bench, row, route if row == 'unitas' else truth, digest)
     assert row_stale('unitas') == [] and row_stale('truth', None) == []
     groups = usage.RULES['groups'], ['benchmark/usage/unitas/isomir/results.md5', 'benchmark/usage/unitas/canonical/results.md5',
+                                     'benchmark/usage/unitas/abundance/results.md5',
                                      'benchmark/usage/unitas/row.md5']   # the fits take row.md5 as an input: forcing the groups reruns them
     assert row_stale('unitas', '0' * 32) == [(*groups, 'the accession table (mir_features.tsv) differs from the one {} records'.format(
         bench / 'usage/unitas' / usage.ROW_RECORD))]
@@ -313,7 +449,7 @@ def test_usage_smk_plans_each_row_and_composition_with_the_analysis_scripts(tmp_
     assert result.returncode == 0, out
     counts = dict(re.findall(r'^(\S+)\s+(\d+)$', out.split('Job stats:', 1)[1], re.M))
     assert counts == {'all': '1', 'benchmark_usage': '6', 'benchmark_usage_representation': '4', 'benchmark_usage_truth': '1',
-                      'benchmark_usage_groups': '3', 'total': '15'}
+                      'benchmark_usage_groups': '3', 'benchmark_usage_abundance': '3', 'total': '18'}
     scripts = ROOT / 'smallrna/analysis/scripts'
     assert ('python {} --object=data/tmp/smallrna/quant/biocore/biocore.h5mu --composition=canonical '
             '--output=benchmark/usage/biocore/canonical/representation.h5mu > benchmark/usage/biocore/canonical/representation.log 2>&1 '
@@ -327,6 +463,13 @@ def test_usage_smk_plans_each_row_and_composition_with_the_analysis_scripts(tmp_
             'benchmark/usage/unitas/isomir/parents.tsv benchmark/usage/unitas/isomir/record.json > benchmark/usage/unitas/isomir/results.md5'
             ).format(scripts / 'de.R', model) in out
     assert "'--subset=Sample_Group != \"probe\"'" in model and model.endswith(' --type=usage') and '--ref_level=control' in model
+    # #697: the isomiR abundance model on the row's isomir representation, the model's fields with type isomir, no composition
+    assert ('Rscript {} --name=unitas_abundance --object=data/tmp/smallrna/quant/unitas/unitas.h5mu '
+            '--representation=benchmark/usage/unitas/isomir/representation.h5mu '
+            '--results=benchmark/usage/unitas/abundance/results.tsv --volcano=benchmark/usage/unitas/abundance/volcano.pdf '
+            '--record=benchmark/usage/unitas/abundance/record.json {} > benchmark/usage/unitas/abundance/abundance.log 2>&1 '
+            '&& md5sum benchmark/usage/unitas/abundance/results.tsv benchmark/usage/unitas/abundance/record.json '
+            '> benchmark/usage/unitas/abundance/results.md5').format(scripts / 'de.R', model[:-len('usage')] + 'isomir') in out
     # the truth record from the bytes usage_truth.py parsed, not from a second read of truth/classes.tsv (#687 review)
     assert ('python {0} --classes=benchmark/usage/truth/classes.tsv --object=benchmark/usage/truth/truth.h5mu '
             '--isomir=benchmark/usage/truth/isomir/representation.h5mu --canonical=benchmark/usage/truth/canonical/representation.h5mu '
@@ -350,7 +493,8 @@ def test_usage_smk_plans_each_row_and_composition_with_the_analysis_scripts(tmp_
     images = {k: 'docker://' + v for k, v in yaml.safe_load((ROOT / 'docker.config').read_text())['docker'].items()}
     assert json.loads((project / 'rules.json').read_text()) == {'all': None, 'benchmark_usage_representation': images['scanpy'],
                                                                 'benchmark_usage_truth': images['scanpy'], 'benchmark_usage': images['r-analysis'],
-                                                                'benchmark_usage_groups': images['scanpy']}
+                                                                'benchmark_usage_groups': images['scanpy'],
+                                                                'benchmark_usage_abundance': images['r-analysis']}
     assert set(usage.RULES.values()) == set(json.loads((project / 'rules.json').read_text())) - {'all'}
 
 
@@ -398,6 +542,13 @@ def test_evaluate_writes_the_inputs_and_scores_the_fits_only_when_they_are_curre
     swapped = dict(mixed, **{first['control']: 'case', first['case']: 'control'})
     for composition in usage.COMPOSITIONS:
         fit_outputs(project, 'truth', composition, parents_text(called), used=list(mixed))
+    # #697: the truth's abundance fit, each unit's logFC its expected change, called when it is at least 2-fold
+    units = usage.abundance_units(rows, benchmark.read_tsv(bench / 'truth.tsv'), set(mixed))
+    big = [k for k, u in units.items() if abs(u.expected) >= usage.CALLED]
+    assert big and any(u.expected == 0 for u in units.values())
+    truth_results = results_text([('{}|{}'.format(c, i), i, repr(u.expected)) + (('0.001', '0.01', 'TRUE') if (i, c) in big else ('0.5', '0.6', 'FALSE'))
+                                  for (i, c), u in units.items()], contrast='case - control')
+    abundance_outputs(project, 'truth', truth_results, used=list(mixed))
     row_outputs(project, 'truth', swapped)
     result = evaluate_cmd(project, '--bootstrap', '0', '--usage')
     assert result.returncode != 0 and "the usage fits did not test the design's groups (benchmark/samples.tsv); nothing was written" in result.stderr
@@ -424,6 +575,25 @@ def test_evaluate_writes_the_inputs_and_scores_the_fits_only_when_they_are_curre
     report = (bench / 'report.md').read_text()
     assert '## Differential isomiR usage (#567)' in report and '### Composition `canonical`' in report and 'parents.tsv SHA-256: truth `canonical`' in report
     assert all(p.stat().st_mtime_ns == t for p, t in times.items())   # the inputs as they were: usage.smk has nothing to run again
+    # #697: the abundance scores, the truth's fold changes the expected ones; published as the usage scores are
+    assert table['isomir_abundance.units'] == table['isomir_abundance.tested'] == [str(len(units)), '']
+    assert table['isomir_abundance.called'] == ['1.0', ''] and table['isomir_abundance.fdr'] == ['0.0', ''] and table['isomir_abundance.calls'] == [str(len(big)), '']
+    assert table['isomir_abundance.fc_error'] == ['0.0', ''] and table['isomir_abundance.fc_bias'] == ['0.0', ''] and table['isomir_abundance.null_p05'] == ['0.0', '']
+    assert table['isomir_abundance.fc_shift_vs_truth'] == ['', '']   # the truth against itself: empty
+    abundance = benchmark.read_tsv(bench / usage.ABUNDANCE_SCORES)
+    assert len(abundance) == len(units) and {a['status'] for a in abundance} == {usage.TESTED} and list(abundance[0]) == list(usage.ABUNDANCE_SCORE_COLUMNS)
+    assert usage.ABUNDANCE_SCORES in evaluation.EXTRA_FILES and usage.ABUNDANCE_SCORES in json.loads((bench / 'evaluation.json').read_text())
+    assert '## isomiR abundance (#697)' in report and 'results.tsv SHA-256: truth `' in report
+
+    # an abundance table changed after its fit: nothing written, its own rule forced
+    before = (bench / 'metrics.tsv').read_text()
+    results = bench / 'usage/truth/abundance/results.tsv'
+    results.write_text(results.read_text().replace('TRUE', 'FALSE'))
+    result = evaluate_cmd(project, '--bootstrap', '0', '--usage')
+    assert result.returncode != 0 and 'truth abundance: {} differs from the one'.format(results) in result.stderr
+    assert '-d {} benchmark/usage/truth/abundance/results.md5 --forcerun benchmark_usage_abundance` with'.format(project) in result.stderr
+    assert (bench / 'metrics.tsv').read_text() == before
+    abundance_outputs(project, 'truth', truth_results, used=list(mixed))
 
     # a table changed after its fit: nothing written
     before = (bench / 'metrics.tsv').read_text()
@@ -439,6 +609,7 @@ def test_evaluate_writes_the_inputs_and_scores_the_fits_only_when_they_are_curre
     result = evaluate_cmd(project, '--bootstrap', '0')
     assert result.returncode == 0, result.stderr
     assert not (bench / usage.SCORES).exists() and usage.SCORES not in json.loads((bench / 'evaluation.json').read_text())
+    assert not (bench / usage.ABUNDANCE_SCORES).exists()
 
 
 def test_a_routes_parent_counts_the_truth_mirna_of_its_accession(tmp_path):
@@ -460,10 +631,18 @@ def test_a_routes_parent_counts_the_truth_mirna_of_its_accession(tmp_path):
     both = parents + [('miR-a', 'tested', '0.4', '0.5', 'FALSE')]   # biocore 2.0: the matures of one sequence apart
     for composition in usage.COMPOSITIONS:
         fit_outputs(project, 'unitas', composition, parents_text(parents if composition == 'isomir' else both), used=['M1', 'M2', 'M3', 'M4'])
+    # #697: no units here (no share columns): the components are apart, a route's parent counting as for usage
+    abundance_outputs(project, 'unitas', results_text([('ACGT|miR-a2', 'miR-a2', '1', '0.001', '0.01', 'TRUE'),
+                                                       ('ACGT|mir-x-3p', 'mir-x-3p', '1', '0.4', '0.5', 'FALSE')]), used=['M1', 'M2', 'M3', 'M4'])
     row_outputs(project, 'unitas', groups)
     id_to_seq = {'MIMAT1': 'ACGT', 'MIMAT9': 'ACGT', 'MIMAT2': 'GGGG'}   # MIMAT9 is MIMAT1's sequence
-    scores = lambda: benchmark.usage_scores(project, bench, texts, FIELDS, rows, TRUTH_ROWS[:2], design, id_to_seq)
-    values, table, absent, shas = scores()
+    scores = lambda edited=None: benchmark.usage_scores(project, bench, texts, FIELDS, rows, TRUTH_ROWS[:2], design, id_to_seq, [], edited)
+    values, table, absent, shas, abundance, abundance_shas = scores()
+    assert (values['unitas']['isomir_abundance.other_called'], values['unitas']['isomir_abundance.outside_tested']) == (1, 1)
+    assert [(a[0], a[6], a[11]) for a in abundance] == [('unitas', 'ACGT|miR-a2', 'other'), ('unitas', 'ACGT|mir-x-3p', usage.OUTSIDE)]
+    assert set(abundance_shas) == {'unitas'}
+    with pytest.raises(SystemExit, match='synthetic.edited.group changes the edited share between the groups'):
+        scores({'share': 0.2, 'group': -2})
     assert values['unitas']['usage.isomir.calls'] == 1 and values['unitas']['usage.isomir.outside_called'] == 1
     assert [r[:3] + r[7:9] for r in table if r[1] == 'isomir'] == [['unitas', 'isomir', 'MIMAT1', 'miR-a2', 'tested'],
                                                                   ['unitas', 'isomir', 'MIMAT2', '', usage.ABSENT],
@@ -482,8 +661,8 @@ def test_a_routes_parent_counts_the_truth_mirna_of_its_accession(tmp_path):
         scores()
     message = str(stop.value)
     assert 'unitas: the accession table (mir_features.tsv) differs from the one {} records'.format(bench / 'usage/unitas' / usage.ROW_RECORD) in message
-    assert ('-d {} benchmark/usage/unitas/canonical/results.md5 benchmark/usage/unitas/isomir/results.md5 benchmark/usage/unitas/row.md5 '
-            '--forcerun benchmark_usage_groups` with the container settings of the project\'s quant_all (the fits downstream of '
+    assert ('-d {} benchmark/usage/unitas/abundance/results.md5 benchmark/usage/unitas/canonical/results.md5 '
+            'benchmark/usage/unitas/isomir/results.md5 benchmark/usage/unitas/row.md5 --forcerun benchmark_usage_groups` with the container settings of the project\'s quant_all (the fits downstream of '
             'benchmark_usage_groups run again with it)').format(project) in message
     features.write_text(text)
 
@@ -492,7 +671,7 @@ def test_a_routes_parent_counts_the_truth_mirna_of_its_accession(tmp_path):
     with pytest.raises(SystemExit) as stop:
         scores()
     assert "the usage fits did not test the design's groups (benchmark/samples.tsv); nothing was written" in str(stop.value)
-    for c in usage.COMPOSITIONS:
+    for c in usage.FITS:
         assert ('unitas {}: samples whose group in the fit is not their group in samples.tsv: M1 (case in the object, control in samples.tsv), '
                 'M3 (control in the object, case in samples.tsv)'.format(c)) in str(stop.value)
     row_outputs(project, 'unitas', groups)
