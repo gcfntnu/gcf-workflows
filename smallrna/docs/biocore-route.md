@@ -7,6 +7,9 @@ with the route's features (#620): Ensembl genes, miRBase arms placed on the geno
 A nuclear tRNA gene's feature also covers its leader (the 50 bases before it) and its trailer (from its 3' end to the
 first run of four or more T within 50 bases, the Pol III terminator, else 50 bases), on its strand (#679). So their
 reads (tRF-leader, tRF-1) count for the tRNA gene, as UNITAS counts its flank records for theirs.
+A read that overlaps the gene only in a flank counts for it only when the gene's rows hold the whole read, so a read
+that merely touches a flank keeps its own features (the feature table's `leader` and `trailer` columns tell the
+assignment which rows are flanks).
 Mitochondrial tRNA genes have no flanks: the mitochondrial genes abut.
 The design and its evaluation are in #526.
 
@@ -52,6 +55,8 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
    mismatch) or have tails (at most 2 mismatches, all in the read's last 3 bases).
    If none is, the tRNA rule applies: a best-scoring record on a tRNA feature with at most 1 mismatch, after setting
    aside those in the last 3 bases of a read ending in CCA.
+   On a nuclear tRNA gene the record must lie on the gene itself: modified bases are the mature tRNA's, so a mismatch
+   in a leader or trailer is a sequencing error (#679).
    The read's form (`templated`, `tails`, `trna`) is the test it passed.
 2. **miRNA first.** A read with a usable record on a miRBase arm is a miRNA read, and nothing else. Its candidates
    are the arms' mature accessions, narrowed to the matures the read fits (#677).

@@ -20,7 +20,9 @@ for an arm), source (the row's `source` attribute, else --gtf-source; `miRBase <
 a gene on a sequence the genome (--genome) lacks: the extended genome's added sequences), mature_sequence (the added
 sequence of a genomic tRNA gene's mature tRNA: named by GtRNAdb's genes, and given to the Ensembl gene an added
 mitochondrial tRNA copies), copy_of (the genome genes an added tRNA sequence copies, comma-separated:
-its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession.
+its `members`, or a mitochondrial one's `ensembl_gene_id`), mirbase_accession, mirbase_hairpin, mirbase_hairpin_accession,
+leader and trailer (a nuclear tRNA gene's flank rows in the SAF, `<start>-<end>` on its sequence, else empty: the
+assignment tells a gene's flanks from its body by them).
 
 Arms (--out-arms, TSV, one row per arm locus): feature, name, sequence, start, end, strand, mismatches (between the
 genome's sequence at the arm and miRBase's mature sequence of the arm's accession, --mature), masked (1 when the arm overlaps a span of the
@@ -47,7 +49,7 @@ TERMINATOR = re.compile('T{{{},}}'.format(TERMINATOR_T))
 GTF_ATTRIBUTE = re.compile(r'\s*([^\s;]+)\s+"([^"]*)"')
 COMPLEMENT = str.maketrans('ACGTN', 'TGCAN')
 FEATURE_COLUMNS = ('feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
-                   'mirbase_hairpin', 'mirbase_hairpin_accession')
+                   'mirbase_hairpin', 'mirbase_hairpin_accession', 'leader', 'trailer')
 ARM_COLUMNS = ('feature', 'name', 'sequence', 'start', 'end', 'strand', 'mismatches', 'masked')
 
 
@@ -252,7 +254,8 @@ def main():
                 by_id[gene_id]['mature_sequence'] = feature['feature']
     features, saf = [], []
     for feature, row in genes:
-        features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', ''])
+        parts = {part: '{}-{}'.format(start, end) for part, start, end, _ in flank_rows.get(row[0], ())}
+        features.append([feature[c] for c in FEATURE_COLUMNS[:7]] + ['', '', '', parts.get('leader', ''), parts.get('trailer', '')])
         saf.append(row)
         saf += [(row[0], row[1], start, end, row[4]) for _, start, end, _ in flank_rows.get(row[0], ())]
     seen = set()
@@ -261,7 +264,7 @@ def main():
         if arm['feature'] not in seen:
             seen.add(arm['feature'])
             features.append([arm['feature'], arm['name'], 'mature_miRNA', 'miRBase ' + args.release, 0, '', '',
-                             arm['accession'], arm['hairpin'], arm['hairpin_accession']])
+                             arm['accession'], arm['hairpin'], arm['hairpin_accession'], '', ''])
     clash = seen & {feature['feature'] for feature, _ in genes}
     if clash:
         fail('arm features named like genes: {}'.format(', '.join(sorted(clash))))

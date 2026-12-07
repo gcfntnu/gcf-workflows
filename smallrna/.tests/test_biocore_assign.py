@@ -42,6 +42,10 @@ FEATURES = {
 }
 
 
+# GTRNA's leader and trailer (#679): (reference, [body], [every row]), as read_saf() gives them
+TRNA_PARTS = {'GTRNA': ('5', [(1001, 1072)], [(951, 1000), (1001, 1072), (1073, 1090)])}
+
+
 HAIRPIN_OF = {'MI1': ('xx-let-7a-1', 'MI1'), 'MI2': ('xx-let-7a-2', 'MI2')}  # an arm's miRBase hairpin, by its key
 
 
@@ -82,12 +86,13 @@ def assign(*lines):
     saf = {f: [(start, end)] for f, (*_, reference, start, end) in FEATURES.items() if reference == 'MT'}
     added = {reference for f, (_, _, a, _, reference, *_) in FEATURES.items() if a == '1'}
     feats = features()
-    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, arm_spans())
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', saf, added, arm_spans(), TRNA_PARTS)
 
 
 def assign_records(merged):
     """assign() of records already parsed (with_priority's), without mitochondrial spans."""
-    return biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references(), arm_spans())
+    return biocore_assign.assign(merged, features(), rna_classes.level('mRNA'), 'MT', {}, added_references(), arm_spans(),
+                                 TRNA_PARTS)
 
 
 def loci(result):
@@ -181,6 +186,45 @@ def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_onl
     assert assign(sam(TRNA_READ, '2', 1001, md=cca_and_one, score=-24, found=('GLNC',)))[0] == 'unusable'
 
 
+def test_a_trna_genes_flanks_count_for_it_only_when_they_hold_the_whole_read():
+    # GTRNA: leader 5:951-1000, gene 5:1001-1072, trailer 5:1073-1090 (TRNA_PARTS)
+    assert assign(sam(READ, '5', 960, found=('GTRNA',)))[1:4] == ('templated', ['GTRNA'], ['tRNA'])  # inside the leader
+    assert assign(sam(READ, '5', 1069, found=('GTRNA',)))[2:4] == (['GTRNA'], ['tRNA'])  # gene and trailer
+    # a read that touches a flank but lies mostly beyond it: not the tRNA's, so a snoRNA read stays snoRNA
+    assert assign(sam(READ, '5', 930, found=('GTRNA',)))[0] == 'no feature'
+    assert assign(sam(READ, '5', 930, found=('GSNO1', 'GTRNA')))[2:4] == (['GSNO1'], ['snoRNA'])
+    # past the trailer's end (its terminator), but on the gene: body records count as before
+    assert assign(sam(READ, '5', 1072, found=('GTRNA',)))[2:4] == (['GTRNA'], ['tRNA'])
+
+
+def test_the_trna_rule_takes_records_on_a_trna_genes_body_not_on_its_flanks_alone():
+    one = '10A{}'.format(len(TRNA_READ) - 11)  # one inner mismatch: a modification on the mature tRNA
+    assert assign(sam(TRNA_READ, '5', 1020, md=one, score=-6, found=('GTRNA',)))[1:3] == ('trna', ['GTRNA'])
+    # in the leader the mismatch is a sequencing error: unusable, as for any other class
+    assert assign(sam(TRNA_READ, '5', 955, md=one, score=-6, found=('GTRNA',)))[0] == 'unusable'
+    # nor does such a record reach an arm it overlaps through the tRNA rule (review of #686)
+    assert assign(sam(TRNA_READ, '5', 955, md=one, score=-6, found=('GTRNA', 'MIMAT1@MI1')))[0] == 'unusable'
+    # templated, a leader read with an arm is a miRNA read, as on the gene
+    assert assign(sam(READ, '5', 960, found=('GTRNA', 'MIMAT1@MI1')))[3] == ['miRNA']
+
+
+def test_read_saf_tells_a_trna_genes_body_from_its_flanks_by_the_feature_tables_columns(tmp_path):
+    table = tmp_path / 'features.tsv'
+    table.write_text('feature\tbiotype\tleader\ttrailer\nGTRNA\ttRNA\t951-1000\t1073-1090\nGSN\tsnRNA\t\t\n')
+    saf = tmp_path / 'features.saf'
+    rows = [('GTRNA', '5', 1001, 1072), ('GTRNA', '5', 951, 1000), ('GTRNA', '5', 1073, 1090), ('GSN', '4', 1001, 1200)]
+    saf.write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + ''.join('{}\t{}\t{}\t{}\t+\n'.format(*r) for r in rows))
+    flanks = biocore_assign.read_flanks(str(table))
+    assert flanks == {'GTRNA': {(951, 1000), (1073, 1090)}}
+    assert biocore_assign.read_saf(str(saf), features(), 'MT', flanks)[3] == TRNA_PARTS
+    # a flank that is not a row of its feature, and a table from before #679, stop
+    with pytest.raises(SystemExit, match='are not its gene and its flanks'):
+        biocore_assign.read_saf(str(saf), features(), 'MT', {'GTRNA': {(951, 999)}})
+    table.write_text('feature\tbiotype\nGTRNA\ttRNA\n')
+    with pytest.raises(SystemExit, match='no leader and trailer columns'):
+        biocore_assign.read_flanks(str(table))
+
+
 def test_a_read_on_an_arm_is_a_mirna_read_by_its_mature_accessions_and_nothing_else():
     result = assign(sam(READ, '9', 101, found=('GHOST', 'GMIR1', 'MIMAT1@MI1')),
                     sam(READ, '11', 501, found=('MIMAT1@MI2',)),
@@ -207,7 +251,8 @@ def with_arms(arms):
 def assign_on(arms, *lines):
     """assign() with FEATURES and these arms besides (with_arms)."""
     feats, spans = with_arms(arms)
-    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans)
+    return biocore_assign.assign(records(*lines), feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans,
+                                 TRNA_PARTS)
 
 
 def test_a_mirna_read_goes_to_the_matures_it_fits_closest_not_to_every_arm_it_overlaps():
@@ -252,7 +297,7 @@ def test_a_priority_record_is_fitted_at_its_genome_position():
     genome = records(sam(READ, '9', 101, found=('MIMAT1@MI1',)))
     merged, joined = biocore_assign.with_priority(genome, records(sam(READ, '12@51', 51, found=('MIMAT4@MI4',))), feats,
                                                   added_references())
-    result = biocore_assign.assign(merged, feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans)
+    result = biocore_assign.assign(merged, feats, rna_classes.level('mRNA'), 'MT', {}, added_references(), spans, TRNA_PARTS)
     assert joined == 1 and result[2] == ['MIMAT1', 'MIMAT4'] and loci(result) == [('MIMAT1', '9', 101), ('MIMAT4', '12', 101)]
 
 
@@ -271,7 +316,7 @@ def test_non_templated_3_bases_are_not_part_of_the_fit_and_a_minus_strand_read_i
 def test_an_arm_without_rows_in_the_saf_stops():
     with pytest.raises(SystemExit, match='arms without rows in the SAF: MIMAT1@MI1'):
         biocore_assign.assign(records(sam(READ, '9', 101, found=('MIMAT1@MI1',))), features(), rna_classes.level('mRNA'),
-                              'MT', {}, added_references(), {})
+                              'MT', {}, added_references(), {}, TRNA_PARTS)
 
 
 def test_a_read_on_a_hairpin_but_on_no_arm_is_class_hairpin():
@@ -324,11 +369,15 @@ def test_unaligned_unusable_and_no_feature_reads_have_their_status():
 
 def write_features(path):
     header = ['feature', 'name', 'biotype', 'source', 'added', 'mature_sequence', 'copy_of', 'mirbase_accession',
-              'mirbase_hairpin', 'mirbase_hairpin_accession']
-    rows = ['\t'.join([f, name, biotype, 'synthetic', added, '', '', accession, *HAIRPIN_OF.get(f.partition('@')[2], ('', ''))])
+              'mirbase_hairpin', 'mirbase_hairpin_accession', 'leader', 'trailer']
+    flanks = {f: ['{}-{}'.format(*rows[0]), '{}-{}'.format(*rows[2])] for f, (_, _, rows) in TRNA_PARTS.items()}
+    rows = ['\t'.join([f, name, biotype, 'synthetic', added, '', '', accession, *HAIRPIN_OF.get(f.partition('@')[2], ('', '')),
+                       *flanks.get(f, ('', ''))])
             for f, (name, biotype, added, accession, *_) in FEATURES.items()]
     (path / 'features.tsv').write_text('\t'.join(header) + '\n' + '\n'.join(rows) + '\n')
     saf = ['\t'.join([f, reference, str(start), str(end), '+']) for f, (*_, reference, start, end) in FEATURES.items()]
+    saf += ['\t'.join([f, reference, str(start), str(end), '+']) for f, (reference, body, rows) in TRNA_PARTS.items()
+            for start, end in rows if (start, end) not in body]
     (path / 'features.saf').write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + '\n'.join(saf) + '\n')
 
 

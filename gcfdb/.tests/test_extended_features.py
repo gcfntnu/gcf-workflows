@@ -128,10 +128,13 @@ class ExtendedFeaturesTest(unittest.TestCase):
         rows = {row['feature']: row for row in read_tsv(self.tmp / 'out.tsv')}
         self.assertEqual(rows['G1'], {'feature': 'G1', 'name': 'Host1', 'biotype': 'lncRNA', 'source': 'Ensembl 0', 'added': '0',
                                       'mature_sequence': '', 'copy_of': '', 'mirbase_accession': '', 'mirbase_hairpin': '',
-                                      'mirbase_hairpin_accession': ''})
+                                      'mirbase_hairpin_accession': '', 'leader': '', 'trailer': ''})
         self.assertEqual(rows['G2']['name'], 'G2')  # a gene without gene_name keeps its id
         self.assertEqual([rows[f]['added'] for f in ('tRNA-Ala-AGC-1-1', '45S-18S', 'tRNA-Ala-AGC-1-1_CCA')], ['0', '1', '1'])
         self.assertEqual(rows['tRNA-Ala-AGC-1-1']['mature_sequence'], 'tRNA-Ala-AGC-1-1_CCA')
+        # its flank rows (minus strand: the leader above it, clipped; the trailer below it), for the assignment (#679)
+        self.assertEqual((rows['tRNA-Ala-AGC-1-1']['leader'], rows['tRNA-Ala-AGC-1-1']['trailer']), ('291-300', '240-249'))
+        self.assertEqual({rows[f][c] for f in ('G1', 'tRNA-Ala-AGC-1-1_CCA', 'MIMAT0000002@MI0000001') for c in ('leader', 'trailer')}, {''})
         self.assertEqual(rows['G9']['mature_sequence'], 'MT-TF_CCA')  # an Ensembl Mt_tRNA gene learns its copy from it
         # an added tRNA names the genome genes it copies: GtRNAdb's members, or the Ensembl gene of a mitochondrial one
         self.assertEqual([rows[f]['copy_of'] for f in ('tRNA-Ala-AGC-1-1_CCA', 'MT-TF_CCA')], ['tRNA-Ala-AGC-1-1,tRNA-Ala-AGC-1-2', 'G9'])

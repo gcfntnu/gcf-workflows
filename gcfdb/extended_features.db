@@ -11,7 +11,7 @@ says what is annotated, for readers; <id> is a digest of the extended genome's n
 - `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf`: the SAF;
 - `anno/features.extended-trna-rrna.mirbase-<release>.<id>.tsv`: one row per feature (name, biotype, source, whether
   on an added sequence, a genomic tRNA gene's mature copy and the genes an added tRNA copies, an arm's miRBase
-  accessions and hairpin);
+  accessions and hairpin, a nuclear tRNA gene's leader and trailer);
 - `anno/features.extended-trna-rrna.mirbase-<release>.<id>.arms.tsv`: every arm locus with its mismatches against
   the genome and whether the rDNA mask covers it.
 
