@@ -5,17 +5,24 @@
 A route's MuData object ([MuData contract](anndata-contract.md)) is the one primary dataset of a small-RNA project. An
 analytical representation is a count matrix derived from it for one kind of question: how a miRNA's reads divide over
 its forms, rather than how many reads it has. This document defines the representations, their universe, parents,
-components and denominators, the invariants the code checks, and their limits (#578). Using a representation as model
-input is #566; which rule the usage tests use is #565's decision.
+components and denominators, the invariants the code checks, and their limits (#578), and the processing measurements
+built on them (#695): endpoints, joint products, tails and forms per mature, and arms and duplex offsets per precursor.
+Using a representation as model input is #566; which rule the usage tests use is #565's decision. Representations are
+measurements, kept apart from statistical inference: they hold counts and their denominators, and no fractions, scores,
+thresholds or tests.
 
 | Part | Code | Tests |
 |---|---|---|
 | The universe, the builder with its sum check, `isomir_usage`, `canonical_usage` | [`smallrna_representations.py`](../rules/quant/scripts/smallrna_representations.py) | `smallrna/.tests/test_smallrna_representations.py` |
 | The DE analysis's step: `isomir_usage` or `canonical_usage` of the object's default layer written to a file, with the object's MD5 and the layer in `uns['source']` (#566, [differential expression](differential-expression.md#isomir-and-usage-models)) | [`analysis/scripts/representation.py`](../analysis/scripts/representation.py) (rule `smallrna_representation`) | `smallrna/analysis/.tests/test_representation.py` |
+| The processing representations (#695): `processing_5p`, `processing_3p`, `processing_joint`, `tailing`, `form_usage`, and per precursor `hairpin_identity`, `arm_usage`, `duplex_offsets` | [`smallrna_processing.py`](../rules/quant/scripts/smallrna_processing.py) | `smallrna/.tests/test_smallrna_representations.py` |
 
 The module imports the object's validator (`smallrna_mudata.py`) and the layer rules (`mirgff3.py`), so a representation
 cannot count other rows than the object's layers do. It builds a representation in memory from a valid object; writing
 one to a file on request comes with its CLI and rule (#578). The DE analysis's step (above) writes the two it reads.
+`smallrna_processing.py` builds on `smallrna_representations.py` (its compositions go through `compose()`), in a module
+of its own because the DE step's code digest (`smallrna/analysis/de.smk`) includes the bytes of
+`smallrna_representations.py`: adding measurements there would rerun existing DE analyses.
 
 ## The universe
 
@@ -31,7 +38,8 @@ Every representation names one of the object's four layer rules (`mirgff3.LAYER_
 
 The default is `templated_tails`, the object's `X`: a parent's total is then its count in the delivered
 `mir_counts.tsv`. A representation refuses a rule it is not defined for: `canonical_usage` needs placed rows, so it takes
-the first three. Eligibility is decided on `placement` first, so a row without placement, whose variant fields are
+the first three, as do the offset, joint and tail compositions and the precursor measurements; `form_usage` takes
+`all_forms` only. Eligibility is decided on `placement` first, so a row without placement, whose variant fields are
 missing, is never taken for the mature sequence.
 
 ## Parents
@@ -90,6 +98,12 @@ checks for every parent and sample that the components add up to the parent's to
 | --- | --- | --- | --- | --- |
 | `isomir_usage` | any rule | miRNA | the isomiR rows of the universe, observed | the isomiR's, `<read>\|<miRNA>` |
 | `canonical_usage` | `canonical`, `templated`, `templated_tails` | miRNA | fixed: `canonical`, `non_canonical` | `<miRNA>\|canonical`, `<miRNA>\|non_canonical` |
+| `processing_5p` | the placed rules | miRNA | fixed: 5' offsets −3 to +3 | `<miRNA>\|-1`, `<miRNA>\|0`, `<miRNA>\|+1` |
+| `processing_3p` | the placed rules | miRNA | fixed: templated 3' offsets −3 to +3 | as `processing_5p` |
+| `processing_joint` | the placed rules | miRNA | joint products (5' offset, 3' offset), observed | `<miRNA>\|-1:+1` |
+| `tailing` | the placed rules | miRNA | fixed: `none`, `A`, `U`, `other`, `mixed`, `ambiguous` | `<miRNA>\|U` |
+| `form_usage` | `all_forms` | miRNA | fixed: `templated`, `tailed`, `substituted`, `beyond_limits`, `no_mature` | `<miRNA>\|beyond_limits` |
+| `arm_usage` | the placed rules | identifiable hairpin | fixed: `5p`, `3p` | `<hairpin>\|5p` |
 
 - **`isomir_usage(mdata, layer='templated_tails')`**: every row of the universe on a parent is a component of its own,
   as it is. The composition the usage tests of #565 and #566 start from, and the one diversity metrics are computed on.
@@ -103,6 +117,89 @@ checks for every parent and sample that the components add up to the parent's to
   release are in `uns['reference']`), which need not be a miRNA's most frequent form, and a miRBase and a MirGeneDB
   object can call different forms canonical.
 
+### Endpoints, tails and forms (#695)
+
+Offsets follow mirGFF3: `+` is a shift towards the 3' end. `iso_5p` +1 starts one base downstream (shorter), −1 one
+base upstream; `iso_3p` is the end of the read's templated part against the mature's end, so non-templated bases do
+not move it. The window's largest offset is read from `uns['placement_window']`.
+
+- **`processing_5p(mdata, layer='templated_tails')`**: the rows by `iso_5p`. Annotations: `offset`; `possible`, whether
+  `mirgff3.place()` can give a read that start on one of the mature's hairpins (`placements()` enumerates the window as
+  `place()` searches it, on the hairpins the feature names and their sequences in `mod['mirna'].uns['hairpins']`);
+  `seed`, read positions 2–8 at that start, taken from the hairpins (7 nt, as targeting tools define the seed; the
+  contract's `iso_snv_region` calls positions 2–7 `seed`). Several seeds, comma-separated, where the mature's hairpins
+  differ upstream of it; empty where the offset is not possible. Without substitutions in the placed rules, the seed
+  is fixed by the mature and the 5' offset, so this composition is also the within-miRNA seed usage.
+- **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset` and `possible`.
+- **`processing_joint(mdata, layer='templated_tails')`**: the rows by (`iso_5p`, `iso_3p`), the products observed in
+  the project, with both offsets as annotations. Summed over 3' offsets it is `processing_5p`, over 5' offsets
+  `processing_3p` (the tests check both). It separates a mature's most frequent product from the most frequent 5' and
+  3' ends chosen apart, which need not belong to one product. A product without rows has no component: it is zero in
+  every sample, and possible where both its offsets are.
+- **`tailing(mdata, layer='templated_tails')`**: the rows by their non-templated 3' bases (`iso_add3p_nt`): `none`; `A`
+  or `U` (only that base; `U` is `T` in the object's DNA alphabet); `other` (only C or only G); `mixed` (more than one of
+  A, C, G, T); `ambiguous` (any other base). Under the placed rules no row has a substitution, so a tail here is never
+  a substitution. Under `templated_tails`, `none` is `layers['templated']`.
+- **`form_usage(mdata, layer='all_forms')`**: every row by form: a placed row is `substituted` with a substitution (with
+  or without a tail; a substitution is inside the templated part, a tail after it), else `tailed` with non-templated 3'
+  bases, else `templated`; `beyond_limits` and `no_mature` by placement. For a mature, `templated` is its count in
+  `layers['templated']`, `templated` and `tailed` add up to `layers['templated_tails']`, and `substituted` and
+  `beyond_limits` are the reads the placed rules leave out. An arm feature's reads are all `no_mature`. Annotation:
+  `possible`, whether the parent's kind can have the form. It does not split off the canonical sequence:
+  `canonical_usage` does.
+
+**Precision is conditional on eligibility.** Endpoint and tail measurements on `templated_tails` describe the reads
+the placement window accepts, without substitutions. The reads outside it are a complementary measurement, not a
+part of precision: `form_usage`'s `beyond_limits` and `substituted` against the parent's `all_forms` count. Under
+`all_forms` a read outside the window has no offsets, and the hairpin coordinates of such rows are not reliable yet
+(#700); no representation here reads them.
+
+### Precursors (#695)
+
+These measure a precursor (a hairpin of `mod['mirna'].uns['hairpins']`) rather than a mature: they need the hairpins'
+genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object without them.
+
+- **`hairpin_identity(var, hairpins, loci, max_offset)`**: whether the object ties a hairpin's reads to one locus, a
+  row per hairpin with `loci`, `matures`, `shares_with`, `identifiable` and `reason`. A hairpin is identifiable when it
+  has one genome locus and no mature's core lies in it and in another hairpin. The core is the mature without its first
+  and last `max_offset` bases; every placed templated read of the mature holds it, so a read of that mature could come
+  from any hairpin that holds the core, whichever hairpin the route names. This covers a mature listed on several
+  hairpins, identical hairpins at several loci, and a paralog that holds a mature's core but not the whole mature
+  (`mmu-let-7f-2` in miRBase 23.1, #701). Reasons: `no locus`, `several loci`, `shares a mature core`. Identical
+  sequences elsewhere in the genome are #693's evidence, not seen here.
+- **`arm_usage(mdata, layer='templated_tails')`**: each identifiable hairpin's count by arm, summed from its matures'
+  counts in the layer (they lie on that hairpin only). Both arms for every hairpin, with `matures` and `possible`:
+  an arm without a mature the layer counts is not measured (`possible` False), never an observed zero. The `parents`
+  are the hairpins, with their miRBase names and genome locus; the other hairpins are not parents, and are listed in
+  `uns['not_identifiable']` with their reason. Both-arm support is both arms `possible` and above zero; the absence of
+  the other arm is descriptive, and weak evidence at low depth. The placed rules only: the core rule says nothing
+  about rows without placement.
+- **`duplex_offsets(mdata, layer='templated_tails', pooled=False)`**: a table, not a composition. A row per sample, or
+  per pool of samples whose counts are summed first (`pooled=True`: the project; a mapping `{sample: pool}`, e.g. a
+  condition), and identifiable hairpin with one counted mature on each arm. Per arm: the mature, its count in the layer
+  (`total`), its dominant joint product (`product`, `count`, `iso_5p`, `iso_3p`) and `tied` (several products with the
+  largest count: all named, no offsets, as no order can choose between them). Then `loop_offset` = `iso_3p` of the 5p
+  product + `iso_5p` of the 3p product, and `base_offset` = `iso_5p` of the 5p product + `iso_3p` of the 3p product.
+
+**Annotation-relative offsets, not overhangs.** An offset is 0 where the two products' ends keep the spacing of the
+annotated pair, as when both cuts on that side move together by the same number of bases. Where the stem pairs base
+for base within 3 nt of the annotated ends, it is the change in that side's 3' overhang against the annotated duplex.
+No secondary structure is computed, so a bulge or mismatch there makes the offset differ from a structure-supported
+overhang, and the annotated duplex's own overhang is not known here. Neither offset is a structure measurement.
+
+**Levels.** A per-sample row is sample-level; a pooled row is project-level empirical evidence from the project's
+reads. Neither is reference confidence: external annotation confidence (#694) is separate metadata, not combined with
+these measurements.
+
+## No evidence, no reads, low depth and observed zero
+
+| State | How it appears |
+| --- | --- |
+| Not measurable | `possible` False: an offset the hairpins cannot hold, a form the parent's kind cannot have, an arm without a counted mature. A hairpin that is not identifiable is no parent of `arm_usage` (listed in `uns['not_identifiable']`) and has no `duplex_offsets` row; a hairpin with one annotated arm has no row either |
+| No reads | the parent's total is 0 in that sample: every component is 0 and the composition is undefined. In `duplex_offsets`: an arm `total` of 0, an empty `product`, NaN offsets |
+| Low depth | the parent's total (and in `duplex_offsets` each arm's `total` and the product's `count`) stands beside every component; nothing is cut at a threshold |
+| Observed zero | `possible` True, the parent's total above 0, the component 0 |
+
 ## The result
 
 A `mudata.MuData` over the object's samples:
@@ -113,6 +210,10 @@ A `mudata.MuData` over the object's samples:
 | `mod['components']` | `X`: samples by components, sparse (CSR) float64; `var`: `parent`, `component` and the representation's annotations |
 | `mod['parents']` | `X`: samples by parents, dense float64, the parents' counts in the layer; `var`: the parents' rows of `mod['mirna'].var` |
 | `uns` | `representation` (its name), `version` (`1`), `universe` (`layer`: the rule's name, `rule`: its text in `mirgff3.LAYER_RULES`); copied from the object: `contract`, `route`, `reference`, and `obs_column_names` when the object has it |
+
+`arm_usage` has the same parts, with the hairpins as parents (`var`: `mirbase_hairpins`, `hairpin_accessions`,
+`chromosome`, `start`, `end`, `strand`) and `uns['not_identifiable']` (the other hairpins: `hairpin`, `loci`, `matures`,
+`shares_with`, `reason`). `duplex_offsets` returns a table (above).
 
 Nothing else is stored: no provenance block (as for the object), and no fractions. When the format was chosen, a
 representation written with mudata 0.4.1 was read in R with `read_h5mu_modality(path, 'components')` and
@@ -130,10 +231,13 @@ representations in this format in R (`de_object.R`, tested in `smallrna/analysis
   only. So the absence of longer tails or larger offsets among the components is the window's doing, not a measurement.
 - **A mismatch at a read's 3' end** can place as a shorter templated end plus a tail, as the placement prefers fewer
   substitutions; such reads are `non_canonical` components of the default universe.
-- **Structural zeros are not marked.** Where a mature lies within 3 nt of its hairpin's end, some offsets cannot occur;
-  a fixed-category composition by offset would have a zero there that is not a measurement. The object now holds the
-  hairpins' sequences (`mod['mirna'].uns['hairpins']`, #556), so such categories can be marked when offset compositions
-  are built; `canonical_usage`'s two categories can always occur.
+- **Structural zeros are marked** where they arise: `possible` False for an offset a mature's hairpins cannot hold
+  (a mature within 3 nt of its hairpin's end), a form its kind cannot have, an arm without a counted mature.
+  `canonical_usage`'s two categories can always occur. A tail category is not marked: an added base that matches the
+  hairpin is templated, so which tails a mature can show depends on the base after each end; tails are observed
+  sequence features, not evidence of an enzyme.
+- **Ambiguous precursors are left out**, not divided: a hairpin whose reads the object cannot tie to one locus has no
+  arm or duplex measurement. Its matures' endpoint, tail and form usage stay, as mature-level measurements.
 - **Observed components differ between projects**: `isomir_usage`'s features are the rows of the project, and a read
   shared by several miRNAs is a component of each, with its share.
 - **What the route does not count** is in no representation ([UNITAS counting limitations](../README.md#unitas-counting-limitations), #561).
@@ -142,10 +246,11 @@ representations in this format in R (`de_object.R`, tested in `smallrna/analysis
 
 The rest of #578's catalogue, each built on the same universe, parents and sum check:
 
-- `processing_5p` and `processing_3p` (compositions by 5' and 3' offset, −3 to +3, the seed of each 5' component as its
-  annotation), `tailing` (tail categories), `seed_abundance` and `sequence_abundance` (abundances without a parent);
+- `seed_abundance` and `sequence_abundance` (abundances without a parent);
 - `parent_metrics`: per sample and miRNA, the parent total, canonical fraction, dominant-isomiR fraction, Shannon
-  entropy and effective number of isomiRs, computed from `isomir_usage` and `canonical_usage`;
-- a CLI and a rule that write a representation on request, and the Level 2 report section.
+  entropy and effective number of isomiRs, computed from `isomir_usage` and `canonical_usage`; dominant and reference
+  fractions of the endpoint compositions belong there too;
+- a CLI and a rule that write a representation on request, and the Level 2 report section. MultiQC summaries of the
+  processing measurements wait until the measurements and their biological reading have been reviewed (#695).
 
-Definitions, open decisions and later representations are in #578.
+Definitions, open decisions and later representations are in #578 and #695.

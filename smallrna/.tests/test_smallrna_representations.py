@@ -606,8 +606,14 @@ def test_duplex_offsets_of_the_dominant_products(duplex):
     assert s2[['arm5p_product', 'arm5p_count', 'arm5p_tied', 'arm3p_product']].tolist() == ['-1:0,0:+1', 10, True, '+1:0']
     assert s2[['arm5p_iso_5p', 'arm5p_iso_3p', 'loop_offset', 'base_offset']].isna().all()
     pooled = proc.duplex_offsets(duplex, pooled=True)
-    assert pooled.loc[0, ['hairpin', 'samples', 'arm5p_product', 'arm5p_count', 'arm5p_total', 'arm3p_product', 'arm3p_count', 'loop_offset',
-                          'base_offset']].tolist() == ['miR-9002', 2, '0:+1', 20, 30, '+1:0', 20, 2, 0]
+    assert pooled.loc[0, ['pool', 'samples', 'hairpin', 'arm5p_product', 'arm5p_count', 'arm5p_total', 'arm3p_product', 'arm3p_count', 'loop_offset',
+                          'base_offset']].tolist() == ['all', 2, 'miR-9002', '0:+1', 20, 30, '+1:0', 20, 2, 0]
+    # a pool per sample is the table per sample
+    each = proc.duplex_offsets(duplex, pooled={'S1': 'b', 'S2': 'a'}).set_index('pool').loc[['b', 'a']]
+    assert each['samples'].tolist() == [1, 1]
+    pd.testing.assert_frame_equal(each.drop(columns='samples').reset_index(drop=True), table.reset_index(drop=True), check_names=False)
+    with pytest.raises(rep.RepresentationError, match=r"a pool for each sample of the object and no other: missing \['S2'\], unknown \['S3'\]"):
+        proc.duplex_offsets(duplex, pooled={'S1': 'a', 'S3': 'a'})
 
 
 def test_an_arm_without_reads_has_no_product_and_no_offsets(duplex):

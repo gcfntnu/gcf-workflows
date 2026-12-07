@@ -294,54 +294,62 @@ def dominant(values, names):
     return ','.join(names[i] for i in at), float(top), len(at) > 1
 
 
+def pools(mdata, pooled):
+    """(names, samples by pools indicator) of duplex_offsets()'s `pooled`: False, a pool per sample; True, one pool of
+    all samples (`all`); a mapping {sample: pool} with a pool for every sample of the object, pools in sorted order."""
+    samples = list(map(str, mdata.obs_names))
+    if pooled is False:
+        return samples, np.eye(len(samples))
+    given = {s: 'all' for s in samples} if pooled is True else {str(k): str(v) for k, v in dict(pooled).items()}
+    missing = [s for s in samples if s not in given]
+    if missing or set(given) - set(samples):
+        raise rep.RepresentationError('duplex_offsets: pooled must give a pool for each sample of the object and no other: '
+                                      'missing {}, unknown {}'.format(missing[:5], sorted(set(given) - set(samples))[:5]))
+    names = sorted(set(given.values()))
+    return names, np.array([[given[s] == n for n in names] for s in samples], dtype=float)
+
+
 def duplex_offsets(mdata, layer=mirgff3.DEFAULT_LAYER, pooled=False):
-    """A table per sample (or, `pooled`, of the counts summed over the object's samples: the project) and identifiable
-    hairpin with one counted mature on each arm: per arm (`arm5p_`, `arm3p_`), the mature, its count in the layer
-    (`total`), its dominant joint product of processing_joint() (`product`, `count`, `iso_5p`, `iso_3p`) and `tied`
-    (products with the same count: all named, no offsets); then the annotation-relative offsets of the two dominant
-    products: `loop_offset` = iso_3p of the 5p product + iso_5p of the 3p product, `base_offset` = iso_5p of the 5p
-    product + iso_3p of the 3p product. An offset is 0 where the two ends keep the annotated pair's spacing, as when
-    both cuts move together; it is the change in the duplex's 3' overhang only where the stem pairs base for base
-    there. It is computed from no structure, and NaN without reads on an arm or with a tie. The placed rules only."""
+    """A table per sample (`sample`) or, `pooled` (pools()), per pool of samples whose counts are summed first (`pool`
+    and its number of `samples`; True: the project), and identifiable hairpin with one counted mature on each arm: per
+    arm (`arm5p_`, `arm3p_`), the mature, its count in the layer (`total`), its dominant joint product of
+    processing_joint() (`product`, `count`, `iso_5p`, `iso_3p`) and `tied` (products with the same count: all named,
+    no offsets); then the annotation-relative offsets of the two dominant products: `loop_offset` = iso_3p of the 5p
+    product + iso_5p of the 3p product, `base_offset` = iso_5p of the 5p product + iso_3p of the 3p product. An offset
+    is 0 where the two ends keep the annotated pair's spacing, as when both cuts move together; it is the change in the
+    duplex's 3' overhang only where the stem pairs base for base there. It is computed from no structure, and NaN
+    without reads on an arm or with a tie. The placed rules only."""
     placed_only('duplex_offsets', layer)
     _, matures = precursors(mdata, 'duplex_offsets')
+    names, into = pools(mdata, pooled)
     per_arm = matures.groupby(['hairpin', 'arm']).size().unstack(fill_value=0).reindex(columns=list(ARMS), fill_value=0)
     pairs = sorted(per_arm.index[(per_arm['5p'] == 1) & (per_arm['3p'] == 1)])
     joint = processing_joint(mdata, layer).mod['components']
-    X = _dense(joint.X)
-    samples = list(map(str, mdata.obs_names))
-    if pooled:
-        X, samples = X.sum(axis=0, keepdims=True), None
+    X = into.T @ _dense(joint.X)
     parent = joint.var['parent'].astype(str).to_numpy()
     product, start, end = joint.var['component'].astype(str).to_numpy(), joint.var['iso_5p'].to_numpy(), joint.var['iso_3p'].to_numpy()
-    layer_counts = _dense(mdata.mod['mirna'].layers[layer])
-    if pooled:
-        layer_counts = layer_counts.sum(axis=0, keepdims=True)
-    index = {m: i for i, m in enumerate(mdata.mod['mirna'].var_names)}
+    mirna = mdata.mod['mirna']
     by_arm = {(h, a): m for m, h, a in zip(matures.index, matures['hairpin'], matures['arm'])}
+    totals = into.T @ _dense(mirna.layers[layer])[:, mirna.var_names.get_indexer([by_arm[(h, a)] for h in pairs for a in ARMS])]
     rows = []
-    for h in pairs:
-        for j in range(X.shape[0]):
-            row = {} if samples is None else {'sample': samples[j]}
+    for i, h in enumerate(pairs):
+        for j, name in enumerate(names):
+            row = {'sample': name} if pooled is False else {'pool': name, 'samples': int(into[:, j].sum())}
             row['hairpin'] = h
             ends = {}
-            for arm in ARMS:
+            for k, arm in enumerate(ARMS):
                 m = by_arm[(h, arm)]
                 cols = np.flatnonzero(parent == m)
-                name, count, tied = dominant(X[j, cols], product[cols])
-                one = bool(name) and not tied
-                at = cols[product[cols] == name][0] if one else None
-                ends[arm] = (start[at], end[at]) if one else (np.nan, np.nan)
-                row.update({'arm{}_mature'.format(arm): m, 'arm{}_total'.format(arm): float(layer_counts[j, index[m]]),
-                            'arm{}_product'.format(arm): name, 'arm{}_count'.format(arm): count,
-                            'arm{}_iso_5p'.format(arm): float(ends[arm][0]), 'arm{}_iso_3p'.format(arm): float(ends[arm][1]),
-                            'arm{}_tied'.format(arm): tied})
+                found, count, tied = dominant(X[j, cols], product[cols])
+                at = cols[product[cols] == found][0] if found and not tied else None
+                ends[arm] = (float(start[at]), float(end[at])) if at is not None else (np.nan, np.nan)
+                row.update({'arm{}_mature'.format(arm): m, 'arm{}_total'.format(arm): float(totals[j, 2 * i + k]),
+                            'arm{}_product'.format(arm): found, 'arm{}_count'.format(arm): count,
+                            'arm{}_iso_5p'.format(arm): ends[arm][0], 'arm{}_iso_3p'.format(arm): ends[arm][1], 'arm{}_tied'.format(arm): tied})
             row['loop_offset'] = ends['5p'][1] + ends['3p'][0]
             row['base_offset'] = ends['5p'][0] + ends['3p'][1]
             rows.append(row)
     per = ('mature', 'total', 'product', 'count', 'iso_5p', 'iso_3p', 'tied')
-    columns = ([] if pooled else ['sample']) + ['hairpin'] + ['arm{}_{}'.format(arm, c) for arm in ARMS for c in per] + ['loop_offset', 'base_offset']
-    table = pd.DataFrame(rows, columns=columns)
-    if pooled:
-        table.insert(1, 'samples', mdata.n_obs)
-    return table.astype({c: float for c in ('loop_offset', 'base_offset')})
+    columns = (['sample'] if pooled is False else ['pool', 'samples']) + ['hairpin'] + \
+        ['arm{}_{}'.format(arm, c) for arm in ARMS for c in per] + ['loop_offset', 'base_offset']
+    return pd.DataFrame(rows, columns=columns).astype({c: float for c in ('loop_offset', 'base_offset')})
