@@ -170,7 +170,7 @@ The two small-RNA files run only for the changes they cover, by `paths:`:
 | `test-single-cell.yaml` | `build` | 3.11 | 9.7.1 (`singlecell/.tests/requirements.txt`) | `singlecell` dry run, singlecell pytest selection |
 | `test-single-cell.yaml` | `anndata-r-reader` | 3.12 | none | the filtered AnnData written with the scanpy image's versions, read in the `r-analysis` image of `docker.config` |
 | `test-small-rna.yml` | `build` | 3.11 | 9.7.1 | `smallrna` dry run, synthetic fastp 0.20.1 and cutadapt regressions, the small-RNA pytest selection, the DE entry's tests (`smallrna/analysis/.tests`), the benchmark's contract tests and its `benchmark_all` dry run |
-| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest, with the DE analysis's representation step; the R reader test and one DE engine test on an object in the `r-analysis` image of `docker.config` |
+| `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest, with the DE analysis's representation step; the R reader test, one DE engine test on an object and the engine's `isomir` and `usage` tests (`test_de_usage.py`) in the `r-analysis` image of `docker.config` |
 | `test-small-rna.yml` | `report-figures` | 3.12 | none | the report figures with the scanpy image's versions |
 | `test-small-rna-benchmark.yml` | `build` | 3.11 | 9.7.1 | every test in `smallrna/benchmark/.tests`, and the `benchmark_all` dry run on the test project |
 | `test-metagenome.yaml` | `bracken-database` | 3.11 | 9.7.1 | `metagenome/.tests`, `gcfdb/.tests` |

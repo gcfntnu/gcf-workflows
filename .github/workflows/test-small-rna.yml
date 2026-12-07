@@ -118,8 +118,8 @@ jobs:
       run: python -m pytest -q -rs -n auto smallrna/.tests/test_create_anndata.py smallrna/.tests/test_smallrna_mudata.py smallrna/.tests/test_smallrna_representations.py smallrna/analysis/.tests/test_representation.py smallrna/.tests/test_smallrna_knowledge.py
     - name: Read the MuData object in R, in the r-analysis image of docker.config, as mudata reads it (#604)
       run: ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" smallrna/.tests/test_smallrna_mudata_r.py
-    - name: Fit DE on a MuData object in R, in the r-analysis image, with a categorical and an escaped sample column (#564)
-      run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/de" "smallrna/analysis/.tests/test_de_engine.py::test_an_object_with_categorical_and_escaped_sample_columns_fits_their_text"
+    - name: Fit DE in R, in the r-analysis image, on a MuData object with a categorical and an escaped sample column (#564), and the isomir and usage types on its representations (#566)
+      run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs -n auto --basetemp="$RUNNER_TEMP/de" "smallrna/analysis/.tests/test_de_engine.py::test_an_object_with_categorical_and_escaped_sample_columns_fits_their_text" smallrna/analysis/.tests/test_de_usage.py
 
   report-figures:
     runs-on: ubuntu-latest

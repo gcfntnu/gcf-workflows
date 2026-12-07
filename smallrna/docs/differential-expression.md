@@ -35,7 +35,8 @@ Each is a key, with a project's as its default, in the interim folder as product
 | `usage_dir` | `<interim>/smallrna/analysis/usage` | the results of `usage` models, a folder per model |
 | `representation_dir` | `<interim>/smallrna/analysis/representations` | the representations the `isomir` and `usage` models read, `isomir.h5mu` and `canonical.h5mu`, each written once for every model that reads it |
 
-The three folders must differ (compared as normalized paths); the same folder twice stops the call.
+The three folders must differ, compared as the folders they resolve to (a link to one of them is that folder); the
+same folder twice stops the call.
 
 - **The route** is `quant.method` as production reads it: the project configuration, then the `GCF_SECRET` file,
   `main.config` and `smallrna/smallrna.config` (`unitas`), each name trimmed. Delivery takes one route; with several,
@@ -160,8 +161,10 @@ Both read a representation of the object ([analytical representations](analytica
 the rule `smallrna_representation` (`representation.py`) on the object's default layer, the rule the miRNA model's
 counts are under (`templated_tails` in the routes' objects). The representation records the object's MD5 and that
 layer (`uns['source']`); the engine stops unless they are the object's, the representation is the one the model's type
-and composition read, its samples are the object's in the object's order, and each component's parent is among its
-parents. Samples, design, `block` and contrasts are the miRNA model's.
+and composition read, its samples are the object's in the object's order, each component's parent is among its
+parents, its parents are the features the layer counts (`counted_in` `all`), and their totals are the object's counts
+in `X` (to 1e-6 plus 1e-9 relative, the validator's tolerance). Samples, design, `block` and contrasts are the miRNA
+model's.
 
 **`isomir`: isomiR abundance.** The features are the components of `isomir_usage`, each isomiR row of the default
 universe (`<read>|<miRNA>`).
@@ -183,9 +186,13 @@ universe (`<read>|<miRNA>`).
   correlation in `lmFit`), `contrasts.fit`, then `eBayes` with the prior variance trended on each row's mean binomial
   information, `log2(y (N - y) / max(N, 1) + 0.5)` (a sample without the parent's reads gives 0). The estimate is a
   log2 odds ratio: the change in a component's odds of being the parent's read form.
+  The correlation within blocks needs residual degrees of freedom both within and between blocks: a design that leaves
+  none of either (no subject repeated, or one subject per condition), or a correlation that is not finite (one repeated
+  subject among single samples), stops the job, naming the block.
 - **Filter:**
-  - `isomir`: the model's `filter` on the component counts, with the miRNA library sizes; a parent needs at least two
-    kept components;
+  - `isomir`: the model's `filter` on the component counts, with the miRNA library sizes, and reads in at least one
+    used sample (also with `filter: none`: a form seen only in samples left out is not one of the analysis); a parent
+    needs at least two kept components;
   - `canonical`: the model's `filter` on the parents' totals, and the parent's canonical and non-canonical counts must
     each be above 0 in at least one used sample.
 - **The parent's call** is fixed in advance: per contrast, Simes over the parent's tested components
@@ -196,6 +203,10 @@ universe (`<read>|<miRNA>`).
 - **Not testable** parents are listed, with no statistics: `not testable: one component kept` (`isomir`: one component
   passed the filter; `canonical`: the total passed, but one of the two components has no reads) and
   `not testable: no component kept` (`isomir`: none passed; `canonical`: the total did not pass).
+- **No tests:** with fewer than two components to fit (no parent testable, or one parent's canonical component), the
+  trended prior cannot be estimated. The job does not stop: `parents.tsv` lists every parent with its status and no
+  statistics (a parent that was testable has `not tested: fewer than two components to fit`), `components.tsv` holds its
+  header only, each volcano page says no tests ran, and the record says why.
 - **`lfc` above 0 stops:** limma's `treat()` takes only a logical trend, so TREAT with the trended prior is not
   implemented. `normalization` is not used: the denominator is the parent's total.
 - **Limitation (#565):** in high-variability material, such as plasma, at five or fewer samples per group the FDR can
@@ -224,14 +235,15 @@ Per `usage` model, in `<usage_dir>/<model>/` (in a project: `<interim>/smallrna/
 - `components.tsv`: every tested component of every contrast, sorted by p-value within a contrast: `contrast`,
   `component`, `parent`, `logFC` (the log2 odds ratio), `AveExpr` (the mean log2 odds), `t`, `P.Value`.
 - `parents.tsv`: every parent of the composition in every contrast, the tested first, sorted by p-value: `contrast`,
-  `parent`, `status` (`tested`, `not testable: one component kept`, `not testable: no component kept`),
+  `parent`, `status` (`tested`, `not testable: one component kept`, `not testable: no component kept`,
+  `not tested: fewer than two components to fit`),
   `components_tested`, `P.Value` (Simes), `adj.P.Val`, `significant`, `top_component` (the component with the smallest
   p-value) and `top_logFC`; `NA` for a parent not tested.
 - `volcano.pdf`: the components' log2 odds ratios against their p-values, the components of significant parents
   highlighted, a page per contrast.
 - `record.json`: as above, with the composition, the representation, and the counts of components and parents (in the
   representation, tested, not testable by reason, significant per contrast); the normalization factors are recorded
-  as not used.
+  as not used; and under `testing`, `tests_ran` and, when it ran none, `no_tests_because`.
 - `de.log`: the engine's messages.
 
 In `<representation_dir>`: `isomir.h5mu` and `canonical.h5mu` as the models need them, and `<composition>.log`.
@@ -247,7 +259,8 @@ A run limited to file times (`--rerun-triggers mtime`) reruns none of these: add
 
 ## Running the engine alone
 
-The engine takes the same arguments without Snakemake, every one as `--<key>=<value>`, and has no defaults:
+The engine takes the same arguments without Snakemake, every one as `--<key>=<value>`, and has no defaults: every key
+the entry's `de.defaults.yaml` supplies must be given, `--type` included (`--type=mirna` for a miRNA model).
 
 ```bash
 Rscript de.R --name=paired --object=exprs/unitas.h5mu \
@@ -279,14 +292,18 @@ It stops with a message on:
 - a reference level or contrast level without samples in the counts after `subset` and `exclude`;
 - a sample or feature that is in the object twice, or counts that are not finite numbers of 0 or more;
 - a design that cannot be estimated or leaves no residual degrees of freedom;
-- fewer than two features after filtering;
+- fewer than two features after filtering (`mirna`, `isomir`; a `usage` model runs no tests instead);
+- `usage` with a `block` whose correlation within blocks cannot be estimated (see the fit above);
 - a type the engine does not know, a `usage` model without `composition` (or another type with it), or files that do
   not fit the type: `--representation` without `isomir` or `usage`, `--parents` without `usage`, or either missing
   where needed;
 - `lfc` above 0 with `usage`;
 - a representation that is not the one the type and composition read, was built from another object (its source MD5)
-  or on another layer, holds other samples or another order than the object, or has a component whose parent is not
-  among its parents; and a representation that changed while the engine ran.
+  or on another layer, holds other samples or another order than the object, has a component whose parent is not
+  among its parents, or parents or parent totals that are not the object's; and a representation that changed while
+  the engine ran.
+
+`representation.py` stops on an output that is the object, by its path or through a link, before it reads anything.
 
 ## Tests
 
@@ -298,4 +315,5 @@ representations written in `representation.py`'s format. Both need mudata (`.dev
 `Rscript` with edgeR, limma, jsonlite, anndataR and rhdf5 (such as the `r-analysis` image's), and are skipped without
 them. `analysis/.tests/test_representation.py` runs `representation.py` on the synthetic object of
 `smallrna/.tests/test_smallrna_mudata.py` (`.dev/anndata`). CI runs the entry's tests, the representation step's test,
-and one engine test on an object with a categorical and an escaped sample column in the `anndata-regression` job.
+one engine test on an object with a categorical and an escaped sample column, and `test_de_usage.py` in the
+`anndata-regression` job, the engine in the `r-analysis` image.

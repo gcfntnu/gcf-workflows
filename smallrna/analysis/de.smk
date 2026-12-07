@@ -98,10 +98,11 @@ DE_OBJECT = de_setting('de_object', None if 'de_object' in config else join(DE_I
 DE_DIR = de_setting('de_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'de'))
 USAGE_DIR = de_setting('usage_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'usage'))
 REPR_DIR = de_setting('representation_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'representations'))
-# in one folder, the two rules' volcano.pdf and record.json of a model would be the same file
+# in one folder, the two rules' volcano.pdf and record.json of a model would be the same file: compared as the folders
+# they resolve to, so a link to another of them is the same folder
 de_folders = {}
 for key, folder in (('de_dir', DE_DIR), ('usage_dir', USAGE_DIR), ('representation_dir', REPR_DIR)):
-    de_folders.setdefault(os.path.normpath(os.path.abspath(folder)), []).append(key)
+    de_folders.setdefault(os.path.realpath(folder), []).append(key)
 for folder, keys in de_folders.items():
     if len(keys) > 1:
         raise ValueError('{} name the same folder, {}: give each its own'.format(' and '.join(keys), folder))

@@ -59,10 +59,12 @@ def simulate(design, changed=(), shift=2.0, seed=3):
     return out
 
 
-def write_usage(path, design, **simulation):
+def write_usage(path, design, edit=None, **simulation):
     """The miRNA tables of `design` (as test_de_engine.write_data writes them, for write_object) with the parents' totals
-    as their counts, the arms with zeros; returns the components {parent: components by samples}."""
+    as their counts, the arms with zeros; returns the components {parent: components by samples}, changed by `edit`
+    (a function of them) first."""
     components = simulate(design, **simulation)
+    components = edit(components) if edit else components
     path.mkdir(parents=True, exist_ok=True)
     with open(path / 'sample_info.tsv', 'w') as fh:
         fh.write('Sample_ID\tSample_Group\tsubject\tbatch\n' + ''.join('\t'.join(d) + '\n' for d in design))
@@ -78,14 +80,16 @@ def write_usage(path, design, **simulation):
     return components
 
 
-def write_representation(data, components, composition, path=None, order=None, without_parent=None, source=None):
+def write_representation(data, components, composition, path=None, order=None, without_parent=None, source=None, drop=None,
+                         more_reads=None):
     """The representation of composition `composition` of data's object (written first), as representation.py writes
     it: components (CSR; var parent and component) and parents (the totals; the parents' var of the object), obs copied
     from the object, uns with the name, universe and source (MD5 and layer). For the checks: the samples in `order`
-    (positions), a parent left out of mod['parents'], or `source` updating uns['source']."""
+    (positions), a parent left out of mod['parents'], `source` updating uns['source'], a parent left out of both
+    modalities (`drop`), or a parent whose total in the first sample has five reads more (`more_reads`)."""
     object_path = data / 'unitas.h5mu'
     mdata = mudata.read_h5mu(object_path)
-    parents = sorted(components)
+    parents = [p for p in sorted(components) if p != drop]
     rows, var = [], []
     for parent in parents:
         table = components[parent]
@@ -100,6 +104,8 @@ def write_representation(data, components, composition, path=None, order=None, w
     order = list(range(mdata.n_obs)) if order is None else order
     listed = [p for p in parents if p != without_parent]
     totals = np.array([components[p].sum(axis=0) for p in listed]).T[order]
+    if more_reads:
+        totals[0, listed.index(more_reads)] += 5
     obs = mdata.obs.iloc[order].copy()
     out = mudata.MuData({'components': ad.AnnData(X=sp.csr_matrix(np.array(rows).T[order]), obs=obs.copy(), var=component_var),
                          'parents': ad.AnnData(X=totals, obs=obs.copy(), var=mdata.mod['mirna'].var.loc[listed].copy())})
@@ -112,10 +118,10 @@ def write_representation(data, components, composition, path=None, order=None, w
     return path
 
 
-def setup(tmp_path, design=None, **simulation):
+def setup(tmp_path, design=None, edit=None, **simulation):
     """data with its object and both representations; returns (data, components)."""
     data = tmp_path / 'd'
-    components = write_usage(data, design or paired(), **simulation)
+    components = write_usage(data, design or paired(), edit=edit, **simulation)
     write_object(data)
     for composition in NAMES:
         write_representation(data, components, composition)
@@ -234,6 +240,53 @@ def test_the_denominator_is_the_parents_total_not_the_kept_components(tmp_path):
 
 
 @needs_r
+def test_a_component_without_reads_in_the_used_samples_is_not_kept_whatever_the_filter(tmp_path):
+    """mir-0 (two components) has its second form only in S01, which the model excludes: with --filter=none it still has
+    one component in the analysis, not two."""
+    def only_in_s01(components):
+        components['mir-0'][1, 1:] = 0
+        components['mir-0'][1, 0] = 40
+        return components
+    data, components = setup(tmp_path, edit=only_in_s01)
+    assert len(components['mir-0']) == 2  # the premise
+    code, err = run(data, filter='none', exclude='S01')
+    assert code == 0, err
+    status = {p['parent']: p['status'] for p in table(data / 'out' / 'parents.tsv')}
+    assert status['mir-0'] == 'not testable: one component kept'
+    assert status['mir-1'] == 'tested' and status['mir-canonical-only'] == 'not testable: one component kept'
+    assert not [c for c in table(data / 'out' / 'components.tsv') if c['parent'] == 'mir-0']
+
+
+@needs_r
+@pytest.mark.parametrize('tested', [0, 1])
+def test_a_usage_model_with_fewer_than_two_components_to_fit_runs_no_tests_and_lists_every_parent(tmp_path, tested):
+    """A canonical composition without non-canonical reads in any parent (or in one only, one component): every parent
+    is listed with its status and no statistics, the components table holds its header, and the record says why."""
+    def canonical_only(components):
+        return {p: c if p == 'mir-1' and tested else c[:1] for p, c in components.items()}
+    data, components = setup(tmp_path, edit=canonical_only)
+    code, err = run(data, composition='canonical')
+    assert code == 0, err
+    assert 'no tests ran' in err
+    parents = table(data / 'out' / 'parents.tsv')
+    assert sorted(p['parent'] for p in parents) == sorted(components)
+    for p in parents:
+        assert p['components_tested'] == '0' and {p[k] for k in ('P.Value', 'adj.P.Val', 'significant', 'top_component', 'top_logFC')} == {'NA'}
+    status = {p['parent']: p['status'] for p in parents}
+    assert status['mir-rare'] == 'not testable: no component kept' and status['mir-2'] == 'not testable: one component kept'
+    assert status['mir-1'] == ('not tested: fewer than two components to fit' if tested else 'not testable: one component kept')
+    with open(data / 'out' / 'components.tsv') as fh:
+        assert fh.read() == 'contrast\tcomponent\tparent\tlogFC\tAveExpr\tt\tP.Value\n'
+    assert (data / 'out' / 'volcano.pdf').read_bytes()[:4] == b'%PDF'
+    rec = record(data)
+    assert rec['testing']['tests_ran'] is False
+    assert rec['testing']['no_tests_because'] == (f"{tested} component{'' if tested else 's'} of {tested} parent{'' if tested else 's'} passed "
+                                                  "--filter=filterByExpr and the composition's rules; the fit needs at least two")
+    assert rec['features']['components_tested'] == rec['features']['parents_tested'] == 0
+    assert rec['features']['significant_parents'] == {'treated - control': 0}
+
+
+@needs_r
 @pytest.mark.parametrize('composition', ['isomir', 'canonical'])
 def test_a_planted_usage_change_is_the_top_parent_and_a_null_object_has_no_calls(tmp_path, composition):
     data, _ = setup(tmp_path / 'changed', changed={'mir-5'})
@@ -290,12 +343,39 @@ def test_usage_handles_block_as_the_mirna_model_does(tmp_path, design, block, ha
     rec = record(data)
     assert rec['design']['block_handling'] == handling
     assert (handling == 'duplicateCorrelation') == isinstance(rec['design']['consensus_correlation'], float)
+    assert rec['testing']['tests_ran'] is True and rec['testing']['no_tests_because'] is None
+
+
+def design_of(*samples):
+    """[(condition, subject), ...] as a design of samples S01, S02, ..."""
+    return [(f'S{i + 1:02d}', c, s, 'b1') for i, (c, s) in enumerate(samples)]
+
+
+@needs_r
+@pytest.mark.parametrize('design, leaves', [
+    # one repeated subject, the others once: one residual degree of freedom within blocks, and duplicateCorrelation gives NaN
+    (design_of(('control', 'p1'), ('control', 'p1'), ('control', 'p2'), ('control', 'p3'), ('treated', 'p4'), ('treated', 'p5')),
+     'leaves 1 residual degree of freedom within blocks and 3 between them'),
+    # one subject per condition: nothing between blocks (duplicateCorrelation gives 0)
+    (design_of(('control', 'p1'), ('control', 'p1'), ('control', 'p1'), ('treated', 'p2'), ('treated', 'p2'), ('treated', 'p2')),
+     'leaves 4 residual degrees of freedom within blocks and 0 between them'),
+    # no subject repeated: nothing within blocks (duplicateCorrelation gives 0)
+    (design_of(*[('control', f'p{i}') for i in range(3)], *[('treated', f'p{i}') for i in range(3, 6)]),
+     'leaves 0 residual degrees of freedom within blocks and 4 between them'),
+])
+def test_a_usage_block_whose_correlation_cannot_be_estimated_stops_naming_the_block(tmp_path, design, leaves):
+    data, _ = setup(tmp_path, design)
+    code, err = run(data, block='subject')
+    assert code == 1, err
+    assert '--block=subject: ' in err and leaves in err and 'leave --block out, or use more samples per block' in err, err
+    assert not (data / 'out').exists()
 
 
 # --- what stops ---------------------------------------------------------------------------------------------------
 
 @needs_r
 @pytest.mark.parametrize('model, message', [
+    ({'type': None}, 'missing --type'),  # the engine has no defaults: de.defaults.yaml gives the entry's
     ({'lfc': '0.5'}, "--lfc=0.5: TREAT is not implemented for usage models (limma's treat() takes no numeric trend for the prior); use --lfc=0"),
     ({'composition': None}, '--type=usage needs --composition (isomir or canonical)'),
     ({'composition': 'seed'}, '--composition=seed must be one of isomir, canonical'),
@@ -319,13 +399,16 @@ def test_the_engine_checks_the_types_and_their_files(tmp_path, model, message):
 
 
 @needs_r
-def test_a_representation_of_another_object_or_other_samples_stops(tmp_path):
+def test_a_representation_of_another_object_other_samples_or_other_totals_stops(tmp_path):
     data, components = setup(tmp_path)
     md5 = hashlib.md5((data / 'unitas.h5mu').read_bytes()).hexdigest()
     cases = [({'source': {'md5': '0' * 32}}, f'built from another object (MD5 {"0" * 32}) than {data}/unitas.h5mu (MD5 {md5}): build it again'),
              ({'order': list(range(len(paired())))[::-1]}, "its samples are not the object's, in the object's order"),
              ({'source': {'layer': 'canonical'}}, "built on layer canonical, not on the object's default layer templated_tails"),
-             ({'without_parent': 'mir-7'}, "components of parents that are not in mod['parents']: mir-7")]
+             ({'without_parent': 'mir-7'}, "components of parents that are not in mod['parents']: mir-7"),
+             # the right MD5 and layer, but not the object's parents or totals
+             ({'drop': 'mir-7'}, 'features layer templated_tails counts that are not parents: mir-7'),
+             ({'more_reads': 'mir-7'}, "parent totals that are not the object's counts in layer templated_tails: mir-7")]
     for i, (change, message) in enumerate(cases):
         path = write_representation(data, components, 'isomir', path=data / f'changed{i}.h5mu', **change)
         code, err = run(data, representation=path)

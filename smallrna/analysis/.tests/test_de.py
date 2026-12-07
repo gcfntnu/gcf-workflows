@@ -296,12 +296,18 @@ def test_named_folders_for_usage_and_representations(tmp_path):
     assert {'results/de/isomirs/results.tsv', 'results/usage/usage/parents.tsv', 'cache/representations/isomir.h5mu'} <= outputs
 
 
-@pytest.mark.parametrize('settings, message', [
-    ({'usage_dir': 'data/tmp/smallrna/analysis/de'}, 'de_dir and usage_dir name the same folder, '),
-    ({'de_dir': 'out', 'representation_dir': './out/'}, 'de_dir and representation_dir name the same folder, '),
-    ({'usage_dir': 'x/../shared', 'representation_dir': 'shared'}, 'usage_dir and representation_dir name the same folder, '),
+@pytest.mark.parametrize('settings, links, message', [
+    ({'usage_dir': 'data/tmp/smallrna/analysis/de'}, {}, 'de_dir and usage_dir name the same folder, '),
+    ({'de_dir': 'out', 'representation_dir': './out/'}, {}, 'de_dir and representation_dir name the same folder, '),
+    ({'usage_dir': 'x/../shared', 'representation_dir': 'shared'}, {}, 'usage_dir and representation_dir name the same folder, '),
+    # a link to another of the folders is that folder
+    ({'de_dir': 'results/de', 'usage_dir': 'alias'}, {'alias': 'results/de'}, 'de_dir and usage_dir name the same folder, '),
+    ({'de_dir': 'results/de', 'usage_dir': 'alias/de'}, {'alias': 'results'}, 'de_dir and usage_dir name the same folder, '),
 ])
-def test_the_output_folders_must_be_distinct(tmp_path, settings, message):
+def test_the_output_folders_must_be_distinct(tmp_path, settings, links, message):
+    for link, target in links.items():
+        (tmp_path / target).mkdir(parents=True, exist_ok=True)
+        (tmp_path / link).symlink_to(target, target_is_directory=True)
     code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings), 'de_all')
     assert code != 0 and message in output, output
     assert 'Job stats' not in output

@@ -70,3 +70,26 @@ def test_the_arguments_are_checked(written, tmp_path, args, message):
     code, err = run(*(defaults + args))
     assert code != 0 and message in err, err
     assert not (tmp_path / 'r.h5mu').exists()
+
+
+@pytest.mark.parametrize('alias', ['itself', 'a link to it', 'its name through a linked folder', 'a hard link'])
+def test_an_output_that_is_the_object_stops_before_anything_is_written(written, tmp_path, alias):
+    """The output would replace the object with its representation, whatever name it has."""
+    obj = tmp_path / 'data' / 'unitas.h5mu'
+    obj.parent.mkdir()
+    obj.write_bytes(written.read_bytes())
+    before = hashlib.md5(obj.read_bytes()).hexdigest()
+    if alias == 'itself':
+        output = obj
+    elif alias == 'a link to it':
+        output = tmp_path / 'r.h5mu'
+        output.symlink_to(obj)
+    elif alias == 'its name through a linked folder':
+        (tmp_path / 'linked').symlink_to(obj.parent, target_is_directory=True)
+        output = tmp_path / 'linked' / 'unitas.h5mu'
+    else:
+        output = tmp_path / 'r.h5mu'
+        output.hardlink_to(obj)
+    code, err = run(f'--object={obj}', '--composition=isomir', f'--output={output}')
+    assert code != 0 and f'representation.py: --output={output} is the object {obj}: name another file' in err, err
+    assert hashlib.md5(obj.read_bytes()).hexdigest() == before

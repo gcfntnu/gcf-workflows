@@ -38,6 +38,10 @@ def main(argv=None):
     args = parser.parse_args(argv)
     if not os.path.isfile(args.object):
         sys.exit('representation.py: {}: no such file'.format(args.object))
+    # the output would replace the object: the same path, or another name of the same file (a link)
+    if os.path.realpath(args.output) == os.path.realpath(args.object) or (
+            os.path.exists(args.output) and os.path.samefile(args.output, args.object)):
+        sys.exit('representation.py: --output={} is the object {}: name another file'.format(args.output, args.object))
     # read once, by content: written only if the object is still the one read
     source = md5(args.object)
     mdata = mudata.read_h5mu(args.object)
