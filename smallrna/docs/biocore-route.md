@@ -50,6 +50,14 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
    If none is, the tRNA rule applies: a best-scoring record on a tRNA feature with at most 1 mismatch, after setting
    aside those in the last 3 bases of a read ending in CCA.
    The read's form (`templated`, `tails`, `trna`) is the test it passed.
+   When none of the best-scoring records passes, the read's best-scoring tail records whose read fits a miRBase arm's
+   mature (step 2's fit, the tail set aside) are its usable records (#678). So a miRNA read with a non-templated tail
+   keeps its arm when its best record lies elsewhere with a mismatch outside the tail. A record that only touches an
+   arm, or overlaps it with its tail alone, takes no part.
+   Only arms take part: non-templated 3' additions are a miRNA feature, and for other reads a mismatch outside the
+   tail is more often a sequencing error at the read's own locus.
+   A read whose best records pass a test is judged on them alone: a genome-templated record still outranks a tail
+   record.
 2. **miRNA first.** A read with a usable record on a miRBase arm is a miRNA read, and nothing else. Its candidates
    are the arms' mature accessions, narrowed to the matures the read fits (#677).
    A read fits a mature when it starts, and its templated part ends, within 3 bases of the mature's ends at one of
