@@ -29,7 +29,7 @@ DE_REPRESENTATION_SCRIPT = join(DE_HERE, 'scripts', 'representation.py')
 # representation.py and the modules it imports from the repository, directly or not (production's, read only; test_de.py
 # checks the list)
 DE_REPRESENTATION_FILES = [DE_REPRESENTATION_SCRIPT] + [join(DE_HERE, '..', 'rules', 'quant', 'scripts', name) for name in
-                                                        ('smallrna_representations.py', 'mirgff3.py', 'smallrna_mudata.py', 'rna_classes.py')]
+                                                        ('smallrna_representations.py', 'mirgff3.py', 'smallrna_mudata.py', 'rna_classes.py', 'rna_families.py')]
 
 
 def de_digest(paths):
