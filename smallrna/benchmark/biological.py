@@ -52,6 +52,12 @@ def collapse(common, id_to_seq):
     the groups of more than one. Methods credit the reads of identical sequences to different members (miRge3 to its
     merge group's first name, UNITAS and mirflowz to one or the other or both: hsa-miR-199a-3p and hsa-miR-199b-3p), so
     comparing methods needs one accession per sequence."""
+    alias, groups = aliases(id_to_seq)
+    return [(m, s, n, alias.get(i, i), c) for m, s, n, i, c in common], groups
+
+
+def aliases(id_to_seq):
+    """({accession: the first (sorted) accession of its mature sequence}, the sorted groups of more than one)."""
     by_seq = collections.defaultdict(list)
     for accession, seq in id_to_seq.items():
         by_seq[seq].append(accession)
@@ -61,7 +67,7 @@ def collapse(common, id_to_seq):
         if len(accessions) > 1:
             groups.append(accessions)
         alias.update((a, accessions[0]) for a in accessions)
-    return [(m, s, n, alias.get(i, i), c) for m, s, n, i, c in common], sorted(groups)
+    return alias, sorted(groups)
 
 
 def unplaced(common, methods, samples, top=10):

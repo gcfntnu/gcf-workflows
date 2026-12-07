@@ -124,11 +124,16 @@ def export_features(method, quant_dir):
     `mirbase_accession`; arm features have none."""
     path = route_dir(quant_dir, method) / 'export' / 'mir_features.tsv'
     with open(path, newline='') as fh:
-        reader = csv.DictReader(fh, delimiter='\t')
-        missing = {'mirna_id', 'kind', 'mirbase_accession'} - set(reader.fieldnames or ())
-        if missing:
-            raise ValueError('{}: no {} column'.format(path, ', '.join(sorted(missing))))
-        return {row['mirna_id']: row['mirbase_accession'] if row['kind'] == 'mature' else '' for row in reader}
+        return features_accessions(fh, path)
+
+
+def features_accessions(lines, path):
+    """export_features from mir_features.tsv's lines (an open file or the text's lines); `path` names it in errors."""
+    reader = csv.DictReader(lines, delimiter='\t')
+    missing = {'mirna_id', 'kind', 'mirbase_accession'} - set(reader.fieldnames or ())
+    if missing:
+        raise ValueError('{}: no {} column'.format(path, ', '.join(sorted(missing))))
+    return {row['mirna_id']: row['mirbase_accession'] if row['kind'] == 'mature' else '' for row in reader}
 
 
 def exported(method, quant_dir):

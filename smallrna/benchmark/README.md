@@ -249,6 +249,62 @@ analysis.
    called, the report adds its range), `<test>_null_any` (the share of splits with a call) and `<test>_null_p05` (the
    share of tested p-values of at most 0.05, 5% when they are uniform); the report also lists the miRNAs called in the
    most splits. Their spread over the splits is their uncertainty, so the sample bootstrap leaves them out.
+
+   **Differential isomiR usage** (#567, usage.py, usage.smk): for a declaration with `synthetic.usage`
+   (`synthetic_hsa_genome_usage`, which runs the official routes, `unitas` and `biocore`), the DE analysis's usage
+   model (#566, [differential expression](../docs/differential-expression.md)) on each route's object, scored against
+   `usage.tsv`. The truth unit is the miRNA, the parent of a composition: a parent is called when de.R's parent-level
+   call is significant (Simes over its tested components, BH over the parents, below 0.05); which component moved is
+   not scored. `prepare` writes each sample's group to the sample table (`Sample_Group`: a mixed sample's group, `probe`
+   for the probe samples), so the routes' objects carry it; a declaration without `usage` gets the sample table as
+   before. With `usage`, the group names of `synthetic.groups` must be text: quote one YAML would read as a number or a
+   boolean (`'1'`, `'yes'`); `prepare` stops on it. `evaluate` writes the step's inputs to `benchmark/usage/`: `model.tsv` (the analysis defaults of
+   `smallrna/analysis/de.defaults.yaml`, `type=usage`, `condition=Sample_Group` with the first group as `ref_level`, and
+   `subset=Sample_Group != "probe"`), `rows.tsv` (each row, its object and a route's `export/mir_features.tsv`) and
+   `truth/classes.tsv` (each mixed sample's true reads by miRNA and read class, an edited read counted as canonical).
+   `usage.smk` then writes, per row, `benchmark/usage/<row>/groups.tsv`, the samples' `Sample_Group` in the object as
+   the fits read it (`usage_groups.py`), and runs, per row and composition (`isomir`, `canonical`), the analysis entry's
+   scripts in its images (`representation.py` in `scanpy`, `de.R --type=usage` in `r-analysis`) into
+   `benchmark/usage/<row>/<composition>/`, and `evaluate --usage` scores them:
+
+   ```bash
+   python smallrna/benchmark/benchmark.py evaluate --project <project>
+   snakemake -s smallrna/benchmark/usage.smk -d <project> --use-apptainer --cores 4
+   python smallrna/benchmark/benchmark.py evaluate --project <project> --usage
+   ```
+
+   Run `usage.smk` with the same container settings as the project's `quant_all`. Each of its jobs writes an MD5
+   record of the code it ran, the files it read and the files it wrote; `evaluate --usage` stops before writing anything
+   unless those records and de.R's `record.json` match the current model, objects, accession tables
+   (`mir_features.tsv`), representation code and `de.R`, as `--de` does, naming the `usage.smk` rules to force
+   (`--forcerun`, which reruns the fits downstream too) and the targets; and unless each fit used every mixed sample,
+   with its group in `samples.tsv`, and no probe sample (add `--de` too when the project's DE is scored: each evaluate
+   writes `metrics.tsv` anew). The rows are the
+   official routes the evaluation scores and `truth`: the same test on the true reads of each class (`usage_truth.py`
+   writes the truth's object and representations, the miRNA's true total as N), what the method allows on these
+   samples. Per row and composition, `metrics.tsv` holds `usage.<composition>.<metric>`, without intervals:
+   - `tested`; `not_tested`, truth miRNAs without a parent in the route's object (listed in the report); and, by
+     de.R's status, `one_component`, `no_component` and `no_fit` (testable, but the model had fewer than two
+     components to fit);
+   - `null_p05`, the share of the tested miRNAs with unchanged usage (`neither` and `abundance`) with a p-value below
+     0.05 (5% when the test is calibrated), and `null_p05_abundance`, of `abundance` alone (an abundance change leaking
+     into usage);
+   - `calls`, `false_calls` (calls with unchanged usage) and `fdr`, their share of the calls, at BH 0.05;
+   - `power`, the share of `usage` and `both` miRNAs called (one not tested is not called), overall and per declared
+     |log odds ratio| (`power_lo<x>`, the value as Python writes the float: `power_lo0.7`, `power_lo1.0`);
+   - `outside_tested`, `outside_called`: a route's parents that are no truth miRNA (another miRNA, an arm, a probe
+     sample's carrier, an extra site miRNA of `edited`, which has no designed change but is not in `usage.tsv`), apart
+     from the scores, so a call on one is in no `fdr`;
+   - `same_sequence_tested`, `same_sequence_called`: a truth miRNA's other parents, where a route counts the matures of
+     one sequence apart (biocore 2.0 shares their reads), also apart.
+
+   A route's parent counts the truth miRNA of its miRBase accession (`mir_features.tsv`), identical sequences collapsed
+   as the evaluation does; of several parents of one truth miRNA, the one with the truth's accession (the sequence's
+   first) is scored, whatever its status. `benchmark/usage_scores.tsv` has every truth miRNA and parent per row and
+   composition, published with `metrics.tsv` and `report.md` and listed in `evaluation.json` (an evaluation without
+   `--usage` removes it); the report gives each `parents.tsv`'s SHA-256. The look-alike reads rise with the nuisance factor, which correlates with
+   the group: a route that counts look-alikes as a miRNA's isomiRs can show usage changes the design did not make,
+   which score as false calls.
 5. **Summary.** `benchmark.py summary` reads several evaluated projects and writes one overview, a Markdown file or a
    single self-contained HTML file (no external resources), by the output's extension:
 
@@ -523,8 +579,9 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   four categories: neither change, abundance only, usage only, both. `fraction` and `log_odds` are required, and the
   values are checked when the declaration loads; a precision above 1e300, or one that gives a class of either group a
   Dirichlet concentration below the smallest normal float, and a change that leaves a class without a positive share
-  stop `prepare` before any share is drawn. `usage.tsv` is a name the benchmark writes only with `usage`, so an input
-  list of a declaration with `usage` may not take it.
+  stop `prepare` before any share is drawn. `usage.tsv` and `usage` (the usage step's folder) are names the benchmark
+  writes only with `usage`, so an input list of a declaration with `usage` may not take them; `usage_scores.tsv`, an
+  evaluation file every evaluation publishes or removes, is reserved in every declaration, as the other evaluation files.
   The design, the precisions (z_i, drawn for every miRNA whatever `alpha_sd_log`) and the per-sample shares draw from
   three streams of their own, so a scenario that changes `alpha` or `alpha_sd_log` keeps the usage design, and with
   `usage` the miRNAs, abundances, fold changes, counts (each miRNA's total in each mixed sample), isomiR reads, random
@@ -532,7 +589,8 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   and every sample but the mixed ones are as without it; the drawn truth miRNAs' class splits in the mixed samples
   change, and with them their reads' errors, qualities and UMIs, the random reads' qualities and UMIs, and which
   canonical reads of site miRNAs are edited. Without `usage` the draw is the one before #567. The truth is
-  `usage.tsv`; scoring the DE module's usage models on it follows with #566 and #567's second part.
+  `usage.tsv`; the usage step (Steps, Differential isomiR usage) scores the DE module's usage models (#566) on it.
+  With `usage`, each group name is a `Sample_Group` value: letters, digits, `.`, `_` or `-`, and not `probe`.
 - **Sequencing errors:** substitutions at 0.1% per base and 2% at the first base, with binned NextSeq qualities, low on
   the substituted bases; a few random reads.
 - **Probe samples:** one canonical carrier set of miRNAs outside the truth, plus one read class of truth miRNAs (each
@@ -618,7 +676,7 @@ genome-wide synthetic set has three, with the same seed, data folder, decoys and
 - `synthetic_hsa_genome_usage` (#567): the base set's abundance design with differential usage (`synthetic.usage`):
   15% of the miRNAs change one class's odds by a log odds ratio of 0.7, 1.1 or 1.6 (about 2-, 3- and 5-fold) either
   way, and every miRNA's shares vary between samples with a precision of its own (median 300, log SD 1.0); `usage.tsv`
-  has the truth.
+  has the truth. It runs the official routes only (`methods: [unitas, biocore]`), whose objects the usage step tests.
 
 `prepare` writes:
 - the reads;

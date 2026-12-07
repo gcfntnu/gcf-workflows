@@ -4043,8 +4043,13 @@ def test_mirflowz_annotation_is_the_one_the_project_run_recorded(tmp_path):
 # Every route on every dataset, and a state for each declared route (#448)
 
 def test_every_declaration_lists_every_route():
+    """...but the usage scenario (#567), whose step tests the official routes' objects: its base declares every route."""
     for path in sorted((BENCH / 'datasets').glob('*.yaml')):
-        assert sorted(benchmark.load_dataset(path)['methods']) == sorted(adapters.ADAPTERS), path.name
+        spec = benchmark.load_dataset(path)
+        if 'usage' in spec.get('synthetic', {}):
+            assert spec['methods'] == list(adapters.EXPORTED), path.name
+        else:
+            assert sorted(spec['methods']) == sorted(adapters.ADAPTERS), path.name
 
 
 def test_gse317995_is_declared_in_full_and_per_group_takes_the_quick_run(tmp_path):

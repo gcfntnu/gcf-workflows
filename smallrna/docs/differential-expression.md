@@ -212,6 +212,9 @@ universe (`<read>|<miRNA>`).
 - **Limitation (#565):** in high-variability material, such as plasma, at five or fewer samples per group the FDR can
   run modestly above nominal (about 0.08 at 0.05 under stress settings); at three or fewer per group in such
   material, expect almost no calls.
+- **Benchmark (#567):** the small-RNA benchmark runs this model on the official routes' objects of a synthetic set
+  with designed usage changes and scores the parent calls against the truth
+  ([benchmark README](../benchmark/README.md), Differential isomiR usage).
 
 ## Outputs
 

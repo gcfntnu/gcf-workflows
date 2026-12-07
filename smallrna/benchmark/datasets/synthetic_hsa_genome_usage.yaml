@@ -5,6 +5,8 @@
 # class splits, and with them their miRNA reads' errors and qualities, follow the usage design.
 extends: synthetic_hsa_genome.yaml
 name: synthetic_hsa_genome_usage
+methods: [unitas, biocore]  # the official routes: the usage step tests their objects (usage.smk, #567); prepare writes the
+                            # samples' groups (Sample_Group) into the sample table, so the objects carry them
 synthetic:
   usage:                    # synthetic_genome.Usage
     fraction: 0.15          # of the truth miRNAs: one class (not the largest) changes its odds in the second group
