@@ -45,7 +45,7 @@ import scipy.sparse as sp
 import mirgff3
 from rna_families import FAMILIES, FAMILY_NAMES, family  # noqa: F401 (the routes' copy too, #666)
 
-CONTRACT_VERSION = '1'  # 1: the lengths modality (#666)
+CONTRACT_VERSION = '2'  # 1: the lengths modality (#666); 2: the matures' reference geometry in mod['mirna'].var (#704)
 # Every object has these modalities in this order; `trf` follows them when the route has tRNA fragments, then `spikein`
 # when the project lists spike-ins (#574), then `lengths` when the writer is given the reads by length (#666).
 MODALITIES = ('mirna', 'isomir', 'classes', 'ncrna')
@@ -53,6 +53,11 @@ OPTIONAL_MODALITIES = ('trf', 'spikein', 'lengths')
 MIRNA_COLUMNS = {'name': str, 'kind': str, 'accession': str, 'mirbase_name': str, 'mirbase_accession': str, 'sequence': str,
                  'hairpins': str, 'mirbase_hairpins': str, 'hairpin_accessions': str, 'arm': str, 'same_sequence': str,
                  'counted_in': str}
+# The matures' reference geometry (#704), which the writer computes from uns['hairpins'], uns['mirna_loci'] and the
+# placement window (reference_geometry()): text, empty for an arm feature; a list follows var['hairpins'], comma-separated.
+GEOMETRY_COLUMNS = ('hairpin_offsets', 'hairpin_after', 'identity', 'shares_with')
+IDENTIFIABLE = 'identifiable'
+IDENTITY_REASONS = ('no locus', 'several loci', 'shares a mature core')
 MIMAT = re.compile(r'MIMAT\d{7}')
 MI = re.compile(r'MI\d{7}')
 # Where a miRNA feature can have counts: `all` layers; only `all_forms` (an arm feature: its reads have no placement);
@@ -192,6 +197,104 @@ def read_mirna_loci(path):
         return table.astype({c: 'int64' for c in mirgff3.MIRNA_LOCI_INTEGERS})
     except ValueError:
         fail('{}: {} must be integers'.format(path, ', '.join(mirgff3.MIRNA_LOCI_INTEGERS)))
+
+
+def anchor(mature, hairpin):
+    """(offset, after) of the first copy of `mature` in `hairpin`, where mirgff3.place() anchors a read: its 0-based start
+    and the number of hairpin bases after it; None when the hairpin does not hold the mature."""
+    at = hairpin.find(mature)
+    return None if at < 0 else (at, len(hairpin) - at - len(mature))
+
+
+def core_holders(var, hairpins, max_offset):
+    """{mature feature of `var`: the hairpins of `hairpins` (uns['hairpins']) other than its own that hold its core or
+    list a feature of its sequence}, sorted. A mature's core is its sequence without the first and last `max_offset`
+    bases: every placed templated read of the mature holds it, so each of these hairpins can give the mature's reads,
+    whichever hairpin the route names. This includes a hairpin that holds the core but not the whole mature (a paralog
+    whose copy differs at an end, #701)."""
+    names, sequences = hairpins['hairpin'].astype(str).tolist(), hairpins['sequence'].astype(str).tolist()
+    matures = var.loc[var['kind'].astype(str) == 'mature', ['sequence', 'hairpins']].astype(str)
+    own = {name: {h for h in on.split(',') if h} for name, on in zip(matures.index, matures['hairpins'])}
+    listed = {}
+    for name, sequence in zip(matures.index, matures['sequence']):
+        listed.setdefault(sequence, set()).update(own[name])
+    holding = {}
+    for sequence, on in listed.items():
+        core = sequence[max_offset:len(sequence) - max_offset] if len(sequence) > 2 * max_offset else sequence
+        holding[sequence] = on | {h for h, hairpin in zip(names, sequences) if core in hairpin}
+    return {name: sorted(holding[sequence] - own[name]) for name, sequence in zip(matures.index, matures['sequence'])}
+
+
+def hairpin_identity(var, hairpins, loci):
+    """Whether the object ties each hairpin's reads to one locus, from its columns: a row per hairpin of `hairpins` (the
+    names of uns['hairpins'], in order) with `loci` (its distinct genome loci in `loci`, uns['mirna_loci']), `matures`
+    (the mature features on it), `shares_with` (the other hairpins that, by var['hairpins'] and var['shares_with'], can
+    give the reads of a mature that it can give), `identifiable`, and `reason` (IDENTITY_REASONS that apply,
+    comma-separated; empty when identifiable).
+
+    Identifiable is relative to the reference the object represents: its hairpins and their annotated loci. It does not
+    establish a unique genomic or molecular origin: identical or similar sequence elsewhere in the genome (#693),
+    unannotated loci and reads of other origin that the route counts as the mature are not seen here."""
+    names = [str(h) for h in hairpins]
+    matures = var.loc[var['kind'].astype(str) == 'mature', ['hairpins', 'shares_with']].astype(str)
+    shares, on = {h: set() for h in names}, {h: [] for h in names}
+    for name, own, others in zip(matures.index, matures['hairpins'], matures['shares_with']):
+        own = [h for h in own.split(',') if h]
+        holding = set(own) | {h for h in others.split(',') if h}
+        for h in own:
+            if h in on:
+                on[h].append(str(name))
+        for h in holding & set(shares):
+            shares[h] |= holding - {h}
+    count = loci[['hairpin', 'chromosome', 'hairpin_start', 'hairpin_end', 'strand']].astype(str).drop_duplicates().groupby('hairpin').size()
+    rows = []
+    for h in names:
+        n = int(count.get(h, 0))
+        reasons = [r for r, broken in zip(IDENTITY_REASONS, (n == 0, n > 1, bool(shares[h]))) if broken]
+        rows.append((h, n, ','.join(sorted(on[h])), ','.join(sorted(shares[h])), not reasons, ', '.join(reasons)))
+    table = pd.DataFrame(rows, columns=['hairpin', 'loci', 'matures', 'shares_with', 'identifiable', 'reason'])
+    return table.astype({'loci': 'int64', 'identifiable': bool})
+
+
+def mature_identity(var, table):
+    """{mature feature: var['identity']} from a hairpin_identity() `table`: IDENTIFIABLE where each of its hairpins is,
+    else the reasons of its hairpins, in IDENTITY_REASONS' order, joined by '; '."""
+    reasons = {h: set(r.split(', ')) - {''} for h, r in zip(table['hairpin'], table['reason'])}
+    out = {}
+    for name, kind, on in zip(var.index, var['kind'].astype(str), var['hairpins'].astype(str)):
+        if kind == 'mature':
+            found = set().union(*(reasons.get(h, set()) for h in on.split(',') if h))
+            out[name] = '; '.join(r for r in IDENTITY_REASONS if r in found) or IDENTIFIABLE
+    return out
+
+
+def reference_geometry(var, hairpins, loci, max_offset):
+    """mod['mirna'].var's GEOMETRY_COLUMNS for the features `var` (#704). For a mature: on each hairpin of
+    var['hairpins'] (their sequences in `hairpins`, uns['hairpins']) its first copy's offset and the hairpin bases after
+    it (anchor()); `shares_with`, the other hairpins that can give its reads (core_holders()); and with genome loci
+    (`loci`, uns['mirna_loci']; None without) `identity`, whether each of its hairpins is identifiable
+    (hairpin_identity(), mature_identity()). Empty for an arm feature, and identity without loci. Raises ValueError for
+    a mature that a hairpin of it does not hold."""
+    sequence = dict(zip(hairpins['hairpin'].astype(str), hairpins['sequence'].astype(str)))
+    holders = core_holders(var, hairpins, max_offset)
+    out = pd.DataFrame('', columns=list(GEOMETRY_COLUMNS), index=var.index)
+    outside = []
+    for name, kind, mature, on in zip(var.index, var['kind'].astype(str), var['sequence'].astype(str), var['hairpins'].astype(str)):
+        if kind != 'mature':
+            continue
+        anchors = [anchor(mature, sequence.get(h, '')) for h in on.split(',') if h]
+        if None in anchors:
+            outside.append(name)
+            continue
+        out.loc[name, ['hairpin_offsets', 'hairpin_after', 'shares_with']] = [
+            ','.join(str(a) for a, _ in anchors), ','.join(str(b) for _, b in anchors), ','.join(holders[name])]
+    if outside:
+        raise ValueError('matures whose sequence is not in each of their hairpins: {}'.format(outside[:5]))
+    if loci is not None:
+        table = hairpin_identity(var.assign(shares_with=out['shares_with']), hairpins['hairpin'], loci)
+        identity = mature_identity(var, table)
+        out['identity'] = [identity.get(name, '') for name in var.index]
+    return out
 
 
 def read_low_complexity(matures, reads, mvar, samples):
@@ -534,6 +637,12 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
         header, samples, rows = mirgff3.read(gff)
     except ValueError as error:  # names the file and line
         fail(str(error))
+    # The window the reads were placed in (the mirGFF3 header's record): it bounds the offsets and tails a placed row can
+    # have, and decides which reads are beyond_limits, so an analysis of the variant fields needs it.
+    try:
+        window = mirgff3.window(header)
+    except ValueError as error:
+        fail('{}: {}'.format(gff, error))
     if not samples:
         fail('{}: no samples'.format(gff))
     obs = sample_obs(sample_info, samples)
@@ -564,10 +673,17 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
     if loci is not None:
         isomir.uns['loci'] = read_loci(loci)
     layers = layer_sums(isomir, mvar.index)
+    hairpin_table = read_hairpins(hairpins)
+    loci_table = read_mirna_loci(mirna_loci) if mirna_loci is not None else None
+    try:
+        geometry = reference_geometry(mvar, hairpin_table, loci_table, window['max_offset'])
+    except ValueError as error:
+        fail('{}: {}'.format(hairpins, error))
+    mvar = pd.concat([mvar[list(MIRNA_COLUMNS)], geometry, mvar.drop(columns=list(MIRNA_COLUMNS))], axis=1)
     mirna = ad.AnnData(X=layers[mirgff3.DEFAULT_LAYER].copy(), obs=obs.copy(), var=mvar, layers=layers)
-    mirna.uns['hairpins'] = read_hairpins(hairpins)
-    if mirna_loci is not None:
-        mirna.uns['mirna_loci'] = read_mirna_loci(mirna_loci)
+    mirna.uns['hairpins'] = hairpin_table
+    if loci_table is not None:
+        mirna.uns['mirna_loci'] = loci_table
     if low_complexity:
         mirna.uns[LOW_COMPLEXITY] = removed
     mods = {'mirna': mirna, 'isomir': isomir, 'classes': ad.AnnData(X=cx, obs=obs.copy(), var=cvar),
@@ -600,12 +716,7 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
         mdata.uns['reference'].update(zip(('genome_assembly', 'gene_annotation'), genome))
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
-    # The window the reads were placed in (the mirGFF3 header's record): it bounds the offsets and tails a placed row can
-    # have, and decides which reads are beyond_limits, so an analysis of the variant fields needs it.
-    try:
-        mdata.uns['placement_window'] = mirgff3.window(header)
-    except ValueError as error:
-        fail('{}: {}'.format(gff, error))
+    mdata.uns['placement_window'] = window
     if names:
         mdata.uns['obs_column_names'] = names
     return mdata
@@ -950,6 +1061,63 @@ def hairpin_errors(mirna, isomir, database):
     return errors
 
 
+def geometry_errors(mirna):
+    """mod['mirna'].var's GEOMETRY_COLUMNS (#704): text; empty for an arm feature. For a mature: hairpin_offsets and
+    hairpin_after those of anchor() on each hairpin of var['hairpins'] in uns['hairpins'], in that order; shares_with
+    other hairpins of uns['hairpins'], the same with var['hairpins'] for every feature of one sequence; and `identity`
+    what mature_identity() gives from hairpin_identity() of these columns and uns['mirna_loci'], empty without that
+    table. Which hairpins hold a mature's core (core_holders()) is not recomputed here: the writer finds them, and the
+    tests check it."""
+    var = mirna.var
+    absent = [c for c in GEOMETRY_COLUMNS if c not in var.columns]
+    if absent:
+        return ['mirna: var lacks {}'.format(absent)]
+    if not all(isinstance(v, str) for v in var[list(GEOMETRY_COLUMNS)].astype(object).to_numpy().ravel()):
+        return ["mirna: var's {} must be text".format(', '.join(GEOMETRY_COLUMNS))]
+    table = mirna.uns.get('hairpins')
+    if not isinstance(table, pd.DataFrame) or [c for c in mirgff3.HAIRPIN_COLUMNS if c not in table.columns]:
+        return []  # reported by hairpin_errors()
+    sequence = dict(zip(table['hairpin'].astype(str), table['sequence'].astype(str)))
+    items = lambda s: s.split(',') if s else []  # noqa: E731
+    columns = var[['kind', 'sequence', 'hairpins'] + list(GEOMETRY_COLUMNS)].astype(str)
+    arms, anchors, shares, holding = [], [], [], {}
+    for name, row in zip(columns.index, columns.itertuples(index=False)):
+        if row.kind != 'mature':
+            if row.hairpin_offsets or row.hairpin_after or row.identity or row.shares_with:
+                arms.append(name)
+            continue
+        on, others = items(row.hairpins), items(row.shares_with)
+        if all(h in sequence for h in on):
+            expected = [anchor(row.sequence, sequence[h]) for h in on]
+            if None in expected or row.hairpin_offsets != ','.join(str(a) for a, _ in expected) or \
+                    row.hairpin_after != ','.join(str(b) for _, b in expected):
+                anchors.append(name)
+        if any(h not in sequence for h in others) or set(others) & set(on) or len(set(others)) < len(others) or \
+                holding.setdefault(row.sequence, set(on) | set(others)) != set(on) | set(others):
+            shares.append(name)
+    errors = []
+    if arms:
+        errors.append("mirna: arm features with reference geometry in var (it is the matures'): {}".format(arms[:5]))
+    if anchors:
+        errors.append("mirna: var['hairpin_offsets'] and var['hairpin_after'] must give each mature's first copy in each of its "
+                      "hairpins in uns['hairpins']: {}".format(anchors[:5]))
+    if shares:
+        errors.append("mirna: var['shares_with'] must name other hairpins of uns['hairpins'] than the mature's own, once each, the "
+                      "same with var['hairpins'] for each feature of a sequence: {}".format(shares[:5]))
+    loci = mirna.uns.get('mirna_loci')
+    if loci is None:
+        expected = {}
+    elif isinstance(loci, pd.DataFrame) and not [c for c in mirgff3.MIRNA_LOCI_COLUMNS if c not in loci.columns] and not errors:
+        expected = mature_identity(var, hairpin_identity(var, table['hairpin'], loci))
+    else:
+        return errors  # identity needs a well-formed loci table (mirna_loci_errors()) and shares_with
+    wrong = [n for n, kind, value in zip(columns.index, columns['kind'], columns['identity']) if kind == 'mature' and value != expected.get(n, '')]
+    if wrong:
+        errors.append("mirna: var['identity'] must be {} or the reasons its hairpins are not ({}) by uns['mirna_loci'] and "
+                      "var['shares_with'], and empty without uns['mirna_loci']: {}".format(IDENTIFIABLE, ', '.join(IDENTITY_REASONS), wrong[:5]))
+    return errors
+
+
 def mirna_loci_errors(mirna, reference):
     """mod['mirna'].uns['mirna_loci'], present exactly for a miRBase reference, with the genome assembly and gene
     annotation in uns['reference']: a table of mirgff3.MIRNA_LOCI_COLUMNS, the positions int64 and the rest text; a row
@@ -1106,6 +1274,7 @@ def check(mdata):
     errors += loci_errors(isomir, mirna.var_names)
     errors += hairpin_errors(mirna, isomir, mdata.uns.get('reference', {}).get('mirna_database'))
     errors += mirna_loci_errors(mirna, mdata.uns.get('reference', {}))
+    errors += geometry_errors(mirna)
     if ((var['weight'] <= 0) | (var['weight'] > 1 + 1e-12)).any():
         errors.append("isomir: var['weight'] must be in (0, 1]")
     per_read = var.groupby('read', sort=False)
@@ -1180,9 +1349,10 @@ def delivered_mir_counts(mdata):
 
 
 def delivered_mir_features(mdata):
-    """mir_features.tsv: mod['mirna'].var, every feature; `low_complexity` last where the object has it (#559)."""
+    """mir_features.tsv: mod['mirna'].var, every feature, with the matures' reference geometry (#704); `low_complexity`
+    last where the object has it (#559)."""
     var = mdata.mod['mirna'].var
-    var = var[list(MIRNA_COLUMNS) + [c for c in (LOW_COMPLEXITY,) if c in var.columns]].copy()
+    var = var[list(MIRNA_COLUMNS) + list(GEOMETRY_COLUMNS) + [c for c in (LOW_COMPLEXITY,) if c in var.columns]].copy()
     var.index.name = 'mirna_id'
     return var
 

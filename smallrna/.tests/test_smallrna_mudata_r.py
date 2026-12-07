@@ -6,8 +6,10 @@ isomiR loci table in the isomir modality's uns and the hairpin table in the mirn
 uns are outside a modality and not compared.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
+import json
 import os
 from pathlib import Path
+import subprocess
 import sys
 
 import pytest
@@ -22,6 +24,7 @@ import numpy as np  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
 from test_smallrna_mudata import FEATURES, MISC, WRITTEN, add_written_columns, build_cli, inputs, loci_of, write_lengths  # noqa: E402
+from test_smallrna_representations import EDGE, recipe, recipe_matches  # noqa: E402
 
 
 @pytest.fixture(scope='module')
@@ -69,3 +72,37 @@ def test_r_reads_x_and_the_layers(read):
     for name in mdata.mod:
         x = anndata_r.dense(mdata.mod[name].X)
         assert not np.all(x == np.round(x)), name
+
+
+# the R code of the representations doc (#704), then its results as JSON, with an 'edge' mature at EDGE's anchors
+RECIPE_RUN = """args <- commandArgs(trailingOnly = TRUE)
+source(args[1])
+path <- args[2]
+{recipe}
+offsets[['edge']] <- c({offsets})
+after[['edge']] <- c({after})
+window <- -3:3
+pairs <- expand.grid(s = window, e = window)
+found <- lapply(setNames(names(offsets), names(offsets)), function(n) list(
+  five = window[sapply(window, function(s) possible(n, iso_5p = s))], three = window[sapply(window, function(e) possible(n, iso_3p = e))],
+  joint = unname(as.matrix(pairs[mapply(function(s, e) possible(n, s, e), pairs$s, pairs$e), ]))))
+jsonlite::write_json(list(by_5p = list(columns = colnames(by_5p), values = unname(by_5p)), arms = list(columns = colnames(arms), values = unname(arms)),
+                          possible = found), args[3], digits = NA)
+"""
+
+
+def test_the_documented_filters_and_sums_run_in_r(read, tmp_path):
+    """#704: the R code of the representations doc, run in the r-analysis image on the object's file, gives what the
+    builders give, as its Python code does (test_smallrna_representations.py)."""
+    mdata, _ = read
+    mdata.write(tmp_path / 'object.h5mu')
+    script = tmp_path / 'recipe.R'
+    script.write_text(RECIPE_RUN.format(recipe=recipe('r'), offsets=', '.join('{}L'.format(a) for a, _ in EDGE),
+                                        after=', '.join('{}L'.format(b) for _, b in EDGE)))
+    result = subprocess.run([anndata_r.RSCRIPT, str(script), str(anndata_r.READER), str(tmp_path / 'object.h5mu'), str(tmp_path / 'out.json')],
+                            capture_output=True, text=True, timeout=600)
+    assert result.returncode == 0, result.stderr
+    out = json.loads((tmp_path / 'out.json').read_text())
+    columns = lambda table: {c: [row[j] for row in table['values']] for j, c in enumerate(table['columns'])}  # noqa: E731
+    possible = {n: {'5p': p['five'], '3p': p['three'], 'joint': [tuple(pair) for pair in p['joint']]} for n, p in out['possible'].items()}
+    recipe_matches(mdata, columns(out['by_5p']), possible, columns(out['arms']))

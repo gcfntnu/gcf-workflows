@@ -5,10 +5,9 @@ precursor, over its arms, with the two arms' products against the annotated dupl
 
 The mature-level ones are compositions of smallrna_representations.compose(), with its universe, parents and sum check.
 The precursor-level ones are built from the layers and from processing_joint(), on the hairpins whose reads the object
-ties to one locus (hairpin_identity()). They are measurements: counts with their denominators, and no fractions,
-scores, thresholds or tests. Kept apart from smallrna_representations.py, whose bytes are in the DE step's code digest
-(smallrna/analysis/de.smk), so that adding them reruns nothing. Needs anndata, mudata, numpy, pandas and scipy (the
-`scanpy` image).
+ties to one locus. The reference geometry both use is the object's (mod['mirna'].var's GEOMETRY_COLUMNS of
+smallrna_mudata.py, #704). They are measurements: counts with their denominators, and no fractions, scores, thresholds
+or tests. Needs anndata, mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import copy
 
@@ -28,7 +27,6 @@ FORMS = ('templated', 'tailed', 'substituted', 'beyond_limits', 'no_mature')
 MATURE_FORMS = FORMS[:4]  # an arm feature's rows are no_mature, a mature's never
 ARMS = ('5p', '3p')
 LOCUS = ['chromosome', 'hairpin_start', 'hairpin_end', 'strand']
-REASONS = ('no locus', 'several loci', 'shares a mature core')
 
 
 def placed_only(name, layer):
@@ -46,33 +44,31 @@ def label(offset):
     return '{:+d}'.format(int(offset)) if offset else '0'
 
 
-def placements(mature, sequences, max_offset):
-    """{(iso_5p, iso_3p): [seed on each hairpin]}: the reference geometry of `mature` on the hairpins `sequences`, as
-    mirgff3.place() anchors it (on each that holds the mature, at its first occurrence): the offset pairs whose read lies
-    inside the hairpin, its start within `max_offset` of the mature's start and its templated part's end within it of
-    the mature's end. A pair it leaves out no placed read can have. A pair it lists fits the hairpin; in a repetitive
-    sequence place() can still rank smaller offsets first for that read, so a listed pair is allowed by the geometry,
-    not shown reachable. The seed is read positions 2-8, from the hairpin (empty for a templated part shorter than 8)."""
-    out = {}
-    for hairpin in sequences:
-        at = hairpin.find(mature)
-        if at < 0:
-            continue
-        for start in range(-max_offset, max_offset + 1):
-            for end in range(-max_offset, max_offset + 1):
-                begin, length = at + start, len(mature) + end - start
-                if begin >= 0 and length > 0 and begin + length <= len(hairpin):
-                    out.setdefault((start, end), []).append(hairpin[begin + 1:begin + 8] if length >= 8 else '')
-    return out
+def allowed_pairs(mature, anchors, limit):
+    """{(iso_5p, iso_3p): [seed on each hairpin that allows the pair]} for a mature of `mature`'s sequence with
+    `anchors`, [(hairpin sequence, offset, after)] (var['hairpin_offsets'], var['hairpin_after']): on a hairpin,
+    iso_5p >= -offset and iso_3p <= after, within the placement window `limit`, for a read of positive length. The seed
+    is read positions 2-8 from that hairpin's sequence (empty for a templated part shorter than 8)."""
+    found = {}
+    for hairpin, at, after in anchors:
+        for start in range(max(-limit, -at), limit + 1):
+            for end in range(-limit, min(limit, after) + 1):
+                length = len(mature) + end - start
+                if length > 0:
+                    found.setdefault((start, end), []).append(hairpin[at + start + 1:at + start + 8] if length >= 8 else '')
+    return found
 
 
 def mature_placements(mdata):
-    """{mature feature: placements()} on the hairpins each feature names (mod['mirna'].var['hairpins'], those the
-    writers place its reads on), with the sequences of mod['mirna'].uns['hairpins']."""
+    """{mature feature: allowed_pairs()}: the offset pairs the object's reference geometry allows (#704). A pair it
+    leaves out no placed read can have. A pair it lists fits the hairpin; in a repetitive sequence mirgff3.place() can
+    still rank smaller offsets first for that read, so a listed pair is allowed by the geometry, not shown reachable."""
     mirna = mdata.mod['mirna']
+    limit = window(mdata)
     sequence = dict(zip(mirna.uns['hairpins']['hairpin'].astype(str), mirna.uns['hairpins']['sequence'].astype(str)))
-    var = mirna.var[['kind', 'sequence', 'hairpins']].astype(str)
-    return {name: placements(row.sequence, [sequence[h] for h in row.hairpins.split(',') if h], window(mdata))
+    var = mirna.var[['kind', 'sequence', 'hairpins', 'hairpin_offsets', 'hairpin_after']].astype(str)
+    return {name: allowed_pairs(row.sequence, [(sequence[h], int(at), int(after)) for h, at, after in
+                                               zip(row.hairpins.split(','), row.hairpin_offsets.split(','), row.hairpin_after.split(','))], limit)
             for name, row in zip(var.index, var.itertuples(index=False)) if row.kind == 'mature'}
 
 
@@ -131,7 +127,7 @@ def processing_3p(mdata, layer=mirgff3.DEFAULT_LAYER):
 def processing_joint(mdata, layer=mirgff3.DEFAULT_LAYER):
     """Each parent's rows by joint product (`iso_5p`, `iso_3p`), as observed in the project, `<parent>|0:+1`, with
     `iso_5p` and `iso_3p` as annotations. A product without rows has no component: its count is zero in every sample.
-    Whether it is possible needs both ends on one hairpin: placements() lists such pairs. It does not follow from the
+    Whether it is possible needs both ends on one hairpin: mature_placements() lists such pairs. It does not follow from the
     two offsets' `possible` in processing_5p and processing_3p where a mature lies on several hairpins (one can allow
     the 5' offset and another the 3' offset). The placed rules only."""
     placed_only('processing_joint', layer)
@@ -209,45 +205,13 @@ def form_usage(mdata, layer='all_forms'):
     return annotate(result, {'possible': np.array([allowed(p, c) for p, c in zip(var['parent'].astype(str), var['component'].astype(str))])})
 
 
-def hairpin_identity(var, hairpins, loci, max_offset):
-    """Whether the object ties each hairpin's reads to one locus: a row per hairpin of `hairpins` (uns['hairpins']), in
-    its order, with `loci` (the genome loci `loci`, uns['mirna_loci'], gives it), `matures` (the mature features `var`
-    lists on it), `shares_with` (the other hairpins that hold the core of a mature whose core it holds, or on which a
-    mature of it is listed), `identifiable`, and `reason` (REASONS, comma-separated; empty when identifiable).
-
-    A mature's core is its sequence without the first and last `max_offset` bases: every placed templated read of the
-    mature holds it. So a hairpin that holds a core another hairpin holds too can give that mature's reads, whichever
-    hairpin the route names; this includes a hairpin that holds a core but not the whole mature (a paralog whose copy
-    differs at an end, #701).
-
-    Identifiable is relative to the reference the object represents: its hairpins (`hairpins`) and their annotated loci
-    (`loci`). It does not establish a unique genomic or molecular origin: identical or similar sequence elsewhere in the
-    genome (#693), unannotated loci and reads of other origin that the route counts as the mature are not seen here."""
-    names = hairpins['hairpin'].astype(str).tolist()
-    sequences = hairpins['sequence'].astype(str).tolist()
-    matures = var.loc[var['kind'].astype(str) == 'mature', ['sequence', 'hairpins']].astype(str)
-    listed = {}
-    for name, sequence, on in zip(matures.index, matures['sequence'], matures['hairpins']):
-        listed.setdefault(sequence, set()).update(h for h in on.split(',') if h)
-    shares = {h: set() for h in names}
-    for sequence, on in listed.items():
-        core = sequence[max_offset:len(sequence) - max_offset] if len(sequence) > 2 * max_offset else sequence
-        holding = on | {h for h, s in zip(names, sequences) if core in s}
-        for h in holding & set(names):
-            shares[h] |= holding - {h}
-    count = loci[['hairpin'] + LOCUS].astype(str).drop_duplicates().groupby('hairpin').size()
-    on_hairpin = {h: [] for h in names}
-    for name, on in zip(matures.index, matures['hairpins']):
-        for h in on.split(','):
-            if h in on_hairpin:
-                on_hairpin[h].append(str(name))
-    rows = []
-    for h in names:
-        n = int(count.get(h, 0))
-        reasons = [r for r, broken in zip(REASONS, (n == 0, n > 1, bool(shares[h]))) if broken]
-        rows.append((h, n, ','.join(sorted(on_hairpin[h])), ','.join(sorted(shares[h])), not reasons, ', '.join(reasons)))
-    table = pd.DataFrame(rows, columns=['hairpin', 'loci', 'matures', 'shares_with', 'identifiable', 'reason'])
-    return table.astype({'loci': 'int64', 'identifiable': bool})
+def hairpin_identity(mdata):
+    """smallrna_mudata.hairpin_identity() of the object: a row per hairpin of uns['hairpins'] with its loci, matures,
+    shares_with, identifiable and reason, from var's columns and uns['mirna_loci'] (#704). Identifiable is relative to
+    the reference the object represents: its hairpins and their annotated loci. It does not establish a unique genomic
+    or molecular origin."""
+    mirna = mdata.mod['mirna']
+    return smallrna_mudata.hairpin_identity(mirna.var, mirna.uns['hairpins']['hairpin'], mirna.uns['mirna_loci'])
 
 
 def precursors(mdata, name):
@@ -258,7 +222,7 @@ def precursors(mdata, name):
     if 'mirna_loci' not in mirna.uns:
         raise rep.RepresentationError("{} needs mod['mirna'].uns['mirna_loci'] (an object from miRBase): without it the hairpins' "
                                       "loci are not known".format(name))
-    identity = hairpin_identity(mirna.var, mirna.uns['hairpins'], mirna.uns['mirna_loci'], window(mdata))
+    identity = hairpin_identity(mdata)
     kept = set(identity.loc[identity['identifiable'], 'hairpin'])
     var = mirna.var[['kind', 'counted_in', 'hairpins', 'arm']].astype(str)
     matures = var[(var['kind'] == 'mature') & (var['counted_in'] == 'all') & var['hairpins'].isin(kept)]
@@ -372,16 +336,16 @@ def duplex_offsets(mdata, layer=mirgff3.DEFAULT_LAYER, pooled=False):
     names, into = pools(mdata, pooled)
     per_arm = matures.groupby(['hairpin', 'arm']).size().unstack(fill_value=0).reindex(columns=list(ARMS), fill_value=0)
     pairs = sorted(per_arm.index[(per_arm['5p'] == 1) & (per_arm['3p'] == 1)])
-    # the offsets are relative to place()'s anchor, the mature's first copy in the hairpin: keep a pair only where that
-    # is the annotated span of both matures (a mature twice in its hairpin can be annotated on its second copy)
+    # the offsets are relative to place()'s anchor, the mature's first copy in the hairpin (var['hairpin_offsets']): keep
+    # a pair only where that is the annotated span of both matures (a mature twice in its hairpin can be annotated on its
+    # second copy); a mature on an identifiable hairpin is on that one only
     mirna = mdata.mod['mirna']
-    sequence = dict(zip(mirna.uns['hairpins']['hairpin'].astype(str), mirna.uns['hairpins']['sequence'].astype(str)))
     loci = mirna.uns['mirna_loci']
     annotated = {(str(m), str(h)): annotated_at(*span) for m, h, *span in
                  zip(loci['mirna'], loci['hairpin'], loci['start'], loci['end'], loci['hairpin_start'], loci['hairpin_end'], loci['strand'].astype(str))}
-    mature = mirna.var['sequence'].astype(str)
+    first = mirna.var['hairpin_offsets'].astype(str)
     on = matures.groupby('hairpin').groups
-    pairs = [h for h in pairs if all(sequence[h].find(mature[m]) == annotated[(m, h)] for m in on[h])]
+    pairs = [h for h in pairs if all(int(first[m]) == annotated[(m, h)] for m in on[h])]
     joint = processing_joint(mdata, layer).mod['components']
     X = into.T @ _dense(joint.X)
     parent = joint.var['parent'].astype(str).to_numpy()

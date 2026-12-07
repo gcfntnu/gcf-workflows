@@ -403,7 +403,7 @@ rule unitas_low_complexity:
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid or incomplete (they are rebuilt, not migrated).
-smallrna_mudata_revision = '1: the lengths modality (#666)'
+smallrna_mudata_revision = "2: the matures' reference geometry in var (#704)"
 
 # The object's spike-ins (#574), when the project lists sets: UNITAS's own counts with native spike-ins; otherwise those
 # of the bowtie spike-in filter, which removed the reads before UNITAS read them.
