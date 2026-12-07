@@ -79,6 +79,9 @@ TRF_COLUMNS = {'ncrna': str, 'fragment_type': str}
 # class row they add up to; and who counted them (uns['counted_by']): the route itself, or the bowtie spike-in filter
 # before the route, which removed them from the route's reads.
 SPIKEIN_COLUMNS = {'set': str, 'sequence': str}
+# a spike-in's sequence as its set's FASTA has it, in DNA letters: IUPAC ambiguity codes included, as published sets
+# hold them (ERCC92's ERCC-00138 has a Y, #681)
+SPIKEIN_SEQUENCE = '[ACGTRYSWKMBDHVN]+'
 SPIKEIN_CLASS = 'spike-in'
 NO_ANNOTATION = 'no annotation'
 AMBIGUOUS = '__ambiguous'
@@ -778,8 +781,9 @@ def spikein_errors(mdata):
         if len(names) == 2 and _dense(spikein.X)[:, -1].any():
             errors.append('spikein: with one spike-in, no read can be on several ({} must be zero)'.format(AMBIGUOUS))
         spikes = var.iloc[:-1]
-        if (spikes['set'] == '').any() or not spikes['sequence'].str.fullmatch('[ACGTN]+').all() or (var.iloc[-1] != '').any():
-            errors.append('spikein: every spike-in must have its set and a DNA sequence, and {} neither'.format(AMBIGUOUS))
+        if (spikes['set'] == '').any() or not spikes['sequence'].str.fullmatch(SPIKEIN_SEQUENCE).all() or (var.iloc[-1] != '').any():
+            errors.append('spikein: every spike-in must have its set and a DNA sequence (IUPAC codes allowed), and {} '
+                          'neither'.format(AMBIGUOUS))
     if spikein.uns.get('counted_by') not in COUNTED_BY:
         errors.append("spikein: uns['counted_by'] must be {}".format(' or '.join(COUNTED_BY)))
     if len(rows) != 1 or cvar['part'].iloc[rows[0]] != '':
