@@ -26,7 +26,7 @@ base_count_desc: ''
 
 # In the order of the reads (#358): filtering, read QC, RNA classes and read lengths (gcf_smallrna, from the route's
 # object, #667), highly expressed miRNAs, then the exploratory PCA. Keys are module and section IDs as reported;
-# `exploratory` is the PCA/UMAP parent section. UNITAS's own length section follows the new sections until #667 step 2.
+# `exploratory` is the PCA/UMAP parent section. The UNITAS module is not run: gcf_smallrna shows both routes (#667).
 report_section_order:
   fastp:
     order: 950
@@ -40,8 +40,6 @@ report_section_order:
     order: 800
   gcf_smallrna:
     order: 550
-  unitas:
-    order: 540
   gene_high:
     order: 500
   exploratory:
@@ -63,9 +61,7 @@ remove_sections:
  - fastqc_per_base_n_content
  - fastqc_sequence_duplication_levels
  - fastqc_status_checks
- # UNITAS's class plot: gcf_smallrna's RNA classes replace it, for both routes (#667)
- - annotations
- # miRTrace (#352): its QC plot, RNA categories and read lengths repeat the filter, UNITAS and FastQC sections
+ # miRTrace (#352): its QC plot, RNA categories and read lengths repeat the filter, Small RNA and FastQC sections
  - mirtrace_qc
  - mirtrace_rna_categories
  - mirtrace_length
@@ -77,8 +73,6 @@ table_columns_visible:
     pct_duplication: False
   'Custom content: gcf':
     paired_end: False
-  # UNITAS's % miRNA and # miRNAs: gcf_smallrna's columns replace them (#667)
-  unitas: False
 table_columns_placement:
   fastp:
     before_filtering_total_reads: 110

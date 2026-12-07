@@ -17,6 +17,7 @@ sys.path.insert(0, str(SCRIPTS))
 
 import biocore_assign  # noqa: E402
 import biocore_tables  # noqa: E402
+import unitas_ncrna  # noqa: E402
 import mirgff3  # noqa: E402
 import rna_classes  # noqa: E402
 import unitas_mirgff3  # noqa: E402
@@ -173,6 +174,41 @@ def test_templated_records_outrank_tails_and_mismatches_elsewhere_leave_a_read_u
     assert (status, form, candidates) == ('assigned', 'tails', ['GHOST'])
     for md in ('18A3', '19A0C0G0'):  # 4th base from the end; three mismatches in the last three
         assert assign(sam(READ, md=md, score=-6, found=('GHOST',)))[0] == 'unusable'
+
+
+def test_a_read_whose_best_records_fail_every_test_is_judged_on_its_best_passing_records():
+    # the issue's example: a 2-nt tail on the arm (AS -12) and a better record elsewhere with a 5' mismatch (AS -6)
+    elsewhere = sam(READ, '2', 1001, md='0C21', score=-6, found=('GLNC',))
+    status, form, candidates, classes, arms, _ = assign(elsewhere, sam(READ, '9', 101, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))
+    assert (status, form, candidates, classes, arms) == ('assigned', 'tails', ['MIMAT1'], ['miRNA'], ['MIMAT1@MI1'])
+    # among the passing records the best-scoring decide: a one-mismatch tail (AS -6) outranks a two-mismatch one
+    result = assign(sam(READ, '2', 1001, md='0C21', score=-5, found=('GLNC',)),
+                    sam(READ, '9', 101, md='20A0C0', score=-12, found=('MIMAT1@MI1',)),
+                    sam(READ, '11', 501, md='21A0', score=-6, found=('MIMAT1@MI2',)))
+    assert result[1:3] == ('tails', ['MIMAT1']) and result[4] == ['MIMAT1@MI2']
+    # the best records pass a test: judged on them alone, as before (a templated record outranks the arm's tail record)
+    result = assign(sam(READ, '2', 1001, found=('GLNC',)), sam(READ, '9', 101, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))
+    assert result[1:3] == ('templated', ['GLNC'])
+    # nothing passes: unusable
+    assert assign(sam(READ, '2', 1001, md='0C21', score=-6, found=('GLNC',)),
+                  sam(READ, '9', 101, md='5A15C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
+
+
+def test_only_tail_records_whose_read_fits_an_arm_stand_in_for_best_records_that_fail_every_test():
+    # a read with a mismatch outside its tail at its best locus (a sequencing error) is not moved to another gene's tail
+    # record, nor to a tRNA record the tRNA rule would take: it stays unusable
+    best = sam(READ, '2', 1001, md='5A16', score=-6, found=('GLNC',))
+    assert assign(best, sam(READ, '9', 3001, md='20A0C0', score=-12, found=('GHOST',)))[0] == 'unusable'
+    # a tail record that overlaps the arm (9:101-122) with its tail alone (templated to 100), or 10 bases off its mature
+    # (outside the window): featureCounts reports the arm, but the read fits no mature, so it stays unusable
+    assert assign(best, sam(READ, '9', 81, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
+    assert assign(best, sam(READ, '9', 111, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
+    # within the window (2 bases off at the 5' end) it fits and stands in
+    assert assign(best, sam(READ, '9', 103, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[1:3] == ('tails', ['MIMAT1'])
+    length = len(TRNA_READ)
+    other = sam(TRNA_READ, '2', 1001, md='10A{}'.format(length - 11), score=-6, found=('GLNC',))
+    trna = sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md='10A{}T0C0G0'.format(length - 14), score=-24, found=('tRNA-Gly-GCC-1',))
+    assert assign(other, trna)[0] == 'unusable'
 
 
 def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_only():
@@ -630,6 +666,83 @@ def test_tables_write_the_classes_in_the_writers_format_v1_and_the_loci_once_per
     assert ('S2', 'no annotation', 'no feature', '1.0') in totals and ('S2', 'miRNA', '', '0.0') in totals
     # each sequence's loci once, from the first sample that has it
     assert read_tsv_gz(out['loci.tsv.gz']) == [tuple(biocore_tables.LOCI_COLUMNS)] + loci['a']
+
+
+MISC_FEATURES = [('ENSG00000286171', '', 'lncRNA'), ('ENSG00000900011', 'RN7SK', 'misc_RNA'), ('GSRP', 'RN7SL1', 'misc_RNA'),
+                 ('GVLT', 'VTRNA1-1', 'vault_RNA')]  # RNY5 by its gene ID (no name), 7SK, 7SL and other (#666)
+
+
+def lengths_project(tmp_path):
+    """Assignments of reads of known lengths for both samples, biocore_tables.py's totals of them, and the lengths
+    biocore_lengths.py writes from them; (returncode, stderr, lengths path)."""
+    write_features(tmp_path)
+    with open(tmp_path / 'features.tsv', 'a') as fh:
+        fh.write(''.join('\t'.join([f, name, biotype, 'synthetic', '0', '', '', '', '', '']) + '\n' for f, name, biotype in MISC_FEATURES))
+    seq = lambda n: ('ACGT' * 10)[:n]  # noqa: E731
+    write_assigned(tmp_path / 'a.tsv.gz', [(seq(22), 30, 'assigned', 'MIMAT1', 'miRNA'),
+                                           (seq(21), 8, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),  # shared, all miRNA
+                                           (seq(30), 6, 'assigned', 'GSNO1,GSNO2', 'snoRNA,snoRNA'),
+                                           (seq(31), 2, 'assigned', 'GMTTV', 'tRNA'),
+                                           (seq(25), 2, 'assigned', 'GMIR1', 'hairpin'),
+                                           (seq(32), 4, 'assigned', 'ENSG00000286171', 'misc ncRNA'),
+                                           (seq(33), 3, 'assigned', 'ENSG00000900011,GSRP', 'misc ncRNA,misc ncRNA'),  # equal shares
+                                           (seq(34), 1, 'assigned', 'GVLT', 'misc ncRNA'),
+                                           (seq(18), 5, 'unaligned', '', ''), (seq(19), 1, 'unusable', '', '')])
+    write_assigned(tmp_path / 'b.tsv.gz', [(seq(23), 10, 'assigned', 'MIMAT2', 'miRNA'),
+                                           (seq(21), 4, 'assigned', 'MIMAT1,MIMAT2', 'miRNA,miRNA'),
+                                           (seq(20), 3, 'no feature', '', '')])
+    for name in ('a', 'b'):
+        with gzip.open(tmp_path / '{}.loci.tsv.gz'.format(name), 'wt') as fh:
+            fh.write('\t'.join(biocore_tables.LOCI_COLUMNS) + '\n')
+    out = {name: tmp_path / name for name in ('mir.tsv', 'iso.tsv', 'classes.tsv', 'loci.tsv.gz')}
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz',
+                 '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV,
+                 '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
+                 '--loci', tmp_path / 'a.loci.tsv.gz', tmp_path / 'b.loci.tsv.gz', '--loci-table', out['loci.tsv.gz'])
+    assert result.returncode == 0, result.stderr
+    return run_lengths(tmp_path)
+
+
+def run_lengths(tmp_path):
+    result = run('biocore_lengths.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
+                 '--features', tmp_path / 'features.tsv', '--totals', tmp_path / 'v1_totals.tsv', '--lengths', tmp_path / 'lengths.tsv')
+    return result.returncode, result.stderr, tmp_path / 'lengths.tsv'
+
+
+def test_lengths_share_reads_as_the_tables_and_add_up_to_their_totals(tmp_path):
+    """#666: biocore 2.0's reads by length, each class row of its totals (hairpin, the mitochondrial compartment, the
+    no-annotation parts) by the tables' sharing rule, and the misc ncRNA features by family (Y RNA by its gene ID)."""
+    returncode, stderr, path = lengths_project(tmp_path)
+    assert returncode == 0, stderr
+    rows = read_tsv(path)
+    assert rows[0] == tuple(unitas_ncrna.LENGTH_COLUMNS)
+    got = {}
+    for sample, kind, row, length, reads in rows[1:]:
+        got.setdefault((sample, kind, row), {})[int(length)] = float(reads)
+    assert got == {('S1', 'class', 'miRNA'): {21: 8, 22: 30}, ('S1', 'class', 'hairpin|nuclear'): {25: 2},
+                   ('S1', 'class', 'tRNA|mitochondrial'): {31: 2}, ('S1', 'class', 'misc ncRNA|nuclear'): {32: 4, 33: 3, 34: 1},
+                   ('S1', 'class', 'snoRNA|nuclear'): {30: 6},
+                   ('S1', 'class', 'no annotation|unusable'): {19: 1}, ('S1', 'class', 'no annotation|unaligned'): {18: 5},
+                   ('S1', 'family', 'Y_RNA'): {32: 4}, ('S1', 'family', '7SK'): {33: 1.5}, ('S1', 'family', '7SL'): {33: 1.5},
+                   ('S1', 'family', 'other'): {34: 1},
+                   ('S2', 'class', 'miRNA'): {21: 4, 23: 10}, ('S2', 'class', 'no annotation|no feature'): {20: 3}}
+    totals = {}
+    for sample, cls, part, count in read_tsv(tmp_path / 'v1_totals.tsv')[1:]:
+        totals[(sample, unitas_ncrna.class_id(cls, part))] = float(count)
+    for (sample, kind, row), by_length in got.items():
+        if kind == 'class':
+            assert sum(by_length.values()) == pytest.approx(totals[(sample, row)])
+
+
+def test_lengths_stop_when_they_differ_from_the_tables_totals(tmp_path):
+    returncode, stderr, path = lengths_project(tmp_path)
+    assert returncode == 0, stderr
+    totals = tmp_path / 'v1_totals.tsv'
+    totals.write_text(totals.read_text().replace('S1\tsnoRNA\tnuclear\t6.0', 'S1\tsnoRNA\tnuclear\t5.0'))
+    path.unlink()
+    returncode, stderr, path = run_lengths(tmp_path)
+    assert returncode != 0 and 'S1: snoRNA|nuclear reads by length add up to 6.0, its total is 5.0' in stderr
+    assert not path.exists() and not (tmp_path / 'lengths.tsv.tmp').exists()
 
 
 def read_tsv_gz(path):

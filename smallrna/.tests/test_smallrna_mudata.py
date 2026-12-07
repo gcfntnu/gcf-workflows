@@ -130,7 +130,8 @@ def build_object(files, route='unitas'):
                                  spikein_counts=files.get('spikein_counts'), spikein_sets=[(k, str(v)) for k, v in files.get('spikein_set', [])],
                                  spikein_prefiltered=files.get('spikein_prefiltered', False),
                                  low_complexity=(str(files['low_complexity_matures']), str(files['low_complexity_reads']))
-                                 if files.get('low_complexity_matures') else None)
+                                 if files.get('low_complexity_matures') else None,
+                                 lengths=files.get('lengths'), spikein_lengths=files.get('spikein_lengths'))
 
 
 def build_cli(files, output, **override):
@@ -262,7 +263,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     route's own names and hits) are recorded elsewhere."""
     _, mdata = built
     assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window', 'obs_column_names'}
-    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '0'
+    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '1'
     assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22', 'genome_assembly': GENOME_ASSEMBLY,
                                             'gene_annotation': GENE_ANNOTATION}
     # the shared obsm holds only mudata's own masks of which samples each modality has
@@ -1184,6 +1185,210 @@ def test_misc_ncrna_family_by_y_rna_gene_then_name_prefix(name, gene_id, expecte
     assert smallrna_mudata.family(name, gene_id, rna_classes.Y_RNA_GENES) == expected
 
 
+# Read lengths (#666): mod['lengths'] from the routes' length tables, the validator's sums and the report logs' fields.
+
+def write_lengths(files):
+    """The fixture's reads by length, as the routes write them (unitas_ncrna.LENGTH_COLUMNS): each class row of the
+    totals two thirds at 18 + its position and a third at 40, the misc ncRNA features by family the same way (at the
+    misc ncRNA row's length); with spike-ins counted before the route, their row in the filter's table instead. `files`
+    with the tables added."""
+    import rna_classes
+    import rna_families
+    base = Path(files['totals']).parent
+    with open(files['totals'], newline='') as fh:
+        totals = list(csv.DictReader(fh, delimiter='\t'))
+    rows = list(dict.fromkeys((r['class'], r['part']) for r in totals))
+    with open(files['ncrna_features'], newline='') as fh:
+        features = {r['feature_id']: r for r in csv.DictReader(fh, delimiter='\t')}
+    with open(files['ncrna_counts'], newline='') as fh:
+        counts = list(csv.DictReader(fh, delimiter='\t'))
+    header = '\t'.join(smallrna_mudata.LENGTH_INPUT)
+    lines, misc = [header], rows.index(('misc ncRNA', 'nuclear')) if ('misc ncRNA', 'nuclear') in rows else None
+    split = lambda sample, kind, row, n, at: ['{}\t{}\t{}\t{}\t{!r}'.format(sample, kind, row, length, part)  # noqa: E731
+                                              for length, part in ((at, float(n) * 2 / 3), (40, float(n) / 3)) if part]
+    for r in totals:
+        key = (r['class'], r['part'])
+        lines += split(r['sample'], 'class', key[0] if not key[1] else '{}|{}'.format(*key), r['count'], 18 + rows.index(key))
+    by_family = collections.Counter()
+    for r in counts:
+        f = features[r['feature_id']]
+        if f['class'] == 'misc ncRNA':
+            by_family[(r['sample'], rna_families.family(f['name'], f['gene_id'], rna_classes.Y_RNA_GENES))] += float(r['count'])
+    for (sample, name), n in sorted(by_family.items()):
+        lines += split(sample, 'family', name, n, 18 + misc)
+    (base / 'lengths.tsv').write_text('\n'.join(lines) + '\n')
+    files = dict(files, lengths=base / 'lengths.tsv')
+    if files.get('spikein_prefiltered'):
+        with open(files['spikein_counts'], newline='') as fh:
+            table = list(csv.reader(fh, delimiter='\t'))
+        spike = [header] + [line for j, sample in enumerate(table[0][1:], 1)
+                            for line in split(sample, 'class', 'spike-in', sum(float(r[j]) for r in table[1:]), 22)]
+        (base / 'spikein_lengths.tsv').write_text('\n'.join(spike) + '\n')
+        files['spikein_lengths'] = base / 'spikein_lengths.tsv'
+    return files
+
+
+def length_inputs(base, route):
+    """A route's inputs with misc ncRNA features and the reads by length; biocore with spike-ins counted before it."""
+    files = inputs(base, route=route, features=FEATURES + MISC)
+    if route == 'biocore':
+        files = dict(files, **write_spikeins(base), spikein_prefiltered=True)
+    return write_lengths(files)
+
+
+@pytest.mark.parametrize('route', ['unitas', 'biocore'])
+def test_the_lengths_modality_holds_each_class_and_family_by_read_length(tmp_path, route):
+    """#666: mod['lengths'], last, over the shared obs as text: a feature per class row or misc ncRNA family and length
+    (`<kind>|<row>|<length>`), the class rows in mod['classes'] order, then the families, each by length; sparse. With
+    spike-ins counted before the route (biocore here) their row comes from the filter's table. Contract version 1."""
+    files = length_inputs(tmp_path, route)
+    result = build_cli(files, tmp_path / 'route.h5mu', route=route)
+    assert result.returncode == 0, result.stderr
+    mdata = mudata.read_h5mu(tmp_path / 'route.h5mu')
+    assert list(mdata.mod)[-1] == 'lengths' and smallrna_mudata.check(mdata) == [] and mdata.uns['contract']['version'] == '1'
+    lengths, classes = mdata.mod['lengths'], mdata.mod['classes']
+    assert sp.issparse(lengths.X) and lengths.X.dtype == np.float64
+    assert list(lengths.obs_names) == SAMPLES and smallrna_mudata.same_values(lengths.obs, mdata.obs)
+    assert all(isinstance(v, str) for c in lengths.obs.columns for v in lengths.obs[c].astype(object))
+    var = lengths.var
+    with_reads = [c for j, c in enumerate(classes.var_names) if _dense(classes.X)[:, j].any()]
+    assert list(dict.fromkeys(var.loc[var['kind'] == 'class', 'row'])) == with_reads
+    assert list(dict.fromkeys(var.loc[var['kind'] == 'family', 'row'])) == ['Y_RNA', '7SK', '7SL', 'other']
+    assert list(var_names_of(lengths)[:2]) == ['class|miRNA|18', 'class|miRNA|40']
+    x = pd.DataFrame(_dense(lengths.X), index=SAMPLES, columns=lengths.var_names)
+    spikein = _dense(classes[:, 'spike-in'].X).ravel()
+    at = 22 if route == 'biocore' else 18 + list(classes.var_names).index('spike-in')
+    assert np.allclose(x['class|spike-in|{}'.format(at)] + x['class|spike-in|40'], spikein)
+    assert np.allclose(x.filter(like='family|Y_RNA|').sum(axis=1), 4.5 + np.zeros(len(SAMPLES)))
+
+
+def var_names_of(mod):
+    return pd.Index(mod.var_names)
+
+
+def move(mdata, source, target, value=1.0, sample=0):
+    """Moves `value` reads of a sample from one feature of mod['lengths'] to another (target None: adds them)."""
+    lengths = mdata.mod['lengths']
+    x = _dense(lengths.X).copy()
+    names = list(lengths.var_names)
+    x[sample, names.index(source)] -= value if target else -value
+    if target:
+        x[sample, names.index(target)] += value
+    lengths.X = sp.csr_matrix(x)
+    return smallrna_mudata.check(mdata)
+
+
+def test_lengths_that_do_not_add_up_break_the_contract(tmp_path):
+    """Per sample each class row's lengths add up to it in mod['classes'], each family's to misc_rna_families.tsv, and at
+    each length the families to the misc ncRNA rows; the features keep the writer's names and order."""
+    files = length_inputs(tmp_path, 'unitas')
+    misc = 18 + list(build_object(files).mod['classes'].var_names).index('misc ncRNA|nuclear')
+    cases = [(('class|miRNA|18', None), ["lengths: the lengths of ['miRNA'] do not add up to mod['classes']"]),
+             (('family|Y_RNA|{}'.format(misc), 'family|Y_RNA|40'),
+              ['lengths: at some length the misc ncRNA families do not add up to the misc ncRNA class rows']),
+             (('family|7SK|{}'.format(misc), 'family|Y_RNA|{}'.format(misc)),
+              ["lengths: the lengths of the families ['Y_RNA', '7SK'] do not add up to misc_rna_families"]),
+             (('class|tRNA|nuclear|40', 'class|tRNA|mitochondrial|40'),
+              ["lengths: the lengths of ['tRNA|nuclear', 'tRNA|mitochondrial'] do not add up to mod['classes']"])]
+    for (source, target), errors in cases:
+        assert move(build_object(files), source, target) == errors, (source, target)
+    mdata = build_object(files)
+    mdata.mod['lengths'] = mdata.mod['lengths'][:, ::-1].copy()
+    assert smallrna_mudata.check(mdata)[0].startswith('lengths: features must be <kind>|<row>|<length>, once each')
+
+
+def test_lengths_stored_as_other_than_whole_numbers_break_the_contract(tmp_path):
+    """var['length'] must be an integer column: a cast would read 22.5 as 22 (#682 review)."""
+    mdata = build_object(length_inputs(tmp_path, 'unitas'))
+    var = mdata.mod['lengths'].var
+    var['length'] = var['length'].astype('float64')
+    var.iloc[0, var.columns.get_loc('length')] += 0.5
+    assert smallrna_mudata.check(mdata)[0] == "lengths: var['length'] must be an integer column, got float64"
+
+
+def test_the_logs_read_lengths_stored_with_duplicate_and_unsorted_cells(tmp_path):
+    """The export does not assume a canonical CSR (#682 review): a cell stored as two entries, in reverse order, gives
+    the same logs as its canonical form, and the object is left as it was."""
+    mdata = build_object(length_inputs(tmp_path, 'unitas'))
+    expected = smallrna_mudata.report_lengths(mdata)
+    X = sp.csr_matrix(mdata.mod['lengths'].X)
+    data, indices, indptr = [], [], [0]
+    for i in range(X.shape[0]):
+        cells = list(zip(X.indices[X.indptr[i]:X.indptr[i + 1]], X.data[X.indptr[i]:X.indptr[i + 1]]))
+        for j, value in reversed(cells):
+            data += [value / 4, value * 3 / 4]
+            indices += [j, j]
+        indptr.append(len(data))
+    stored = sp.csr_matrix((np.array(data), np.array(indices), np.array(indptr)), shape=X.shape)
+    assert not stored.has_canonical_format
+    mdata.mod['lengths'].X = stored
+    assert smallrna_mudata.check(mdata) == []
+    assert smallrna_mudata.report_lengths(mdata) == expected
+    assert mdata.mod['lengths'].X is stored and not stored.has_canonical_format and len(stored.data) == 2 * X.nnz
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda files: dict(files, spikein_lengths=None), 'come from the spike-in filter (--spikein-lengths)'),
+    (lambda files: dict(files, lengths=None), 'come from the spike-in filter (--spikein-lengths), beside the route'),
+    (lambda files: edit(files, 'lengths', 'S2\tclass\tsnRNA|nuclear\t20\t1.0'), "rows neither of mod['classes'] nor a misc ncRNA family: ['snRNA|nuclear']"),
+    (lambda files: edit(files, 'lengths', 'S2\tclass\tspike-in\t22\t1.0'), "the spike-in row's lengths come from the spike-in filter's table"),
+    (lambda files: edit(files, 'lengths', 'S2\tfamily\tother\t0\t1.0'), "lengths must be positive whole numbers, got ['0']"),
+    (lambda files: edit(files, 'lengths', 'S2\tclass\tmiRNA\t40\t1.0'), 'class miRNA at length 40 of sample S2 twice')])
+def test_the_writer_stops_on_lengths_it_cannot_place(tmp_path, change, message):
+    files = change(length_inputs(tmp_path, 'biocore'))
+    result = build_cli(files, tmp_path / 'b.h5mu', route='biocore')
+    assert result.returncode != 0 and message in result.stderr, result.stderr
+
+
+def edit(files, key, line):
+    path = Path(files[key])
+    path.write_text(path.read_text() + line + '\n')
+    return files
+
+
+@pytest.mark.parametrize('route, trim, row', [('unitas', 'cutadapt', 'no annotation|unannotated'),
+                                              ('biocore', 'fastp', 'no annotation|unaligned')])
+def test_the_report_logs_carry_the_lengths(tmp_path, route, trim, row):
+    """With mod['lengths'] each log has `lengths` for every class ({} for a class without reads in the sample) and
+    `misc_rna_family_lengths` for the four families, lengths as decimal text, ascending, adding up to the log's classes
+    and families, and at each length the families to the misc ncRNA classes (gcf-multiqc's log version 1 checks)."""
+    mdata = build_object(length_inputs(tmp_path / 'in', route), route=route)
+    classes, lengths = mdata.mod['classes'], mdata.mod['lengths']
+    x, lx = _dense(classes.X).astype(float), _dense(lengths.X).astype(float)
+    difference = np.ceil(x.sum(axis=1)) - x.sum(axis=1)  # whole reads, as a trim route passes on (whole_classes)
+    x[:, list(classes.var_names).index(row)] += difference
+    lx[:, list(lengths.var_names).index('class|{}|40'.format(row))] += difference
+    classes.X, lengths.X = x, sp.csr_matrix(lx)
+    assert smallrna_mudata.check(mdata) == []
+    mdata.write(tmp_path / 'route.h5mu')
+    result, _ = export_logs(tmp_path / 'route.h5mu', tmp_path / 'out', trim, [int(n) for n in x.sum(axis=1)])
+    assert result.returncode == 0, result.stderr
+    for sample in SAMPLES:
+        log = json.loads((tmp_path / 'out/logs' / (sample + '.smallrna.json')).read_text())
+        assert list(log['lengths']) == [c for c, _ in log['classes']]
+        assert list(log['misc_rna_family_lengths']) == ['Y_RNA', '7SK', '7SL', 'other']
+        for field, rows in (('lengths', log['classes']), ('misc_rna_family_lengths', log['misc_rna_families'])):
+            for name, reads in rows:
+                histogram = log[field][name]
+                assert all(k == str(int(k)) and int(k) >= 1 for k in histogram)
+                assert [int(k) for k in histogram] == sorted(int(k) for k in histogram)
+                assert np.isclose(sum(histogram.values()), reads) and (histogram == {}) == (reads == 0)
+        misc = [c for c, _ in log['classes'] if c.split('|')[0] == 'misc ncRNA']
+        for n in {k for h in log['misc_rna_family_lengths'].values() for k in h}:
+            assert np.isclose(sum(h.get(n, 0) for h in log['misc_rna_family_lengths'].values()),
+                              sum(log['lengths'][c].get(n, 0) for c in misc))
+    assert json.loads((tmp_path / 'out/logs' / (SAMPLES[1] + '.smallrna.json')).read_text())['lengths']['snoRNA|nuclear'] == {}
+
+
+def test_the_export_and_the_routes_file_families_by_one_rule():
+    """#666: misc_rna_families.tsv and the routes' read lengths by family (unitas_ncrna.py, and biocore_lengths.py
+    through unitas_ncrna.family_lengths) take the one copy in rna_families.py, so their families agree at every length."""
+    import rna_families
+    import unitas_ncrna
+    assert smallrna_mudata.family is rna_families.family and smallrna_mudata.FAMILY_NAMES is rna_families.FAMILY_NAMES
+    assert unitas_ncrna.rna_families is rna_families
+
+
 # sheet values a reader could type: numbers, booleans, a missing-value word, a comparison, an exponent and a gap
 WRITTEN = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
 
@@ -1409,7 +1614,7 @@ def test_a_normalized_layer_beside_the_rule_layers_is_valid(fresh):
 
 def test_modality_order_and_a_mature_without_sequence_fail(fresh):
     reordered = mudata.MuData({'isomir': fresh.mod['isomir'], 'mirna': fresh.mod['mirna']})
-    assert smallrna_mudata.check(reordered) == ["modalities must be mirna, isomir, classes, ncrna, then those of trf, spikein present, "
+    assert smallrna_mudata.check(reordered) == ["modalities must be mirna, isomir, classes, ncrna, then those of trf, spikein, lengths present, "
                                                 "in that order; got ['isomir', 'mirna']"]
     for order in (('mirna', 'isomir', 'classes', 'trf', 'ncrna'), ('mirna', 'isomir', 'classes', 'ncrna', 'spikein', 'trf')):
         assert smallrna_mudata.check(mudata.MuData({n: fresh.mod[n] for n in order}))[0].startswith('modalities must be')

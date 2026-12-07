@@ -74,7 +74,8 @@ def biocore_settings():
             ('features', os.path.basename(EXTENDED_FEATURES), 'db.ensembl, db.mirbase'),
             ('annotation', 'featureCounts ' + BIOCORE_FEATURECOUNTS, 'fixed'),
             ('usable', 'best-scoring, no indels: templated, or at most 2 mismatches in the last 3 bases; else the tRNA '
-                       'rule on a tRNA gene, not its leader or trailer (CCA end set aside, 1 mismatch)', 'fixed'),
+                       'rule on a tRNA gene, not its leader or trailer (CCA end set aside, 1 mismatch); else the '
+                       'best-scoring tail records that fit a miRNA arm', 'fixed'),
             ('assignment', 'miRNA arms first; added sequences win ties; class map precedence, majority-structured '
                            'across loci; mitochondrial features by largest overlap; a tRNA gene\'s leader and trailer '
                            'alone count when they hold the whole read', 'fixed'),
@@ -290,6 +291,30 @@ rule biocore_tables:
         '--loci {input.loci:q} --loci-table {output.loci:q}'
 
 
+# The class rows' and misc ncRNA families' reads by read length (#666), by biocore_tables.py's sharing rule and checked
+# against its totals. A rule of its own: biocore_tables reads the temporary loci files, so a new output there would rerun
+# every project's assignment and alignments; this reads only the assignments.
+rule biocore_lengths:
+    input:
+        assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
+        features = lambda wildcards: biocore_references()['features'],
+        totals = rules.biocore_tables.output.totals
+    output:
+        join(BIOCORE_DIR, 'ncrna', 'lengths.tsv')
+    params:
+        script = src_gcf('scripts/biocore_lengths.py'),
+        samples = SAMPLES
+    resources:
+        mem_mb = 2000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_lengths.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
+        '--totals {input.totals:q} --lengths {output:q}'
+
+
 # The route's isomiRs as mirGFF3 (#628, scripts/biocore_mirgff3.py): each miRNA read with its shares from the tables'
 # rule (#554), placed on its matures' miRBase hairpins (scripts/mirgff3.py, as the UNITAS route's), with the miRNA
 # features and the miRNA reference of the MuData object. Stops when a sample's placed reads differ from its miRNA reads.
@@ -341,8 +366,10 @@ rule biocore_mudata:
         ncrna_counts = rules.biocore_tables.output.ncrna_counts,
         loci = rules.biocore_mirgff3.output.isomir_loci,
         reference = rules.biocore_mirgff3.output.reference,
+        lengths = rules.biocore_lengths.output[0],
         # spike-ins (#574): counted and removed by the bowtie spike-in filter before the route, which adds their class row
-        **({'spikein_counts': rules.spikein_bowtie_matrix.output[0], 'spikein_sets': spikein_fasta()} if SPIKEIN_ACTIVE else {})
+        **({'spikein_counts': rules.spikein_bowtie_matrix.output[0], 'spikein_sets': spikein_fasta(),
+            'spikein_lengths': rules.spikein_bowtie_lengths.output[0]} if SPIKEIN_ACTIVE else {})
     output:
         join(BIOCORE_DIR, 'biocore.h5mu')
     params:
@@ -358,7 +385,8 @@ rule biocore_mudata:
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} --output {output:q}' + \
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} '
+        '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(True) if SPIKEIN_ACTIVE else '')
 
 

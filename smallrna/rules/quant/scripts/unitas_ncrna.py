@@ -4,7 +4,7 @@
     unitas_ncrna.py --dump UNITAS_refdump_<organism> --organism <genus_species> --classes rna_classes.tsv
         --annotation-matrices S1/unitas.full_annotation_matrix.txt [...] --summaries S1/unitas.annotation_summary.txt [...]
         --features features.tsv --counts counts.tsv --trf trf.tsv --totals totals.tsv
-        [--spikein-sets SET.fa [...] --spikeins spikeins.tsv]
+        [--spikein-sets SET.fa [...] --spikeins spikeins.tsv] [--lengths lengths.tsv]
 
 A sample is the folder of its files; the summaries must be of the same samples, in the same order.
 
@@ -53,6 +53,11 @@ Outputs, tab-separated with a header, counts as plain decimals in their shortest
   spike-in reads per spike-in and sample, as the bowtie spike-in filter's matrix (spikein_bowtie.py): a row per
   spike-in of the sets in their order, named as there (the header up to the first whitespace), then `__ambiguous`, the
   reads on more than one spike-in; a column per sample. Per sample it adds up to the `spike-in` row of --totals.
+- --lengths (#666): sample, kind, row, length, reads (LENGTH_COLUMNS); rows with reads. Kind `class`: the reads of each
+  row of --totals (row `<class>` or `<class>|<part>`, the object's class IDs) by the length of the read as UNITAS
+  counted it, a shared read adding its shares at its length; per sample and row they add up to --totals. Kind
+  `family`: the misc ncRNA features' reads by family (Y_RNA, 7SK, 7SL, other; rna_families.family(), the export's
+  rule for misc_rna_families.tsv) and length; at each length they add up to the misc ncRNA rows.
 The files are written beside their paths and moved into place only when every sample has passed its checks.
 
 Checks: per sample, the reads, miRNA, low_complexity, no annotation and its piRNA-cluster part must equal UNITAS's
@@ -70,6 +75,7 @@ import re
 import sys
 
 import rna_classes
+import rna_families
 import unitas_mirgff3
 
 FRAGMENT_TYPES = ('5p-tR-half', '5p-tRF', '3p-tR-half', '3p-CCA-tRF', '3p-tRF', 'tRF-1', 'tRF-leader', 'misc-tRF')
@@ -91,6 +97,8 @@ AMBIGUOUS = '__ambiguous'  # reads on more than one spike-in, as spikein_bowtie.
 PIRNA_PART, UNANNOTATED_PART = 'piRNA cluster', 'unannotated'
 COMPARTMENTS = ('nuclear', 'mitochondrial')
 FEATURE_COLUMNS = ['feature_id', 'class', 'compartment', 'gene_id', 'name']
+LENGTH_COLUMNS = ['sample', 'kind', 'row', 'length', 'reads']  # --lengths (#666); biocore_lengths.py and the spike-in filter's too
+MISC_NCRNA = rna_classes.Y_RNA_CLASS  # the class the misc ncRNA families divide
 REL_TOL, ABS_TOL = 1e-9, 1e-6
 
 Unit = collections.namedtuple('Unit', 'feature fragment')
@@ -350,6 +358,7 @@ def main(argv=None):
     parser.add_argument('--totals', required=True)
     parser.add_argument('--spikein-sets', nargs='+', type=Path, help="the project's spike-in sets, in the order UNITAS's reference took them")
     parser.add_argument('--spikeins', help='spike-in reads per spike-in and sample; with --spikein-sets')
+    parser.add_argument('--lengths', help='reads per class row and misc ncRNA family by read length (#666)')
     args = parser.parse_args(argv)
     if bool(args.spikein_sets) != bool(args.spikeins):
         fail('--spikein-sets and --spikeins go together')
@@ -380,7 +389,7 @@ def main(argv=None):
     # Pass 2: each sample's reads to their units, written as each sample is done.
     order = lambda f: (labels.features[f]['level'], labels.features[f]['class'], f)  # noqa: E731
     listed, totals = set(), {}
-    outputs = [args.features, args.counts, args.trf, args.totals] + ([args.spikeins] if args.spikeins else [])
+    outputs = [args.features, args.counts, args.trf, args.totals] + [p for p in (args.spikeins, args.lengths) if p]
     partial = {path: '{}.partial'.format(path) for path in outputs}
     try:
         write(args, labels, samples, alone, order, listed, totals, partial, spikeins)
@@ -392,9 +401,76 @@ def main(argv=None):
                 os.remove(path)
 
 
+def class_id(class_, part):
+    """A class row's ID in the object (mod['classes'].var_names): the class, then its part or compartment after `|`."""
+    return '{}|{}'.format(class_, part) if part else class_
+
+
+def length_rows(sample, rows, lengths, families, totals):
+    """The --lengths rows (LENGTH_COLUMNS) of a sample (#666): each class row's reads by read length, in `rows` order
+    ((class, part)), then each misc ncRNA family's, in rna_families.FAMILY_NAMES order; rows with reads only.
+    `lengths` {(class, part): {length: reads}}, `families` {family: {length: reads}}. Raises a ValueError unless each class
+    row's lengths add up to its count in `totals` ({(class, part): reads}) and, at each length, the families add up to
+    the misc ncRNA class rows. biocore_lengths.py writes the same rows."""
+    unlisted = sorted(class_id(*key) for key, by_length in lengths.items() if key not in rows and any(by_length.values()))
+    if unlisted:
+        raise ValueError('{}: reads by length of rows the totals lack: {}'.format(sample, ', '.join(unlisted)))
+    for key in set(lengths) | set(totals):
+        got, want = sum(lengths.get(key, {}).values()), totals.get(key, 0.0)
+        if not close(got, want):
+            raise ValueError('{}: {} reads by length add up to {!r}, its total is {!r}'.format(sample, class_id(*key), got, want))
+    misc, by_family = collections.defaultdict(float), collections.defaultdict(float)
+    for (class_, _), by_length in lengths.items():
+        if class_ == MISC_NCRNA:
+            for length, reads in by_length.items():
+                misc[length] += reads
+    for by_length in families.values():
+        for length, reads in by_length.items():
+            by_family[length] += reads
+    for length in sorted(set(misc) | set(by_family)):
+        if not close(misc.get(length, 0.0), by_family.get(length, 0.0)):
+            raise ValueError('{}: the misc ncRNA families have {!r} reads of length {}, the class {!r}'.format(
+                sample, by_family.get(length, 0.0), length, misc.get(length, 0.0)))
+    if set(families) - set(rna_families.FAMILY_NAMES):
+        raise ValueError('{}: families {} are not {}'.format(sample, sorted(set(families) - set(rna_families.FAMILY_NAMES)), rna_families.FAMILY_NAMES))
+    out = [[sample, 'class', class_id(*key), str(length), plain(reads)]
+           for key in rows for length, reads in sorted(lengths.get(key, {}).items()) if reads]
+    out += [[sample, 'family', name, str(length), plain(reads)]
+            for name in rna_families.FAMILY_NAMES for length, reads in sorted(families.get(name, {}).items()) if reads]
+    return out
+
+
+def family_lengths(feature_lengths, features):
+    """{family: {length: reads}} of the misc ncRNA features' reads by length ({(feature, length): reads}), each feature
+    filed by rna_families.family() from its gene ID and name (`features`: {feature: {'class', 'gene_id', 'name'}}), as the
+    export files them in misc_rna_families.tsv. biocore_lengths.py's; write() files UNITAS's features the same way, a
+    sample at a time."""
+    out = collections.defaultdict(lambda: collections.defaultdict(float))
+    for (feature, length), reads in feature_lengths.items():
+        info = features[feature]
+        if info['class'] == MISC_NCRNA:
+            out[rna_families.family(info['name'], info['gene_id'], rna_classes.Y_RNA_GENES)][length] += reads
+    return out
+
+
 def write(args, labels, samples, alone, order, listed, totals, partial, spikeins=()):
     """Pass 2 and the outputs, into the `partial` paths; `spikeins` the spike-ins of the sets, in their order."""
     per_spikein = {}  # sample: {spike-in or AMBIGUOUS: reads}
+    # --lengths (#666): sample: {(class, part): {length: reads}} and {family: {length: reads}}. A sample's features'
+    # shares by length are kept only while pass 2 reads that sample, then added to its class rows and families in the
+    # order they arose, so the sums are those of adding each feature's shares first. A feature's class row and family
+    # come from its metadata, complete after pass 1.
+    lengths, families, place = {}, {}, {}
+
+    def placed(feature):
+        """(its class row, its misc ncRNA family or None) of a feature, as its count makes the totals and the export
+        files it in misc_rna_families.tsv (rna_families.family())."""
+        if feature not in place:
+            info = labels.features[feature]
+            place[feature] = ((info['class'], info['compartment']), rna_families.family(info['name'], info['gene_id'], rna_classes.Y_RNA_GENES)
+                              if info['class'] == MISC_NCRNA else None)
+        return place[feature]
+
     with open(partial[args.counts], 'w', newline='') as counts_out, open(partial[args.trf], 'w', newline='') as trf_out:
         counts_writer = csv.writer(counts_out, delimiter='\t', lineterminator='\n')
         trf_writer = csv.writer(trf_out, delimiter='\t', lineterminator='\n')
@@ -405,27 +481,46 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
             sample_totals = collections.defaultdict(float, {(MIRNA, ''): 0.0, (LOW_COMPLEXITY, ''): 0.0,
                                                             (NO_ANNOTATION, PIRNA_PART): 0.0, (NO_ANNOTATION, UNANNOTATED_PART): 0.0})
             reads, spikein_reads = 0.0, per_spikein.setdefault(sample, collections.defaultdict(float))
+            by_length = on_features = None
+            if args.lengths:
+                by_length = lengths[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
+                on_features = collections.defaultdict(float)  # this sample's (feature, length): share
             for line, read, count, names in matrix_rows(path):
                 reads += count
+                length = len(read)  # the read as UNITAS counted it
                 where = '{}:{}'.format(path, line)
                 kind, units = labels.read(names, where)
                 if kind == 'added':
                     for row in units:
                         sample_totals[(row, '')] += count / len(units)
+                        if by_length is not None:
+                            by_length[(row, '')][length] += count / len(units)
                     if SPIKEIN in units:  # the spike-in row's share, on the read's spike-in
                         spikein_reads[labels.spikein(names, where)] += count / len(units)
                     continue
                 if kind != 'units':
-                    sample_totals[{MIRNA: (MIRNA, ''), LOW_COMPLEXITY: (LOW_COMPLEXITY, '')}.get(kind, (NO_ANNOTATION, kind))] += count
+                    key = {MIRNA: (MIRNA, ''), LOW_COMPLEXITY: (LOW_COMPLEXITY, '')}.get(kind, (NO_ANNOTATION, kind))
+                    sample_totals[key] += count
+                    if by_length is not None:
+                        by_length[key][length] += count
                     continue
                 evidence = [alone.get(u, 0.0) for u in units]
                 total = sum(evidence)
                 for unit, weight in zip(units, evidence):
                     share = count * (weight / total if total else 1 / len(units))
                     per_feature[unit.feature] += share
+                    if on_features is not None:
+                        on_features[(unit.feature, length)] += share
                     if unit.fragment:
                         per_unit[unit] += share
                         absolute[unit] += count
+            if on_features is not None:
+                by_family = families[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
+                for (feature, length), share in on_features.items():
+                    row, family = placed(feature)
+                    by_length[row][length] += share
+                    if family:
+                        by_family[family][length] += share
             for feature in sorted((f for f, c in per_feature.items() if c), key=order):
                 info = labels.features[feature]
                 counts_writer.writerow([sample, feature, plain(per_feature[feature])])
@@ -466,6 +561,15 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
             writer.writerow(['spikein'] + samples)
             for name in list(spikeins) + [AMBIGUOUS]:
                 writer.writerow([name] + [plain(per_spikein[sample].get(name, 0.0)) for sample in samples])
+    if args.lengths:
+        with open(partial[args.lengths], 'w', newline='') as out:
+            writer = csv.writer(out, delimiter='\t', lineterminator='\n')
+            writer.writerow(LENGTH_COLUMNS)
+            for sample in samples:
+                try:
+                    writer.writerows(length_rows(sample, rows, lengths[sample], families[sample], totals[sample]))
+                except ValueError as error:
+                    fail(str(error))
 
 
 if __name__ == '__main__':

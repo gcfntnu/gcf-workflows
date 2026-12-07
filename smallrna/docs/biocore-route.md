@@ -30,6 +30,7 @@ delivery still comes from UNITAS.
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
+| `biocore_lengths` | project | [biocore_lengths.py](../rules/quant/scripts/biocore_lengths.py) (`default`) | The reads of each class row and misc ncRNA family by read length, with the same shares, for the object's `lengths` modality (#666) |
 | `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
 
 The reads are the filtered reads every step reads.
@@ -58,6 +59,14 @@ A read overlapping an arm fits its window when it is at most 200 bases longer th
    On a nuclear tRNA gene the record must lie on the gene itself: modified bases are the mature tRNA's, so a mismatch
    in a leader or trailer is a sequencing error (#679).
    The read's form (`templated`, `tails`, `trna`) is the test it passed.
+   When none of the best-scoring records passes, the read's best-scoring tail records whose read fits a miRBase arm's
+   mature (step 2's fit, the tail set aside) are its usable records (#678). So a miRNA read with a non-templated tail
+   keeps its arm when its best record lies elsewhere with a mismatch outside the tail. A record that only touches an
+   arm, or overlaps it with its tail alone, takes no part.
+   Only arms take part: non-templated 3' additions are a miRNA feature, and for other reads a mismatch outside the
+   tail is more often a sequencing error at the read's own locus.
+   A read whose best records pass a test is judged on them alone: a genome-templated record still outranks a tail
+   record.
 2. **miRNA first.** A read with a usable record on a miRBase arm is a miRNA read, and nothing else. Its candidates
    are the arms' mature accessions, narrowed to the matures the read fits (#677).
    A read fits a mature when it starts, and its templated part ends, within 3 bases of the mature's ends at one of

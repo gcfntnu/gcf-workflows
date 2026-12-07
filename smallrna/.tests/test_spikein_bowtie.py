@@ -81,6 +81,42 @@ def test_matrix_puts_samples_side_by_side(tmp_path):
         spikein.matrix([str(tmp_path / 'SR01.tsv'), str(tmp_path / 'SR03.tsv')])
 
 
+
+def test_counts_write_each_read_once_by_its_length(tmp_path):
+    """#666: the spike-in reads by length, each read once whatever its alignments, the ambiguous ones included, so they
+    add up to the count table (the spike-in row the filter adds to the route's classes)."""
+    (tmp_path / 'spikein.fa').write_text('>S1\nACGTACGT\n>S3\nCCCCCCCC\n')
+    (tmp_path / 'x.hits').write_text('r1\t+\tS1\t0\tACGT\tIIII\t0\n'
+                                     'r2\t+\tS1\t2\tGTACG\tIIIII\t0\n'
+                                     'r3\t+\tS1\t0\tACGTA\tIIIII\t1\nr3\t+\tS3\t5\tACGTA\tIIIII\t1\n'  # ambiguous
+                                     'r4\t+\tS3\t1\tCCCC\tIIII\t1\nr4\t+\tS3\t3\tCCCC\tIIII\t1\n')  # one spike-in twice
+    (tmp_path / 'x.log').write_text('# reads processed: 9\n# reads with at least one reported alignment: 4 (44.44%)\n')
+    lengths = tmp_path / 'lengths' / 'x.tsv'
+    lengths.parent.mkdir()
+    result = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(tmp_path / 'spikein.fa'), '--hits',
+                             str(tmp_path / 'x.hits'), '--log', str(tmp_path / 'x.log'), '--lengths', str(lengths)],
+                            capture_output=True, text=True, timeout=60)
+    assert result.returncode == 0, result.stderr
+    assert result.stdout == 'spikein\tcount\nS1\t2\nS3\t1\n__ambiguous\t1\n'
+    assert lengths.read_text() == 'length\treads\n4\t2\n5\t2\n'
+    with pytest.raises(ValueError, match='r1 has sequences of two lengths'):
+        spikein.alignments(io.StringIO('r1\t+\tS1\t0\tACGT\tIIII\t0\nr1\t+\tS3\t0\tACG\tIII\t0\n'))
+
+
+def test_lengths_table_is_the_spikein_row_of_the_writers_length_input(tmp_path):
+    """The samples' spike-in lengths in the routes' length format (unitas_ncrna.py --lengths), as the `spike-in` class
+    row; a sample without spike-in reads has no rows."""
+    sys.path.insert(0, str(ROOT / 'smallrna/rules/quant/scripts'))
+    import unitas_ncrna
+    assert spikein.LENGTH_COLUMNS == unitas_ncrna.LENGTH_COLUMNS and spikein.SPIKEIN_ROW == unitas_ncrna.SPIKEIN
+    (tmp_path / 'SR01.tsv').write_text('length\treads\n18\t3\n22\t5\n')
+    (tmp_path / 'SR02.tsv').write_text('length\treads\n')
+    assert spikein.length_table([str(tmp_path / 'SR01.tsv'), str(tmp_path / 'SR02.tsv')]) == \
+        'sample\tkind\trow\tlength\treads\nSR01\tclass\tspike-in\t18\t3\nSR01\tclass\tspike-in\t22\t5\n'
+    with pytest.raises(ValueError, match='sample SR01 twice'):
+        spikein.length_table([str(tmp_path / 'SR01.tsv'), str(tmp_path / 'SR01.tsv')])
+
+
 # The route in the workflow
 
 def spikein_settings(**spikein_config):
@@ -103,6 +139,7 @@ def test_route_counts_every_spikein(tmp_path):
     mudata = rule_block(output, 'unitas_mudata')
     assert ('--spikein-counts data/tmp/smallrna/filter/spikein/spikein_counts.tsv --spikein-sets data/ext/spikein/fasta/ERCC92.fa '
             'data/ext/spikein/fasta/smallrna_calibrators.fa --spikein-set-names ERCC92 smallrna_calibrators --spikein-prefiltered') in mudata
+    assert '--spikein-lengths data/tmp/smallrna/filter/spikein/spikein_lengths.tsv' in mudata  # their reads by length (#666)
     assert '--spikein-sets' not in rule_block(output, 'unitas_ncrna')
     assert '--spikein-counts data/tmp/smallrna/quant/unitas/export/spikein_counts.tsv' in rule_block(output, 'unitas_export')
     assert 'output: data/tmp/smallrna/bfq/exprs/mir_counts.tsv' in rule_block(output, 'bfq_level2_exprs') and \
@@ -272,8 +309,11 @@ def test_bowtie_counts_exact_forward_pieces_only(tmp_path):
     assert result.returncode == 0, result.stderr
     (tmp_path / 'reads.log').write_text(result.stderr)
     table = subprocess.run([sys.executable, str(SCRIPT), 'counts', '--fasta', str(reference), '--hits', str(hits),
-                            '--log', str(tmp_path / 'reads.log')], capture_output=True, text=True, timeout=60)
+                            '--log', str(tmp_path / 'reads.log'), '--lengths', str(tmp_path / 'lengths.tsv')],
+                           capture_output=True, text=True, timeout=60)
     assert table.returncode == 0, table.stderr
+    # by length (#666): full Cal01 and Cal02 (22), the piece (18), the shared and the repeated pieces (18 each)
+    assert (tmp_path / 'lengths.tsv').read_text() == 'length\treads\n18\t3\n22\t2\n'
     assert table.stdout == ('spikein\tcount\nspikeIn|Cal01\t2\nspikeIn|Cal02\t1\nSyn1\t0\nSyn2\t0\nRep1\t0\nRep2\t0\n'
                             '__ambiguous\t2\n')
     unmatched = (tmp_path / 'un.fastq').read_text().splitlines()[0::4]
