@@ -1549,7 +1549,7 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
     abundance scores' rows, {row: its results.tsv's SHA-256}). A route's parent counts the truth miRNA of its miRBase
     accession (mir_features.tsv, read once: checked and parsed from the same bytes), as the evaluation collapses
     identical sequences (biological.aliases); of several, the one with the truth's accession is scored (usage.score,
-    usage.abundance_score). The truth's parents are the truth miRNAs; `truth` is truth.tsv's rows."""
+    usage.abundance_score, which takes the parents of the isomir composition's parents.tsv: the same representation). The truth's parents are the truth miRNAs; `truth` is truth.tsv's rows."""
     if float((edited or {}).get('group', 0) or 0) != 0:
         fail('the isomiR abundance scores (#697) take each read class\'s expected change from usage.tsv\'s shares, in which an edited '
              'read counts as canonical; synthetic.edited.group changes the edited share between the groups, which they do not model; '
@@ -1596,6 +1596,23 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
             own = lambda parent, accession=accession: accession.get(parent, '')
             unit_of = lambda parent, own=own: alias.get(own(parent), own(parent))
             rank = lambda parent, own=own, unit_of=unit_of: (own(parent) != unit_of(parent), own(parent), parent)
+        for c in usage_step.COMPOSITIONS:
+            folder = bench / usage_step.FOLDER / row / c
+            data = (folder / 'parents.tsv').read_bytes()   # scored from the bytes checked against results.md5
+            if usage_step.md5(data) != usage_step.read_md5sum(folder / usage_step.RESULTS_RECORD)[usage_step.OUTPUTS.index('parents.tsv')][0]:
+                fail(usage_recovery(project, bench, texts, [('{} {}:'.format(row, c), usage_step.Problem(
+                    usage_step.RULES['fit'], [usage_step.results_target(row, c)], '{} changed while it was read'.format(folder / 'parents.tsv')))]))
+            try:
+                parsed = usage_step.read_parents(data.decode(), folder / 'parents.tsv')
+                metrics, scored = usage_step.score(parsed, truth_rows, unit_of, c, rank)
+            except ValueError as error:
+                fail('{} {}: {}'.format(row, c, error))
+            values[row].update(metrics)
+            table += [[row, c] + r for r in scored]
+            absent[(row, c)] = [names[r[0]] for r in scored if r[6] == usage_step.ABSENT]
+            shas[(row, c)] = hashlib.sha256(data).hexdigest()
+            if c == usage_step.ABUNDANCE_SOURCE:   # every parent of the representation the abundance fit read
+                representation_parents = [p['parent'] for p in parsed]
         folder = bench / usage_step.FOLDER / row / usage_step.ABUNDANCE
         data = (folder / 'results.tsv').read_bytes()   # scored from the bytes checked against results.md5
         if usage_step.md5(data) != usage_step.read_md5sum(folder / usage_step.RESULTS_RECORD)[usage_step.ABUNDANCE_OUTPUTS.index('results.tsv')][0]:
@@ -1604,7 +1621,8 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
         try:
             metrics, scored, fold_changes = usage_step.abundance_score(usage_step.read_results(data.decode(), folder / 'results.tsv'), units, truth_rows,
                                                                        unit_of, rank, by_class=row == usage_step.TRUTH,
-                                                                       reference=None if row == usage_step.TRUTH else reference)
+                                                                       reference=None if row == usage_step.TRUTH else reference,
+                                                                       parents=representation_parents)
         except ValueError as error:
             fail('{} {}: {}'.format(row, usage_step.ABUNDANCE, error))
         if row == usage_step.TRUTH:
@@ -1612,20 +1630,6 @@ def usage_scores(project, bench, texts, fields, rows, truth_rows, samples, id_to
         values[row].update(metrics)
         abundance_table += [[row] + r for r in scored]
         abundance_shas[row] = hashlib.sha256(data).hexdigest()
-        for c in usage_step.COMPOSITIONS:
-            folder = bench / usage_step.FOLDER / row / c
-            data = (folder / 'parents.tsv').read_bytes()   # scored from the bytes checked against results.md5
-            if usage_step.md5(data) != usage_step.read_md5sum(folder / usage_step.RESULTS_RECORD)[usage_step.OUTPUTS.index('parents.tsv')][0]:
-                fail(usage_recovery(project, bench, texts, [('{} {}:'.format(row, c), usage_step.Problem(
-                    usage_step.RULES['fit'], [usage_step.results_target(row, c)], '{} changed while it was read'.format(folder / 'parents.tsv')))]))
-            try:
-                metrics, scored = usage_step.score(usage_step.read_parents(data.decode(), folder / 'parents.tsv'), truth_rows, unit_of, c, rank)
-            except ValueError as error:
-                fail('{} {}: {}'.format(row, c, error))
-            values[row].update(metrics)
-            table += [[row, c] + r for r in scored]
-            absent[(row, c)] = [names[r[0]] for r in scored if r[6] == usage_step.ABSENT]
-            shas[(row, c)] = hashlib.sha256(data).hexdigest()
     return values, table, absent, shas, abundance_table, abundance_shas
 
 

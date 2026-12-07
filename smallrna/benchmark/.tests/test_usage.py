@@ -209,6 +209,15 @@ def test_abundance_scores_count_each_unit_by_its_designed_read():
         ('MIMAT3', '3p_add_A', 'GGGGA|c', usage.TESTED), ('MIMAT3', 'canonical', '', 'not tested'),
         ('MIMAT1', '', 'AAAT|a', 'other'), ('MIMAT99', '', 'TTTT|x', usage.OUTSIDE), ('MIMAT2', '', 'CCCC|b2', usage.SAME_SEQUENCE)]
     assert lfc[('MIMAT2', 'canonical')] == 1.2
+    # the parent is chosen from all the representation's parents, as for the usage scores (#698 review): b, the first,
+    # has no tested component here, so miR-b's units are not tested and b2's components are apart
+    alias = [r for r in results if r['parent'] != 'b']
+    metrics, rows, _ = usage.abundance_score(alias, units, ABUNDANCE_ROWS, of, parents=['a', 'b', 'b2', 'c'])
+    assert [(r[0], r[3], r[10]) for r in rows if r[0] == 'MIMAT2'] == [('MIMAT2', '3p_add_A', 'not tested'), ('MIMAT2', 'canonical', 'not tested'),
+                                                                       ('MIMAT2', '', usage.SAME_SEQUENCE)]
+    assert metrics['isomir_abundance.tested'] == 3 and metrics['isomir_abundance.same_sequence_called'] == 1
+    metrics, _, _ = usage.abundance_score(alias, units, ABUNDANCE_ROWS, of)   # without the list: b2, the only parent seen
+    assert metrics['isomir_abundance.tested'] == 4 and metrics['isomir_abundance.same_sequence_tested'] == 0
     # the truth row: components by class, its parents the truth miRNAs; a class without a unit (edited) is other
     truth = usage.read_results(results_text([('canonical|MIMAT1', 'MIMAT1', '0', '0.9', '0.9', 'FALSE'), ('edited|MIMAT3', 'MIMAT3', '0', '0.9', '0.9', 'FALSE'),
                                              ('3p_add_A|MIMAT3', 'MIMAT3', '2', '0.001', '0.01', 'TRUE')]))
@@ -364,8 +373,14 @@ def test_the_records_bind_the_results_to_the_inputs_and_the_code(tmp_path):
                                                                 'the representation de.R read differs from the one {} records'.format(source))]
     fit_outputs(project, 'unitas', 'isomir', parents_text(PARENTS[:2]))
     abundance_outputs(project, 'unitas', results_text([]))
+    # a missing file is a target itself (#698 review): a job that is no target reruns only for the outputs requested of it
+    (bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD).rename(bench / 'kept.md5')
+    assert abundance('unitas') == [(None, target + ['benchmark/usage/unitas/isomir/representation.md5'],
+                                    'missing: {}'.format(bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD))]
+    (bench / 'kept.md5').rename(bench / 'usage/unitas/isomir' / usage.REPRESENTATION_RECORD)
     (bench / 'usage/unitas/isomir/components.tsv').unlink()
-    assert stale('unitas') == [(None, unitas, 'missing: {}'.format(bench / 'usage/unitas/isomir/components.tsv'))]
+    assert stale('unitas') == [(None, unitas + ['benchmark/usage/unitas/isomir/components.tsv'],
+                                'missing: {}'.format(bench / 'usage/unitas/isomir/components.tsv'))]
     assert usage.stale(bench, 'unitas', 'canonical', route, FIELDS, classes)[0].text.startswith('missing: ')
     # a row's groups: its object, its groups.tsv, its accession table (the MD5 of the bytes evaluate read)
     row_stale = lambda row, digest=usage.md5(project / features): usage.row_stale(bench, row, route if row == 'unitas' else truth, digest)

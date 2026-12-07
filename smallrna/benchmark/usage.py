@@ -210,8 +210,9 @@ def stale(bench, row, fit, object_path, fields, classes):
         missing.append(str(source_folder / REPRESENTATION_RECORD))
     if row == TRUTH and not (Path(bench) / FOLDER / TRUTH_RECORD).is_file():
         missing.append(str(Path(bench) / FOLDER / TRUTH_RECORD))
-    if missing:
-        return [Problem(None, target + (truth_targets if row == TRUTH else []), 'missing: ' + ', '.join(missing))]
+    if missing:   # the missing files are targets themselves: Snakemake reruns a job that is no target only for the outputs requested of it
+        targets = target + (truth_targets if row == TRUTH else []) + ['benchmark/' + Path(p).relative_to(bench).as_posix() for p in missing]
+        return [Problem(None, list(dict.fromkeys(targets)), 'missing: ' + ', '.join(missing))]
     problems = [Problem(fit_rule, target, text) for text in
                 check_record(folder / RESULTS_RECORD, [(str(folder / name), md5(folder / name)) for name in fit_outputs(fit)])]
     try:
@@ -477,12 +478,13 @@ def median(values):
     return round(statistics.median(values), 4) if values else float('nan')
 
 
-def abundance_score(results, units, truth_rows, unit_of, rank=None, by_class=False, reference=None):
+def abundance_score(results, units, truth_rows, unit_of, rank=None, by_class=False, reference=None, parents=()):
     """(metrics, scores rows, {unit: logFC}) of one row's isomiR abundance results (read_results) against `units`
     (abundance_units). A component is `<head>|<parent>`: for the truth row (`by_class`) the head is the read class and
     the parent the truth miRNA; for a route the head is the read, the parent counts the truth miRNA `unit_of(parent)`,
     and a component is the unit whose designed read it is. As in usage.score, a truth miRNA with several parents is
-    scored by the first by `rank(parent)` among those with tested components, the others' are SAME_SEQUENCE; a parent
+    scored by the first by `rank(parent)` of all the representation's parents (`parents`, with those of the results),
+    whether or not its components passed the filter; the others' components are SAME_SEQUENCE; a parent
     that is no truth miRNA's is OUTSIDE; any other component (a read with a sequencing error, an edited read, a read of
     another miRNA or class) is `other`. All three are counted apart from the scores.
 
@@ -497,11 +499,11 @@ def abundance_score(results, units, truth_rows, unit_of, rank=None, by_class=Fal
     `fc_error_vs_truth`, their median absolute deviation from it."""
     truth = {r['mature_id']: r for r in truth_rows}
     rank = rank or (lambda parent: parent)
-    parents = collections.defaultdict(set)
-    for r in results:
-        if unit_of(r['parent']) in truth:
-            parents[unit_of(r['parent'])].add(r['parent'])
-    chosen = {i: min(found, key=rank) for i, found in parents.items()}
+    candidates = collections.defaultdict(set)
+    for parent in set(parents) | {r['parent'] for r in results}:
+        if unit_of(parent) in truth:
+            candidates[unit_of(parent)].add(parent)
+    chosen = {i: min(found, key=rank) for i, found in candidates.items()}
     by_read = {(u.mature_id, u.read): key for key, u in units.items()}
     found, apart = {}, []
     for r in results:
