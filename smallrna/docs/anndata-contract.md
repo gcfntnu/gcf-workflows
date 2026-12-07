@@ -378,7 +378,8 @@ Only when the project lists spike-in sets (`filter.spikein.ref`, #574).
     forward-strand matches over the whole read; it removed those reads, so the route never saw them and the writer adds
     the `spike-in` class row, their sum. biocore 2.0 always, and UNITAS with `bowtie` (the default).
 - **`var`:** `set` (the set as `filter.spikein.ref` lists it: a gcfdb name or the project FASTA's path) and `sequence`
-  (DNA letters, U read as T), as text; both empty for `__ambiguous`.
+  (DNA letters, U read as T, with IUPAC ambiguity codes where the set has them, e.g. the Y of ERCC92's ERCC-00138), as
+  text; both empty for `__ambiguous`.
 - Each sample's spike-ins add up to its `spike-in` row of `mod['classes']`. Spike-in amounts (e.g. the ERCC mixes'
   concentrations) are not part of the object.
 

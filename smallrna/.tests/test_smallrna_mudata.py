@@ -57,8 +57,9 @@ OTHER_CLASSES = {'unitas': [('spike-in', '', 4), ('no annotation', 'piRNA cluste
                             ('low_complexity', '', 10)],
                  'biocore': [('no annotation', 'no feature', 5), ('no annotation', 'unusable', 1), ('no annotation', 'unaligned', 7)]}
 # The project's spike-in sets and the reads on each (#574), adding up to UNITAS's spike-in row: a calibrator's name has
-# `|`, as gcfdb's do, and U letters, read as DNA; a read on two spike-ins is __ambiguous.
-SPIKEIN_SETS = (('ERCC92', '>ERCC-00002 a description\nACGTACGTAC\nGTACGT\n>ERCC-00003\nTTGGTTGG\n'),
+# `|`, as gcfdb's do, and U letters, read as DNA; an IUPAC code, as ERCC92's ERCC-00138 has (#681); a read on two
+# spike-ins is __ambiguous.
+SPIKEIN_SETS = (('ERCC92', '>ERCC-00002 a description\nACGTACGTAC\nGTACGT\n>ERCC-00003\nTTGGYTGG\n'),
                 ('calibrators.fa', '>spikeIn|Cal01 spikeIn 01\nGUCCCACUCCGUAGAUCUGUUC\n'))
 SPIKEINS = [('ERCC-00002', 1), ('ERCC-00003', 0), ('spikeIn|Cal01', 2.5), ('__ambiguous', 0.5)]
 
@@ -318,7 +319,7 @@ def test_the_spikein_modality_is_the_routes_spikein_reads(built, tmp_path):
     spikein = mdata.mod['spikein']
     assert list(spikein.var_names) == [n for n, _ in SPIKEINS] and spikein.uns['counted_by'] == 'route'
     assert spikein.var['set'].astype(str).tolist() == ['ERCC92', 'ERCC92', 'calibrators.fa', '']
-    assert spikein.var['sequence'].astype(str).tolist() == ['ACGTACGTACGTACGT', 'TTGGTTGG', 'GTCCCACTCCGTAGATCTGTTC', '']
+    assert spikein.var['sequence'].astype(str).tolist() == ['ACGTACGTACGTACGT', 'TTGGYTGG', 'GTCCCACTCCGTAGATCTGTTC', '']
     assert _dense(spikein.X).tolist() == [[n for _, n in SPIKEINS]] * len(SAMPLES)
     assert _dense(mdata.mod['classes'][:, 'spike-in'].X).ravel().tolist() == [4] * len(SAMPLES)
     result, out = export_cli(base / 'unitas.h5mu', tmp_path, spikein_counts=True)
@@ -504,11 +505,17 @@ def spikein_counts(mdata, column, value):
      "classes: with mod['spikein'], one spike-in row, without a part"),
     (lambda m: set_var(m, 'spikein', 'set', ['ERCC92', '', 'calibrators.fa', '']), 'every spike-in must have its set and a DNA sequence'),
     (lambda m: set_var(m, 'spikein', 'sequence', ['ACGU', 'TTGG', 'GTCC', '']), 'every spike-in must have its set and a DNA sequence'),
+    (lambda m: set_var(m, 'spikein', 'sequence', ['ACGT', 'TTXG', 'GTCC', '']), 'every spike-in must have its set and a DNA sequence'),
     (lambda m: set_var(m, 'spikein', 'sequence', ['ACGT', 'TTGG', 'GTCC', 'A']), 'and __ambiguous neither'),
     (lambda m: m.mod['spikein'].uns.update(counted_by='bowtie'), "uns['counted_by'] must be route or spike-in filter"),
 ])
 def test_each_spikein_rule_fails(fresh, change, message):
     assert message in errors_after(fresh, change)
+
+
+def test_spikein_sequences_may_hold_iupac_codes(fresh):
+    """#681: a set's sequence as published, with ambiguity codes (ERCC92's ERCC-00138 has a Y), is a DNA sequence."""
+    assert errors_after(fresh, lambda m: set_var(m, 'spikein', 'sequence', ['ACGTRYSWKMBDHVN', 'TTGG', 'GTCC', ''])) == ''
 
 
 def test_a_spikein_modality_with_ambiguous_elsewhere_fails(fresh, tmp_path):
