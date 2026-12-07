@@ -484,6 +484,21 @@ def test_a_substituted_read_with_a_tail_is_substituted():
     assert proc.form(rows).tolist() == ['templated', 'tailed', 'substituted', 'substituted', 'beyond_limits', 'no_mature']
 
 
+def test_a_mismatch_in_the_last_three_bases_is_a_shorter_end_and_a_tail():
+    """place() prefers no substitution: a read whose last base, or third-last, differs from the mature's is a templated
+    end that many bases short plus a tail, so form() calls it tailed; a mismatch further in is a substitution."""
+    rng = np.random.default_rng(3)
+    hairpin = ''.join(rng.choice(list('ACGT'), 80))
+    mature = hairpin[20:42]
+    for position, expected in ((22, ('tailed', -1, 1)), (20, ('tailed', -3, 3)), (19, ('substituted', 0, 0))):
+        base = mature[position - 1]
+        read = mature[:position - 1] + 'ACGT'[('ACGT'.index(base) + 1) % 4] + mature[position:]
+        placed = mirgff3.place(read, mature, {'h': hairpin})
+        rows = pd.DataFrame({'placement': ['placed'], 'iso_snv': pd.array([int(placed.snv_pos > 0)], dtype='Int64'),
+                             'iso_add3p': pd.array([len(placed.add)], dtype='Int64')}, index=['r'])
+        assert (proc.form(rows).iloc[0], placed.iso_3p, len(placed.add)) == expected, position
+
+
 @pytest.mark.parametrize('name', ['plain', 'extended', 'written'])
 def test_form_usage_divides_all_forms_as_the_layers_do(objects, name):
     """templated is the templated layer, templated and tailed add up to the default layer, and the other forms are what

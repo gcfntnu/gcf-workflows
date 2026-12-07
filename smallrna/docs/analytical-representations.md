@@ -44,7 +44,8 @@ missing, is never taken for the mature sequence.
 
 ## Parents
 
-A composition's parents are the miRNA features of `mod['mirna']` that can have counts under the rule, by `counted_in`:
+A composition's parents are the miRNA features of `mod['mirna']` that can have counts under the rule, by `counted_in`
+(`arm_usage`'s parents are hairpins instead, below):
 
 | `counted_in` | Parent under |
 | --- | --- |
@@ -76,7 +77,8 @@ rows' counts per component and sample.
 ## Denominators and the sum check
 
 A parent's total is its count in the layer of the universe's rule, `mod['mirna'].layers[<rule>]`, which the validator
-already checks against the isomiR rows. The representation carries these totals in its `parents` modality, copied, so a
+already checks against the isomiR rows. For `arm_usage`, a hairpin's total is the sum of its matures' counts in
+the layer, and its arms add up to it by construction. The representation carries these totals in its `parents` modality, copied, so a
 consumer that filters or drops components still has them.
 
 The builder validates the object first (`smallrna_mudata.validate`) and stops on any broken rule. Before it sums
@@ -138,15 +140,21 @@ not move it. The window's largest offset is read from `uns['placement_window']`.
   every sample, and possible where both its offsets are.
 - **`tailing(mdata, layer='templated_tails')`**: the rows by their non-templated 3' bases (`iso_add3p_nt`): `none`; `A`
   or `U` (only that base; `U` is `T` in the object's DNA alphabet); `other` (only C or only G); `mixed` (more than one of
-  A, C, G, T); `ambiguous` (any other base). Under the placed rules no row has a substitution, so a tail here is never
-  a substitution. Under `templated_tails`, `none` is `layers['templated']`.
-- **`form_usage(mdata, layer='all_forms')`**: every row by form: a placed row is `substituted` with a substitution (with
-  or without a tail; a substitution is inside the templated part, a tail after it), else `tailed` with non-templated 3'
-  bases, else `templated`; `beyond_limits` and `no_mature` by placement. For a mature, `templated` is its count in
+  A, C, G, T); `ambiguous` (any other base). Under `templated_tails`, `none` is `layers['templated']`.
+- **`form_usage(mdata, layer='all_forms')`**: every row by form: a placed row is `substituted` with a substitution in
+  its templated part (with or without a tail), else `tailed` with non-templated 3' bases, else `templated`;
+  `beyond_limits` and `no_mature` by placement. For a mature, `templated` is its count in
   `layers['templated']`, `templated` and `tailed` add up to `layers['templated_tails']`, and `substituted` and
   `beyond_limits` are the reads the placed rules leave out. An arm feature's reads are all `no_mature`. Annotation:
   `possible`, whether the parent's kind can have the form. It does not split off the canonical sequence:
   `canonical_usage` does.
+
+**Additions and substitutions.** `substituted` is a mismatch inside the read's templated part; a tail is bases after
+it. The placement prefers no substitution: a mismatch in a read's last 3 bases is placed as a templated end that many
+bases short plus a tail of that length (`uns['placement_window']`), and a mismatch further in as a substitution. So a 3'
+sequencing error or a 3' variant of the reference counts as `tailed` in `form_usage`, in its base's `tailing` category
+and at a negative offset in `processing_3p`; the tail categories describe observed bases, not which enzyme or error
+made them.
 
 **Precision is conditional on eligibility.** Endpoint and tail measurements on `templated_tails` describe the reads
 the placement window accepts, without substitutions. The reads outside it are a complementary measurement, not a
@@ -168,7 +176,9 @@ genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object 
   (`mmu-let-7f-2` in miRBase 23.1, #701). Reasons: `no locus`, `several loci`, `shares a mature core`. Identical
   sequences elsewhere in the genome are #693's evidence, not seen here.
 - **`arm_usage(mdata, layer='templated_tails')`**: each identifiable hairpin's count by arm, summed from its matures'
-  counts in the layer (they lie on that hairpin only). Both arms for every hairpin, with `matures` and `possible`:
+  counts in the layer (they lie on that hairpin only). The arm is the mature's by position (`var['arm']`, as UNITAS
+  tells the arms apart), so a mature named `-5p` can be in the `3p` component. Both arms for every hairpin, with
+  `matures` and `possible`:
   an arm without a mature the layer counts is not measured (`possible` False), never an observed zero. The `parents`
   are the hairpins, with their miRBase names and genome locus; the other hairpins are not parents, and are listed in
   `uns['not_identifiable']` with their reason. Both-arm support is both arms `possible` and above zero; the absence of

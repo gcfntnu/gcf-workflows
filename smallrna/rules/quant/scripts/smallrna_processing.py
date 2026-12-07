@@ -146,15 +146,18 @@ def tail_category(tail):
 
 def tailing(mdata, layer=mirgff3.DEFAULT_LAYER):
     """Each parent's rows by their non-templated 3' bases (`iso_add3p_nt`, tail_category()): TAILS for every parent,
-    zeros kept, `<parent>|A`. A placed row has no substitution under the placed rules other than `all_forms`, so a
-    tail here is never a substitution. The placed rules only."""
+    zeros kept, `<parent>|A`. The placed rules leave out rows with a substitution in the templated part, but
+    mirgff3.place() reads a mismatch in a read's last 3 bases as a shorter templated end plus a tail, so such a read is
+    a tail here (and a negative offset in processing_3p): a tail is an observed sequence feature, not necessarily a
+    non-templated addition. The placed rules only."""
     placed_only('tailing', layer)
     return rep.compose(mdata, layer, 'tailing', lambda rows: rows['iso_add3p_nt'].astype(object).fillna('').astype(str).map(tail_category), categories=TAILS)
 
 
 def form(rows):
     """FORMS of isomiR rows: `beyond_limits` and `no_mature` by placement; a placed row is `substituted` with a
-    substitution (with or without a tail), else `tailed` with non-templated 3' bases, else `templated`."""
+    substitution in its templated part (with or without a tail), else `tailed` with non-templated 3' bases (a mismatch
+    in the last 3 bases included, as mirgff3.place() reads it), else `templated`."""
     placement = rows['placement'].astype(str).to_numpy()
     snv = rows['iso_snv'].astype('Float64').fillna(0).to_numpy(dtype=float) > 0
     added = rows['iso_add3p'].astype('Float64').fillna(0).to_numpy(dtype=float) > 0
