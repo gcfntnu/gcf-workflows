@@ -13,6 +13,7 @@ import shlex
 BIOCORE_DIR = join(QUANT_INTERIM, 'biocore')
 # Bowtie 2 end to end, 16-nt seeds, up to 100 alignments per read; evaluated in #526 (E7, E8)
 BIOCORE_BOWTIE2 = '-f --reorder -k 100 -L 16 -i S,1,0.50'
+BIOCORE_MAX_RECORDS = int(BIOCORE_BOWTIE2.split('-k ', 1)[1].split()[0])  # the cap: a read's genome alignments
 # Every alignment annotated, on the read's strand, overlapping features and multi-mapping reads included; -T 1 keeps a
 # read's records together for the assignment
 BIOCORE_FEATURECOUNTS = '-F SAF -s 1 -O -M -Q 0 -T 1'
@@ -254,6 +255,36 @@ rule biocore_assign:
         '--output {output.assigned:q} --loci {output.loci:q}'
 
 
+# Competing-origin evidence (#693, scripts/biocore_competitors.py): the structured features a miRNA-compatible read's
+# alignments also carry, before the assignment's precedence; diagnostics that change no count. A rule of its own, so
+# the assignment and its outputs are untouched. Opt-in (biocore_competitors_all). It reads the temporary annotated SAMs,
+# so on an existing project without them it filters, aligns and assigns the samples again.
+rule biocore_competitors:
+    input:
+        sam = rules.biocore_featurecounts.output.genome,
+        priority = rules.biocore_featurecounts.output.priority,
+        features = lambda wildcards: biocore_references()['features'],
+        saf = lambda wildcards: biocore_references()['saf'],
+        classes = ancient(BIOCORE_CLASSES),
+        reader = ancient(BIOCORE_CLASSES_READER)
+    output:
+        join(BIOCORE_DIR, '{sample}', 'competitors.tsv.gz')
+    params:
+        script = src_gcf('scripts/biocore_competitors.py'),
+        classes_id = BIOCORE_CLASSES_ID,
+        mt = BIOCORE_MT_SEQUENCE
+    resources:
+        mem_mb = 2000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_competitors', '{sample}.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} evidence --sam {input.sam:q} --priority-sam {input.priority:q} '
+        '--features {input.features:q} --saf {input.saf:q} --classes {input.classes:q} --mt-sequence {params.mt} '
+        '--output {output:q}'
+
+
 # The route's tables; the classes also in the MuData writer's input format v1 (ncrna/, #555), the loci once per
 # sequence
 BIOCORE_TABLES = {'mir_counts': join(BIOCORE_DIR, 'mir_counts.tsv'), 'isomir_counts': join(BIOCORE_DIR, 'isomir_counts.tsv'),
@@ -352,6 +383,30 @@ rule biocore_mirgff3:
         '--isomir-loci {output.isomir_loci:q} --hairpin-table {output.hairpins:q}'
 
 
+# The competing-origin evidence per mature, sample and layer (#693): the mirGFF3's reads with the project's shares, and
+# those with a competitor; not part of the object or the report.
+rule biocore_competitor_summary:
+    input:
+        gff = rules.biocore_mirgff3.output.gff,
+        assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
+        competitors = expand(rules.biocore_competitors.output, sample=SAMPLES)
+    output:
+        join(BIOCORE_DIR, 'competitors.tsv')
+    params:
+        script = src_gcf('scripts/biocore_competitors.py'),
+        samples = SAMPLES,
+        max_records = BIOCORE_MAX_RECORDS
+    resources:
+        mem_mb = 4000
+    benchmark:
+        join(QUANT_BENCHMARKS, 'biocore_competitor_summary.tsv')
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script:q} summary --gff {input.gff:q} --assigned {input.assigned:q} '
+        '--competitors {input.competitors:q} --samples {params.samples} --max-records {params.max_records} --output {output:q}'
+
+
 # The route's MuData object (#628, #549; smallrna/docs/anndata-contract.md), built and validated by the writer: the
 # mirGFF3 and miRNA features, the classes in format v1, and where the isomiRs lie; biocore has no tRNA fragment table.
 rule biocore_mudata:
@@ -436,3 +491,10 @@ rule biocore_all:
         rules.biocore_tables.output,
         rules.biocore_mirgff3.output,
         rules.biocore_mudata.output
+
+
+# The competing-origin evidence (#693), only when asked for: not part of biocore_all or quant_all, so a project plans it
+# only with this target
+rule biocore_competitors_all:
+    input:
+        rules.biocore_competitor_summary.output
