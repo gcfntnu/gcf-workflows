@@ -36,7 +36,8 @@ DEFAULTS = ANALYSIS / 'de.defaults.yaml'
 ENGINE_FILES = (ANALYSIS / 'scripts' / 'de.R', ANALYSIS / 'scripts' / 'de_object.R', ROOT / 'common' / 'scripts' / 'read_h5mu.R')
 ENGINE_KEYS = ('de', 'adapter', 'reader')   # their names in de.R's record.json
 REPRESENTATION_FILES = (ANALYSIS / 'scripts' / 'representation.py',) + tuple(
-    ROOT / 'smallrna' / 'rules' / 'quant' / 'scripts' / name for name in ('smallrna_representations.py', 'mirgff3.py', 'smallrna_mudata.py', 'rna_classes.py'))
+    ROOT / 'smallrna' / 'rules' / 'quant' / 'scripts' / name
+    for name in ('smallrna_representations.py', 'mirgff3.py', 'smallrna_mudata.py', 'rna_classes.py', 'rna_families.py'))
 TRUTH_SCRIPT = HERE / 'usage_truth.py'
 
 FOLDER = 'usage'                 # benchmark/usage/
