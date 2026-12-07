@@ -152,10 +152,11 @@ It also lists the usable competitors' classes. A read counts once in a column wh
 Neither file is part of the MuData object or the report.
 Most in-scope reads with a competitor have one competing feature; reads of multi-copy families (U2 snRNA loci, tRNA
 families) have dozens, a row each.
-The per-sample table is small beside `assigned.tsv.gz`, and the step takes about as long as the assignment, at most
-twice as long.
-The rule reads the annotated alignments, which are temporary, so an existing project's first run of it realigns its
-samples.
+The per-sample table is small beside `assigned.tsv.gz`. In a prototype of the same extraction the step took up to about
+twice as long as the assignment.
+The rule reads the annotated alignments, which are temporary. An existing project's first run of it therefore makes them
+again: it filters the reads again, reruns the whole route and what reads its outputs. With the temporary files kept
+(`--notemp`), only the two new rules run.
 
 ## Outputs in `quant/biocore/`
 

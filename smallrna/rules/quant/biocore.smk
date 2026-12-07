@@ -258,7 +258,7 @@ rule biocore_assign:
 # Competing-origin evidence (#693, scripts/biocore_competitors.py): the structured features a miRNA-compatible read's
 # alignments also carry, before the assignment's precedence; diagnostics that change no count. A rule of its own, so
 # the assignment and its outputs are untouched. It reads the temporary annotated SAMs, so an existing project's first
-# run of it realigns its samples (and so reruns the route).
+# run of it filters, aligns and assigns its samples again, and reruns the route (not with --notemp's files kept).
 rule biocore_competitors:
     input:
         sam = rules.biocore_featurecounts.output.genome,
