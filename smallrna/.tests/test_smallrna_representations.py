@@ -324,9 +324,13 @@ def test_a_row_the_layer_counts_on_a_feature_that_is_no_parent_stops_the_build(o
     assert row == '{}|miR-9001-3p'.format(H9001[60:81]) and smallrna_mudata.check(mdata) == []
     assert _dense(mdata.mod['mirna'][:, 'miR-9001-3p'].layers['templated_tails']).ravel().tolist() == [2, 2]
     for builder, layer in cases():
+        if builder == 'form_usage':  # the arm is a parent under all_forms, but a placed row is a form it cannot have
+            with pytest.raises(rep.RepresentationError, match=r"form_usage: rows whose placement their feature's kind cannot have .*\['{}'\]"
+                               .format(row.replace('|', r'\|'))):
+                BUILDERS[builder](mdata, layer)
+            continue
         if layer == 'all_forms':  # the arm is a parent there
-            components = BUILDERS[builder](mdata, layer).mod['components']
-            assert builder != 'isomir_usage' or row in components.var_names
+            assert row in BUILDERS[builder](mdata, layer).mod['components'].var_names
             continue
         with pytest.raises(rep.RepresentationError, match=r"layer '{}' counts isomiR rows on features that are no parent under it "
                                                           r"\(counted_in not all\): \['{}'\] on \['miR-9001-3p'\]".format(layer, row.replace('|', r'\|'))):
@@ -511,13 +515,18 @@ def test_a_substituted_read_with_a_tail_is_substituted():
 
 def test_a_mismatch_in_the_last_three_bases_is_a_shorter_end_and_a_tail():
     """place() prefers no substitution: a read whose last base, or third-last, differs from the mature's is a templated
-    end that many bases short plus a tail, so form() calls it tailed; a mismatch further in is a substitution."""
+    end that many bases short plus a tail, so form() calls it tailed; a mismatch further in is a substitution. Only
+    within the window: a read 3 bases short with a mismatch at its end stays substituted (a tail would leave -4), one 3
+    bases long with a mismatch at its end is tailed at +2."""
     rng = np.random.default_rng(3)
     hairpin = ''.join(rng.choice(list('ACGT'), 80))
     mature = hairpin[20:42]
-    for position, expected in ((22, ('tailed', -1, 1)), (20, ('tailed', -3, 3)), (19, ('substituted', 0, 0))):
-        base = mature[position - 1]
-        read = mature[:position - 1] + 'ACGT'[('ACGT'.index(base) + 1) % 4] + mature[position:]
+    other = lambda base: 'ACGT'[('ACGT'.index(base) + 1) % 4]  # noqa: E731
+    reads = {position: mature[:position - 1] + other(mature[position - 1]) + mature[position:] for position in (22, 20, 19)}
+    reads.update({'short': mature[:18] + other(mature[18]), 'long': mature + hairpin[42:44] + other(hairpin[44])})
+    for position, expected in ((22, ('tailed', -1, 1)), (20, ('tailed', -3, 3)), (19, ('substituted', 0, 0)), ('short', ('substituted', -3, 0)),
+                               ('long', ('tailed', 2, 1))):
+        read = reads[position]
         placed = mirgff3.place(read, mature, {'h': hairpin})
         rows = pd.DataFrame({'placement': ['placed'], 'iso_snv': pd.array([int(placed.snv_pos > 0)], dtype='Int64'),
                              'iso_add3p': pd.array([len(placed.add)], dtype='Int64')}, index=['r'])
@@ -660,6 +669,33 @@ def test_duplex_offsets_of_the_dominant_products(duplex):
     pd.testing.assert_frame_equal(each.drop(columns='samples').reset_index(drop=True), table.reset_index(drop=True), check_names=False)
     with pytest.raises(rep.RepresentationError, match=r"a pool for each sample of the object and no other: missing \['S2'\], unknown \['S3'\]"):
         proc.duplex_offsets(duplex, pooled={'S1': 'a', 'S3': 'a'})
+    with pytest.raises(rep.RepresentationError, match='pool names must be text'):
+        proc.duplex_offsets(duplex, pooled={'S1': 1, 'S2': '1'})
+
+
+def test_a_tie_is_counts_closer_than_the_tie_tolerance():
+    """Shares summed in another order are tied; counts that differ by more than proc.TIE reads are not."""
+    names = np.array(['0:0', '0:+1'])
+    assert proc.dominant(np.array([0.1 + 0.2, 0.3]), names) == ('0:0,0:+1', 0.1 + 0.2, True)
+    assert proc.dominant(np.array([99.99999995, 100.0]), names) == ('0:+1', 100.0, False)
+    assert proc.dominant(np.array([0.0, 0.0]), names) == ('', 0.0, False)
+
+
+def test_a_mature_annotated_on_its_second_copy_is_not_where_place_anchors_it(objects):
+    """annotated_at() is the strand-relative offset of the annotated span; in the fixture it is where the mature's first
+    copy lies, on both strands. A mature twice in a hairpin, annotated on its second copy, is not: duplex_offsets
+    leaves such a hairpin out, as its offsets would be against the other copy."""
+    mirna = objects['plain'].mod['mirna']
+    sequence = dict(zip(mirna.uns['hairpins']['hairpin'], mirna.uns['hairpins']['sequence']))
+    loci = mirna.uns['mirna_loci']
+    for row in loci.itertuples(index=False):
+        assert proc.annotated_at(row.start, row.end, row.hairpin_start, row.hairpin_end, row.strand) == \
+            sequence[row.hairpin].find(mirna.var.at[row.mirna, 'sequence']), row
+    assert set(loci['strand']) == {'+', '-'}
+    rng = np.random.default_rng(7031)
+    mature, a, b, c = (''.join(rng.choice(list('ACGT'), n)) for n in (22, 5, 10, 15))
+    hairpin = a + mature + b + mature + c  # copies at 5 and 37; annotated on the second, minus strand at 1000..1073
+    assert proc.annotated_at(1000 + len(c), 1000 + len(c) + 21, 1000, 1000 + len(hairpin) - 1, '-') == 37 != hairpin.find(mature)
 
 
 def test_an_arm_without_reads_has_no_product_and_no_offsets(duplex):

@@ -47,10 +47,12 @@ def label(offset):
 
 
 def placements(mature, sequences, max_offset):
-    """{(iso_5p, iso_3p): [seed on each hairpin]}: the templated reads mirgff3.place() can give `mature` on the hairpins
-    `sequences`, as it takes them: on each that holds the mature, at its first occurrence, a read whose start lies
-    within `max_offset` of the mature's start and whose templated part ends within it of the mature's end, inside the
-    hairpin. The seed is read positions 2-8, from the hairpin (empty for a templated part shorter than 8)."""
+    """{(iso_5p, iso_3p): [seed on each hairpin]}: the reference geometry of `mature` on the hairpins `sequences`, as
+    mirgff3.place() anchors it (on each that holds the mature, at its first occurrence): the offset pairs whose read lies
+    inside the hairpin, its start within `max_offset` of the mature's start and its templated part's end within it of
+    the mature's end. A pair it leaves out no placed read can have. A pair it lists fits the hairpin; in a repetitive
+    sequence place() can still rank smaller offsets first for that read, so a listed pair is allowed by the geometry,
+    not shown reachable. The seed is read positions 2-8, from the hairpin (empty for a templated part shorter than 8)."""
     out = {}
     for hairpin in sequences:
         at = hairpin.find(mature)
@@ -186,15 +188,25 @@ def form_usage(mdata, layer='all_forms'):
     """Each parent's rows of `all_forms` by form (FORMS), every form for every parent, zeros kept, `<parent>|tailed`:
     a mature's `templated` is its count in layers['templated'], and `templated` and `tailed` add up to its count in
     layers['templated_tails']; `substituted` and `beyond_limits` are the reads the placed rules leave out; an arm
-    feature's reads are `no_mature`. Annotation: `possible`, whether the parent's kind can have the form. `all_forms`
-    only: the other rules leave out what it divides."""
+    feature's reads are `no_mature`. Annotation: `possible`, whether the parent's kind can have the form; a row whose
+    placement its feature's kind cannot have stops the build. `all_forms` only: the other rules leave out what it
+    divides."""
     if layer != 'all_forms':
         raise rep.RepresentationError("form_usage divides every row: the layer must be all_forms, not {!r}".format(layer))
-    result = rep.compose(mdata, layer, 'form_usage', form, categories=FORMS)
-    var = result.mod['components'].var
     kind = mdata.mod['mirna'].var['kind'].astype(str)
-    possible = [c in (MATURE_FORMS if kind[p] == 'mature' else ('no_mature',)) for p, c in zip(var['parent'].astype(str), var['component'].astype(str))]
-    return annotate(result, {'possible': np.array(possible)})
+    allowed = lambda parent, label: label in (MATURE_FORMS if kind[parent] == 'mature' else ('no_mature',))  # noqa: E731
+
+    def checked(rows):
+        labels = form(rows)
+        wrong = [r for r, m, f in zip(rows.index, rows['mirna'].astype(str), labels) if f is not None and not allowed(m, f)]
+        if wrong:  # the validator does not compare placement with the feature's kind
+            raise rep.RepresentationError("form_usage: rows whose placement their feature's kind cannot have (a mature is never "
+                                          'no_mature, an arm feature only no_mature): {}'.format(wrong[:5]))
+        return labels
+
+    result = rep.compose(mdata, layer, 'form_usage', checked, categories=FORMS)
+    var = result.mod['components'].var
+    return annotate(result, {'possible': np.array([allowed(p, c) for p, c in zip(var['parent'].astype(str), var['component'].astype(str))])})
 
 
 def hairpin_identity(var, hairpins, loci, max_offset):
@@ -307,14 +319,22 @@ def arm_usage(mdata, layer=mirgff3.DEFAULT_LAYER):
     return result(mdata, layer, 'arm_usage', sp.csr_matrix(X), features, totals, table, not_identifiable=left_out)
 
 
+TIE = 1e-9  # reads: counts closer than this are tied (fractional shares summed in another order differ by far less)
+
+
 def dominant(values, names):
-    """(product, count, tied) of one arm's products in one sample: the largest count's product, or the tied products,
-    comma-separated, with tied True; ('', 0, False) without reads."""
+    """(product, count, tied) of one arm's products in one sample: the largest count's product, or the products within
+    TIE reads of it, comma-separated, with tied True; ('', 0, False) without reads."""
     top = values.max() if len(values) else 0.0
     if top <= 0:
         return '', 0.0, False
-    at = np.flatnonzero(np.isclose(values, top, rtol=1e-9, atol=1e-12))
+    at = np.flatnonzero(top - values < TIE)
     return ','.join(names[i] for i in at), float(top), len(at) > 1
+
+
+def annotated_at(start, end, hairpin_start, hairpin_end, strand):
+    """The 0-based offset of a mature's span from its hairpin's start, strand-relative (a row of uns['mirna_loci'])."""
+    return int(start) - int(hairpin_start) if strand == '+' else int(hairpin_end) - int(end)
 
 
 def pools(mdata, pooled):
@@ -323,7 +343,10 @@ def pools(mdata, pooled):
     samples = list(map(str, mdata.obs_names))
     if pooled is False:
         return samples, np.eye(len(samples))
-    given = {s: 'all' for s in samples} if pooled is True else {str(k): str(v) for k, v in dict(pooled).items()}
+    given = {s: 'all' for s in samples} if pooled is True else dict(pooled)
+    if not all(isinstance(v, str) for v in given.values()):
+        raise rep.RepresentationError('duplex_offsets: pool names must be text, so that 1 and "1" are not one pool')
+    given = {str(k): v for k, v in given.items()}
     missing = [s for s in samples if s not in given]
     if missing or set(given) - set(samples):
         raise rep.RepresentationError('duplex_offsets: pooled must give a pool for each sample of the object and no other: '
@@ -334,24 +357,35 @@ def pools(mdata, pooled):
 
 def duplex_offsets(mdata, layer=mirgff3.DEFAULT_LAYER, pooled=False):
     """A table per sample (`sample`) or, `pooled` (pools()), per pool of samples whose counts are summed first (`pool`
-    and its number of `samples`; True: the project), and identifiable hairpin with one counted mature on each arm: per
-    arm (`arm5p_`, `arm3p_`), the mature, its count in the layer (`total`), its dominant joint product of
-    processing_joint() (`product`, `count`, `iso_5p`, `iso_3p`) and `tied` (products with the same count: all named,
-    no offsets); then the annotation-relative offsets of the two dominant products: `loop_offset` = iso_3p of the 5p
-    product + iso_5p of the 3p product, `base_offset` = iso_5p of the 5p product + iso_3p of the 3p product. An offset
-    is 0 where the two ends keep the annotated pair's spacing, as when both cuts move together; it is the change in the
-    duplex's 3' overhang only where the stem pairs base for base there. It is computed from no structure, and NaN
-    without reads on an arm or with a tie. The placed rules only."""
+    and its number of `samples`; True: the project), and identifiable hairpin with one counted mature on each arm, at
+    its annotated span (offsets are relative to the mature's first copy in the hairpin, as mirgff3.place() anchors it;
+    a hairpin where that is not the annotated span has no row): per arm (`arm5p_`, `arm3p_`), the mature, its count in
+    the layer (`total`), its dominant joint product of processing_joint() (`product`, `count`, `iso_5p`, `iso_3p`) and
+    `tied` (products within TIE reads of the largest count: all named, no offsets); then the annotation-relative
+    offsets of the two dominant products: `loop_offset` = iso_3p of the 5p product + iso_5p of the 3p product,
+    `base_offset` = iso_5p of the 5p product + iso_3p of the 3p product. An offset is 0 where the two ends keep the
+    annotated pair's spacing, as when both cuts move together; it is the change in the duplex's 3' overhang only where
+    the stem pairs base for base there. It is computed from no structure, and NaN without reads on an arm or with a
+    tie. The placed rules only."""
     placed_only('duplex_offsets', layer)
     _, matures = precursors(mdata, 'duplex_offsets')
     names, into = pools(mdata, pooled)
     per_arm = matures.groupby(['hairpin', 'arm']).size().unstack(fill_value=0).reindex(columns=list(ARMS), fill_value=0)
     pairs = sorted(per_arm.index[(per_arm['5p'] == 1) & (per_arm['3p'] == 1)])
+    # the offsets are relative to place()'s anchor, the mature's first copy in the hairpin: keep a pair only where that
+    # is the annotated span of both matures (a mature twice in its hairpin can be annotated on its second copy)
+    mirna = mdata.mod['mirna']
+    sequence = dict(zip(mirna.uns['hairpins']['hairpin'].astype(str), mirna.uns['hairpins']['sequence'].astype(str)))
+    loci = mirna.uns['mirna_loci']
+    annotated = {(str(m), str(h)): annotated_at(*span) for m, h, *span in
+                 zip(loci['mirna'], loci['hairpin'], loci['start'], loci['end'], loci['hairpin_start'], loci['hairpin_end'], loci['strand'].astype(str))}
+    mature = mirna.var['sequence'].astype(str)
+    on = matures.groupby('hairpin').groups
+    pairs = [h for h in pairs if all(sequence[h].find(mature[m]) == annotated[(m, h)] for m in on[h])]
     joint = processing_joint(mdata, layer).mod['components']
     X = into.T @ _dense(joint.X)
     parent = joint.var['parent'].astype(str).to_numpy()
     product, start, end = joint.var['component'].astype(str).to_numpy(), joint.var['iso_5p'].to_numpy(), joint.var['iso_3p'].to_numpy()
-    mirna = mdata.mod['mirna']
     by_arm = {(h, a): m for m, h, a in zip(matures.index, matures['hairpin'], matures['arm'])}
     totals = into.T @ _dense(mirna.layers[layer])[:, mirna.var_names.get_indexer([by_arm[(h, a)] for h in pairs for a in ARMS])]
     rows = []

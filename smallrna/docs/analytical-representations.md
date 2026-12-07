@@ -126,13 +126,17 @@ base upstream; `iso_3p` is the end of the read's templated part against the matu
 not move it. The window's largest offset is read from `uns['placement_window']`.
 
 - **`processing_5p(mdata, layer='templated_tails')`**: the rows by `iso_5p`. Annotations: `offset`; `possible`, whether
-  `mirgff3.place()` can give a read that start on one of the mature's hairpins (`placements()` enumerates the window as
-  `place()` searches it, on the hairpins the feature names and their sequences in `mod['mirna'].uns['hairpins']`);
+  the reference geometry allows that start on one of the mature's hairpins (`placements()`: the window around the
+  mature's first copy, as `mirgff3.place()` anchors it, on the hairpins the feature names and their sequences in
+  `mod['mirna'].uns['hairpins']`). False is certain: no placed read can have the offset. True means the read fits the
+  hairpin; in a repetitive sequence `place()` can still rank smaller offsets first for it;
   `in_universe`, whether the layer's rule counts such a read at all (`mirgff3.in_layer`; under `canonical` only offset
   0); `seed`, read positions 2–8 at that start, taken from the hairpins (7 nt, as targeting tools define the seed; the
   contract's `iso_snv_region` calls positions 2–7 `seed`). Several seeds, comma-separated, where the mature's hairpins
   differ upstream of it; empty where the offset is not possible. Without substitutions in the placed rules, the seed
-  is fixed by the mature and the 5' offset, so this composition is also the within-miRNA seed usage.
+  is fixed by the mature and the 5' offset where the offset has one seed, and there this composition is also the
+  within-miRNA seed usage. Where it lists several (offsets −2 and −3 of a mature whose hairpins differ upstream), the
+  component counts the reads of all of them together: endpoint usage with candidate seeds, not seed usage.
 - **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset`, `possible` and
   `in_universe`.
 - **`processing_joint(mdata, layer='templated_tails')`**: the rows by (`iso_5p`, `iso_3p`), the products observed in
@@ -151,15 +155,19 @@ not move it. The window's largest offset is read from `uns['placement_window']`.
   `beyond_limits` and `no_mature` by placement. For a mature, `templated` is its count in
   `layers['templated']`, `templated` and `tailed` add up to `layers['templated_tails']`, and `substituted` and
   `beyond_limits` are the reads the placed rules leave out. An arm feature's reads are all `no_mature`. Annotation:
-  `possible`, whether the parent's kind can have the form. It does not split off the canonical sequence:
+  `possible`, whether the parent's kind can have the form; a row whose placement its feature's kind cannot have (a
+  placed row on an arm feature, which the validator does not check) stops the build. It does not split off the
+  canonical sequence:
   `canonical_usage` does.
 
 **Additions and substitutions.** `substituted` is a mismatch inside the read's templated part; a tail is bases after
-it. The placement prefers no substitution: a mismatch in a read's last 3 bases is placed as a templated end that many
-bases short plus a tail of that length (`uns['placement_window']`), and a mismatch further in as a substitution. So a 3'
-sequencing error or a 3' variant of the reference counts as `tailed` in `form_usage`, in its base's `tailing` category
-and at a negative offset in `processing_3p`; the tail categories describe observed bases, not which enzyme or error
-made them.
+it. The placement prefers no substitution: a mismatch in a read's last 3 bases is placed as a templated part ending
+that many bases before the read's end plus a tail of that length, provided that templated end still lies within the
+window (`uns['placement_window']`, a 3' offset of at least −3); otherwise, and for a mismatch further in, it is a
+substitution. So a 3' sequencing error or a 3' variant of the reference usually counts as `tailed` in `form_usage`, in
+its base's `tailing` category and at a 3' offset shorter than the read's: a read already 3 bases short with a mismatch
+at its end stays `substituted`, while one 3 bases longer than the mature with a mismatch at its end is tailed at +2. The
+tail categories describe observed bases, not which enzyme or error made them.
 
 **Precision is conditional on eligibility.** Endpoint and tail measurements on `templated_tails` describe the reads
 the placement window accepts, without substitutions. The reads outside it are a complementary measurement, not a
@@ -182,7 +190,11 @@ genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object 
   Identifiable is relative to the reference the object represents, its hairpins and their annotated loci: a hairpin
   identifiable in one release can stop being so when a paralog is added. It does not establish a unique genomic or
   molecular origin: identical or similar sequence elsewhere in the genome (#693's evidence), unannotated loci and
-  reads of other origin that the route counts as the mature are not seen here.
+  reads of other origin that the route counts as the mature are not seen here. A paralog the object does not
+  represent is not seen either: the writers' hairpin tables hold the hairpins the features name, so a miRBase hairpin
+  whose only mature differs from the one it is annotated with would be missing. In miRBase 23.1 (human and mouse) every
+  such paralog has a mature of its own, so it is represented and the rule leaves both hairpins out (#701); biocore's
+  read loci (`mod['isomir'].uns['loci']`) are not used here.
 - **`arm_usage(mdata, layer='templated_tails')`**: each identifiable hairpin's count by arm, summed from its matures'
   counts in the layer (they lie on that hairpin only). The arm is the mature's by position (`var['arm']`, as UNITAS
   tells the arms apart), so a mature named `-5p` can be in the `3p` component. Both arms for every hairpin, with
@@ -194,9 +206,12 @@ genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object 
   about rows without placement.
 - **`duplex_offsets(mdata, layer='templated_tails', pooled=False)`**: a table, not a composition. A row per sample, or
   per pool of samples whose counts are summed first (`pooled=True`: the project; a mapping `{sample: pool}`, e.g. a
-  condition), and identifiable hairpin with one counted mature on each arm. Per arm: the mature, its count in the layer
-  (`total`), its dominant joint product (`product`, `count`, `iso_5p`, `iso_3p`) and `tied` (several products with the
-  largest count: all named, no offsets, as no order can choose between them). Then `loop_offset` = `iso_3p` of the 5p
+  condition, named by text), and identifiable hairpin with one counted mature on each arm, each where the placement
+  anchors it: offsets are relative to the mature's first copy in the hairpin, so a hairpin where `uns['mirna_loci']`
+  annotates a mature on another copy has no row. Per arm: the mature, its count in the layer (`total`), its dominant
+  joint product (`product`, `count`, `iso_5p`, `iso_3p`) and `tied` (several products within `TIE`, 1e-9 reads, of the
+  largest count, a margin far below a read and far above the noise of summing shares: all named, no offsets, as no
+  order can choose between them). Then `loop_offset` = `iso_3p` of the 5p
   product + `iso_5p` of the 3p product, and `base_offset` = `iso_5p` of the 5p product + `iso_3p` of the 3p product.
 
 **Annotation-relative offsets, not overhangs.** An offset is 0 where the two products' ends keep the spacing of the
@@ -213,7 +228,7 @@ these measurements.
 
 | State | How it appears |
 | --- | --- |
-| Impossible in the reference geometry | `possible` False: an offset the mature's hairpins cannot hold, a form the parent's kind cannot have, an arm without a counted mature. A hairpin that is not identifiable is no parent of `arm_usage` (listed in `uns['not_identifiable']`) and has no `duplex_offsets` row; a hairpin with one annotated arm has no row either |
+| Impossible in the reference geometry | `possible` False: an offset the mature's hairpins cannot hold, a form the parent's kind cannot have, an arm without a counted mature. A hairpin that is not identifiable is no parent of `arm_usage` (listed in `uns['not_identifiable']`) and has no `duplex_offsets` row; a hairpin with one annotated arm, or with a mature annotated on another copy than the placement's, has no row either |
 | Outside the universe | `in_universe` False: a component the layer's rule does not count, zero by definition. Under `canonical` every offset but 0; under `canonical` and `templated` every tail category but `none`. `canonical_usage`'s `non_canonical` under `canonical` is the same case (documented above, not annotated) |
 | No reads | the parent's total is 0 in that sample: every component is 0 and the composition is undefined. In `duplex_offsets`: an arm `total` of 0, an empty `product`, NaN offsets |
 | Low depth | the parent's total (and in `duplex_offsets` each arm's `total` and the product's `count`) stands beside every component; nothing is cut at a threshold |
