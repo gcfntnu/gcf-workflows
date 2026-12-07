@@ -1,6 +1,7 @@
-"""Analytical representations of the smallrna MuData object (#578 task 1, smallrna/docs/analytical-representations.md):
-isomir_usage and canonical_usage on the synthetic UNITAS object of test_smallrna_mudata.py, also written and read back,
-and on hand-changed copies of it. Needs mudata; skipped without it."""
+"""Analytical representations of the smallrna MuData object (#578, #695, smallrna/docs/analytical-representations.md):
+the compositions of smallrna_representations.py and smallrna_processing.py, and the precursor-level measurements of
+smallrna_processing.py, on the synthetic UNITAS object of test_smallrna_mudata.py, also written and read back, on
+hand-changed copies of it and on hand-made tables. Needs mudata; skipped without it."""
 import copy
 import sys
 
@@ -11,17 +12,25 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from test_smallrna_mudata import build_object, inputs  # noqa: E402
-from unitas_fixture import EVIDENCE_9001, H1, H9001, LET7, SCRIPTS, SWITCH_LABELS, SWITCH_READ, switch_rows  # noqa: E402
+from test_smallrna_mudata import build_object, inputs, mirgenedb_object  # noqa: E402
+from unitas_fixture import EVIDENCE_9001, H1, H9001, H9002, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, switch_rows, tail_for  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
 import mirgff3  # noqa: E402
 import smallrna_mudata  # noqa: E402
+import smallrna_processing as proc  # noqa: E402
 import smallrna_representations as rep  # noqa: E402
 from smallrna_mudata import _dense  # noqa: E402
 
 RULES = list(mirgff3.LAYER_RULES)
-BUILDERS = {'isomir_usage': rep.isomir_usage, 'canonical_usage': rep.canonical_usage}
+PLACED = list(rep.PLACED_RULES)
+# the compositions, with the rules each takes
+BUILDERS = {'isomir_usage': rep.isomir_usage, 'canonical_usage': rep.canonical_usage, 'processing_5p': proc.processing_5p,
+            'processing_3p': proc.processing_3p, 'processing_joint': proc.processing_joint, 'tailing': proc.tailing, 'form_usage': proc.form_usage}
+LAYERS = dict({b: PLACED for b in BUILDERS}, isomir_usage=RULES, form_usage=['all_forms'])
+OFFSETS_3 = [proc.label(k) for k in range(-3, 4)]
+# the fixed categories, in the order a parent's components have them; the others are observed and sorted
+CATEGORIES = {'canonical_usage': rep.CANONICAL, 'processing_5p': OFFSETS_3, 'processing_3p': OFFSETS_3, 'tailing': proc.TAILS, 'form_usage': proc.FORMS}
 # The fixture's reads (unitas_fixture.py): miR-9001-5p has none in the plain object. The extended object adds reads on
 # it, a read 5 nt upstream of let-7z-5p (outside the window: beyond_limits) and a read shared half and half by
 # miR-9002-5p (a non-templated tail: placed) and miR-9001-5p (outside the window), 8 reads in each sample.
@@ -42,7 +51,7 @@ def objects(tmp_path_factory):
 
 
 def cases():
-    return [(b, layer) for b in BUILDERS for layer in RULES if not (b == 'canonical_usage' and layer == 'all_forms')]
+    return [(b, layer) for b in BUILDERS for layer in LAYERS[b]]
 
 
 def per_parent(result):
@@ -64,7 +73,8 @@ def test_the_components_add_up_to_the_layer_per_parent_and_the_universe_per_samp
     assert sp.issparse(components.X) and components.X.format == 'csr' and components.X.dtype == np.float64
     assert isinstance(parents.X, np.ndarray) and parents.X.dtype == np.float64
     keys = list(zip(components.var['parent'].astype(str), components.var['component'].astype(str)))
-    assert keys == sorted(keys) and list(parents.var_names) == sorted(parents.var_names)
+    rank = list(CATEGORIES[builder]).index if builder in CATEGORIES else str
+    assert keys == sorted(keys, key=lambda k: (k[0], rank(k[1]))) and list(parents.var_names) == sorted(parents.var_names)
 
 
 def test_isomir_usage_takes_the_rows_of_the_universe_as_they_are(objects):
@@ -315,7 +325,8 @@ def test_a_row_the_layer_counts_on_a_feature_that_is_no_parent_stops_the_build(o
     assert _dense(mdata.mod['mirna'][:, 'miR-9001-3p'].layers['templated_tails']).ravel().tolist() == [2, 2]
     for builder, layer in cases():
         if layer == 'all_forms':  # the arm is a parent there
-            assert row in BUILDERS[builder](mdata, layer).mod['components'].var_names
+            components = BUILDERS[builder](mdata, layer).mod['components']
+            assert builder != 'isomir_usage' or row in components.var_names
             continue
         with pytest.raises(rep.RepresentationError, match=r"layer '{}' counts isomiR rows on features that are no parent under it "
                                                           r"\(counted_in not all\): \['{}'\] on \['miR-9001-3p'\]".format(layer, row.replace('|', r'\|'))):
@@ -349,3 +360,271 @@ def test_the_result_records_its_universe_and_the_objects_samples_and_reference(o
         assert list(back.mod[name].var_names) == list(result.mod[name].var_names)
         np.testing.assert_array_equal(_dense(back.mod[name].X), _dense(result.mod[name].X))
     assert back.uns['universe'] == result.uns['universe'] and back.uns['reference'] == result.uns['reference'] and back.uns['version'] == 1
+
+
+# Processing representations (#695, smallrna_processing.py). The fixture's miR-9002 is two identical miRBase hairpins;
+# single_locus() keeps the first, so that it is the one hairpin with both arms annotated that the object ties to one
+# locus. duplex_samples() puts reads at known ends on both of its arms.
+
+def duplex_samples(sample):
+    """In S1 the 5p arm's product is 0:+1 and the 3p arm's -1:0: both loop-side ends one base into the loop. In S2 the
+    5p arm has two products of one count (a tie) and the 3p arm's product is +1:0."""
+    five = [('miR-9002-5p ', H9002[12:35], {"+N0-3'": 10})]
+    if sample == SAMPLES[0]:
+        return five + [('miR-9002-3p ', H9002[55:78], {"+N0-3'": 10})]
+    return five + [('miR-9002-5p ', H9002[11:34], {"+N0-3'": 10}), ('miR-9002-3p ', H9002[57:78], {"+N0-3'": 20})]
+
+
+def single_locus(mdata, hairpin='miR-9002'):
+    """A copy in which `hairpin` is the first of its miRBase hairpins only, with that one's locus."""
+    mdata = mdata.copy()
+    mirna = mdata.mod['mirna']
+    table = mirna.uns['hairpins'].copy()
+    at = table.index[table['hairpin'] == hairpin][0]
+    first = {c: table.at[at, c].split(',')[0] for c in ('mirbase_hairpins', 'hairpin_accessions')}
+    table.loc[at, list(first)] = list(first.values())
+    mirna.uns['hairpins'] = table
+    var = mirna.var.copy()
+    on = (var['hairpins'].astype(str) == hairpin).to_numpy()
+    for column, value in first.items():
+        var[column] = var[column].astype(str).where(~on, value)
+    mirna.var = var
+    loci = mirna.uns['mirna_loci']
+    mirna.uns['mirna_loci'] = loci[(loci['hairpin'] != hairpin) | (loci['mirbase_hairpin'] == first['mirbase_hairpins'])].reset_index(drop=True)
+    assert smallrna_mudata.check(mdata) == []
+    return mdata
+
+
+@pytest.fixture(scope='module')
+def duplex(tmp_path_factory):
+    return single_locus(build_object(inputs(tmp_path_factory.mktemp('duplex'), per_sample=duplex_samples)))
+
+
+def test_the_possible_offsets_are_those_mirgff3_place_gives():
+    """A read for every pair of 5' and 3' offsets of the window: where it lies in the hairpin, place() gives it exactly
+    those offsets and placements() lists the pair with the read's seed; where it does not, placements() leaves the
+    pair out. The matures lie 1 nt from the hairpin's start, 2 nt from its end, and in the middle."""
+    rng = np.random.default_rng(695)
+    hairpin = ''.join(rng.choice(list('ACGT'), 60))
+    for mature in (hairpin[1:23], hairpin[36:58], hairpin[19:41]):
+        found, at = proc.placements(mature, [hairpin], 3), hairpin.find(mature)
+        for start in range(-3, 4):
+            for end in range(-3, 4):
+                begin, stop = at + start, at + len(mature) + end
+                fits = begin >= 0 and stop <= len(hairpin)
+                assert ((start, end) in found) == fits, (at, start, end)
+                if fits:
+                    placed = mirgff3.place(hairpin[begin:stop], mature, {'h': hairpin})
+                    assert (placed.iso_5p, placed.iso_3p, placed.add) == (start, end, '')
+                    assert found[(start, end)] == [hairpin[begin + 1:begin + 8]]
+    assert {s for s, _ in proc.placements(hairpin[1:23], [hairpin], 3)} == {-1, 0, 1, 2, 3}
+    assert {e for _, e in proc.placements(hairpin[36:58], [hairpin], 3)} == {-3, -2, -1, 0, 1, 2}
+
+
+@pytest.mark.parametrize('name', ['plain', 'extended', 'written'])
+def test_the_seed_of_a_5p_component_is_that_of_its_reads(objects, name):
+    mdata = objects[name]
+    components = proc.processing_5p(mdata).mod['components'].var
+    assert components['possible'].all()  # the fixture's matures lie far from their hairpins' ends
+    seeds = {(p, int(o)): s.split(',') for p, o, s in zip(components['parent'].astype(str), components['offset'], components['seed'].astype(str))}
+    var = mdata.mod['isomir'].var
+    rows = var[rep.eligible(var, 'templated_tails')]
+    for read, mirna, offset in zip(rows['read'].astype(str), rows['mirna'].astype(str), rows['iso_5p'].astype(int)):
+        assert read[1:8] in seeds[(mirna, offset)], (read, mirna)
+    assert seeds[('let-7z-5p', 0)] == [LET7[1:8]] and len(seeds[('let-7z-5p', -3)]) == 2  # the two hairpins differ upstream
+
+
+@pytest.mark.parametrize('layer', PLACED)
+def test_the_joint_products_add_up_to_the_5p_and_3p_usage(objects, duplex, layer):
+    for mdata in (objects['extended'], objects['written'], duplex):
+        joint = proc.processing_joint(mdata, layer).mod['components']
+        for builder, side in ((proc.processing_5p, 'iso_5p'), (proc.processing_3p, 'iso_3p')):
+            marginal = builder(mdata, layer).mod['components']
+            at = marginal.var_names.get_indexer(['{}|{}'.format(p, proc.label(o)) for p, o in zip(joint.var['parent'].astype(str), joint.var[side])])
+            assert (at >= 0).all() and marginal.var['possible'].to_numpy()[at].all()
+            np.testing.assert_allclose(_dense(joint.X) @ rep.grouping(at, marginal.n_vars), _dense(marginal.X), atol=1e-12)
+
+
+def test_endpoint_usage_counts_the_reads_at_each_end(duplex):
+    """The 3' offset is the templated end's: the AA-tailed read on miR-9002-3p ends at the mature's end."""
+    five, three = proc.processing_5p(duplex).mod['components'], proc.processing_3p(duplex).mod['components']
+    assert five[:, ['miR-9002-5p|-1', 'miR-9002-5p|0']].X.toarray().tolist() == [[0, 10], [10, 10]]
+    assert three[:, ['miR-9002-5p|0', 'miR-9002-5p|+1']].X.toarray().tolist() == [[0, 10], [10, 10]]
+    assert five[:, ['miR-9002-3p|-1', 'miR-9002-3p|0', 'miR-9002-3p|+1']].X.toarray().tolist() == [[10, 1.25, 0], [0, 1.5, 20]]
+    assert three[:, 'miR-9002-3p|0'].X.toarray().ravel().tolist() == [11.25, 21.5]
+    joint = proc.processing_joint(duplex).mod['components']
+    assert list(joint.var_names[(joint.var['parent'] == 'miR-9002-5p').to_numpy()]) == ['miR-9002-5p|-1:0', 'miR-9002-5p|0:+1']
+    assert joint.var.loc['miR-9002-5p|-1:0', ['iso_5p', 'iso_3p']].tolist() == [-1, 0]
+
+
+def test_tail_categories():
+    expected = {'': 'none', 'A': 'A', 'AAA': 'A', 'T': 'U', 'TT': 'U', 'C': 'other', 'GG': 'other', 'AT': 'mixed', 'CAG': 'mixed',
+                'N': 'ambiguous', 'AN': 'ambiguous'}
+    assert {t: proc.tail_category(t) for t in expected} == expected
+
+
+@pytest.mark.parametrize('name', ['plain', 'extended', 'written'])
+def test_tailing_divides_the_tailed_reads_and_none_is_the_templated_layer(objects, name):
+    mdata = objects[name]
+    mirna = mdata.mod['mirna']
+    for layer in PLACED:
+        components = proc.tailing(mdata, layer).mod['components']
+        none = components[:, (components.var['component'] == 'none').to_numpy()]
+        templated = _dense(mirna.layers['templated' if layer == 'templated_tails' else layer])
+        np.testing.assert_allclose(none.X.toarray(), templated[:, mirna.var_names.get_indexer(none.var['parent'].astype(str))], atol=1e-12)
+    tails = proc.tailing(mdata).mod['components']
+    assert tails[:, 'miR-9002-3p|A'].X.toarray().ravel().tolist() == [1, 1]  # AA
+    assert tails[:, 'let-7z-5p|{}'.format(proc.tail_category(tail_for(LET7, H1)))].X.toarray().ravel().tolist() == [3, 6]
+
+
+def test_a_substituted_read_with_a_tail_is_substituted():
+    rows = pd.DataFrame({'placement': ['placed', 'placed', 'placed', 'placed', 'beyond_limits', 'no_mature'],
+                         'iso_snv': pd.array([0, 0, 1, 1, None, None], dtype='Int64'),
+                         'iso_add3p': pd.array([0, 2, 0, 1, None, None], dtype='Int64')}, index=list('abcdef'))
+    assert proc.form(rows).tolist() == ['templated', 'tailed', 'substituted', 'substituted', 'beyond_limits', 'no_mature']
+
+
+@pytest.mark.parametrize('name', ['plain', 'extended', 'written'])
+def test_form_usage_divides_all_forms_as_the_layers_do(objects, name):
+    """templated is the templated layer, templated and tailed add up to the default layer, and the other forms are what
+    the placed rules leave out of all_forms; an arm feature's reads are no_mature, the only form possible for it."""
+    mdata = objects[name]
+    mirna, result = mdata.mod['mirna'], proc.form_usage(mdata)
+    components, parents = result.mod['components'], list(result.mod['parents'].var_names)
+    part = {f: components[:, ['{}|{}'.format(p, f) for p in parents]].X.toarray() for f in proc.FORMS}
+    layer = {k: _dense(mirna.layers[k])[:, mirna.var_names.get_indexer(parents)] for k in mirgff3.LAYER_RULES}
+    np.testing.assert_allclose(part['templated'], layer['templated'], atol=1e-12)
+    np.testing.assert_allclose(part['templated'] + part['tailed'], layer['templated_tails'], atol=1e-12)
+    np.testing.assert_allclose(part['substituted'] + part['beyond_limits'] + part['no_mature'], layer['all_forms'] - layer['templated_tails'], atol=1e-12)
+    kind = mirna.var['kind'].astype(str)
+    expected = [(c in proc.MATURE_FORMS) == (kind[p] == 'mature') for p, c in zip(*(components.var[k].astype(str) for k in ('parent', 'component')))]
+    assert components.var['possible'].tolist() == expected
+    assert components[:, 'miR-9002-5p|substituted'].X.toarray().ravel().tolist() == [1.5, 3]
+    if name != 'plain':
+        assert components[:, ['let-7z-5p|beyond_limits', 'miR-9001-5p|beyond_limits']].X.toarray().tolist() == [[0.5, 4], [0.5, 4]]
+
+
+def test_the_processing_representations_refuse_rules_they_are_not_defined_for(objects):
+    for builder in (proc.processing_5p, proc.processing_3p, proc.processing_joint, proc.tailing, proc.arm_usage, proc.duplex_offsets):
+        with pytest.raises(rep.RepresentationError, match='needs placed rows'):
+            builder(objects['plain'], 'all_forms')
+    with pytest.raises(rep.RepresentationError, match='the layer must be all_forms'):
+        proc.form_usage(objects['plain'], 'templated_tails')
+
+
+def identity_tables(hairpins, matures, loci):
+    """var, uns['hairpins'] and uns['mirna_loci'] as hairpin_identity() reads them, from {hairpin: sequence},
+    {mature: (sequence, [hairpins])} and {hairpin: [(chromosome, start, strand)]}."""
+    var = pd.DataFrame({'kind': 'mature', 'sequence': [s for s, _ in matures.values()], 'hairpins': [','.join(h) for _, h in matures.values()]},
+                       index=list(matures))
+    table = pd.DataFrame({'hairpin': list(hairpins), 'sequence': list(hairpins.values())})
+    rows = [(h, chromosome, start, start + 79, strand) for h, places in loci.items() for chromosome, start, strand in places]
+    return var, table, pd.DataFrame(rows, columns=['hairpin', 'chromosome', 'hairpin_start', 'hairpin_end', 'strand'])
+
+
+def test_a_hairpin_that_holds_the_core_of_a_mature_listed_elsewhere_is_not_identifiable():
+    """#701's shape: a paralog holds a mature's sequence but its last base, and the mature is listed on the other
+    hairpin only. A placed read of the mature can come from either, so neither is identifiable. A hairpin that holds
+    less than the core is."""
+    rng = np.random.default_rng(701)
+    seq = lambda n: ''.join(rng.choice(list('ACGT'), n))  # noqa: E731
+    mature = seq(23)
+    other = 'ACGT'.replace(mature[-1], '')[0]
+    hairpins = {'mir-a-1': seq(7) + mature + seq(50), 'mir-a-2': seq(7) + mature[:22] + other + seq(50), 'mir-b': seq(10) + mature[:12] + seq(58),
+                'mir-c': seq(80)}
+    matures = {'miR-a-5p': (mature, ['mir-a-1']), 'miR-a-2-3p': (hairpins['mir-a-2'][58:80], ['mir-a-2']), 'miR-c-3p': (hairpins['mir-c'][55:77], ['mir-c'])}
+    loci = {'mir-a-1': [('1', 100, '+')], 'mir-a-2': [('2', 100, '-')], 'mir-b': [('3', 100, '+')], 'mir-c': [('1', 900, '-')]}
+    identity = proc.hairpin_identity(*identity_tables(hairpins, matures, loci), 3).set_index('hairpin')
+    assert identity['identifiable'].to_dict() == {'mir-a-1': False, 'mir-a-2': False, 'mir-b': True, 'mir-c': True}
+    assert identity.loc['mir-a-2', ['matures', 'shares_with', 'reason']].tolist() == ['miR-a-2-3p', 'mir-a-1', 'shares a mature core']
+    assert identity.loc['mir-a-1', ['matures', 'shares_with']].tolist() == ['miR-a-5p', 'mir-a-2']
+
+
+def test_hairpin_identity_of_the_fixture(objects):
+    """let-7z-5p and the miR-9003 3p sequence are on two hairpins each; miR-9002 is two miRBase hairpins and miR-9004
+    has loci on both strands: several loci. Two matures at one locus count it once; a hairpin without a locus is not
+    identifiable either."""
+    mirna = objects['plain'].mod['mirna']
+    identity = proc.hairpin_identity(mirna.var, mirna.uns['hairpins'], mirna.uns['mirna_loci'], 3).set_index('hairpin')
+    shared = 'shares a mature core'
+    assert identity['reason'].to_dict() == {'let-7z-1': shared, 'let-7z-2': shared, 'miR-9001': '', 'miR-9002': 'several loci',
+                                            'miR-9003a': shared, 'miR-9003b': shared, 'miR-9004': 'several loci'}
+    assert identity['loci'].to_dict() == {'let-7z-1': 1, 'let-7z-2': 1, 'miR-9001': 1, 'miR-9002': 2, 'miR-9003a': 1, 'miR-9003b': 1, 'miR-9004': 2}
+    loci = mirna.uns['mirna_loci']
+    without = proc.hairpin_identity(mirna.var, mirna.uns['hairpins'], loci[loci['hairpin'] != 'miR-9001'], 3).set_index('hairpin')
+    assert without.loc['miR-9001', ['loci', 'identifiable', 'reason']].tolist() == [0, False, 'no locus']
+
+
+def test_arm_usage_divides_an_identifiable_hairpins_count_by_arm(duplex):
+    """miR-9001 (on the minus strand, no reads under the placed rules) has no 3p mature: that arm is not measured;
+    miR-9002 has both. The other hairpins are not parents, with their reasons."""
+    result = proc.arm_usage(duplex)
+    components, parents = result.mod['components'], result.mod['parents']
+    assert list(parents.var_names) == ['miR-9001', 'miR-9002']
+    assert list(components.var_names) == ['miR-9001|5p', 'miR-9001|3p', 'miR-9002|5p', 'miR-9002|3p']
+    assert components.var['possible'].tolist() == [True, False, True, True]
+    assert components.var['matures'].tolist() == ['miR-9001-5p', '', 'miR-9002-5p', 'miR-9002-3p']
+    mirna = duplex.mod['mirna']
+    counts = _dense(mirna.layers['templated_tails'])[:, mirna.var_names.get_indexer(['miR-9001-5p', 'miR-9002-5p', 'miR-9002-3p'])]
+    assert counts[:, 0].tolist() == [0, 0] and counts[:, 1:].tolist() == [[10, 11.25], [20, 21.5]]
+    np.testing.assert_array_equal(components.X.toarray(), np.column_stack([counts[:, 0], np.zeros(2), counts[:, 1], counts[:, 2]]))
+    np.testing.assert_array_equal(_dense(parents.X), np.column_stack([counts[:, 0], counts[:, 1] + counts[:, 2]]))
+    assert parents.var.loc['miR-9001', ['chromosome', 'start', 'end', 'strand']].tolist() == ['1', 30000, 30089, '-']
+    assert parents.var.loc['miR-9002', 'mirbase_hairpins'] == 'mmu-mir-9002-1'
+    left_out = result.uns['not_identifiable'].set_index('hairpin')['reason'].to_dict()
+    assert left_out == {'let-7z-1': 'shares a mature core', 'let-7z-2': 'shares a mature core', 'miR-9003a': 'shares a mature core',
+                        'miR-9003b': 'shares a mature core', 'miR-9004': 'several loci'}
+
+
+def test_arm_usage_records_as_the_compositions_do_and_writes(duplex, tmp_path):
+    result, composition = proc.arm_usage(duplex, 'templated'), rep.canonical_usage(duplex, 'templated')
+    assert set(result.uns) == set(composition.uns) | {'not_identifiable'} and result.uns['representation'] == 'arm_usage'
+    for key in ('version', 'universe', 'contract', 'route', 'reference', 'obs_column_names'):
+        assert result.uns[key] == composition.uns[key], key
+    for holder in [result] + list(result.mod.values()):
+        assert smallrna_mudata.same_values(holder.obs, duplex.obs)
+    result.write(tmp_path / 'arm_usage.h5mu')
+    back = mudata.read_h5mu(tmp_path / 'arm_usage.h5mu')
+    for name in ('components', 'parents'):
+        assert list(back.mod[name].var_names) == list(result.mod[name].var_names)
+        np.testing.assert_array_equal(_dense(back.mod[name].X), _dense(result.mod[name].X))
+    assert back.uns['not_identifiable'].astype(str).equals(result.uns['not_identifiable'].astype(str))
+
+
+def test_duplex_offsets_of_the_dominant_products(duplex):
+    """S1: both loop-side ends one base into the loop keep the annotated spacing (offset 0). S2: the 5p arm's two
+    products of one count are a tie, both named, without offsets. Pooled, the products add up over the samples first.
+    miR-9001, with one arm annotated, has no row."""
+    table = proc.duplex_offsets(duplex).set_index('sample')
+    assert table['hairpin'].tolist() == ['miR-9002', 'miR-9002']
+    s1, s2 = table.loc['S1'], table.loc['S2']
+    assert s1[['arm5p_mature', 'arm5p_product', 'arm5p_count', 'arm5p_total', 'arm5p_iso_5p', 'arm5p_iso_3p', 'arm5p_tied']].tolist() == \
+        ['miR-9002-5p', '0:+1', 10, 10, 0, 1, False]
+    assert s1[['arm3p_mature', 'arm3p_product', 'arm3p_count', 'arm3p_total', 'arm3p_iso_5p', 'arm3p_iso_3p']].tolist() == \
+        ['miR-9002-3p', '-1:0', 10, 11.25, -1, 0]
+    assert s1[['loop_offset', 'base_offset']].tolist() == [0, 0]
+    assert s2[['arm5p_product', 'arm5p_count', 'arm5p_tied', 'arm3p_product']].tolist() == ['-1:0,0:+1', 10, True, '+1:0']
+    assert s2[['arm5p_iso_5p', 'arm5p_iso_3p', 'loop_offset', 'base_offset']].isna().all()
+    pooled = proc.duplex_offsets(duplex, pooled=True)
+    assert pooled.loc[0, ['hairpin', 'samples', 'arm5p_product', 'arm5p_count', 'arm5p_total', 'arm3p_product', 'arm3p_count', 'loop_offset',
+                          'base_offset']].tolist() == ['miR-9002', 2, '0:+1', 20, 30, '+1:0', 20, 2, 0]
+
+
+def test_an_arm_without_reads_has_no_product_and_no_offsets(duplex):
+    """Under the canonical rule miR-9002-5p has no reads: an arm total of zero, no product and NaN offsets, not zeros."""
+    table = proc.duplex_offsets(duplex, 'canonical').set_index('sample')
+    for sample in SAMPLES:
+        row = table.loc[sample]
+        assert row[['arm5p_total', 'arm5p_product', 'arm5p_count', 'arm5p_tied', 'arm3p_product']].tolist() == [0, '', 0, False, '0:0']
+        assert row[['arm5p_iso_5p', 'arm5p_iso_3p', 'loop_offset', 'base_offset']].isna().all()
+
+
+def test_the_precursor_builders_need_the_genome_loci_and_leave_the_object_as_it_was(duplex, tmp_path):
+    before = state(duplex)
+    proc.arm_usage(duplex), proc.duplex_offsets(duplex), proc.duplex_offsets(duplex, pooled=True)
+    assert_same(before, state(duplex))
+    mdata = mirgenedb_object(inputs(tmp_path))
+    assert smallrna_mudata.check(mdata) == []
+    for builder in (proc.arm_usage, proc.duplex_offsets):
+        with pytest.raises(rep.RepresentationError, match=r"needs mod\['mirna'\].uns\['mirna_loci'\]"):
+            builder(mdata)
