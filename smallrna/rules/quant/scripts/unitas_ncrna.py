@@ -443,7 +443,8 @@ def length_rows(sample, rows, lengths, families, totals):
 def family_lengths(feature_lengths, features):
     """{family: {length: reads}} of the misc ncRNA features' reads by length ({(feature, length): reads}), each feature
     filed by rna_families.family() from its gene ID and name (`features`: {feature: {'class', 'gene_id', 'name'}}), as the
-    export files them in misc_rna_families.tsv."""
+    export files them in misc_rna_families.tsv. biocore_lengths.py's; write() files UNITAS's features the same way, a
+    sample at a time."""
     out = collections.defaultdict(lambda: collections.defaultdict(float))
     for (feature, length), reads in feature_lengths.items():
         info = features[feature]
@@ -455,8 +456,21 @@ def family_lengths(feature_lengths, features):
 def write(args, labels, samples, alone, order, listed, totals, partial, spikeins=()):
     """Pass 2 and the outputs, into the `partial` paths; `spikeins` the spike-ins of the sets, in their order."""
     per_spikein = {}  # sample: {spike-in or AMBIGUOUS: reads}
-    # sample: {(class, part): {length: reads}} and the features' {(feature, length): share}, for --lengths (#666)
-    lengths, feature_lengths = {}, {}
+    # --lengths (#666): sample: {(class, part): {length: reads}} and {family: {length: reads}}. A sample's features'
+    # shares by length are kept only while pass 2 reads that sample, then added to its class rows and families in the
+    # order they arose, so the sums are those of adding each feature's shares first. A feature's class row and family
+    # come from its metadata, complete after pass 1.
+    lengths, families, place = {}, {}, {}
+
+    def placed(feature):
+        """(its class row, its misc ncRNA family or None) of a feature, as its count makes the totals and the export
+        files it in misc_rna_families.tsv (rna_families.family())."""
+        if feature not in place:
+            info = labels.features[feature]
+            place[feature] = ((info['class'], info['compartment']), rna_families.family(info['name'], info['gene_id'], rna_classes.Y_RNA_GENES)
+                              if info['class'] == MISC_NCRNA else None)
+        return place[feature]
+
     with open(partial[args.counts], 'w', newline='') as counts_out, open(partial[args.trf], 'w', newline='') as trf_out:
         counts_writer = csv.writer(counts_out, delimiter='\t', lineterminator='\n')
         trf_writer = csv.writer(trf_out, delimiter='\t', lineterminator='\n')
@@ -467,8 +481,10 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
             sample_totals = collections.defaultdict(float, {(MIRNA, ''): 0.0, (LOW_COMPLEXITY, ''): 0.0,
                                                             (NO_ANNOTATION, PIRNA_PART): 0.0, (NO_ANNOTATION, UNANNOTATED_PART): 0.0})
             reads, spikein_reads = 0.0, per_spikein.setdefault(sample, collections.defaultdict(float))
-            by_length = lengths[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
-            on_features = feature_lengths[sample] = collections.defaultdict(float)
+            by_length = on_features = None
+            if args.lengths:
+                by_length = lengths[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
+                on_features = collections.defaultdict(float)  # this sample's (feature, length): share
             for line, read, count, names in matrix_rows(path):
                 reads += count
                 length = len(read)  # the read as UNITAS counted it
@@ -477,24 +493,34 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
                 if kind == 'added':
                     for row in units:
                         sample_totals[(row, '')] += count / len(units)
-                        by_length[(row, '')][length] += count / len(units)
+                        if by_length is not None:
+                            by_length[(row, '')][length] += count / len(units)
                     if SPIKEIN in units:  # the spike-in row's share, on the read's spike-in
                         spikein_reads[labels.spikein(names, where)] += count / len(units)
                     continue
                 if kind != 'units':
                     key = {MIRNA: (MIRNA, ''), LOW_COMPLEXITY: (LOW_COMPLEXITY, '')}.get(kind, (NO_ANNOTATION, kind))
                     sample_totals[key] += count
-                    by_length[key][length] += count
+                    if by_length is not None:
+                        by_length[key][length] += count
                     continue
                 evidence = [alone.get(u, 0.0) for u in units]
                 total = sum(evidence)
                 for unit, weight in zip(units, evidence):
                     share = count * (weight / total if total else 1 / len(units))
                     per_feature[unit.feature] += share
-                    on_features[(unit.feature, length)] += share
+                    if on_features is not None:
+                        on_features[(unit.feature, length)] += share
                     if unit.fragment:
                         per_unit[unit] += share
                         absolute[unit] += count
+            if on_features is not None:
+                by_family = families[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
+                for (feature, length), share in on_features.items():
+                    row, family = placed(feature)
+                    by_length[row][length] += share
+                    if family:
+                        by_family[family][length] += share
             for feature in sorted((f for f, c in per_feature.items() if c), key=order):
                 info = labels.features[feature]
                 counts_writer.writerow([sample, feature, plain(per_feature[feature])])
@@ -540,15 +566,8 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
             writer = csv.writer(out, delimiter='\t', lineterminator='\n')
             writer.writerow(LENGTH_COLUMNS)
             for sample in samples:
-                # the features' shares by their class and compartment, as their counts make the totals; families by the
-                # features' final names (a later label can name a feature first seen without one)
-                by_length = lengths[sample]
-                for (feature, length), share in feature_lengths[sample].items():
-                    info = labels.features[feature]
-                    by_length[(info['class'], info['compartment'])][length] += share
                 try:
-                    writer.writerows(length_rows(sample, rows, by_length, family_lengths(feature_lengths[sample], labels.features),
-                                                 totals[sample]))
+                    writer.writerows(length_rows(sample, rows, lengths[sample], families[sample], totals[sample]))
                 except ValueError as error:
                     fail(str(error))
 

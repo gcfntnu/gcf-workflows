@@ -1297,6 +1297,36 @@ def test_lengths_that_do_not_add_up_break_the_contract(tmp_path):
     assert smallrna_mudata.check(mdata)[0].startswith('lengths: features must be <kind>|<row>|<length>, once each')
 
 
+def test_lengths_stored_as_other_than_whole_numbers_break_the_contract(tmp_path):
+    """var['length'] must be an integer column: a cast would read 22.5 as 22 (#682 review)."""
+    mdata = build_object(length_inputs(tmp_path, 'unitas'))
+    var = mdata.mod['lengths'].var
+    var['length'] = var['length'].astype('float64')
+    var.iloc[0, var.columns.get_loc('length')] += 0.5
+    assert smallrna_mudata.check(mdata)[0] == "lengths: var['length'] must be an integer column, got float64"
+
+
+def test_the_logs_read_lengths_stored_with_duplicate_and_unsorted_cells(tmp_path):
+    """The export does not assume a canonical CSR (#682 review): a cell stored as two entries, in reverse order, gives
+    the same logs as its canonical form, and the object is left as it was."""
+    mdata = build_object(length_inputs(tmp_path, 'unitas'))
+    expected = smallrna_mudata.report_lengths(mdata)
+    X = sp.csr_matrix(mdata.mod['lengths'].X)
+    data, indices, indptr = [], [], [0]
+    for i in range(X.shape[0]):
+        cells = list(zip(X.indices[X.indptr[i]:X.indptr[i + 1]], X.data[X.indptr[i]:X.indptr[i + 1]]))
+        for j, value in reversed(cells):
+            data += [value / 4, value * 3 / 4]
+            indices += [j, j]
+        indptr.append(len(data))
+    stored = sp.csr_matrix((np.array(data), np.array(indices), np.array(indptr)), shape=X.shape)
+    assert not stored.has_canonical_format
+    mdata.mod['lengths'].X = stored
+    assert smallrna_mudata.check(mdata) == []
+    assert smallrna_mudata.report_lengths(mdata) == expected
+    assert mdata.mod['lengths'].X is stored and not stored.has_canonical_format and len(stored.data) == 2 * X.nnz
+
+
 @pytest.mark.parametrize('change, message', [
     (lambda files: dict(files, spikein_lengths=None), 'come from the spike-in filter (--spikein-lengths)'),
     (lambda files: dict(files, lengths=None), 'come from the spike-in filter (--spikein-lengths), beside the route'),
@@ -1351,8 +1381,8 @@ def test_the_report_logs_carry_the_lengths(tmp_path, route, trim, row):
 
 
 def test_the_export_and_the_routes_file_families_by_one_rule():
-    """#666: misc_rna_families.tsv and the routes' read lengths by family (unitas_ncrna.family_lengths, which
-    biocore_lengths.py uses too) take the one copy in rna_families.py, so their families agree at every length."""
+    """#666: misc_rna_families.tsv and the routes' read lengths by family (unitas_ncrna.py, and biocore_lengths.py
+    through unitas_ncrna.family_lengths) take the one copy in rna_families.py, so their families agree at every length."""
     import rna_families
     import unitas_ncrna
     assert smallrna_mudata.family is rna_families.family and smallrna_mudata.FAMILY_NAMES is rna_families.FAMILY_NAMES

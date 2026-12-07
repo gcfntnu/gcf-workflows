@@ -800,6 +800,9 @@ def lengths_errors(mdata):
     lengths, classes = mdata.mod['lengths'], mdata.mod['classes']
     var = lengths.var
     kinds, rows = var['kind'].astype(str).to_numpy(), var['row'].astype(str).to_numpy()
+    # the stored column itself must be whole numbers: a cast would truncate 22.5 to 22
+    if not pd.api.types.is_integer_dtype(var['length'].dtype):
+        return ["lengths: var['length'] must be an integer column, got {}".format(var['length'].dtype)]
     try:
         sizes = var['length'].to_numpy(dtype='int64')
     except (TypeError, ValueError):
@@ -1370,8 +1373,8 @@ def report_lengths(mdata):
     lengths = mdata.mod['lengths']
     keys = list(zip(lengths.var['kind'].astype(str), lengths.var['row'].astype(str)))
     sizes = [str(int(n)) for n in lengths.var['length']]
-    X = sp.csr_matrix(lengths.X)
-    X.sort_indices()  # each row's features in var order: the lengths ascending
+    X = sp.csr_matrix(lengths.X, copy=True)
+    X.sum_duplicates()  # canonical, whatever the stored form: each cell once, a row's features in var order (lengths ascending)
     out = []
     for i in range(X.shape[0]):
         sample = collections.defaultdict(dict)
