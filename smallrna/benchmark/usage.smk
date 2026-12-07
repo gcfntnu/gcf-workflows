@@ -4,7 +4,8 @@ row's object and composition, with the analysis entry's scripts and images (dock
 Per row (each official route the evaluation scores, and `truth`), in benchmark/usage/<row>/: groups.tsv, the samples'
 Sample_Group in the object (usage_groups.py, `scanpy` image), which evaluate --usage checks against samples.tsv, with
 row.md5 (usage_groups.py, the object, groups.tsv and a route's export/mir_features.tsv, whose accessions evaluate maps
-the parents by). Per row and composition (isomir, canonical), in benchmark/usage/<row>/<composition>/:
+the parents by; the row's fits take it as an input, so a new table runs them again). Per row and composition (isomir,
+canonical), in benchmark/usage/<row>/<composition>/:
 - the representation: representation.py on the route's object (quant/<route>/<route>.h5mu) in the `scanpy` image; for
   the truth, usage_truth.py writes the truth object and both representations from truth/classes.tsv;
 - de.R --type=usage with the model `benchmark.py evaluate` wrote (benchmark/usage/model.tsv), in the `r-analysis`
@@ -143,6 +144,7 @@ rule benchmark_usage:
         object = lambda wildcards: OBJECTS[wildcards.row],
         representation = USAGE + '/{row}/{composition}/' + usage_step.REPRESENTATION,
         model = USAGE + '/' + usage_step.MODEL,
+        row = USAGE + '/{row}/' + usage_step.ROW_RECORD,  # the row's groups and accession table: a new one runs its fits again
         engine = ENGINE  # de.R, the adapter and the reader it sources: an edit runs the fits again
     output:
         components = USAGE + '/{row}/{composition}/components.tsv',

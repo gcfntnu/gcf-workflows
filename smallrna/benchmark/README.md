@@ -580,7 +580,8 @@ files the declaration fills into `EXT_DIR/<data>/mirbase/23.1/` (`benchmark.py f
   values are checked when the declaration loads; a precision above 1e300, or one that gives a class of either group a
   Dirichlet concentration below the smallest normal float, and a change that leaves a class without a positive share
   stop `prepare` before any share is drawn. `usage.tsv` and `usage` (the usage step's folder) are names the benchmark
-  writes only with `usage`, so an input list of a declaration with `usage` may not take them.
+  writes only with `usage`, so an input list of a declaration with `usage` may not take them; `usage_scores.tsv`, an
+  evaluation file every evaluation publishes or removes, is reserved in every declaration, as the other evaluation files.
   The design, the precisions (z_i, drawn for every miRNA whatever `alpha_sd_log`) and the per-sample shares draw from
   three streams of their own, so a scenario that changes `alpha` or `alpha_sd_log` keeps the usage design, and with
   `usage` the miRNAs, abundances, fold changes, counts (each miRNA's total in each mixed sample), isomiR reads, random

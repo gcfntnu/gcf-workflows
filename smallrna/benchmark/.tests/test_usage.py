@@ -250,7 +250,8 @@ def test_the_records_bind_the_results_to_the_inputs_and_the_code(tmp_path):
     # a row's groups: its object, its groups.tsv, its accession table (the MD5 of the bytes evaluate read)
     row_stale = lambda row, digest=usage.md5(project / features): usage.row_stale(bench, row, route if row == 'unitas' else truth, digest)
     assert row_stale('unitas') == [] and row_stale('truth', None) == []
-    groups = usage.RULES['groups'], ['benchmark/usage/unitas/row.md5']
+    groups = usage.RULES['groups'], ['benchmark/usage/unitas/isomir/results.md5', 'benchmark/usage/unitas/canonical/results.md5',
+                                     'benchmark/usage/unitas/row.md5']   # the fits take row.md5 as an input: forcing the groups reruns them
     assert row_stale('unitas', '0' * 32) == [(*groups, 'the accession table (mir_features.tsv) differs from the one {} records'.format(
         bench / 'usage/unitas' / usage.ROW_RECORD))]
     write(bench / 'usage/unitas' / usage.GROUPS, 'sample\tSample_Group\nM1\tcase\n')
@@ -336,6 +337,8 @@ def test_usage_smk_plans_each_row_and_composition_with_the_analysis_scripts(tmp_
     assert ('python {0} --object=data/tmp/smallrna/quant/unitas/unitas.h5mu --output=benchmark/usage/unitas/groups.tsv '
             '> benchmark/usage/unitas/groups.log 2>&1 && md5sum {0} data/tmp/smallrna/quant/unitas/unitas.h5mu benchmark/usage/unitas/groups.tsv '
             'data/tmp/smallrna/quant/unitas/export/mir_features.tsv > benchmark/usage/unitas/row.md5'.format(usage.GROUPS_SCRIPT)) in out
+    assert ('input: data/tmp/smallrna/quant/unitas/unitas.h5mu, benchmark/usage/unitas/isomir/representation.h5mu, benchmark/usage/model.tsv, '
+            'benchmark/usage/unitas/row.md5, ') in out   # a new accession table or groups run the row's fits again
     assert ('python {0} --object=benchmark/usage/truth/truth.h5mu --output=benchmark/usage/truth/groups.tsv > benchmark/usage/truth/groups.log 2>&1 '
             '&& md5sum {0} benchmark/usage/truth/truth.h5mu benchmark/usage/truth/groups.tsv  > benchmark/usage/truth/row.md5'.format(usage.GROUPS_SCRIPT)) in out
     assert 'Rscript {} --name=truth_canonical --object=benchmark/usage/truth/truth.h5mu'.format(scripts / 'de.R') in out
@@ -479,7 +482,9 @@ def test_a_routes_parent_counts_the_truth_mirna_of_its_accession(tmp_path):
         scores()
     message = str(stop.value)
     assert 'unitas: the accession table (mir_features.tsv) differs from the one {} records'.format(bench / 'usage/unitas' / usage.ROW_RECORD) in message
-    assert '-d {} benchmark/usage/unitas/row.md5 --forcerun benchmark_usage_groups` '.format(project) in message
+    assert ('-d {} benchmark/usage/unitas/canonical/results.md5 benchmark/usage/unitas/isomir/results.md5 benchmark/usage/unitas/row.md5 '
+            '--forcerun benchmark_usage_groups` with the container settings of the project\'s quant_all (the fits downstream of '
+            'benchmark_usage_groups run again with it)').format(project) in message
     features.write_text(text)
 
     # the fits' groups against samples.tsv: labels swapped on one sample per group (groups.tsv as usage.smk writes it from the object)

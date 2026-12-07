@@ -212,9 +212,10 @@ def stale(bench, row, composition, object_path, fields, classes):
 
 def row_stale(bench, row, object_path, features_md5=None):
     """Why a row's groups.tsv is not that of the current object, usage_groups.py and (a route's) mir_features.tsv
-    (`features_md5`, the MD5 of the bytes evaluate read), as Problems ([] when it is)."""
+    (`features_md5`, the MD5 of the bytes evaluate read), as Problems ([] when it is), with the row's fits as targets:
+    usage.smk's fits take row.md5 as an input, so they run again after it."""
     folder = Path(bench) / FOLDER / row
-    target = ['benchmark/{}/{}/{}'.format(FOLDER, row, ROW_RECORD)]
+    target = [results_target(row, c) for c in COMPOSITIONS] + ['benchmark/{}/{}/{}'.format(FOLDER, row, ROW_RECORD)]
     missing = [str(folder / name) for name in (GROUPS, ROW_RECORD) if not (folder / name).is_file()]
     if missing:
         return [Problem(None, target, 'missing: ' + ', '.join(missing))]
