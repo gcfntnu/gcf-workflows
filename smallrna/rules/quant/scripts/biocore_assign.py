@@ -20,7 +20,12 @@ Per read:
    mismatch) or have at most TAIL_MAX mismatches, all in the read's last TAIL bases (tails). When none is, the tRNA
    rule: a record on a tRNA feature, best-scoring, without indels, whose mismatches, after setting aside those in the
    last 3 bases of a read ending in CCA (the non-templated CCA), number at most TRNA_MAX (modified bases read as
-   mismatches). The read's form is the test that passed: templated, tails or trna.
+   mismatches). The read's form is the test that passed: templated, tails or trna. When none of the best-scoring
+   records passes a test, the read is judged on the best-scoring records among those that pass one, by the same tests
+   in the same order (#678): a miRNA read with a non-templated tail on its arm, whose best record lies elsewhere with a
+   mismatch outside the tail, keeps its arm. A read whose best records pass a test is judged on them alone, so a
+   genome-templated record still outranks a tail record. Only the records Bowtie 2 reports take part (-k 100 and the
+   priority alignment).
 2. miRNA first: a read with a usable record on a mature arm (biotype mature_miRNA) is a miRNA read, its candidates
    the mature accessions of those arms (miRBase reuses an accession across hairpins and loci; the rat placement has
    two hairpins at one place), and nothing else. featureCounts gives a record every arm it overlaps, so the arms are
@@ -174,23 +179,37 @@ def with_priority(records, priority, features, added_references):
     return records + joined, len(joined)
 
 
+def passing(records, is_trna, cca):
+    """(form, [Record]): the records that pass the first test any of them passes, in order templated, tails, the tRNA
+    rule (module text, step 1), or (None, []); cca: the read ends in CCA."""
+    tested = [(r, r.mismatches_from_3p()) for r in records]
+    templated = [r for r, d in tested if d == []]
+    if templated:
+        return 'templated', templated
+    tails = [r for r, d in tested if d and len(d) <= TAIL_MAX and all(x < TAIL for x in d)]
+    if tails:
+        return 'tails', tails
+    trna = [r for r, d in tested if d is not None and any(is_trna(f) for f in r.features)
+            and len([x for x in d if not (cca and x < 3)]) <= TRNA_MAX]
+    return ('trna', trna) if trna else (None, [])
+
+
 def usable(records, is_trna):
-    """(form, [Record]): the read's usable records and the test they passed (module text, step 1)."""
+    """(form, [Record]): the read's usable records and the test they passed (module text, step 1): the best-scoring
+    records' first passing test, else (#678) that of the best-scoring records among those that pass one."""
     mapped = [r for r in records if r.mapped and r.score is not None]
     if not mapped:
         return None, []
-    best = max(r.score for r in mapped)
-    top = [(r, r.mismatches_from_3p()) for r in mapped if r.score == best]
-    templated = [r for r, d in top if d == []]
-    if templated:
-        return 'templated', templated
-    tails = [r for r, d in top if d and len(d) <= TAIL_MAX and all(x < TAIL for x in d)]
-    if tails:
-        return 'tails', tails
     cca = records[0].read.endswith('CCA')
-    trna = [r for r, d in top if d is not None and any(is_trna(f) for f in r.features)
-            and len([x for x in d if not (cca and x < 3)]) <= TRNA_MAX]
-    return ('trna', trna) if trna else (None, [])
+    best = max(r.score for r in mapped)
+    form, kept = passing([r for r in mapped if r.score == best], is_trna, cca)
+    if form:
+        return form, kept
+    passed = [r for r in mapped if passing([r], is_trna, cca)[0]]
+    if not passed:
+        return None, []
+    best = max(r.score for r in passed)
+    return passing([r for r in passed if r.score == best], is_trna, cca)
 
 
 def overlap(start, end, record):
