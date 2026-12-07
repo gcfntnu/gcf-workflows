@@ -189,11 +189,17 @@ def test_a_read_whose_best_records_fail_every_test_is_judged_on_its_best_passing
                   sam(READ, '9', 101, md='5A15C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
 
 
-def test_only_tail_records_on_an_arm_stand_in_for_best_records_that_fail_every_test():
+def test_only_tail_records_whose_read_fits_an_arm_stand_in_for_best_records_that_fail_every_test():
     # a read with a mismatch outside its tail at its best locus (a sequencing error) is not moved to another gene's tail
     # record, nor to a tRNA record the tRNA rule would take: it stays unusable
-    assert assign(sam(READ, '2', 1001, md='5A16', score=-6, found=('GLNC',)),
-                  sam(READ, '9', 3001, md='20A0C0', score=-12, found=('GHOST',)))[0] == 'unusable'
+    best = sam(READ, '2', 1001, md='5A16', score=-6, found=('GLNC',))
+    assert assign(best, sam(READ, '9', 3001, md='20A0C0', score=-12, found=('GHOST',)))[0] == 'unusable'
+    # a tail record that overlaps the arm (9:101-122) with its tail alone (templated to 100), or 10 bases off its mature
+    # (outside the window): featureCounts reports the arm, but the read fits no mature, so it stays unusable
+    assert assign(best, sam(READ, '9', 81, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
+    assert assign(best, sam(READ, '9', 111, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
+    # within the window (2 bases off at the 5' end) it fits and stands in
+    assert assign(best, sam(READ, '9', 103, md='20A0C0', score=-12, found=('MIMAT1@MI1',)))[1:3] == ('tails', ['MIMAT1'])
     length = len(TRNA_READ)
     other = sam(TRNA_READ, '2', 1001, md='10A{}'.format(length - 11), score=-6, found=('GLNC',))
     trna = sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md='10A{}T0C0G0'.format(length - 14), score=-24, found=('tRNA-Gly-GCC-1',))

@@ -74,7 +74,7 @@ def biocore_settings():
             ('features', os.path.basename(EXTENDED_FEATURES), 'db.ensembl, db.mirbase'),
             ('annotation', 'featureCounts ' + BIOCORE_FEATURECOUNTS, 'fixed'),
             ('usable', 'best-scoring, no indels: templated, or at most 2 mismatches in the last 3 bases; else the tRNA '
-                       'rule (CCA end set aside, 1 mismatch)', 'fixed'),
+                       'rule (CCA end set aside, 1 mismatch); else the best-scoring tail records that fit a miRNA arm', 'fixed'),
             ('assignment', 'miRNA arms first; added sequences win ties; class map precedence, majority-structured '
                            'across loci; mitochondrial features by largest overlap', 'fixed'),
             ('classes', os.path.basename(BIOCORE_CLASSES), 'fixed'),
