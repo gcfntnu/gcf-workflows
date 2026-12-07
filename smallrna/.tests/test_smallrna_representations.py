@@ -421,6 +421,31 @@ def test_the_possible_offsets_are_those_mirgff3_place_gives():
     assert {e for _, e in proc.placements(hairpin[36:58], [hairpin], 3)} == {-3, -2, -1, 0, 1, 2}
 
 
+def test_a_joint_product_needs_both_ends_on_one_hairpin():
+    """A mature on two hairpins, one with 3 bases before it and none after, the other the reverse: the 5' offset -3 and
+    the 3' offset +3 are each possible, the product (-3, +3) is not."""
+    rng = np.random.default_rng(6950)
+    mature, flanks = (''.join(rng.choice(list('ACGT'), n)) for n in (22, 6))
+    found = proc.placements(mature, [flanks[:3] + mature, mature + flanks[3:]], 3)
+    assert {s for s, _ in found} == set(range(-3, 4)) and {e for _, e in found} == set(range(-3, 4))
+    assert (-3, 0) in found and (0, 3) in found and (-3, 3) not in found and (-1, 1) not in found
+
+
+@pytest.mark.parametrize('layer', PLACED)
+def test_components_the_layer_cannot_count_are_outside_the_universe(objects, layer):
+    """Apart from the reference geometry (`possible`) and from an observed zero: under canonical every offset but 0,
+    under canonical and templated every tail category but none, are zero by definition (`in_universe` False)."""
+    rules = {'processing_5p': lambda c: layer != 'canonical' or c == '0', 'processing_3p': lambda c: layer != 'canonical' or c == '0',
+             'tailing': lambda c: layer == 'templated_tails' or c == 'none'}
+    for builder, rule in rules.items():
+        components = BUILDERS[builder](objects['extended'], layer).mod['components']
+        inside = components.var['in_universe'].to_numpy(dtype=bool)
+        assert inside.tolist() == [rule(c) for c in components.var['component'].astype(str)], builder
+        assert not components.X.toarray()[:, ~inside].any()
+        if builder != 'tailing':  # the fixture's matures are far from their hairpins' ends: every offset possible
+            assert components.var['possible'].all()
+
+
 @pytest.mark.parametrize('name', ['plain', 'extended', 'written'])
 def test_the_seed_of_a_5p_component_is_that_of_its_reads(objects, name):
     mdata = objects[name]
@@ -553,6 +578,12 @@ def test_a_hairpin_that_holds_the_core_of_a_mature_listed_elsewhere_is_not_ident
     assert identity['identifiable'].to_dict() == {'mir-a-1': False, 'mir-a-2': False, 'mir-b': True, 'mir-c': True}
     assert identity.loc['mir-a-2', ['matures', 'shares_with', 'reason']].tolist() == ['miR-a-2-3p', 'mir-a-1', 'shares a mature core']
     assert identity.loc['mir-a-1', ['matures', 'shares_with']].tolist() == ['miR-a-5p', 'mir-a-2']
+    # identifiable is relative to the hairpins the reference represents: without the paralog, mir-a-1 is
+    kept = ({k: v for k, v in table.items() if k != 'mir-a-2'} for table in (hairpins, loci))
+    alone = dict(zip(['hairpins', 'loci'], kept))
+    identity = proc.hairpin_identity(*identity_tables(alone['hairpins'], {k: v for k, v in matures.items() if k != 'miR-a-2-3p'},
+                                                      alone['loci']), 3).set_index('hairpin')
+    assert identity.loc['mir-a-1', ['identifiable', 'shares_with']].tolist() == [True, '']
 
 
 def test_hairpin_identity_of_the_fixture(objects):

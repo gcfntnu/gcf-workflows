@@ -128,19 +128,24 @@ not move it. The window's largest offset is read from `uns['placement_window']`.
 - **`processing_5p(mdata, layer='templated_tails')`**: the rows by `iso_5p`. Annotations: `offset`; `possible`, whether
   `mirgff3.place()` can give a read that start on one of the mature's hairpins (`placements()` enumerates the window as
   `place()` searches it, on the hairpins the feature names and their sequences in `mod['mirna'].uns['hairpins']`);
-  `seed`, read positions 2–8 at that start, taken from the hairpins (7 nt, as targeting tools define the seed; the
+  `in_universe`, whether the layer's rule counts such a read at all (`mirgff3.in_layer`; under `canonical` only offset
+  0); `seed`, read positions 2–8 at that start, taken from the hairpins (7 nt, as targeting tools define the seed; the
   contract's `iso_snv_region` calls positions 2–7 `seed`). Several seeds, comma-separated, where the mature's hairpins
   differ upstream of it; empty where the offset is not possible. Without substitutions in the placed rules, the seed
   is fixed by the mature and the 5' offset, so this composition is also the within-miRNA seed usage.
-- **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset` and `possible`.
+- **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset`, `possible` and
+  `in_universe`.
 - **`processing_joint(mdata, layer='templated_tails')`**: the rows by (`iso_5p`, `iso_3p`), the products observed in
   the project, with both offsets as annotations. Summed over 3' offsets it is `processing_5p`, over 5' offsets
   `processing_3p` (the tests check both). It separates a mature's most frequent product from the most frequent 5' and
   3' ends chosen apart, which need not belong to one product. A product without rows has no component: it is zero in
-  every sample, and possible where both its offsets are.
+  every sample. Whether it is possible needs both ends on one hairpin (`placements()` lists such pairs); it does not
+  follow from the two offsets' `possible` where a mature lies on several hairpins, as one can allow the 5' offset and
+  another the 3' offset.
 - **`tailing(mdata, layer='templated_tails')`**: the rows by their non-templated 3' bases (`iso_add3p_nt`): `none`; `A`
   or `U` (only that base; `U` is `T` in the object's DNA alphabet); `other` (only C or only G); `mixed` (more than one of
-  A, C, G, T); `ambiguous` (any other base). Under `templated_tails`, `none` is `layers['templated']`.
+  A, C, G, T); `ambiguous` (any other base). Under `templated_tails`, `none` is `layers['templated']`. Annotation:
+  `in_universe`, False for every category but `none` under `canonical` and `templated`, which count no tails.
 - **`form_usage(mdata, layer='all_forms')`**: every row by form: a placed row is `substituted` with a substitution in
   its templated part (with or without a tail), else `tailed` with non-templated 3' bases, else `templated`;
   `beyond_limits` and `no_mature` by placement. For a mature, `templated` is its count in
@@ -173,8 +178,11 @@ genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object 
   and last `max_offset` bases; every placed templated read of the mature holds it, so a read of that mature could come
   from any hairpin that holds the core, whichever hairpin the route names. This covers a mature listed on several
   hairpins, identical hairpins at several loci, and a paralog that holds a mature's core but not the whole mature
-  (`mmu-let-7f-2` in miRBase 23.1, #701). Reasons: `no locus`, `several loci`, `shares a mature core`. Identical
-  sequences elsewhere in the genome are #693's evidence, not seen here.
+  (`mmu-let-7f-2` in miRBase 23.1, #701). Reasons: `no locus`, `several loci`, `shares a mature core`.
+  Identifiable is relative to the reference the object represents, its hairpins and their annotated loci: a hairpin
+  identifiable in one release can stop being so when a paralog is added. It does not establish a unique genomic or
+  molecular origin: identical or similar sequence elsewhere in the genome (#693's evidence), unannotated loci and
+  reads of other origin that the route counts as the mature are not seen here.
 - **`arm_usage(mdata, layer='templated_tails')`**: each identifiable hairpin's count by arm, summed from its matures'
   counts in the layer (they lie on that hairpin only). The arm is the mature's by position (`var['arm']`, as UNITAS
   tells the arms apart), so a mature named `-5p` can be in the `3p` component. Both arms for every hairpin, with
@@ -205,10 +213,11 @@ these measurements.
 
 | State | How it appears |
 | --- | --- |
-| Not measurable | `possible` False: an offset the hairpins cannot hold, a form the parent's kind cannot have, an arm without a counted mature. A hairpin that is not identifiable is no parent of `arm_usage` (listed in `uns['not_identifiable']`) and has no `duplex_offsets` row; a hairpin with one annotated arm has no row either |
+| Impossible in the reference geometry | `possible` False: an offset the mature's hairpins cannot hold, a form the parent's kind cannot have, an arm without a counted mature. A hairpin that is not identifiable is no parent of `arm_usage` (listed in `uns['not_identifiable']`) and has no `duplex_offsets` row; a hairpin with one annotated arm has no row either |
+| Outside the universe | `in_universe` False: a component the layer's rule does not count, zero by definition. Under `canonical` every offset but 0; under `canonical` and `templated` every tail category but `none`. `canonical_usage`'s `non_canonical` under `canonical` is the same case (documented above, not annotated) |
 | No reads | the parent's total is 0 in that sample: every component is 0 and the composition is undefined. In `duplex_offsets`: an arm `total` of 0, an empty `product`, NaN offsets |
 | Low depth | the parent's total (and in `duplex_offsets` each arm's `total` and the product's `count`) stands beside every component; nothing is cut at a threshold |
-| Observed zero | `possible` True, the parent's total above 0, the component 0 |
+| Observed zero | `possible` and `in_universe` True (where annotated), the parent's total above 0, the component 0 |
 
 ## The result
 
@@ -242,7 +251,8 @@ representations in this format in R (`de_object.R`, tested in `smallrna/analysis
 - **A mismatch at a read's 3' end** can place as a shorter templated end plus a tail, as the placement prefers fewer
   substitutions; such reads are `non_canonical` components of the default universe.
 - **Structural zeros are marked** where they arise: `possible` False for an offset a mature's hairpins cannot hold
-  (a mature within 3 nt of its hairpin's end), a form its kind cannot have, an arm without a counted mature.
+  (a mature within 3 nt of its hairpin's end), a form its kind cannot have, an arm without a counted mature. Zeros by
+  the universe's definition are marked apart (`in_universe` False).
   `canonical_usage`'s two categories can always occur. A tail category is not marked: an added base that matches the
   hairpin is templated, so which tails a mature can show depends on the base after each end; tails are observed
   sequence features, not evidence of an enzyme.

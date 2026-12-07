@@ -84,6 +84,12 @@ def annotate(out, columns):
     return out
 
 
+def in_universe(layer, iso_5p=0, iso_3p=0, added=0):
+    """Whether the layer's rule (mirgff3.in_layer) counts a placed read without substitutions that has these offsets
+    and this many added bases: a component it does not count is outside the universe, zero by definition."""
+    return mirgff3.in_layer(layer, {'placement': mirgff3.PLACED, 'iso_5p': iso_5p, 'iso_3p': iso_3p, 'iso_add3p': added, 'iso_snv': 0})
+
+
 def offset_usage(mdata, layer, name, field):
     placed_only(name, layer)
     limit = window(mdata)
@@ -95,7 +101,8 @@ def offset_usage(mdata, layer, name, field):
     lookup = mature_placements(mdata)
     found = [{key: seeds for key, seeds in lookup[parent].items() if key[side] == offset}
              for parent, offset in zip(var['parent'].astype(str), offsets)]
-    columns = {'offset': np.array(offsets, dtype='int64'), 'possible': np.array([bool(f) for f in found])}
+    columns = {'offset': np.array(offsets, dtype='int64'), 'possible': np.array([bool(f) for f in found]),
+               'in_universe': np.array([in_universe(layer, **{field: offset}) for offset in offsets])}
     if field == 'iso_5p':
         columns['seed'] = [','.join(sorted({s for seeds in f.values() for s in seeds if s})) for f in found]
     return annotate(result, columns)
@@ -104,23 +111,27 @@ def offset_usage(mdata, layer, name, field):
 def processing_5p(mdata, layer=mirgff3.DEFAULT_LAYER):
     """Each parent's rows by 5' offset (`iso_5p`, the read's start against the mature's): every offset of the window
     (−3 to +3) for every parent, zeros kept, `<parent>|-1`. Annotations: `offset`; `possible`, whether a placed read
-    can have it on one of the mature's hairpins (False: a structural zero, not a measurement); `seed`, read positions
-    2-8 at that start, from the hairpins (several, comma-separated, where they differ upstream of the mature; empty
-    where not possible). The placed rules only."""
+    can have it on one of the mature's hairpins (False: impossible in the reference geometry, a structural zero);
+    `in_universe`, whether the layer's rule counts such a read at all (False under `canonical` for every offset but 0:
+    zero by definition); `seed`, read positions 2-8 at that start, from the hairpins (several, comma-separated, where
+    they differ upstream of the mature; empty where not possible). Neither False is a measured zero. The placed rules
+    only."""
     return offset_usage(mdata, layer, 'processing_5p', 'iso_5p')
 
 
 def processing_3p(mdata, layer=mirgff3.DEFAULT_LAYER):
     """Each parent's rows by templated 3' offset (`iso_3p`, the end of the read's templated part against the
     mature's; non-templated bases are not counted in it): every offset of the window for every parent, zeros kept.
-    Annotations: `offset`, `possible`. The placed rules only."""
+    Annotations: `offset`, `possible`, `in_universe` (as processing_5p). The placed rules only."""
     return offset_usage(mdata, layer, 'processing_3p', 'iso_3p')
 
 
 def processing_joint(mdata, layer=mirgff3.DEFAULT_LAYER):
     """Each parent's rows by joint product (`iso_5p`, `iso_3p`), as observed in the project, `<parent>|0:+1`, with
-    `iso_5p` and `iso_3p` as annotations. A product without rows has no component: its count is zero in every sample,
-    and it is possible where both its offsets are (processing_5p, processing_3p). The placed rules only."""
+    `iso_5p` and `iso_3p` as annotations. A product without rows has no component: its count is zero in every sample.
+    Whether it is possible needs both ends on one hairpin: placements() lists such pairs. It does not follow from the
+    two offsets' `possible` in processing_5p and processing_3p where a mature lies on several hairpins (one can allow
+    the 5' offset and another the 3' offset). The placed rules only."""
     placed_only('processing_joint', layer)
 
     def product(rows):
@@ -149,9 +160,13 @@ def tailing(mdata, layer=mirgff3.DEFAULT_LAYER):
     zeros kept, `<parent>|A`. The placed rules leave out rows with a substitution in the templated part, but
     mirgff3.place() reads a mismatch in a read's last 3 bases as a shorter templated end plus a tail, so such a read is
     a tail here (and a negative offset in processing_3p): a tail is an observed sequence feature, not necessarily a
-    non-templated addition. The placed rules only."""
+    non-templated addition. Annotation: `in_universe`, whether the layer's rule counts the category at all (under
+    `canonical` and `templated` only `none`). The placed rules only."""
     placed_only('tailing', layer)
-    return rep.compose(mdata, layer, 'tailing', lambda rows: rows['iso_add3p_nt'].astype(object).fillna('').astype(str).map(tail_category), categories=TAILS)
+    result = rep.compose(mdata, layer, 'tailing', lambda rows: rows['iso_add3p_nt'].astype(object).fillna('').astype(str).map(tail_category),
+                         categories=TAILS)
+    added = [0 if c == 'none' else 1 for c in result.mod['components'].var['component'].astype(str)]
+    return annotate(result, {'in_universe': np.array([in_universe(layer, added=n) for n in added])})
 
 
 def form(rows):
@@ -191,7 +206,11 @@ def hairpin_identity(var, hairpins, loci, max_offset):
     A mature's core is its sequence without the first and last `max_offset` bases: every placed templated read of the
     mature holds it. So a hairpin that holds a core another hairpin holds too can give that mature's reads, whichever
     hairpin the route names; this includes a hairpin that holds a core but not the whole mature (a paralog whose copy
-    differs at an end, #701). Sequences elsewhere in the genome are not seen here (#693)."""
+    differs at an end, #701).
+
+    Identifiable is relative to the reference the object represents: its hairpins (`hairpins`) and their annotated loci
+    (`loci`). It does not establish a unique genomic or molecular origin: identical or similar sequence elsewhere in the
+    genome (#693), unannotated loci and reads of other origin that the route counts as the mature are not seen here."""
     names = hairpins['hairpin'].astype(str).tolist()
     sequences = hairpins['sequence'].astype(str).tolist()
     matures = var.loc[var['kind'].astype(str) == 'mature', ['sequence', 'hairpins']].astype(str)
@@ -252,11 +271,12 @@ def result(mdata, layer, name, X, features, totals, parents, **extra):
 
 
 def arm_usage(mdata, layer=mirgff3.DEFAULT_LAYER):
-    """Each identifiable hairpin's count in the layer by arm: both arms for every such hairpin, zeros kept,
-    `<hairpin>|5p`, summed from its mature features' counts (they are on that hairpin only). Annotations: `matures` on
-    the arm, and `possible`, whether the arm has a mature the layer counts (False: an arm without an annotated mature,
-    not measured, never an observed zero). The parents are the hairpins, with their miRBase names and genome locus; the
-    other hairpins are not parents, and are listed in uns['not_identifiable'] with their reason. The placed rules only:
+    """Each identifiable hairpin's count in the layer by arm (hairpin_identity(): identifiable among the object's
+    reference hairpins, not of proven unique origin): both arms for every such hairpin, zeros kept, `<hairpin>|5p`,
+    summed from its mature features' counts (they are on that hairpin only). Annotations: `matures` on the arm, and
+    `possible`, whether the arm has a mature the layer counts (False: an arm without an annotated mature, not measured,
+    never an observed zero). The parents are the hairpins, with their miRBase names and genome locus; the other
+    hairpins are not parents, and are listed in uns['not_identifiable'] with their reason. The placed rules only:
     a row without placement is not covered by the core rule of hairpin_identity()."""
     placed_only('arm_usage', layer)
     identity, matures = precursors(mdata, 'arm_usage')
