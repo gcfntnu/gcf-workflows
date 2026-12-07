@@ -123,6 +123,14 @@ def test_a_multi_copy_competitor_has_a_row_per_record():
     assert sorted((r[0], r[8]) for r in rows if r[0] == 'GSN') == [('GSN', str(start)) for start in (1020, 1050, 1080, 1110, 1140)]
 
 
+def test_an_arm_on_a_trna_rule_record_brings_the_read_into_scope():
+    best = sam(READ, '4', 1050, found=('GSN',))
+    on_arm = sam(READ, '5', 1010, md='10A11', score=-6, found=('MIMAT5@MI5', 'GTRNA'))  # qualifies by the tRNA rule alone
+    assert outcome(best, on_arm)[3] == ['snRNA']
+    assert competitors(best, on_arm) == [('GSN', 'genomic', 'distinct', '1', '', 'usable'),
+                                         ('GTRNA', 'genomic', 'same', '1', 'body', 'trna')]
+
+
 def test_a_read_assigned_elsewhere_with_a_qualifying_arm_record_is_in_scope():
     best = sam(READ, 'rDNA_45S', 4000, found=('RDNA_18S',))
     arm_tail = sam(READ, '9', 101, md='20A1', score=-6, found=('MIMAT1@MI1', 'GMIR1'))
@@ -173,8 +181,9 @@ def test_evidence_writes_rows_per_read_feature_and_record(tmp_path):
 def summary_inputs(tmp_path):
     canonical, beyond, tailed = tm.mature('5p'), tm.window('5p', -5, 0), tm.mature('3p') + tm.tail('3p', 0, 2)
     repeat = tm.window('3p', 0, -1)  # capped, with no competitor reported
+    tiny = tm.window('3p', 1, 0)  # a share below 0.0005 with a competitor
     counted = [(canonical, 'm5', [10, 4], 'm5', 1), (beyond, 'm5', [2, 0], 'm5', 1), (tailed, 'm3', [0, 6], 'm3', 1),
-               (repeat, 'm3', [3, 0], 'm3', 1)]
+               (repeat, 'm3', [3, 0], 'm3', 1), (tiny, 'm3', [0, 0.0001], 'm3', 1)]
     rows = mirgff3.isomir_rows(counted, tm.features(), {'hp': tm.HAIRPIN})
     mirgff3.write(tmp_path / 'route.gff', rows, ['S1', 'S2'], 'mirbase', '23.1', ['bowtie2 x'], [mirgff3.window_header()])
     hit = ['reference', '1', '22', '+']
@@ -182,7 +191,8 @@ def summary_inputs(tmp_path):
     s1 = [(canonical, 'GSNOH', 'snoRNA', 'genomic', 'same', 1, '', 'usable', *hit),
           (canonical, 'RDNA_18S', 'rRNA', 'added', 'distinct', 1, '', 'usable', *hit),
           (beyond, 'GSN', 'snRNA', 'genomic', 'distinct', 1, '', 'tails', *hit)]
-    s2 = s1[:2] + [(tailed, 'GSN', 'snRNA', 'genomic', 'distinct', 1, '', 'usable', *hit)]
+    s2 = s1[:2] + [(tailed, 'GSN', 'snRNA', 'genomic', 'distinct', 1, '', 'usable', *hit),
+                   (tiny, 'GSN', 'snRNA', 'genomic', 'distinct', 1, '', 'usable', *hit)]
     for name, rows_ in (('S1', s1), ('S2', s2)):
         write_gz(tmp_path / (name + '.competitors.tsv.gz'), biocore_competitors.COLUMNS, rows_)
     assigned = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms', 'priority_records')
@@ -208,7 +218,9 @@ def test_summary_counts_each_read_once_per_column_with_its_shares(tmp_path):
     assert table['m5', 'S1', 'canonical'] == ['10', '10', '10', '10', '0', '0', '10', 'rRNA,snoRNA']
     assert table['m5', 'S1', 'all_forms'] == ['12', '10', '10', '10', '0', '2', '10', 'rRNA,snoRNA']
     assert table['m5', 'S2', 'templated_tails'] == ['4', '4', '4', '4', '0', '0', '0', 'rRNA,snoRNA']
-    assert table['m3', 'S2', 'templated_tails'] == ['6', '6', '0', '0', '6', '0', '6', 'snRNA']
+    assert table['m3', 'S2', 'templated_tails'] == ['6.0001', '6.0001', '0', '0', '6.0001', '0', '6', 'snRNA']
+    # a share below 0.0005 is written exactly, as the mirGFF3 writes it
+    assert table['m3', 'S2', 'templated'] == ['0.0001', '0.0001', '0', '0', '0.0001', '0', '0', 'snRNA']
     # the cap without a competitor
     assert table['m3', 'S1', 'templated'] == ['3', '0', '0', '0', '0', '0', '3', '']
     # rows with reads only: the tailed read is in neither canonical nor templated, the capped one not canonical

@@ -120,7 +120,8 @@ their outcome: it changes no count, and a read's evidence is the same whatever i
 another class).
 
 - The records it reads are the read's usable records (step 1) and its other records without indels or clipping that
-  are templated, have tails, or pass the tRNA rule (these with their tRNA features only).
+  are templated, have tails, or pass the tRNA rule. A record that passes only the tRNA rule has its tRNA features alone
+  as competitors, though its arm or miRNA gene counts for the scope and the locus.
 - A read is in scope when one of these records carries an arm or a miRNA gene: reads that fit their mature, those in
   the default `templated_tails` layer included, not only reads beyond the window.
 - Its competitors are the tRNA, rRNA, snoRNA, snRNA and misc ncRNA features on those records; host classes (mRNA,
@@ -134,8 +135,10 @@ another class).
 
 These describe compatibility, not origin. A read with a competitor is not thereby misassigned.
 A read without one has none reported, which does not make its origin unique: Bowtie 2 reports at most 100 genome
-alignments, and not necessarily all of them below that. Added sequences and same-locus features are seen in full;
-other genomic loci are not.
+alignments, and not necessarily all of them below that.
+The evidence holds the features on the reported alignments. The priority alignment reports every alignment to an added
+sequence and every one that carries an arm, with the features there. Other genomic alignments can be missing, also one
+that overlaps an arm's alignment without carrying the arm.
 Whether the genome alignment reached the cap (`records` in `assigned.tsv.gz`) is a property of its own, independent of
 the competitors.
 

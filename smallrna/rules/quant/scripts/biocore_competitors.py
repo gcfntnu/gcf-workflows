@@ -8,11 +8,12 @@ evidence (per sample) reads featureCounts' SAMs of the genome and priority align
 priority records that carry an arm or lie on an added sequence join the genome records, a window's record at its genome
 position. A read's qualifying records are its usable records (biocore_assign.usable, step 1) with all their features, and
 its other ungapped, unclipped records that are exact, pass the tail rule (at most TAIL_MAX mismatches, all in the read's
-last TAIL bases) or the tRNA rule (at most TRNA_MAX mismatches on a tRNA body, a CCA end aside; with its tRNA features
-only). A read is in scope when a qualifying record carries a miRNA arm or an Ensembl miRNA gene (class `hairpin`),
-whatever its assignment (miRNA, hairpin or another class). Its competitors are the features of the structured classes
-below the host classes (class map levels above miRNA's and below mRNA's: tRNA, rRNA, snoRNA, snRNA, misc ncRNA) on its
-qualifying records. One row per read, competing feature and record:
+last TAIL bases) or the tRNA rule (at most TRNA_MAX mismatches on a tRNA body, a CCA end aside). A read is in scope
+when a qualifying record carries a miRNA arm or an Ensembl miRNA gene (class `hairpin`), whatever its assignment
+(miRNA, hairpin or another class). Its competitors are the features of the structured classes below the host classes
+(class map levels above miRNA's and below mRNA's: tRNA, rRNA, snoRNA, snRNA, misc ncRNA) on its qualifying records; on
+a record that qualifies by the tRNA rule alone, only its tRNA features, though its arm or miRNA gene still brings the
+read into scope and marks its locus. One row per read, competing feature and record:
 
 - sequence, feature, class
 - source: `added` (the record lies on an added sequence, the 45S unit or a mature tRNA, which the uncapped priority
@@ -27,12 +28,15 @@ qualifying records. One row per read, competing feature and record:
   loci.tsv.gz
 
 A read without rows has no competitor reported, which does not make its origin unique. Bowtie 2 reports at most
--k genome alignments (assigned.tsv.gz's `records`; summary --max-records) and, below that, not necessarily every one; added
-sequences and same-locus features are seen in full, distinct genomic loci are not. Competitor presence and the cap are
+-k genome alignments (assigned.tsv.gz's `records`; summary --max-records) and, below that, not necessarily every one.
+The evidence holds the features on the reported qualifying records: the priority alignment reports every alignment to
+an added sequence and every one that carries an arm, with the features at that place; other genomic alignments can be
+missing, also one that overlaps an arm's alignment without carrying the arm. Competitor presence and the cap are
 independent properties.
 
 summary (per project) gives the mirGFF3's reads (with the project's shares, biocore_mirgff3.py) per mature, sample and
-layer (mirgff3.LAYER_RULES), and how many of those reads have competitors. Columns: mirna, sample, layer, reads;
+layer (mirgff3.LAYER_RULES), and how many of those reads have competitors, written as the mirGFF3 writes counts
+(mirgff3.number: whole numbers, else exact). Columns: mirna, sample, layer, reads;
 competitor (a competitor in the usable set); added, same_locus and distinct_locus (a usable competitor on an added
 sequence, or genomic at the same or at a distinct locus); outside_usable (competitors only outside the usable set);
 capped (the genome alignment reached the cap, whatever the competitors); classes (the usable competitors' classes).
@@ -54,7 +58,6 @@ import os
 import sys
 
 import biocore_assign as ba
-import biocore_tables
 import mirgff3
 import rna_classes
 
@@ -133,8 +136,9 @@ def competitors(records, ref):
         elif len([x for x in mismatches if not (cca and x < 3)]) <= ba.TRNA_MAX:
             trna = [f for f in r.features if is_trna(r, f)]
             if trna:
-                qualifying.append((r, 'trna', trna))
-    on_mirna = [r for r, _, found in qualifying if any(features[f].cls in MIRNA_CLASSES for f in found)]
+                qualifying.append((r, 'trna', trna))  # competitors: its tRNA features only
+    # scope and locus from every feature of a qualifying record, a tRNA-rule record's arm included
+    on_mirna = [r for r, _, _ in qualifying if any(features[f].cls in MIRNA_CLASSES for f in r.features)]
     if not on_mirna:
         return []
     spans = [(r.reference, r.flag & 16, r.position, r.position + len(r.read) - 1) for r in on_mirna]
@@ -239,8 +243,8 @@ def summary(args):
         for key in sorted(sums, key=lambda k: (k[0], k[1], layers.index(k[2]))):
             mirna, j, layer = key
             c = sums[key]
-            out.write('\t'.join([mirna, samples[j], layer, biocore_tables.number(c['reads'])] +
-                                [biocore_tables.number(c[f]) for f in FLAGS] + [','.join(sorted(classes[key]))]) + '\n')
+            out.write('\t'.join([mirna, samples[j], layer, mirgff3.number(c['reads'])] +
+                                [mirgff3.number(c[f]) for f in FLAGS] + [','.join(sorted(classes[key]))]) + '\n')
     os.replace(tmp, args.output)
 
 
