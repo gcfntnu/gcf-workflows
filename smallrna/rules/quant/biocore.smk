@@ -257,8 +257,8 @@ rule biocore_assign:
 
 # Competing-origin evidence (#693, scripts/biocore_competitors.py): the structured features a miRNA-compatible read's
 # alignments also carry, before the assignment's precedence; diagnostics that change no count. A rule of its own, so
-# the assignment and its outputs are untouched. It reads the temporary annotated SAMs, so an existing project's first
-# run of it filters, aligns and assigns its samples again, and reruns the route (not with --notemp's files kept).
+# the assignment and its outputs are untouched. Opt-in (biocore_competitors_all). It reads the temporary annotated SAMs,
+# so on an existing project without them it filters, aligns and assigns the samples again.
 rule biocore_competitors:
     input:
         sam = rules.biocore_featurecounts.output.genome,
@@ -384,7 +384,7 @@ rule biocore_mirgff3:
 
 
 # The competing-origin evidence per mature, sample and layer (#693): the mirGFF3's reads with the project's shares, and
-# those with a competitor; a quantification output, not part of the object or the report.
+# those with a competitor; not part of the object or the report.
 rule biocore_competitor_summary:
     input:
         gff = rules.biocore_mirgff3.output.gff,
@@ -490,5 +490,11 @@ rule biocore_all:
     input:
         rules.biocore_tables.output,
         rules.biocore_mirgff3.output,
-        rules.biocore_competitor_summary.output,
         rules.biocore_mudata.output
+
+
+# The competing-origin evidence (#693), only when asked for: not part of biocore_all or quant_all, so a project plans it
+# only with this target
+rule biocore_competitors_all:
+    input:
+        rules.biocore_competitor_summary.output

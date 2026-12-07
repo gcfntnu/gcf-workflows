@@ -29,11 +29,11 @@ delivery still comes from UNITAS.
 | `biocore_priority_align` | sample | Bowtie 2 (`smallrna_bowtie2`) | The same settings but every alignment (`-a`, the reference being small), to the priority reference |
 | `biocore_featurecounts` | sample | featureCounts (`smallrna_subread`) | `-F SAF -s 1 -O -M -Q 0 -T 1 -R SAM`: every alignment with the features it overlaps, for both alignments |
 | `biocore_assign` | sample | [biocore_assign.py](../rules/quant/scripts/biocore_assign.py) (`default`) | Assigns each sequence once (below) |
-| `biocore_competitors` | sample | [biocore_competitors.py](../rules/quant/scripts/biocore_competitors.py) (`default`) | The structured features a miRNA-compatible read's alignments also carry, apart from the assignment ([below](#competing-origin-evidence)) |
+| `biocore_competitors` | sample | [biocore_competitors.py](../rules/quant/scripts/biocore_competitors.py) (`default`) | Opt-in: the structured features a miRNA-compatible read's alignments also carry, apart from the assignment ([below](#competing-origin-evidence)) |
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
 | `biocore_lengths` | project | [biocore_lengths.py](../rules/quant/scripts/biocore_lengths.py) (`default`) | The reads of each class row and misc ncRNA family by read length, with the same shares, for the object's `lengths` modality (#666) |
 | `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
-| `biocore_competitor_summary` | project | [biocore_competitors.py](../rules/quant/scripts/biocore_competitors.py) (`default`) | Those reads per mature, sample and layer, with the mirGFF3's shares |
+| `biocore_competitor_summary` | project | [biocore_competitors.py](../rules/quant/scripts/biocore_competitors.py) (`default`) | Opt-in: those reads per mature, sample and layer, with the mirGFF3's shares |
 
 The reads are the filtered reads every step reads.
 The extended genome has no spike-in sequences, so with spike-in sets listed the spike-in filter counts the spike-in
@@ -154,9 +154,10 @@ Most in-scope reads with a competitor have one competing feature; reads of multi
 families) have dozens, a row each.
 The per-sample table is small beside `assigned.tsv.gz`. In a prototype of the same extraction the step took up to about
 twice as long as the assignment.
-The rule reads the annotated alignments, which are temporary. An existing project's first run of it therefore makes them
-again: it filters the reads again, reruns the whole route and what reads its outputs. With the temporary files kept
-(`--notemp`), only the two new rules run.
+Both are opt-in: neither `biocore_all` nor `quant_all` requests them; the target `biocore_competitors_all` does.
+The evidence reads the annotated alignments, which are temporary. With them kept (`--notemp`), the target runs the two
+rules alone. Without them, on a project made earlier, it remakes them: it filters, aligns and assigns the samples again
+and rewrites the tables and the mirGFF3, so the project's next full run remakes the rest of the route too.
 
 ## Outputs in `quant/biocore/`
 
@@ -170,11 +171,11 @@ again: it filters the reads again, reruns the whole route and what reads its out
 | `reference.tsv` | The miRNA reference: database, release, checksums of the release's mature and hairpin files |
 | `ncrna/features.tsv`, `ncrna/counts.tsv`, `ncrna/totals.tsv` | The classes in the MuData writer's input format (#555): features `<class>\|<gene ID or name>` with their compartment, reads per feature and sample, and per sample the reads per class and compartment, with `no feature`, `unusable` and `unaligned` as parts of `no annotation` |
 | `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates), once per sequence |
-| `competitors.tsv` | The competing-origin evidence per mature, sample and layer ([above](#competing-origin-evidence)) |
+| `competitors.tsv` | The competing-origin evidence per mature, sample and layer ([above](#competing-origin-evidence); opt-in, `biocore_competitors_all`) |
 | `settings.tsv` | The settings that decide the counts, bound to `mir_counts.tsv` (#417) |
 | `<sample>/collapsed.tsv` | Each sequence and its reads |
 | `<sample>/assigned.tsv.gz` | Each sequence's status, form, number of genome alignments, candidates with their classes, a miRNA read's arms, and the records the priority alignment added |
-| `<sample>/competitors.tsv.gz` | Each in-scope sequence's competing features, one row per feature and record: feature, class, source (`added`, `genomic`), locus (`same`, `distinct`), contained, tRNA part (`body`, `flank`), rule (`usable`, else `exact`, `tails`, `trna`) and the record's span |
+| `<sample>/competitors.tsv.gz` | Opt-in, as `competitors.tsv`. Each in-scope sequence's competing features, one row per feature and record: feature, class, source (`added`, `genomic`), locus (`same`, `distinct`), contained, tRNA part (`body`, `flank`), rule (`usable`, else `exact`, `tails`, `trna`) and the record's span |
 | `priority/` | The priority reference (`priority.fa`, `priority.saf`: every feature overlapping a window, in window coordinates) and its index |
 
 The statuses: `unaligned` (no alignment), `unusable` (aligned, without a usable record), `no feature` (usable records,

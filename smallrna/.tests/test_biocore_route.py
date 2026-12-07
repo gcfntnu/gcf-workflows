@@ -161,8 +161,10 @@ def test_biocore_records_its_settings_after_its_mirna_table(tmp_path):
     assert words[words.index('--table') + 1] == 'data/tmp/smallrna/quant/biocore/mir_counts.tsv'
 
 
-def test_biocore_plans_its_competing_origin_evidence_apart_from_the_assignment(tmp_path):
-    returncode, output = dry_run(tmp_path, 'biocore', printshell=True)
+def test_biocore_plans_its_competing_origin_evidence_only_when_asked_for(tmp_path):
+    returncode, output = dry_run(tmp_path, 'biocore')
+    assert returncode == 0 and 'rule biocore_competitor' not in output, output  # not in quant_all (#693)
+    returncode, output = dry_run(tmp_path, 'biocore', printshell=True, target='biocore_competitors_all')
     assert returncode == 0, output
     assert output.count('rule biocore_competitors:') == 4 and output.count('rule biocore_competitor_summary:') == 1
     # per sample, on the annotated SAMs the assignment reads (#693)
