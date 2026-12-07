@@ -1,7 +1,7 @@
 #-*- mode:snakemake -*-
-"""featureCounts' annotation of the extended genome (#620), biocore 2.0's (#526): the extended GTF's genes (#585) and
-miRBase's mature arms on the genome, one SAF, with a table of the features and the arms' check on the genome
-(scripts/extended_features.py). The arms come from miRBase's corrected GFF3 (mirbase.db, #438) for human and mouse,
+"""featureCounts' annotation of the extended genome (#620), biocore 2.0's (#526): the extended GTF's genes (#585), with
+the nuclear tRNA genes' leaders and trailers as further rows of their genes (#679), and miRBase's mature arms on the
+genome, one SAF, with a table of the features and the arms' check on the genome (scripts/extended_features.py). The arms come from miRBase's corrected GFF3 (mirbase.db, #438) for human and mouse,
 whose GFF3 is on the genome's assembly, and from the placement by sequence (mirbase_genome.db, #587) for rat.
 
 Under the genome's reference directory, beside the extended genome. In the names, `extended-trna-rrna.mirbase-<release>`

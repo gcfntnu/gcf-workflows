@@ -4,6 +4,10 @@ biocore 2.0 counts every RNA class from one alignment per sample: miRNAs by matu
 the [class map](../rules/quant/rna_classes.tsv) by feature.
 It aligns to the extended genome (the genome with the 45S rDNA unit and the mature tRNAs added, #585) and annotates
 with the route's features (#620): Ensembl genes, miRBase arms placed on the genome, the added sequences.
+A nuclear tRNA gene's feature also covers its leader (the 50 bases before it) and its trailer (from its 3' end to the
+first run of four or more T within 50 bases, the Pol III terminator, else 50 bases), on its strand (#679). So their
+reads (tRF-leader, tRF-1) count for the tRNA gene, as UNITAS counts its flank records for theirs.
+Mitochondrial tRNA genes have no flanks: the mitochondrial genes abut.
 The design and its evaluation are in #526.
 
 Today the route writes count tables, its isomiRs as mirGFF3, the classes in the MuData writer's input format and the
