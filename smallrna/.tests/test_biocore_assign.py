@@ -189,12 +189,15 @@ def test_a_read_whose_best_records_fail_every_test_is_judged_on_its_best_passing
                   sam(READ, '9', 101, md='5A15C0', score=-12, found=('MIMAT1@MI1',)))[0] == 'unusable'
 
 
-def test_the_trna_rule_is_reached_through_the_best_passing_records():
+def test_only_tail_records_on_an_arm_stand_in_for_best_records_that_fail_every_test():
+    # a read with a mismatch outside its tail at its best locus (a sequencing error) is not moved to another gene's tail
+    # record, nor to a tRNA record the tRNA rule would take: it stays unusable
+    assert assign(sam(READ, '2', 1001, md='5A16', score=-6, found=('GLNC',)),
+                  sam(READ, '9', 3001, md='20A0C0', score=-12, found=('GHOST',)))[0] == 'unusable'
     length = len(TRNA_READ)
-    cca_and_one = '10A{}T0C0G0'.format(length - 14)  # an inner mismatch and the non-templated CCA (AS -24)
-    other = sam(TRNA_READ, '2', 1001, md='10A{}'.format(length - 11), score=-6, found=('GLNC',))  # one inner mismatch
-    result = assign(other, sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md=cca_and_one, score=-24, found=('tRNA-Gly-GCC-1',)))
-    assert result[:4] == ('assigned', 'trna', ['tRNA-Gly-GCC-1'], ['tRNA'])
+    other = sam(TRNA_READ, '2', 1001, md='10A{}'.format(length - 11), score=-6, found=('GLNC',))
+    trna = sam(TRNA_READ, 'tRNA-Gly-GCC-1', 1, md='10A{}T0C0G0'.format(length - 14), score=-24, found=('tRNA-Gly-GCC-1',))
+    assert assign(other, trna)[0] == 'unusable'
 
 
 def test_trna_rule_sets_aside_a_cca_end_and_allows_one_more_mismatch_on_trna_only():
