@@ -21,14 +21,14 @@ import mudata  # noqa: E402
 import numpy as np  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from test_smallrna_mudata import WRITTEN, add_written_columns, build_cli, inputs, loci_of  # noqa: E402
+from test_smallrna_mudata import FEATURES, MISC, WRITTEN, add_written_columns, build_cli, inputs, loci_of, write_lengths  # noqa: E402
 
 
 @pytest.fixture(scope='module')
 def read(tmp_path_factory):
     """The object as mudata reads it and as the R reader reads it."""
     base = tmp_path_factory.mktemp('route')
-    files = inputs(base)
+    files = write_lengths(inputs(base, features=FEATURES + MISC))  # with the reads by length (#666)
     add_written_columns(files['sample_info'])
     result = build_cli(files, base / 'unitas.h5mu')
     assert result.returncode == 0, result.stderr
@@ -41,7 +41,7 @@ def read(tmp_path_factory):
 
 def test_r_reads_each_modality_in_order_with_its_identities(read):
     mdata, r = read
-    assert list(r) == list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf', 'spikein']
+    assert list(r) == list(mdata.mod) == ['mirna', 'isomir', 'classes', 'ncrna', 'trf', 'spikein', 'lengths']
     for name, mod in mdata.mod.items():
         anndata_r.assert_same_identities(mod, r[name], name)
 

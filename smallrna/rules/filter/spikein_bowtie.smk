@@ -4,7 +4,8 @@
 The configured spike-in sets (`filter.spikein.ref`, quant/spikein.smk) are combined into one bowtie reference per
 project. Each sample's filtered reads are matched exactly over their whole length, forward strand only
 (`-v 0 --norc`), so a read counts for a spike-in only when it is an exact piece of it. A read matching more than one
-spike-in counts as `__ambiguous`. bowtie reports every alignment (`-a`): `-k` caps alignment positions, not distinct
+spike-in counts as `__ambiguous`. The same reads are also counted by length (#666), for the spike-in row of
+the object's read lengths. bowtie reports every alignment (`-a`): `-k` caps alignment positions, not distinct
 spike-ins, so a read matching one spike-in twice and another once would be counted for the first. Every sample gets a
 table with every spike-in, zeros included, and the project a matrix of them. A sample without reads after trimming has no
 hits and no reads: bowtie stops on an empty file (#637). With the biocore 2.0 route, or UNITAS with bowtie, the matrix is
@@ -90,13 +91,17 @@ if SPIKEIN_ACTIVE:
             hits = rules.spikein_bowtie.output.hits,
             log = join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.log')  # the counts must add up to its aligned reads
         output:
-            join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.tsv')
+            counts = join(SPIKEIN_BOWTIE, 'bowtie', '{sample}.tsv'),
+            # the same reads by length (#666), from the hits while they exist: they are temporary, and no other file
+            # keeps the spike-in reads
+            lengths = join(SPIKEIN_BOWTIE, 'lengths', '{sample}.tsv')
         params:
             script = src_gcf('scripts/spikein_bowtie.py')
         wildcard_constraints:
             sample = r'[^/]+'
         shell:
-            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} --log {input.log:q} > {output:q}'
+            'python {params.script:q} counts --fasta {input.fasta:q} --hits {input.hits:q} --log {input.log:q} '
+            '--lengths {output.lengths:q} > {output.counts:q}'
 
     rule spikein_bowtie_matrix:
         input:
@@ -107,3 +112,15 @@ if SPIKEIN_ACTIVE:
             script = src_gcf('scripts/spikein_bowtie.py')
         shell:
             'python {params.script:q} matrix {input:q} > {output:q}'
+
+    rule spikein_bowtie_lengths:
+        """The filter's spike-in reads by length for every sample (#666): the spike-in row's lengths when the spike-ins
+        were counted before the route."""
+        input:
+            expand(rules.spikein_bowtie_counts.output.lengths, sample=SAMPLES)
+        output:
+            join(SPIKEIN_BOWTIE, 'spikein_lengths.tsv')
+        params:
+            script = src_gcf('scripts/spikein_bowtie.py')
+        shell:
+            'python {params.script:q} lengths {input:q} > {output:q}'

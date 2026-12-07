@@ -76,7 +76,7 @@ def args(base, samples=('S1', 'S2'), summaries=None):
              '--annotation-matrices'] + [str(base / 'quant' / s / 'unitas.full_annotation_matrix.txt') for s in samples] +
             ['--summaries'] + [str(base / 'quant' / s / 'unitas.annotation_summary.txt') for s in (summaries or samples)] +
             ['--features', str(out / 'features.tsv'), '--counts', str(out / 'counts.tsv'), '--trf', str(out / 'trf.tsv'),
-             '--totals', str(out / 'totals.tsv')])
+             '--totals', str(out / 'totals.tsv'), '--lengths', str(out / 'lengths.tsv')])
 
 
 def table(path):
@@ -142,6 +142,98 @@ def test_totals(project):
     assert totals[('S2', 'lncRNA', 'nuclear')] == 0 and totals[('S2', 'miRNA', '')] == 1
     for sample, (top, _) in SUMMARIES.items():
         assert sum(c for (s, _, _), c in totals.items() if s == sample) == pytest.approx(sum(c for _, c in top))
+
+
+def lengths_of(path):
+    """{(sample, kind, row): {length: reads}} of a --lengths table, its header checked."""
+    out = {}
+    with open(path, newline='') as fh:
+        reader = csv.DictReader(fh, delimiter='\t')
+        assert reader.fieldnames == unitas_ncrna.LENGTH_COLUMNS
+        for row in reader:
+            out.setdefault((row['sample'], row['kind'], row['row']), {})[int(row['length'])] = float(row['reads'])
+    return out
+
+
+def assert_lengths_add_up(lengths, totals):
+    """Each class row's lengths add up to its totals row, every row of the totals for every sample (#666)."""
+    for row in totals:
+        key = (row['sample'], 'class', unitas_ncrna.class_id(row['class'], row['part']))
+        assert sum(lengths.get(key, {}).values()) == pytest.approx(float(row['count']), rel=1e-12, abs=1e-9), key
+    assert {k for k in lengths if k[1] == 'class'} <= {(r['sample'], 'class', unitas_ncrna.class_id(r['class'], r['part'])) for r in totals}
+
+
+def test_lengths_add_up_to_the_totals(project):
+    """The fixture's shared reads, mitochondrial flanks, rDNA, tRNA fragments, piRNA-cluster, unannotated and
+    low-complexity reads: by length, every class row adds up to totals.tsv (#666)."""
+    lengths = lengths_of(project / 'lengths.tsv')
+    assert_lengths_add_up(lengths, table(project / 'totals.tsv'))
+    assert lengths[('S1', 'class', 'low_complexity')] == {2: 2} and lengths[('S1', 'class', 'rRNA|nuclear')] == {1: 4, 2: 1}
+    assert lengths[('S1', 'family', 'Y_RNA')] == {1: 1}  # Rny1, filed under lncRNA in Ensembl: Y RNA by its gene ID
+    assert not any(k[0] == 'S2' and k[1] == 'family' for k in lengths)
+
+
+def test_lengths_by_class_and_family(tmp_path):
+    """Reads of real lengths: a shared read adds its shares at its length (evidence over both samples: snoRNA 7 reads
+    alone, snRNA 3), each part of no annotation and low_complexity by length, and the misc ncRNA features by family
+    (rna_families.family: Y RNA by gene ID, 7SK and 7SL by name, the rest other), adding up to the class at each length."""
+    seq = lambda n, base: (base * n)[:n]  # noqa: E731
+    reads = [(seq(21, 'ACGT'), {'S1': 6, 'S2': 1}, ['snoRNA|ENSMUST00000090010.1-{}05.1 (1-20)'.format(G)]),
+             (seq(22, 'ACGT'), {'S1': 3}, ['snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
+             (seq(20, 'ACGT'), {'S1': 3, 'S2': 3}, ['snoRNA|ENSMUST00000090010.1-{}05.1 (3-22)'.format(G), 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)]),
+             (seq(30, 'ACGT'), {'S1': 2}, ['lncRNA|Rny1-ENSMUSG00000138036.1 (1-20)']),
+             (seq(31, 'ACGT'), {'S1': 4}, ['misc_RNA|Rn7sk-{}11.1 (1-20)'.format(G)]),
+             (seq(32, 'ACGT'), {'S1': 5}, ['misc_RNA|Rn7sl1-{}12.1 (1-20)'.format(G)]),
+             (seq(33, 'ACGT'), {'S1': 1}, ['vault_RNA|Vaultrc5-{}13.1 (1-20)'.format(G)]),
+             (seq(23, 'ACGT'), {'S1': 7}, ['let-7z-5p']),
+             (seq(25, 'ACGT'), {'S1': 2}, []),
+             (seq(26, 'ACGT'), {'S1': 1}, ['piR-cluster:Mmus_0001_1:100..9000']),
+             (seq(18, 'ACGT'), {'S1': 1}, ['low_complexity'])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('miRNA', 7), ('low_complexity', 1), ('ncRNA', 24), ('no annotation', 3)], 1),
+                                                    'S2': ([('snoRNA', 4)], 0)})
+    unitas_ncrna.main(args(tmp_path))
+    out = tmp_path / 'out'
+    lengths = lengths_of(out / 'lengths.tsv')
+    assert_lengths_add_up(lengths, table(out / 'totals.tsv'))
+    expected = {('S1', 'class', 'miRNA'): {23: 7}, ('S1', 'class', 'snoRNA|nuclear'): {20: 2.1, 21: 6},
+                ('S1', 'class', 'snRNA|nuclear'): {20: 0.9, 22: 3}, ('S1', 'class', 'misc ncRNA|nuclear'): {30: 2, 31: 4, 32: 5, 33: 1},
+                ('S1', 'class', 'no annotation|piRNA cluster'): {26: 1}, ('S1', 'class', 'no annotation|unannotated'): {25: 2},
+                ('S1', 'class', 'low_complexity'): {18: 1},
+                ('S1', 'family', 'Y_RNA'): {30: 2}, ('S1', 'family', '7SK'): {31: 4}, ('S1', 'family', '7SL'): {32: 5},
+                ('S1', 'family', 'other'): {33: 1},
+                ('S2', 'class', 'snoRNA|nuclear'): {20: 2.1, 21: 1}, ('S2', 'class', 'snRNA|nuclear'): {20: 0.9}}
+    assert lengths.keys() == expected.keys()
+    for key, values in expected.items():
+        assert lengths[key] == pytest.approx(values, rel=1e-12), key
+    rows = (out / 'lengths.tsv').read_text().splitlines()
+    assert [r.split('\t')[:3] for r in rows[1:4]] == [['S1', 'class', 'miRNA'], ['S1', 'class', 'misc ncRNA|nuclear'], ['S1', 'class', 'misc ncRNA|nuclear']]
+    assert rows[-2:] == ['S2\tclass\tsnoRNA|nuclear\t20\t' + unitas_ncrna.plain(3 * (7 / 10)), 'S2\tclass\tsnoRNA|nuclear\t21\t1.0']
+
+
+def test_native_spikein_and_contaminant_lengths(tmp_path):
+    """UNITAS's own spike-ins and contaminants (#574) by length, a read on both split evenly at its length."""
+    sets = spikein_sets(tmp_path)
+    label = unitas_labels(sets)
+    reads = [('A' * 22, {'S1': 2}, ['{} (1-20)'.format(label['ERCC-00002'])]),
+             ('C' * 24, {'S1': 2}, ['Contaminant|UniVec-0001 (1-20)', '{} (1-20)'.format(label['ERCC-00003'])])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('Spikein', 3), ('Contaminant', 1)], 0)}, samples=('S1',))
+    out = tmp_path / 'out'
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)) + ['--spikein-sets'] + [str(p) for p in sets] + ['--spikeins', str(out / 'spikeins.tsv')])
+    lengths = lengths_of(out / 'lengths.tsv')
+    assert lengths == {('S1', 'class', 'spike-in'): {22: 2, 24: 1}, ('S1', 'class', 'contaminant'): {24: 1}}
+
+
+@pytest.mark.parametrize('lengths, families, message', [
+    ({('snRNA', 'nuclear'): {20: 2.0}, ('misc ncRNA', 'nuclear'): {21: 1.0}}, {'Y_RNA': {21: 1.0}},
+     'snRNA|nuclear reads by length add up to 2.0, its total is 3.0'),
+    ({('snRNA', 'nuclear'): {20: 3}, ('misc ncRNA', 'nuclear'): {21: 1}}, {'Y_RNA': {22: 1}}, 'families have 0.0 reads of length 21'),
+    ({('snRNA', 'nuclear'): {20: 3}, ('misc ncRNA', 'nuclear'): {21: 1}}, {'Vault': {21: 1}}, "families ['Vault'] are not"),
+    ({('snRNA', 'nuclear'): {20: 3}, ('rRNA', 'nuclear'): {20: 1}}, {}, 'rows the totals lack: rRNA|nuclear')])
+def test_length_rows_stop_unless_they_add_up(lengths, families, message):
+    totals = {('snRNA', 'nuclear'): 3.0, ('misc ncRNA', 'nuclear'): 1.0}
+    rows = [('snRNA', 'nuclear'), ('misc ncRNA', 'nuclear')]
+    with pytest.raises(ValueError, match=re.escape(message)):
+        unitas_ncrna.length_rows('S1', rows, lengths, families, totals)
 
 
 @pytest.mark.parametrize('value, text', [(3.0, '3.0'), (1e-05, '0.00001'), (1e16, '10000000000000000.0'), (2 / 3, '0.6666666666666666')])

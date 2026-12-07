@@ -117,7 +117,9 @@ def spikein_writer_args(prefiltered):
     """The MuData writer's spike-in arguments (#574; scripts/smallrna_mudata.py build): the table of spike-in reads
     (input spikein_counts), the sets as the routes read them (input spikein_sets, spikein_fasta()) and their names as
     filter.spikein.ref lists them (params spikein_set_names); `prefiltered` when the bowtie spike-in filter counted and
-    removed them before the route. The rules join it to their commands at load time, only with spike-ins, so a project
-    without them keeps its commands."""
+    removed them before the route, then also their reads by length (input spikein_lengths, #666). The rules join it to
+    their commands at load time, only with spike-ins, so a project without them keeps its commands."""
     return (' --spikein-counts {input.spikein_counts:q} --spikein-sets {input.spikein_sets:q} '
-            '--spikein-set-names {params.spikein_set_names:q}' + (' --spikein-prefiltered' if prefiltered else ''))
+            '--spikein-set-names {params.spikein_set_names:q}' +
+            # the filter's reads by length too (#666; input spikein_lengths), for the spike-in row of mod['lengths']
+            (' --spikein-prefiltered --spikein-lengths {input.spikein_lengths:q}' if prefiltered else ''))
