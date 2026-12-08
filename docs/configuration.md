@@ -266,8 +266,8 @@ moves onto `models_file`.
 
 ## Project YAML attachments
 
-ConfigMaker applies the project-scoped SampleSheet attachment when it initializes
-the workdir. Explicit scientific settings win over kit defaults. Mappings merge
+ConfigMaker applies the SampleSheet’s YAML mapping to each project on that sheet when it initializes
+the project workdir. Projects submitted on separate sheets can use different mappings. Explicit scientific settings win over kit defaults. Mappings merge
 recursively, lists replace the previous list, and new keys appear at the root
 paths chosen by the author. For instance, an upload can set `quant.method`,
 `db.reference_db`, or a new `assembly.transcriptome` parameter. Add a rule
