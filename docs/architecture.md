@@ -14,7 +14,7 @@ Paths are relative to the repository root.
 | `<workflow>/` | One directory per workflow: entry point `<workflow>.smk`, optional `<workflow>.config`, `rules/`, `.tests/` |
 | `gcfdb/` | Reference getters (`*.db`), index and format conversion rules (`indexes.smk`, `convert.smk`), checksums and tables |
 | `misc/multiqc/` | MultiQC report configuration per workflow and `create_mqc_config.py` |
-| `scripts/` | Shared scripts: sample-info creation from the PEP, AnnData helpers |
+| `scripts/` | Shared scripts: sample-info creation from the PEP (deprecated, #610), AnnData helpers |
 | `main.config`, `libprep.config`, `docker.config`, `demultiplexing.config` | Shared configuration ([configuration.md](configuration.md)) |
 | `schemas/config.yaml` | Minimal schema, not used for validation ([configuration.md](configuration.md#validation)) |
 | `test-all.sh`, `.tests/`, `<workflow>/.tests/`, `.github/workflows/` | Checks ([Tests](#area-map)) |
@@ -42,8 +42,8 @@ A generated project `Snakefile` loads `config.yaml` and the PEP, then includes `
 | --- | --- |
 | `default` | `common.smk`, `rules/bfq.smk`, `postprocess.smk` |
 | `rnaseq` | `common.smk`, `rules/filter`, `assembly`, `align`, `quant`, `analysis`, `qc`, `bfq`, `postprocess.smk` |
-| `smallrna` | `common.smk`, `rules/gcfdb`, `filter`, `align`, `quant`, `qc`, `bfq`, `postprocess.smk` |
-| `wgs` | `common.smk`, `rules/gcfdb`, `filter`, `align`, `qc`, `bfq`, `postprocess.smk` (no `wgs.config` exists) |
+| `smallrna` | `common.smk`, `rules/gcfdb`, `filter`, `quant`, `qc`, `bfq`, `postprocess.smk` |
+| `wgs` | `common.smk`, `rules/gcfdb`, `filter`, `align`, `qc`, `bfq`, `postprocess.smk` |
 | `metagenome` | `common.smk`, `rules/reference_db`, `filter`, `quant`, `bfq`, `postprocess.smk` (`rules/qc` and `rules/analysis` are commented out) |
 | `microbiome` (unmaintained) | `common.smk`, `rules/reference_db`, `filter`, `qc`, `quant`, `analysis`, `bfq`, `postprocess.smk` |
 | `singlecell`, `quant.assay: wt` | `rules/immune_config.py` (assay validation), then `common.smk`, `rules/gcfdb`, `filter`, `quant`, `qc`, `bfq`, `postprocess.smk`, **then** `rules/analysis` |
@@ -52,10 +52,10 @@ A generated project `Snakefile` loads `config.yaml` and the PEP, then includes `
 
 ### Exceptions to know
 
-- **singlecell includes `rules/analysis.smk` after `postprocess.smk`.** Its analysis rules do not add to `BFQ_ALL`, so `multiqc_report` and BFQ delivery do not depend on them.
+- **singlecell includes `rules/analysis.smk` after `postprocess.smk`.** Its analysis rules add nothing to `BFQ_ALL` themselves, but the automatic-QC mask they write (under `QUANT_INTERIM`) is an input of the aggregated scanpy object. Where Level 2 stages that object (a project with aggregation), `multiqc_report` and BFQ delivery depend on the mask (#600).
 - **The singlecell TCR route has no `multiqc_report`.** With `quant.assay: tcr` it includes neither `common.smk` nor `postprocess.smk`. Its target is `tcr_all`, equivalent to `bfq_all` in that route. It is run as described in [singlecell/docs/tcr.md](../singlecell/docs/tcr.md), not through BFQ's standard `multiqc_report` invocation.
 - **metagenome omits the qc and analysis stages.** Their includes are commented out.
-- **Not every rule file is loaded.** Some files under `rules/<stage>/` are not included by any stage file, for example rnaseq's analysis rules (its `analysis.smk` includes nothing), several singlecell quantifiers and smallrna's `rules/filter/calibrators.smk`. Configuration cannot select them. Each workflow README lists its inactive source.
+- **Not every rule file is loaded.** Some files under `rules/<stage>/` are not included by any stage file, for example rnaseq's analysis rules (its `analysis.smk` includes nothing), several singlecell quantifiers. Configuration cannot select them. Each workflow README lists its inactive source.
 - **Some rule files load conditionally.** For example:
   - singlecell's sample-demultiplexing rules (`rules/quant/multiplex.smk`, with `multiplex.config`) load only when `quant.demultiplex.method` is set and not `skip`
   - metagenome and microbiome `rules/reference_db.smk` include different getters depending on `db.reference_db`
@@ -69,7 +69,7 @@ Each stage is a file `rules/<stage>.smk`, which includes rule files from `rules/
 | filter | Merging, subsampling, trimming and contaminant filtering of FASTQs | `FILTER_INTERIM` |
 | align | Alignment to a reference | `ALIGN_INTERIM` |
 | quant | Quantification (expression, taxonomy, single-cell counts) | `QUANT_INTERIM` |
-| analysis | Downstream analysis (exploratory, differential, clustering) | `ANALYSIS_INTERIM` |
+| analysis | Downstream analysis rules a workflow includes (exploratory, differential, clustering); independent analyses are entry files of their own ([terms](analysis-architecture.md#service-levels-and-terms)) | `ANALYSIS_INTERIM` |
 | qc | Workflow-specific QC metrics | `QC_INTERIM` |
 | bfq | Collect delivery products into `BFQ_INTERIM` and append them to `BFQ_ALL` | `BFQ_INTERIM` |
 | gcfdb / reference_db | Select and include the reference getters the workflow needs | under `EXT_DIR` |
@@ -100,7 +100,7 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 
 ## Rules and containers
 
-- **Containers.** Rules run in containers selected by key: `container: 'docker://' + config['docker']['<key>']`. `docker.config` supplies an image only when no earlier source sets the key: the project, the selected kit entry, `GCF_SECRET` or `main.config` ([configuration.md](configuration.md#effective-precedence)). BFQ runs Snakemake with `--use-singularity`. Rules that download with `wget` or `curl` are the exception: they have no `container:` and run in the BFQ image, which provides both tools.
+- **Containers.** Rules run in containers selected by key: `container: 'docker://' + config['docker']['<key>']`. `docker.config` supplies an image only when no earlier source sets the key: the project, the selected kit entry, `GCF_SECRET` or `main.config` ([configuration.md](configuration.md#effective-precedence)). BFQ runs Snakemake with `--use-singularity`. Rules that download with `wget` or `curl` are the exception: they have no `container:` and run in the BFQ image, which provides both tools. There is no workflow-level `container:`: it would apply to every later rule without its own container, across includes, so each rule sets its image explicitly (`.tests/test_workflow_containers.py`).
 - **Scripts.** Substantial processing belongs in standalone command-line scripts. Rules call them through `shell:`, with the script path in `params.script` and inputs, outputs, parameters and threads passed as arguments. Directive order and formatting conventions are in [AGENTS.md](../AGENTS.md#snakemake-conventions). Older rules may still use `script:` or `run:`.
 - **Notebooks.** Some analysis and quant steps use Snakemake `notebook:` templates. Committed notebooks must not contain saved outputs.
 
@@ -128,10 +128,11 @@ Where to look first for a change, and which tests cover it.
 | Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/test_langmead_release.py`, `metagenome/.tests/test_bracken_database.py` ([gcfdb/README.md](../gcfdb/README.md)) |
 | Reporting and provenance | `postprocess.smk`, `misc/multiqc/` | `misc/multiqc/.tests/` ([misc/multiqc/README.md](../misc/multiqc/README.md)) |
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
+| Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/analysis/.tests/test_de.py`, `test_de_engine.py`, `test_de_usage.py`, `test_representation.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
-| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py`, dry run |
-| smallrna | `smallrna/` | `smallrna/.tests/test_create_anndata.py`, dry run |
+| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py` (the R reader in `test_anndata_r.py`), dry run |
+| smallrna | `smallrna/` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md), [analytical representations](../smallrna/docs/analytical-representations.md)) | `smallrna/.tests/test_create_anndata.py`, `test_mirgff3.py`, `test_unitas_mirgff3.py`, `test_smallrna_mudata.py`, `test_smallrna_mudata_r.py` (R reader `common/scripts/read_h5mu.R`), `test_smallrna_representations.py`, `test_smallrna_knowledge.py`, dry run |
 | metagenome | `metagenome/` | `metagenome/.tests/test_*.py`, dry run |
 | wgs | `wgs/` | `wgs/.tests/test_bfq_qc.py`, dry run |
 | default | `default/` | `default/.tests` dry run |

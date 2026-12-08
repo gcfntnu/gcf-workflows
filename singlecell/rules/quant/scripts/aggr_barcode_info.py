@@ -74,11 +74,17 @@ def parse_args() -> argparse.Namespace:
     return parser.parse_args()
 
 
-def read_barcode_table(path: Path, sep: str = "\t") -> pd.DataFrame:
-    """Read and validate a barcode-indexed table."""
-    df = pd.read_csv(path, sep=sep, index_col=0)
+IDENTITY_COLUMNS = {"barcode", "sample_id", "library_id", "source_barcode"}
 
-    if df.index.hasnans:
+
+def read_barcode_table(path: Path, sep: str = "\t") -> pd.DataFrame:
+    """Read and validate a barcode-indexed table. The barcode index and any identity column (Sample_ID, library_id,
+    source_barcode) are read as text, so 001 and 1 stay two libraries (#604); other columns keep inferred types."""
+    headers = pd.read_csv(path, sep=sep, nrows=0).columns
+    text = {column: str for i, column in enumerate(headers) if i == 0 or column.lower() in IDENTITY_COLUMNS}
+    df = pd.read_csv(path, sep=sep, index_col=0, converters=text)
+
+    if df.index.hasnans or (df.index == "").any():
         raise ValueError(f"Barcode index contains missing values: {path}")
 
     df.index = df.index.astype(str)

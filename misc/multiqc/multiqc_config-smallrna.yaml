@@ -24,23 +24,26 @@ base_count_multiplier: 1
 base_count_prefix: ''
 base_count_desc: ''
 
+# In the order of the reads (#358): filtering, read QC, RNA classes and read lengths (gcf_smallrna, from the route's
+# object, #667), highly expressed miRNAs, then the exploratory PCA. Keys are module and section IDs as reported;
+# `exploratory` is the PCA/UMAP parent section. The UNITAS module is not run: gcf_smallrna shows both routes (#667).
 report_section_order:
-  pca:
-    order: 1000
-  umap:
-    order: 1000
   fastp:
+    order: 950
+  cutadapt:
     order: 950
   fastqc_rnaseq:
     order: 900
+  mirtrace:
+    order: 850
   fastq_screen:
     order: 800
-  star:
-    order: 700
-  picard:
-    order: 600
+  gcf_smallrna:
+    order: 550
   gene_high:
     order: 500
+  exploratory:
+    order: 450
   gene_biotypes:
     order: 400
 remove_sections:
@@ -58,24 +61,37 @@ remove_sections:
  - fastqc_per_base_n_content
  - fastqc_sequence_duplication_levels
  - fastqc_status_checks
- - star_spliced_reads
+ # miRTrace (#352): its QC plot, RNA categories and read lengths repeat the filter, Small RNA and FastQC sections
+ - mirtrace_qc
+ - mirtrace_rna_categories
+ - mirtrace_length
+section_comments:
+  cutadapt: "Reads are filtered with cutadapt in three passes: the 3′ adapter is trimmed; then reads that contain the 5′ adapter (5′ adapter artefacts, fragments of the 5′ adapter that would otherwise be counted as miRNAs), reads that are too short and reads with too many N are discarded; last, reads that still contain 3′ adapter or Illumina primer sequence (an adapter too damaged or badly sequenced to trim, or primer only) are discarded, and so are reads of the kit's reagent oligos (for TruSeq Small RNA the Stop Oligo, which no quantifier should count). Reads is the number before filtering; % Adapter is the share in which the 3′ adapter was found."
+  mirtrace: "Here miRTrace runs on the filtered reads used for quantification, without adapter trimming, as a check for miRNAs of other clades (contamination) and for miRNA complexity. Reads shorter than 18 nt or of low complexity or low quality are left out of these two plots only, not out of the counts."
 table_columns_visible:
   fastp:
     pct_duplication: False
-  star:
-    total_spliced_percent: False
-    novel_spliced_percent: False
+  'Custom content: gcf':
+    paired_end: False
 table_columns_placement:
   fastp:
     before_filtering_total_reads: 110
     pct_surviving: 112
     pct_adapter: 114
     after_filtering_gc_content: 116
-  STAR:
-    uniquely_mapped_percent: 120
-    uniquely_mapped: 125
-  Picard:
-    PCT_RIBOSOMAL_BASES: 130
-    PCT_MRNA_BASES: 135
+  cutadapt:
+    before_filtering_total_reads: 110
+    pct_surviving: 112
+    pct_adapter: 114
+  # gcf_smallrna (#667), after the filtering columns; # miRNAs ≥ 3 is hidden by the module
+  Small RNA:
+    mirna_reads: 120
+    percent_mirna: 122
+    percent_no_annotation: 124
+    mirna_detected_10: 126
+    mirna_detected_3: 127
+    percent_top10: 128
+    spikein_reads: 130
+    percent_spikein: 132
  
 

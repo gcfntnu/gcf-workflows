@@ -29,6 +29,11 @@ configmaker validates the SampleSheet and submission form, selects the library-p
 - `pep/pep_config.yaml` and `pep/sample_table.csv`
 - `Snakefile`, which loads `config.yaml` and the PEP and includes `src/gcf-workflows/<workflow>/<workflow>.smk`
 
+The PEP and peppy are deprecated: a plain sample table, read by this repository's own code, is to replace them
+([#610](https://github.com/gcfntnu/gcf-workflows/issues/610)).
+Until then, new code adds no peppy uses and does not rely on peppy's behaviour, such as its reading the sample table as
+text.
+
 The selection rules (kit name matching, `PE`/`SE` suffixes, read geometry, `workflow: default`) are owned by gcf-tools: see [libprep-config.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/libprep-config.md) and [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md).
 Under BFQ, configmaker verifies the libprep configuration hash, entry and read geometry that BFQ captured; see [suite.md](suite.md#distinctions-that-matter).
 
@@ -153,6 +158,11 @@ For the first three, a **nonempty** project value wins, then the environment var
 An empty project value falls through to the environment variable.
 The directories are created when the workflow loads. Relative paths are relative to the Snakemake working directory.
 
+**Release store (`winecellar.url`).** Getters of references GCF builds or archives download them from
+`<winecellar.url>/<resource>/<release>/`: the UNITAS dumps, the miRge3 libraries and the TransmiR and miRPathDB sources,
+among others. The key is in no shared configuration file; the site sets it, for example in the `GCF_SECRET` file. Without
+it the URLs are relative and those downloads fail.
+
 **Custom reference directory (`ref_dir` / `GCF_REFDIR`).** All reader families use a nonempty project `ref_dir`, then a nonempty `GCF_REFDIR`, then their configured getter-managed database.
 Empty strings and YAML null values do not suppress an environment default.
 This applies to `gcfdb/reference_db.db` (rnaseq, singlecell, smallrna and wgs) and the metagenome/microbiome `rules/reference_db.smk` readers.
@@ -179,7 +189,7 @@ Reference-database (`gcfdb`) configuration and common defaults shared across wor
 - `libprep.config` entries intentionally carry `db:` blocks that override shared reference defaults per kit.
 - The QIAseq preset intentionally retains dormant QIIME2/DADA2 and classifier settings for an explicit switch back to microbiome; metagenome uses Langmead plusPF ([metagenome guide](../metagenome/README.md)).
 
-RNA-seq now owns assembly defaults, `qc.bam_subset` and its genome aligner; smallRNA owns its genome aligner and the mirtrace/spike-in/ribosomal/contaminant defaults.
+RNA-seq now owns assembly defaults, `qc.bam_subset` and its genome aligner; smallRNA owns the spike-in/ribosomal/contaminant defaults; it no longer aligns to the genome, and its `align` defaults were removed (#670).
 The unused `sample_group_id`, `batch_id`, `block_id`, `quant.batch.method`, `assembly.base_ref_dir`, `assembly.base_reference_db`, `align.transcriptome.aligner` and RNA-seq `align.method` defaults were removed.
 Existing projects may retain unused keys; loading does not strip project configuration. In particular, the synthetic fixtures retain their explicit `quant.batch.method` values.
 The unused smallRNA Kraken default was already removed by #247.
@@ -196,8 +206,16 @@ One entry per kit, keyed `<kit> PE`, `<kit> SE` or an unsuffixed kit name.
 | Some rules | Read it directly: metagenome and microbiome cutadapt, microbiome QIIME2, `gcfdb/qiime2_classifiers.smk` |
 
 Fields present in every entry: `libprep_name`, `workflow`, `library_source`, `library_strategy`, `library_selection`, `library_strand`, `read_orientation`, `protocol`.
-Common optional fields: `molecule`, `db`, `filter`, `quant`, `delta_readlen`, `adapter`, `adapter2`, `extra_adapters`, `library_layout`, and the demultiplexing settings `bcl2fastq` and `bclconvert`.
+Common optional fields: `molecule`, `db`, `filter`, `quant`, `delta_readlen`, `adapter`, `adapter2`, `extra_adapters`, `library_layout`, `blockers` (NEXTflex Small RNA v4; see the [smallrna guide](../smallrna/README.md#library-prep-kits)), and the demultiplexing settings `bcl2fastq` and `bclconvert`.
 Any other key in an entry is merged into the configuration like these.
+
+`read_orientation` is read 1's orientation relative to the transcript: `forward` when read 1 has the RNA's sequence,
+`reverse` when it is antisense, as in dUTP kits, or `unstranded`. In rnaseq it sets salmon's library type (`SF`/`ISF`,
+`SR`/`ISR`, `U`/`IU`) and featureCounts' strand (`-s 1`, `-s 2`, `-s 0`); without it, salmon detects the library type
+(`-l A`) and featureCounts counts as `reverse`. For an rnaseq kit, `library_strand` says the same in cDNA terms:
+`first strand` for `reverse`, `second strand` for `forward` and `unstranded` for `unstranded`.
+[`.tests/test_kit_orientation.py`](../.tests/test_kit_orientation.py) lists each rnaseq kit's orientation with its evidence
+([#362](https://github.com/gcfntnu/gcf-workflows/issues/362)).
 
 ### `docker.config`
 
@@ -230,5 +248,42 @@ There is no complete schema validation of the configuration.
   - gcf-tools validates SampleSheets, submission forms and kit selection at initialization.
   - `utils.py` rejects unknown kits, read-geometry conflicts and inconsistent selection diagnostics with a nonzero exit status.
   - singlecell validates `quant.assay` and the TCR settings (`singlecell/rules/immune_config.py`).
+  - smallrna runs rat only on Ensembl 113 (mRatBN7.2) and stops at load otherwise; `db.ensembl.release` is one value for all organisms, so a rat smallrna project sets `113` in its configuration, as does its rnaseq run when the project needs one rat reference in both ([smallrna guide](../smallrna/README.md#key-configuration), #588).
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.
+
+## Statistical models
+
+`models:` and `models_file:` configure the statistical models of independent analyses ([models.md](models.md)).
+Analysis entry files (`<workflow>/analysis/<name>.smk`) read them, and a model name in both `models:` and the models
+file is an error when an analysis call is planned.
+Production does not include entry files; microbiome's older analysis rules, part of its production, still read
+`models:` in a format of their own.
+An analysis's defaults are in a file next to its entry file, not in the workflow configuration, so production never
+merges them.
+rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models, until rnaseq
+moves onto `models_file`.
+
+## Project YAML attachments
+
+ConfigMaker applies the SampleSheet’s YAML mapping to each project on that sheet when it initializes
+the project workdir. Projects submitted on separate sheets can use different mappings. Explicit scientific settings win over kit defaults. Mappings merge
+recursively, lists replace the previous list, and new keys appear at the root
+paths chosen by the author. For instance, an upload can set `quant.method`,
+`db.reference_db`, or a new `assembly.transcriptome` parameter. Add a rule
+that reads the new parameter and, where appropriate, a workflow default.
+The cleaner accepts the parameter before the rule is released.
+
+[The intake policy](../project-config-policy.json) lists the workflow-owned
+protected leaves and whole branches, with the reason for each. An upload cannot
+set `docker.fastqc`, change `interim_dir`, or replace a mapping containing a
+protected descendant. ConfigMaker packages an exact copy of the reviewed policy
+for offline intake and adds its generated metadata protections. Changes to this
+file require a coordinated gcf-tools policy refresh. Existing operator-authored
+configs continue through the normal workflow loader.
+
+A project may select another analysis workflow for the same kit. For example,
+`workflow: metagenome` selects the metagenome Snakefile for a WGS Custom
+project. The protected `libprep_selection.workflow` still identifies the kit's
+default (`wgs`). The project owner chooses any different reference database
+explicitly. Workflow selection does not change the kit or its database defaults.

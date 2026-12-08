@@ -1,8 +1,47 @@
-# This workflow will install snakemake==9.7.1 and test rule multiqc_report
+# Small RNA's production tests (#657): the workflow, its object and report, the independent DE entry's dry runs
+# (smallrna/analysis/.tests), and the benchmark's contract with production: what it reads from a project, where its code
+# must agree with production's, and that it still loads and plans its routes on the test project. The benchmark's own
+# tests are in test-small-rna-benchmark.yml. A change runs this workflow unless every file it touches is
+# another workflow's, the benchmark's (contract tests aside), documentation or another CI file.
 
 name: Test small-rna
 
-on: [push, pull_request]
+on:
+  push:
+    branches: [bfq-dev, main]
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!rnaseq/**'
+      - '!singlecell/**'
+      - '!microbiome/**'
+      - '!metagenome/**'
+      - '!wgs/**'
+      - '!sars-cov2/**'
+      - '!default/**'
+      - '!smallrna/benchmark/**'
+      - 'smallrna/benchmark/.tests/test_project_files.py'
+      - 'smallrna/benchmark/.tests/test_production_agreement.py'
+      - '!.github/workflows/**'
+      - '.github/workflows/test-small-rna.yml'
+      - '!**/*.md'
+  pull_request:
+    paths:
+      - '**'
+      - '!docs/**'
+      - '!rnaseq/**'
+      - '!singlecell/**'
+      - '!microbiome/**'
+      - '!metagenome/**'
+      - '!wgs/**'
+      - '!sars-cov2/**'
+      - '!default/**'
+      - '!smallrna/benchmark/**'
+      - 'smallrna/benchmark/.tests/test_project_files.py'
+      - 'smallrna/benchmark/.tests/test_production_agreement.py'
+      - '!.github/workflows/**'
+      - '.github/workflows/test-small-rna.yml'
+      - '!**/*.md'
 
 jobs:
   build:
@@ -14,6 +53,13 @@ jobs:
 
     steps:
     - uses: actions/checkout@v2
+    - name: Check that this workflow names every small-RNA test file (the analysis entry's run as a folder below, the benchmark's in test-small-rna-benchmark.yml)
+      run: |
+        missing=0
+        for f in smallrna/.tests/test_*.py; do
+          grep -qF "$f" .github/workflows/test-small-rna.yml || { echo "::error file=$f::$f is not run by .github/workflows/test-small-rna.yml"; missing=1; }
+        done
+        exit $missing
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v2
       with:
@@ -21,22 +67,43 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pytest pulp==2.7.0 -r .tests/requirements-config.txt
+        python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pytest pytest-xdist pulp==2.7.0 numpy==2.4.6 -r .tests/requirements-config.txt
         python --version
     - name: Prepare pinned fastp for synthetic regression
       run: |
         mkdir -p .dev/bin
-        curl -fsSL https://opengene.org/fastp/fastp.0.20.1 -o .dev/bin/fastp
-        echo "7860c80dea92c42ee0583544aa66057a7ce1ad1c37b99a22557bdb7f4c9497e3  .dev/bin/fastp" | sha256sum -c -
-        chmod +x .dev/bin/fastp
+        # opengene.org first, then the Internet Archive's copy of the same file (opengene.org's certificate expired
+        # 2026-11-27). Each candidate must pass the pinned SHA-256 before it is installed; the next is tried otherwise.
+        sum=7860c80dea92c42ee0583544aa66057a7ce1ad1c37b99a22557bdb7f4c9497e3
+        for url in https://opengene.org/fastp/fastp.0.20.1 \
+                   https://web.archive.org/web/2024id_/https://opengene.org/fastp/fastp.0.20.1; do
+          if curl -fsSL "$url" -o .dev/bin/fastp.part && echo "$sum  .dev/bin/fastp.part" | sha256sum -c --status -; then
+            mv .dev/bin/fastp.part .dev/bin/fastp && chmod +x .dev/bin/fastp && break
+          fi
+          echo "fastp from $url: download or checksum failed" >&2
+        done
+        rm -f .dev/bin/fastp.part
+        echo "$sum  .dev/bin/fastp" | sha256sum -c -
     - name: Test small-RNA stages on synthetic reads
       run: FASTP_0201="$PWD/.dev/bin/fastp" python -m pytest -q smallrna/.tests/test_fastp.py
-    - name: Test quant.method selection, route guards and UNITAS execution
-      run: python -m pytest -q smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_unitas_tables.py
+    - name: Test the small-RNA cutadapt route on synthetic reads
+      run: |
+        python -m pip install cutadapt==5.2
+        python -m pytest -q smallrna/.tests/test_cutadapt.py
+    - name: Test quant.method selection, route guards, UNITAS and biocore 2.0, delivery, references and spike-ins
+      run: python -m pytest -q -n auto smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_unitas_low_complexity.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_bfq_route.py smallrna/.tests/test_unitas_tables.py smallrna/.tests/test_unitas_feature_counts.py smallrna/.tests/test_rna_classes.py smallrna/.tests/test_unitas_ncrna.py smallrna/.tests/test_unitas_reference.py smallrna/.tests/test_unitas_modifications.py smallrna/.tests/test_report_figures.py smallrna/.tests/test_kit_metadata.py smallrna/.tests/test_spikein_bowtie.py smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py smallrna/.tests/test_mirna_loci.py smallrna/.tests/test_unitas_mirtop.py gcfdb/.tests/test_mirbase_place.py gcfdb/.tests/test_gtrnadb_genome.py gcfdb/.tests/test_rdna_genome.py gcfdb/.tests/test_extended_genome.py gcfdb/.tests/test_extended_features.py smallrna/.tests/test_biocore_assign.py smallrna/.tests/test_biocore_route.py smallrna/.tests/test_biocore_competitors.py
+    - name: Test the differential-expression analysis entry (dry runs; the engine tests need mudata and R and are skipped)
+      run: python -m pytest -q -rs smallrna/analysis/.tests
     - name: Dry run multiqc_report
       working-directory: ./smallrna/.tests
       run: |
         snakemake -n -p --cores 1 multiqc_report
+    - name: Test the benchmark's contract with production (what it reads from a project, and where its code must agree)
+      run: python -m pytest -q -n auto smallrna/benchmark/.tests/test_project_files.py smallrna/benchmark/.tests/test_production_agreement.py
+    - name: Dry run the small-RNA benchmark workflow on the test project (it loads production's configuration, gcfdb modules and test fixture)
+      run: |
+        python smallrna/benchmark/.tests/bench_fixture.py "$RUNNER_TEMP/benchmark-project"
+        snakemake -n -p --cores 1 -s smallrna/benchmark/benchmark.smk -d "$RUNNER_TEMP/benchmark-project" benchmark_all
 
   anndata-regression:
     runs-on: ubuntu-latest
@@ -46,6 +113,22 @@ jobs:
       with:
         python-version: '3.14'
     - name: Install supported AnnData test dependencies
-      run: python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5
-    - name: Test AnnData creation and VSN layer assembly
-      run: python -m pytest -q smallrna/.tests/test_create_anndata.py
+      run: python -m pip install pytest pytest-xdist anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5 mudata==0.4.1
+    - name: Test AnnData creation and VSN layer assembly, the MuData object and its analytical representations (and the DE analysis's step that writes them), and joining knowledge-resource sets to it
+      run: python -m pytest -q -rs -n auto smallrna/.tests/test_create_anndata.py smallrna/.tests/test_smallrna_mudata.py smallrna/.tests/test_smallrna_representations.py smallrna/analysis/.tests/test_representation.py smallrna/.tests/test_smallrna_knowledge.py
+    - name: Read the MuData object in R, in the r-analysis image of docker.config, as mudata reads it (#604)
+      run: ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" smallrna/.tests/test_smallrna_mudata_r.py
+    - name: Fit DE in R, in the r-analysis image, on a MuData object with a categorical and an escaped sample column (#564), and the isomir and usage types on its representations (#566)
+      run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs -n auto --basetemp="$RUNNER_TEMP/de" "smallrna/analysis/.tests/test_de_engine.py::test_an_object_with_categorical_and_escaped_sample_columns_fits_their_text" smallrna/analysis/.tests/test_de_usage.py
+
+  report-figures:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install the scanpy image's versions
+      run: python -m pip install pytest pyyaml scanpy==1.12.3 anndata==0.13.3.post0 mudata==0.4.1
+    - name: Test the PCA and top-miRNA report figures
+      run: python -m pytest -q smallrna/.tests/test_report_figures.py

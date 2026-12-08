@@ -1,0 +1,9 @@
+#!/bin/sh
+# Rscript in the r-analysis image of docker.config, as the calling user on a read-only root filesystem (as Apptainer
+# runs images), with the checkout (read-only) and RUNNER_TEMP mounted: ANNDATA_RSCRIPT for the R reader tests in CI
+# (#604; common/.tests/anndata_r.py). Pytest's temporary directory must be under RUNNER_TEMP.
+set -eu
+image=$(sed -n 's/^  r-analysis: *//p' "$GITHUB_WORKSPACE/docker.config")
+test -n "$image"
+exec docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/tmp --read-only --tmpfs /tmp \
+  -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" "$image" Rscript "$@"

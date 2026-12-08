@@ -14,6 +14,120 @@ private fixtures, provenance and storage locations belong in the operator's
 private configuration/runbook. Changing a test override does not change the
 suite's scientific defaults.
 
+### Download dates in logs
+
+Reference rules write their source and download date to the rule's log (e.g.
+`Mirbase mature,<release>,<url>,<dd-mm-yyyy>`). The date is taken when the job
+runs, in the shell command (`$(date +%d-%m-%Y)`), never in `params`: Snakemake
+reruns a finished job when its params change, so a date param made completed
+references and everything downstream rerun when a workflow was resumed on a later
+day ([#330](https://github.com/gcfntnu/gcf-workflows/issues/330)).
+`.tests/test_rule_param_dates.py` checks that no rule's `params` reads the clock.
+
+### miRBase GFF3 correction
+
+[`mirbase.db`](mirbase.db) downloads the hairpin and mature sequences and the genome GFF3 of `db.mirbase.release`. The
+GFF3 that every consumer reads, `EXT_DIR/mirbase/<organism>/release-<release>/anno/genes.<id>.gff3` (named after the
+corrections, below), is miRBase's file
+(`sources/<code>.gff3`) corrected with the reviewed rows of
+[`tables/mirbase_gff_corrections.tsv`](tables/mirbase_gff_corrections.tsv) and checked by
+[`mirbase_gff_correct.py`](scripts/mirbase_gff_correct.py) ([#429](https://github.com/gcfntnu/gcf-workflows/issues/429)).
+Its consumers are UNITAS's annotation and `genes.<id>.tsv`, and the references of the benchmark's routes.
+
+- **Table rows:** each names a GFF3 row by ID, `Derives_from` and old position, and gives its new position, how it is
+  checked and the reason. A row not found at that position stops the build, so a changed download or a stale table is
+  noticed. So does a row moved onto another row of the same miRNA and hairpin, which would merge two loci.
+- **Check:** every row must agree with the release's sequences, or the build stops:
+  - a hairpin row has a strand and spans its hairpin sequence;
+  - a mature row lies where its sequence is in its hairpin;
+  - chromosome names use one style.
+
+  Two table levels relax this. `placement`, for a mature whose sequence differs from a paralogous hairpin, checks only
+  that the row lies in the hairpin, on its strand, with the sequence's length. `none`, for a reviewed anomaly, skips
+  the check.
+- **Record:** the applied rows go to `logs/gff_corrections.<id>.tsv`.
+- **Name:** `<id>` (`MIRBASE_GFF_ID`) is a digest of the table and `mirbase_gff_correct.py`, so any change to either
+  gives new files, which an `EXT_DIR` then builds, and the consumers rebuild through the new path. Unchanged files are
+  never rebuilt: the table is an `ancient()` input, since a checkout gives it the checkout time
+  ([#438](https://github.com/gcfntnu/gcf-workflows/issues/438)). The shared files built from the GFF3 carry the same
+  identity ([#440](https://github.com/gcfntnu/gcf-workflows/issues/440)): `anno/genes.<id>.tsv`, and a `gff-<id>`
+  folder in the references built from it. Code versions with different corrections can therefore share an `EXT_DIR`,
+  each using its own; the files built from the genome alone are shared.
+
+**miRBase 23.1's corrections:**
+- hairpin rows that cover only the stem, with their matures placed from them; some of these rows have no strand;
+- hairpin rows not updated when release 23 changed the hairpin sequence;
+- mature rows away from their sequence;
+- in mouse, rows still on GRCm38 instead of GRCm39.
+
+The new positions are where the hairpin sequences lie exactly in GRCh38, GRCm39 and Rnor_6.0. Matures whose sequence
+differs from a paralogous hairpin are placed at their best match and checked for placement only. Releases 20, 21 and 22
+pass unchanged; 22 checks three rat rows for placement only, as their accession is missing from its `mature.fa`.
+
+### miRBase on the rat genome
+
+miRBase 23.1 annotates rat on Rnor_6.0; smallrna runs rat on mRatBN7.2 (Ensembl 113,
+[#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). [`mirbase_genome.db`](mirbase_genome.db) places the rat
+hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)), target
+`mirbase_genome_gff`, as `anno/mirbase-<release>/genes.placed.<id>.gff3` with a per-hairpin record under the genome's
+reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outcome are in
+[smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
+
+### GtRNAdb tRNA genes
+
+[`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
+assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high-confidence genes on the genome, every
+gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
+`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+
+### rDNA unit and mask
+
+[`rdna_genome.db`](rdna_genome.db) cuts one annotated 45S rDNA unit per organism (human KY962518.1, mouse
+BK000964.3, rat the chr3 copy of mRatBN7.2) and finds the genome's copies of it as a mask, listing the Ensembl genes
+the mask covers, under the genome's reference directory (target `rdna_mask_all`;
+[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+
+### Extended genome for small RNA
+
+[`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-trna-rrna.<id>.fa` (the
+rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-trna-rrna.<id>.gtf` (the Ensembl GTF
+plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
+`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+
+[`extended_features.db`](extended_features.db) writes featureCounts' annotation of the extended genome beside it:
+`anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` (the extended GTF's genes and miRBase's mature arms,
+from the corrected GFF3 or, for rat, the placement), a table of the features and the arms' check on the genome (target
+`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). Nothing reads it yet.
+
+### Small-RNA quantifier references
+
+The smallrna quantification route's reference is under `EXT_DIR`; the getter file's docstring gives its identity,
+sources and checks.
+
+- **UNITAS reference dumps** ([`unitas.db`](unitas.db)): `UNITAS_refdump_<organism>` from `db.unitas.release`
+  (miRBase) or `db.unitas.mirgenedb_release` (MirGeneDB, with `db.unitas.mirna_db: mirgenedb`), for human, mouse and
+  rat only. `unitas_db_verify` checks a cached dump against its release's `SHA256SUMS`. smallrna's `unitas_reference`
+  (per project, [`unitas_reference.py`](../smallrna/rules/quant/scripts/unitas_reference.py)) records the dump's
+  releases and stops when its miRNA database or miRBase release differs from `db.unitas.mirna_db` or
+  `db.mirbase.release`: UNITAS counts are joined to the annotation by name, and names change between releases (with
+  the miRBase 22 GFF, 35% of the miRNAs a miRBase 23.1 dump counts are unannotated).
+
+The routes the smallrna benchmark compares with UNITAS build their references with the benchmark's own gcfdb modules
+([smallrna/benchmark/routes.md](../smallrna/benchmark/routes.md#references)).
+
+### miRNA knowledge resources
+
+Getters of miRNA sets and regulator–miRNA relations (#582), keyed by miRBase accession, with names resolved by the
+miRBase name table ([`mirbase_names.db`](mirbase_names.db)). Sources are pinned in [`checksums/`](checksums/): miRBase's in
+`mirbase_names.sha256`, the others in `transmir.sha256` and `mirpathdb.sha256`. The
+tables, their identity and their use are in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
+
+| Getter | Release (default) | Names in | Terms recorded |
+|---|---|---|---|
+| [`mirbase_collections.db`](mirbase_collections.db) | `db.mirbase.release` (`23.1`) | accessions of the release | public domain |
+| [`transmir.db`](transmir.db) | `db.transmir.release` (`3.0`), from the release store | miRBase 22 | free for academic use |
+| [`mirpathdb.db`](mirpathdb.db) | `db.mirpathdb.release` (`2027.1`), from the release store | miRBase 21 | none stated |
+
 ### Langmead prebuilt Kraken databases
 
 The shared default is full **`k2_pluspf`, release `'20260626'`**. The

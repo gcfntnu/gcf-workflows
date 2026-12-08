@@ -1,80 +1,105 @@
 #-*- mode:snakemake -*-
-ORG = config.get('organism', 'homo_sapiens')
+"""GtRNAdb tRNA genes on a workflow's genome (#585), one module for any workflow.
 
-GTRNADB_VER = {'homo_sapiens': '19',
-               'human': '19',
-               'mus_musculus': '10',
-               'mouse': '10',
-               'rattus_norvegicus': '6',
-               'rat': '5'}
-GTRNADB_ORG = {'homo_sapiens': 'hg',
-               'human': 'hg',
-               'mus_musculus': 'mm',
-               'mouse': 'mm',
-               'rattus_norvegicus': 'rn',
-               'rat': 'rn'}
-GTRNADB_NAME = {'homo_sapiens': 'Hsapi',
-                'human': 'Hsapi',
-                'mus_musculus': 'Mmusc',
-                'mouse': 'Mmusc',
-                'rattus_norvegicus': 'Rnorv',
-                'rat': 'Rnorv'}
+GtRNAdb predicts tRNA genes per UCSC assembly. The set is taken from the genome's assembly (GTRNADB_SETS); any other
+assembly has none (rat's GRCr8 among them) and stops the request. Each set is downloaded once into
+`EXT_DIR/gtrnadb/<set>/` (gtrnadb_set), with the set as a wildcard, so references on different assemblies can use it
+in one run:
 
-GTRNADB_CONF = config['db'].get('gtrnadb')
-if GTRNADB_CONF is None:
-    GTRNADB_CONF = config['db']['gtrnadb'] = {}
-GTRNADB_VERSION = config['db']['gtrnadb'].get('version')
-if GTRNADB_VERSION is None:
-    GTRNADB_VERSION = config['db']['gtrnadb']['version'] = GTRNADB_VER[ORG]
+- the archive `<set>-tRNAs.tar.gz`, from which the high-confidence genes `<set>-tRNAs.fa`, their mature sequences
+  `<set>-mature-tRNAs.fa` (introns removed) and the BED of every prediction `<set>-tRNAs.bed` are extracted;
+- UCSC's alias table for the assembly, `<set>.chromAlias.txt` (GtRNAdb names sequences as UCSC does);
+- `sources.tsv`: URL, SHA-256 and retrieval time of both, as neither URL carries a version.
+
+gtrnadb_genome puts the high-confidence genes on a genome and checks every gene and mature sequence against it
+(scripts/gtrnadb_genome.py); any difference stops the build. Its outputs are under the genome's reference directory,
+`<ref_dir>/anno/gtrnadb-<set>/`: `trna_genes.bed` (BED12 on the genome's sequence names), `mature_trnas.fa` (DNA,
+without CCA) and the record `gtrnadb.tsv`. A consumer asks for them with gtrnadb_genome_files() from an input
+function, so that only a request stops a run on an assembly without a set. The sets are nuclear: mitochondrial tRNAs
+stay with the consumer. Target: gtrnadb_all (the workflow's own genome).
+"""
+
+# Genome assembly: (GtRNAdb genome directory, set = UCSC assembly name)
+GTRNADB_SETS = {'GRCh38': ('Hsapi38', 'hg38'), 'GRCm39': ('Mmusc39', 'mm39'), 'Rnor_6.0': ('Rnorv6', 'rn6'),
+                'mRatBN7.2': ('Rnorv7', 'rn7')}
+GTRNADB_DIRS = {gtrnadb_set: directory for directory, gtrnadb_set in GTRNADB_SETS.values()}
+GTRNADB_URL = 'https://gtrnadb.ucsc.edu/GtRNAdb2/genomes/eukaryota/{0}/{1}-tRNAs.tar.gz'
+GTRNADB_ALIAS_URL = 'https://hgdownload.soe.ucsc.edu/goldenPath/{0}/bigZips/{0}.chromAlias.txt'
+GTRNADB_SET_DIR = join(EXT_DIR, 'gtrnadb', '{set}')
+GTRNADB_GENOME_DIR = join('{ref_dir}', 'anno', 'gtrnadb-{set}')
 
 
-def gtrnadb_url(wildcards):
-    org = GTRNADB_ORG[ORG]
-    name = GTRNADB_NAME[ORG]
-    ver = GTRNADB_VER[ORG]
-    url = 'http://gtrnadb.ucsc.edu/genomes/eukaryota/{}{}/{}{}-tRNAs.fa'.format(name, ver, org, ver)
-    return url
+def gtrnadb_genome_files(assembly, ref_dir):
+    """{'bed', 'mature', 'record'}: the GtRNAdb tRNA genes of `assembly` on the genome in `ref_dir` (gtrnadb_genome).
+    Stops for an assembly without a GtRNAdb set."""
+    if assembly not in GTRNADB_SETS:
+        raise ValueError('GtRNAdb has no tRNA set for genome assembly {!r}; sets exist for {}'.format(
+            assembly, ', '.join('{} ({})'.format(a, s) for a, (_, s) in GTRNADB_SETS.items())))
+    folder = GTRNADB_GENOME_DIR.format(ref_dir=ref_dir, set=GTRNADB_SETS[assembly][1])
+    return {'bed': join(folder, 'trna_genes.bed'), 'mature': join(folder, 'mature_trnas.fa'),
+            'record': join(folder, 'gtrnadb.tsv')}
 
-rule gtrnadb_trna:
-    params:
-        url = gtrnadb_url,
-        date = datetime.now().strftime("%d-%m-%Y"),
-        proxy = config.get('proxy', {}).get('wget', ''),
-        version = GTRNADB_VER[ORG]
+
+rule gtrnadb_set:
     output:
-        join(EXT_DIR, 'gtrnadb', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), 'tRNAs.fa')
+        archive = join(GTRNADB_SET_DIR, '{set}-tRNAs.tar.gz'),
+        genes = join(GTRNADB_SET_DIR, '{set}-tRNAs.fa'),
+        mature = join(GTRNADB_SET_DIR, '{set}-mature-tRNAs.fa'),
+        bed = join(GTRNADB_SET_DIR, '{set}-tRNAs.bed'),
+        alias = join(GTRNADB_SET_DIR, '{set}.chromAlias.txt'),
+        sources = join(GTRNADB_SET_DIR, 'sources.tsv')
+    params:
+        archive = lambda wildcards: GTRNADB_URL.format(GTRNADB_DIRS[wildcards.set], wildcards.set),
+        alias = lambda wildcards: GTRNADB_ALIAS_URL.format(wildcards.set),
+        proxy = config.get('proxy', {}).get('wget', '')
     log:
-        join(EXT_DIR, 'gtrnadb', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), 'logs', 'gtrnadb.log')
+        join(GTRNADB_SET_DIR, 'logs', 'gtrnadb_set.log')
+    wildcard_constraints:
+        set = '|'.join(GTRNADB_DIRS)
     shell:
         """
-        wget {params.proxy} -O {output} {params.url}
-        echo "GtRNAdb,{params.version},{params.url},{params.date}" > {log}
+        wget {params.proxy} -q -O {output.archive}.part {params.archive} && mv {output.archive}.part {output.archive}
+        # An error page served with HTTP success is not a table: UCSC's start with a `#` header and have tab-separated rows.
+        wget {params.proxy} -q -O {output.alias}.part {params.alias}
+        awk -F'\t' 'NR == 1 {{ok = /^# /}} NR > 1 && NF < 2 {{ok = 0}} END {{exit !(ok && NR > 1)}}' {output.alias}.part \
+            || {{ echo "{params.alias} is not a UCSC alias table" >&2; exit 1; }}
+        mv {output.alias}.part {output.alias}
+        # -m: the extracted files get the extraction time, not the archive's member times.
+        tar -xzmf {output.archive} -C $(dirname {output.archive}) $(basename {output.genes}) $(basename {output.mature}) $(basename {output.bed})
+        printf 'source\\tfile\\turl\\tsha256\\tretrieved\\n' > {output.sources}
+        printf 'archive\\t%s\\t%s\\t%s\\t%s\\n' $(basename {output.archive}) {params.archive} $(sha256sum {output.archive} | cut -d' ' -f1) $(date -u +%Y-%m-%dT%H:%M:%SZ) >> {output.sources}
+        printf 'alias\\t%s\\t%s\\t%s\\t%s\\n' $(basename {output.alias}) {params.alias} $(sha256sum {output.alias} | cut -d' ' -f1) $(date -u +%Y-%m-%dT%H:%M:%SZ) >> {output.sources}
+        echo "GtRNAdb,{wildcards.set},{params.archive},$(date +%d-%m-%Y)" > {log}
+        echo "UCSC chromAlias,{wildcards.set},{params.alias},$(date +%d-%m-%Y)" >> {log}
         """
 
-def gtrnadb2_url(wildcards):
-    ver = GTRNADB_VER[ORG]
-    url = 'http://gtrnadb.ucsc.edu/GtRNAdb2/genomes/eukaryota/{}{}/{}{}-tRNAs.tar.gz'.format(name, ver, org, ver)
-    return url
-
-rule gtrnadb2_trna:
-    params:
-        org = GTRNADB_ORG[ORG],
-        name = GTRNADB_NAME[ORG],
-        ver = GTRNADB_VER[ORG],
-        date = datetime.now().strftime("%d-%m-%Y"),
-        proxy = config.get('proxy', {}).get('wget', ''),
-        output_dir = join(EXT_DIR, 'gtrnadb2', ORG, 'release-{}'.format(GTRNADB_VER[ORG]))
+rule gtrnadb_genome:
+    input:
+        genome = join('{ref_dir}', 'fasta', 'genome.fa'),
+        genes = rules.gtrnadb_set.output.genes,
+        mature = rules.gtrnadb_set.output.mature,
+        bed = rules.gtrnadb_set.output.bed,
+        alias = rules.gtrnadb_set.output.alias,
+        sources = rules.gtrnadb_set.output.sources
     output:
-        trna_fasta = join(EXT_DIR, 'gtrnadb2', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), '{}{}-tRNAs.fa'.format(GTRNADB_ORG[ORG], GTRNADB_VER[ORG])),
-        mature_trna_fasta = join(EXT_DIR, 'gtrnadb2', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), '{}{}-mature-tRNAs.fa'.format(GTRNADB_ORG[ORG], GTRNADB_VER[ORG])),
-        bed = join(EXT_DIR, 'gtrnadb2', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), '{}{}.bed'.format(GTRNADB_ORG[ORG], GTRNADB_VER[ORG]))
+        bed = join(GTRNADB_GENOME_DIR, 'trna_genes.bed'),
+        mature = join(GTRNADB_GENOME_DIR, 'mature_trnas.fa'),
+        record = join(GTRNADB_GENOME_DIR, 'gtrnadb.tsv')
+    params:
+        script = src_gcf('scripts/gtrnadb_genome.py')
+    resources:
+        mem_mb = 2000
     log:
-        join(EXT_DIR, 'gtrnadb2', ORG, 'release-{}'.format(GTRNADB_VER[ORG]), 'logs', 'gtrnadb.log')
+        join(GTRNADB_GENOME_DIR, 'logs', 'gtrnadb_genome.log')
+    wildcard_constraints:
+        set = '|'.join(GTRNADB_DIRS)
+    container:
+        'docker://' + config['docker']['default']
     shell:
-        """
-        cd {params.output_dir}
-        wget {params.proxy} -qO- {params.url} | tar xvz
-        echo "GtRNAdb2,{params.ver},{params.url},{params.date}" > {log}
-        """
+        'python {params.script} --set {wildcards.set} --genes {input.genes} --mature {input.mature} --bed {input.bed} '
+        '--alias {input.alias} --sources {input.sources} --genome {input.genome} '
+        '--out-bed {output.bed} --out-mature {output.mature} --record {output.record} > {log} 2>&1'
 
-
+rule gtrnadb_all:
+    input:
+        lambda wildcards: list(gtrnadb_genome_files(DB_CONF.get('assembly'), REF_DIR).values())

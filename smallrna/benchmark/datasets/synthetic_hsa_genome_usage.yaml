@@ -1,0 +1,17 @@
+# The genome-wide synthetic set with differential isomiR usage (#567): a miRNA's isomiR shares vary between samples
+# around its group's, and in 15% of the miRNAs, drawn independently of the abundance changes, one class's odds change
+# in the second group, so the miRNAs fall into four categories: neither, abundance only, usage only, both (usage.tsv).
+# The abundance design and everything else is synthetic_hsa_genome's (same seed, same data folder); the mixed samples'
+# class splits, and with them their miRNA reads' errors and qualities, follow the usage design.
+extends: synthetic_hsa_genome.yaml
+name: synthetic_hsa_genome_usage
+methods: [unitas, biocore]  # the official routes: the usage step tests their objects (usage.smk, #567); prepare writes the
+                            # samples' groups (Sample_Group) into the sample table, so the objects carry them
+synthetic:
+  usage:                    # synthetic_genome.Usage
+    fraction: 0.15          # of the truth miRNAs: one class (not the largest) changes its odds in the second group
+    log_odds: [0.7, 1.1, 1.6]   # natural log odds ratios (about 2-, 3- and 5-fold odds), each with a random sign
+    alpha: 300              # median Dirichlet precision of a sample's shares around its group's, over the miRNAs: about 300
+                            # in public cell-line datasets, about 30 in plasma
+    alpha_sd_log: 1.0       # SD of log alpha over the miRNAs (each miRNA its own): about 1.1 in cell lines, 0.8 in plasma
+    min_share: 0.05         # a class that changes has a share of at least this in the first group

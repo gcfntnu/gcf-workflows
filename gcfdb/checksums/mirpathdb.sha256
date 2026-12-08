@@ -1,0 +1,4 @@
+# SHA-256 of the miRPathDB files the knowledge resource is built from (gcfdb/mirpathdb.db, #582), as the release's own
+# checksums.sha256 on https://web.ccb.uni-saarland.de/mirpathdb/download/ lists them (04-12-2026).
+f9dd95e7e388bbbafaf4ada00b5427fe889bca2017ac57eaee2bb6f0478c5e9c  2027.1/enrichment_retained.tar.gz
+47f737d09af62974f5303c657cba59e3273d8972f4f22b615442bc31cb391ca6  2027.1/pathway_labels.tsv

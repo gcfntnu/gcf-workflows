@@ -37,12 +37,12 @@ def run_cli(root, *extra):
     )
 
 
-def test_cli_preserves_float32_counts_and_reorders_metadata(inputs):
+def test_cli_stores_float64_counts_and_reorders_metadata(inputs):
     root, counts, _, _ = inputs
     result = run_cli(root, "--sample-info", str(root / "samples.tsv"), "--feature-info", str(root / "features.tsv"))
     assert result.returncode == 0, result.stderr
     actual = ad.read_h5ad(root / "result.h5ad")
-    assert actual.X.dtype == np.dtype("float32")
+    assert actual.X.dtype == np.dtype("float64")
     np.testing.assert_array_equal(actual.X, counts.to_numpy().T)
     assert actual.obs_names.tolist() == ["sample_b", "sample_a"]
     assert actual.var_names.tolist() == ["mir_c", "mir_a", "mir_b"]
@@ -56,7 +56,7 @@ def test_cli_without_optional_metadata(inputs):
     assert result.returncode == 0, result.stderr
     actual = ad.read_h5ad(root / "result.h5ad")
     np.testing.assert_array_equal(actual.X, counts.to_numpy().T)
-    assert actual.X.dtype == np.dtype("float32")
+    assert actual.X.dtype == np.dtype("float64")
     assert actual.obs_names.tolist() == counts.columns.tolist()
     assert actual.var_names.tolist() == counts.index.tolist()
 
@@ -164,7 +164,7 @@ def test_cli_precomputed_vsn_roundtrip(inputs):
     actual = ad.read_h5ad(root / "result.h5ad")
     np.testing.assert_array_equal(actual.X, counts.to_numpy().T)
     np.testing.assert_allclose(actual.layers["vsd"], transformed.to_numpy().T)
-    assert actual.X.dtype == np.dtype("float32")
+    assert actual.X.dtype == np.dtype("float64")
     assert actual.uns["varians_transform"] == "deseq2_rlog"
     assert actual.obs_names.tolist() == counts.columns.tolist()
     assert actual.var_names.tolist() == counts.index.tolist()
@@ -212,7 +212,7 @@ def test_cli_precomputed_vsn_large_cohort_records_vst(tmp_path):
     assert result.returncode == 0, result.stderr
     actual = ad.read_h5ad(tmp_path / "result.h5ad")
     assert actual.uns["varians_transform"] == "deseq2_vst"
-    assert actual.X.dtype == np.dtype("float32")
+    assert actual.X.dtype == np.dtype("float64")
     np.testing.assert_array_equal(actual.X, counts.to_numpy().T)
     np.testing.assert_allclose(actual.layers["vsd"], transformed.to_numpy().T)
     assert actual.obs_names.tolist() == counts.columns.tolist()
@@ -245,6 +245,18 @@ def test_cli_metadata_column_names_escape_hdf5_separators_without_collisions(inp
         "var": {"reference%2Faccession": "reference/accession", "reference%252Faccession": "reference%2Faccession"},
     }
     np.testing.assert_array_equal(actual.X, counts.to_numpy().T)
-    assert actual.X.dtype == np.dtype("float32")
+    assert actual.X.dtype == np.dtype("float64")
     assert actual.obs_names.tolist() == counts.columns.tolist()
     assert actual.var_names.tolist() == counts.index.tolist()
+
+
+def test_cli_keeps_counts_beyond_float32_precision(inputs):
+    """Whole numbers above 2**24 and fractional counts are stored exactly (#549)."""
+    root, counts, _, _ = inputs
+    counts = counts.astype(float)
+    counts.iloc[0, 0], counts.iloc[1, 1] = 2 ** 24 + 1, 1 / 3
+    counts.to_csv(root / "counts.tsv", sep="\t")
+    result = run_cli(root)
+    assert result.returncode == 0, result.stderr
+    actual = ad.read_h5ad(root / "result.h5ad")
+    assert actual.X[0, 0] == 2 ** 24 + 1 and actual.X[1, 1] == 1 / 3

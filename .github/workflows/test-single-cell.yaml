@@ -2,7 +2,10 @@
 
 name: Test single-cell
 
-on: [push, pull_request]
+on:  # a PR's commits run once, as pull_request; pushes only on the long-lived branches (#657)
+  push:
+    branches: [bfq-dev, main]
+  pull_request:
 
 jobs:
   build:
@@ -28,4 +31,16 @@ jobs:
       run: |
         snakemake -n -p --cores 1 multiqc_report
     - name: Metadata contracts and BFQ delivery
-      run: python -m pytest -q singlecell/.tests/test_metadata.py singlecell/.tests/test_bfq_delivery.py singlecell/.tests/test_velocity.py singlecell/.tests/test_splitpipe_velo.py singlecell/.tests/test_demultiplexing_profiles.py singlecell/.tests/test_tenx_reference.py singlecell/.tests/test_doublet_seeds.py
+      run: python -m pytest -q singlecell/.tests/test_metadata.py singlecell/.tests/test_bfq_delivery.py singlecell/.tests/test_velocity.py singlecell/.tests/test_splitpipe_velo.py singlecell/.tests/test_demultiplexing_profiles.py singlecell/.tests/test_tenx_reference.py singlecell/.tests/test_containers.py singlecell/.tests/test_doublet_seeds.py singlecell/.tests/test_lightweight_encoding.py singlecell/.tests/test_cellbender_presence.py
+
+  anndata-r-reader:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.12'
+    - name: Install the scanpy image's Python versions, which write the filtered object in production
+      run: python -m pip install pytest pyyaml scanpy==1.12.3 anndata==0.13.3.post0 pandas==3.0.5 numpy==2.5.2 scipy==1.18.1 h5py==3.16.0
+    - name: Read the filtered AnnData in R, in the r-analysis image of docker.config, as anndata reads it (#604)
+      run: ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" singlecell/.tests/test_anndata_r.py

@@ -19,6 +19,7 @@ This repository owns:
 | See which workflows exist and their status | [Workflows](#workflows) |
 | Find your way around the source: include order, stages, interim directories, tests | [Architecture](docs/architecture.md) |
 | Understand how configuration is merged and paths are resolved | [Configuration](docs/configuration.md) |
+| Plan analysis of the delivered AnnData/MuData objects | [Downstream analysis architecture](docs/analysis-architecture.md) |
 | Know what BFQ does with this repository | [How a workflow runs under BFQ](#how-a-workflow-runs-under-bfq) |
 | Run a workflow without BFQ | [Running standalone](#running-standalone) |
 | Find the report and delivered files | [Outputs](#outputs) |
@@ -116,7 +117,7 @@ It contains no facility data.
 
 - Python 3.11
 - Snakemake 9.7.1 (the supported version, pinned in every Snakemake CI job)
-- `pandas`, `peppy`, `rich`
+- `pandas`, `peppy` (deprecated, to be removed: [#610](https://github.com/gcfntnu/gcf-workflows/issues/610)), `rich`
 - [gcf-tools](https://github.com/gcfntnu/gcf-tools), which provides `configmaker.py`
 - `git`
 
@@ -234,7 +235,7 @@ Local checks need no facility data, containers or reference downloads. They are 
 
 - `bash test-all.sh` dry-runs `multiqc_report` in the seven CI workflow fixtures, and exits nonzero and names the failures if any fails.
 - Focused `unittest` and `pytest` suites cover the reporting configuration, reference roots, metagenome references, WGS delivery, single-cell, small-RNA AnnData and QIAseq demultiplexing.
-- CI (`.github/workflows/`) runs them on every push and pull request. Every job that uses Snakemake pins 9.7.1.
+- CI (`.github/workflows/`) runs them once per pull-request commit and on pushes to `bfq-dev` and `main`; the small-RNA files run only for the changes they cover ([development guide](docs/development.md#ci)). Every job that uses Snakemake pins 9.7.1.
 
 The [development guide](docs/development.md) has the environments, the exact commands, the CI job matrix and what the checks do and do not prove.
 [CONTRIBUTING.md](CONTRIBUTING.md) describes how to take an issue to a PR.

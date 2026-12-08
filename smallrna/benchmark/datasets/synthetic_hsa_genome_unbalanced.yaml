@@ -1,0 +1,17 @@
+# The genome-wide synthetic set with every designed change going one way, the most abundant miRNAs among them (#453):
+# the composition shifts, so library sizes made of all miRNA reads (the workflow's) move the unchanged miRNAs the
+# other way and the tests call some of them (`false_calls_against`). The normalisation arms show how much of that
+# `fixed` (the filtered reads) and `tmm` remove. 15% of the miRNAs change, up 1.5-, 2- or 4-fold, the 5 most
+# abundant (about half the miRNA reads) always. The near look-alike load (#550) is 4 times higher in the second group,
+# as tRNA fragments rise under stress: calls on the matures they resemble are false (`<test>_lookalike_calls`). The
+# A-to-I edited share is 0.4 in the first group and 0.1 in the second, with the site miRNAs' totals as designed: an exact
+# route loses more of their reads in the first group, so they read as up in the second, against the composition's shift
+# (`<test>_edited_calls`).
+# Everything else is synthetic_hsa_genome's (same seed, same data folder).
+extends: synthetic_hsa_genome.yaml
+name: synthetic_hsa_genome_unbalanced
+synthetic:
+  structure:
+    group: {fraction: 0.15, log2: [0.585, 1, 2], abundant: 5, include: [near_identical, multi_locus]}
+  lookalikes: {group: 2}
+  edited: {share: 0.2, group: -2}

@@ -2,7 +2,10 @@
 
 name: Test microbiome
 
-on: [push, pull_request]
+on:  # a PR's commits run once, as pull_request; pushes only on the long-lived branches (#657)
+  push:
+    branches: [bfq-dev, main]
+  pull_request:
 
 jobs:
   build:

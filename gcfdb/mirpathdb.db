@@ -1,0 +1,100 @@
+#-*- mode:snakemake -*-
+"""miRPathDB's pathway sets (#582, scripts/mirpathdb.py): GO, Reactome and WikiPathways terms of the organism's miRNAs
+at the release's highest evidence tier, prepared as a knowledge resource (smallrna/docs/knowledge-resources.md), one
+collection per pathway family. The release is `db.mirpathdb.release`.
+
+The enrichment archive and the term labels are downloaded from the release store (`<winecellar.url>/mirpathdb/<release>/`),
+where they were archived from miRPathDB's download links, which carry no release, on 04-12-2026. They are kept as
+downloaded under `EXT_DIR/mirpathdb/<release>/` and must have the SHA-256 in checksums/mirpathdb.sha256 (the release's
+own checksum list), checked when downloaded and again before every build. Names are resolved with the miRBase name table (mirbase_names.db). The tables are named by a
+digest of the checksum file, the prepare script, the table writer and the name table's identity (MIRPATHDB_ID): a
+change to any of them gives new tables beside the old ones.
+"""
+import hashlib
+import re
+
+include:
+    'mirbase_names.db'
+
+MIRPATHDB_RELEASE = str(config['db']['mirpathdb']['release'])
+MIRPATHDB_FILES = {'2027.1': ('enrichment_retained.tar.gz', 'pathway_labels.tsv')}
+MIRPATHDB_CHECKSUMS = src_gcf('checksums/mirpathdb.sha256')
+
+
+def mirpathdb_checksums():
+    """{file: SHA-256} of the configured release in checksums/mirpathdb.sha256; the release must be known and pinned."""
+    if MIRPATHDB_RELEASE not in MIRPATHDB_FILES:
+        raise ValueError('db.mirpathdb.release: one of {}, got {!r}'.format(', '.join(MIRPATHDB_FILES), MIRPATHDB_RELEASE))
+    sums = {}
+    with open(MIRPATHDB_CHECKSUMS) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith('#'):
+                digest, path = line.split()
+                sums[path] = digest
+    pinned = {name: sums.get('{}/{}'.format(MIRPATHDB_RELEASE, name)) for name in MIRPATHDB_FILES[MIRPATHDB_RELEASE]}
+    missing = sorted(name for name, digest in pinned.items() if digest is None)
+    if missing:
+        raise ValueError('{} has no SHA-256 for {}'.format(MIRPATHDB_CHECKSUMS, ', '.join('{}/{}'.format(MIRPATHDB_RELEASE, n) for n in missing)))
+    return pinned
+
+
+def mirpathdb_id():
+    """The first 12 hex digits of a SHA-256 over the checksum file, the prepare script, the table writer and
+    MIRBASE_NAMES_ID."""
+    digest = hashlib.sha256()
+    for name in ('checksums/mirpathdb.sha256', 'scripts/mirpathdb.py', 'scripts/mirna_knowledge.py'):
+        with open(src_gcf(name), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    digest.update(MIRBASE_NAMES_ID.encode())
+    return digest.hexdigest()[:12]
+
+
+MIRPATHDB_SHA256 = mirpathdb_checksums()
+MIRPATHDB_ID = mirpathdb_id()
+MIRPATHDB_EXT = join(EXT_DIR, 'mirpathdb', MIRPATHDB_RELEASE)
+MIRPATHDB = join(MIRPATHDB_EXT, ORG, 'mirpathdb.{}'.format(MIRPATHDB_ID))
+
+
+rule mirpathdb_download:
+    output:
+        join(MIRPATHDB_EXT, '{name}')
+    params:
+        url = lambda wildcards: join(config.get('winecellar', {}).get('url', ''), 'mirpathdb', MIRPATHDB_RELEASE, wildcards.name),
+        release = MIRPATHDB_RELEASE,
+        sha256 = lambda wildcards: MIRPATHDB_SHA256[wildcards.name],
+        proxy = config.get('proxy', {}).get('wget', ''),
+    log:
+        join(MIRPATHDB_EXT, 'logs', '{name}.log')
+    wildcard_constraints:
+        name = '|'.join(re.escape(n) for n in MIRPATHDB_SHA256)
+    shell:
+        """
+        wget {params.proxy} -q -O {output:q}.download {params.url:q}
+        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ printf '%s: not the SHA-256 of gcfdb/checksums/mirpathdb.sha256\\n' {params.url:q} >&2; rm -f {output:q}.download; exit 1; }}
+        mv {output:q}.download {output:q}
+        printf 'miRPathDB %s,%s,%s,%s\\n' {wildcards.name:q} {params.release:q} {params.url:q} "$(date +%d-%m-%Y)" > {log:q}
+        """
+
+rule mirpathdb:
+    input:
+        archive = join(MIRPATHDB_EXT, 'enrichment_retained.tar.gz'),
+        labels = join(MIRPATHDB_EXT, 'pathway_labels.tsv'),
+        names = MIRBASE_NAMES,
+        links = MIRBASE_HAIRPIN_MATURES
+    output:
+        collections = join(MIRPATHDB, 'collections.tsv'),
+        sets = join(MIRPATHDB, 'sets.tsv')
+    params:
+        script = src_gcf('scripts/mirpathdb.py'),
+        directory = MIRPATHDB,
+        release = MIRPATHDB_RELEASE,
+        organism = ORG,
+        pins = lambda wildcards, input: [MIRPATHDB_SHA256['enrichment_retained.tar.gz'], input.archive,
+                                         MIRPATHDB_SHA256['pathway_labels.tsv'], input.labels]
+    log:
+        join(MIRPATHDB_EXT, ORG, 'logs', 'mirpathdb.{}.tsv'.format(MIRPATHDB_ID))
+    shell:
+        'printf "%s  %s\\n" {params.pins:q} | sha256sum -c --quiet - || {{ echo "mirpathdb: a source is not the download pinned '
+        'in gcfdb/checksums/mirpathdb.sha256; delete it to download it again" >&2; exit 1; }}; '
+        'python {params.script:q} --release {params.release} --organism {params.organism} --archive {input.archive:q} '
+        '--labels {input.labels:q} --names {input.names:q} --links {input.links:q} --output {params.directory:q} --record {log:q}'

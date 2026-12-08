@@ -76,7 +76,8 @@ if __name__ == "__main__":
     args = argparser()
     
     X = pd.read_csv(args.input, sep="\t", index_col=0).T
-    X = X.astype('f')
+    # float64: float32 holds whole numbers exactly only up to 2**24, and UNITAS's fractional counts lose precision sooner (#549)
+    X = X.astype('float64')
     X.columns = X.columns.astype(str)
 
     S = F = None

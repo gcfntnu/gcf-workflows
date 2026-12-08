@@ -1,0 +1,23 @@
+# A-to-I editing sites in human mature miRNAs (smallrna benchmark, synthetic.edited, #550): each in the seed and reported
+# from sequenced matures by at least two independent datasets (TCGA-based papers count as one). Positions are 1-based
+# in the miRBase 23.1 mature (column mature, as DNA), each an A there (checked against mature.fa sha256 52d69eeb3c23c5ed0f66c8c9f24e1ad2cd94cc34e72e4fc376c0dd438d2779ff);
+# papers on other releases or on hairpin coordinates were mapped to it (miR-411-5p: 5 in the papers, 6 in 23.1, its 5' end moved).
+# Kawahara 2007 doi:10.1126/science.1138050 (Fig. 1A, numbered from miR-376a1-5p: +4 is 5p position 3, +44 is 3p position 6);
+# Kawahara 2008 doi:10.1093/nar/gkn479 (Fig. 1); Alon 2012 doi:10.1101/gr.131573.111 (Table 1); Paul 2017 doi:10.1038/s41598-017-02397-6
+# (Table 1, Suppl. Table S2); Pinto 2018 doi:10.1093/nar/gkx1176 (Table 1); Wang 2017 doi:10.1101/gr.219741.116 (Table 1).
+mature_id	mirna	mature	position	source
+MIMAT0000729	hsa-miR-376a-3p	ATCATAGAGGAAAATCCACGTT	6	Kawahara 2007; Pinto 2018
+MIMAT0002172	hsa-miR-376b-3p	ATCATAGAGGAAAATCCATGTT	6	Kawahara 2007; Alon 2012; Pinto 2018
+MIMAT0000720	hsa-miR-376c-3p	AACATAGAGGAAATTCCACGTT	6	Kawahara 2007; Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0003386	hsa-miR-376a-5p	GTAGATTCTCCTTCTATGAGTA	3	Kawahara 2007; Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0022928	hsa-miR-376a-2-5p	GTAGATTTTCCTTCTATGGTTA	3	Kawahara 2007; Paul 2017; Pinto 2018
+MIMAT0000733	hsa-miR-379-5p	TGGTAGACTATGGAACGTAGG	5	Kawahara 2008; Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0003329	hsa-miR-411-5p	ATAGTAGACCGTATAGCGTACG	6	Kawahara 2008; Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0000736	hsa-miR-381-3p	TATACAAGGGCAAGCTCTCTGT	4	Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0004678	hsa-miR-99b-3p	CAAGCTCGTGTCTGTGGGTCCG	3	Kawahara 2008; Paul 2017; Pinto 2018
+MIMAT0000757	hsa-miR-151a-3p	CTAGACTGAAGCTCCTTGAGGA	3	Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0000318	hsa-miR-200b-3p	TAATACTGCCTGGTAATGATGAC	5	Alon 2012; Paul 2017; Pinto 2018; Wang 2017
+MIMAT0003256	hsa-miR-589-3p	TCAGAACAAATGCCGGTTCCCAGA	6	Paul 2017; Pinto 2018; Wang 2017; Alon 2012
+MIMAT0002820	hsa-miR-497-5p	CAGCAGCACACTGTGGTTTGTA	2	Paul 2017; Pinto 2018; Wang 2017; Alon 2012
+MIMAT0005903	hsa-miR-1251-5p	ACTCTAGCTGCCAAAGGCGCT	6	Paul 2017; Pinto 2018; Wang 2017
+MIMAT0003339	hsa-miR-421-3p	ATCAACAGACATTAATTGGGCGC	7	Alon 2012; Paul 2017; Pinto 2018

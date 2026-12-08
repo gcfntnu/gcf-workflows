@@ -117,10 +117,12 @@ def setup_logging(verbose: bool = False,
         logging.getLogger("numba").setLevel(logging.WARNING)
 
 
-def _entity_info_reader(fn, key, blacklist=(), *, preserve_text=False):
-    """Read entity-level metadata with a strict unique key."""
+def _entity_info_reader(fn, key, blacklist=(), *, exact_keys=False):
+    """Read entity-level metadata with a strict unique key. Every value is read as text, as written (010 stays 010,
+    NA stays NA, a gap is ''), for every input format (#604). The key keeps surrounding spaces with exact_keys
+    (Parse) and is trimmed otherwise."""
     fn = pathlib.Path(fn)
-    df = pd.read_csv(fn, sep="\t", dtype=str, keep_default_na=False) if preserve_text else pd.read_csv(fn, sep="\t")
+    df = pd.read_csv(fn, sep="\t", dtype=str, keep_default_na=False)
 
     if key in df.columns:
         source_key = key
@@ -138,7 +140,7 @@ def _entity_info_reader(fn, key, blacklist=(), *, preserve_text=False):
 
     if df[key].isna().any():
         raise ValueError(f"{fn}: {key} contains missing values")
-    df[key] = df[key].astype(str) if preserve_text else df[key].astype(str).str.strip()
+    df[key] = df[key].astype(str) if exact_keys else df[key].astype(str).str.strip()
     if df[key].str.strip().eq("").any():
         raise ValueError(f"{fn}: {key} contains empty values")
     if df[key].duplicated().any():
@@ -151,12 +153,12 @@ def _entity_info_reader(fn, key, blacklist=(), *, preserve_text=False):
     return df
 
 
-def _sample_info_reader(fn, *, preserve_text=False):
-    return _entity_info_reader(fn, "Sample_ID", _SAMPLE_INFO_BLACKLIST, preserve_text=preserve_text)
+def _sample_info_reader(fn, *, exact_keys=False):
+    return _entity_info_reader(fn, "Sample_ID", _SAMPLE_INFO_BLACKLIST, exact_keys=exact_keys)
 
 
-def _library_info_reader(fn, *, preserve_text=False):
-    return _entity_info_reader(fn, "library_id", preserve_text=preserve_text)
+def _library_info_reader(fn, *, exact_keys=False):
+    return _entity_info_reader(fn, "library_id", exact_keys=exact_keys)
 
 def _sniff_sep(path: pathlib.Path) -> str:
     try:
@@ -241,23 +243,25 @@ def _feature_info_reader(
 def _barcode_info_reader(
     fn,
     *,
-    preserve_text=False,
+    exact_keys=False,
     logger: Optional["logging.Logger"] = None,
 ):
     """
     Read barcode info with strict `barcode` (case-insensitive). No aliasing beyond
     case-insensitive header matching. Output index name is 'barcode' (lowercase)
-    and must be unique.
+    and must be unique. The identity columns (barcode, Sample_ID, library_id,
+    source_barcode) are read as text for every input format, so they join the
+    sample and library tables as written (#604); they keep surrounding spaces with
+    exact_keys (Parse) and are trimmed otherwise. Other columns are workflow
+    results and keep their inferred types.
     """
     if str(fn).endswith(".dummy"):
         return None
 
     fn = pathlib.Path(fn)
     sep = _sniff_sep(fn)
-    converters = None
-    if preserve_text:
-        headers = pd.read_csv(fn, sep=sep, nrows=0).columns
-        converters = {column: str for column in headers if column.lower() in {"barcode", "sample_id", "library_id", "source_barcode"}}
+    headers = pd.read_csv(fn, sep=sep, nrows=0).columns
+    converters = {column: str for column in headers if column.lower() in {"barcode", "sample_id", "library_id", "source_barcode"}}
     df = pd.read_csv(fn, sep=sep, converters=converters)
 
     # Require barcode (case-insensitive), normalize to 'barcode'
@@ -275,7 +279,7 @@ def _barcode_info_reader(
     # Index: lowercase name, string type, unique
     if df["barcode"].isna().any():
         raise ValueError(f"{fn}: barcode contains missing values")
-    df["barcode"] = df["barcode"].astype(str) if preserve_text else df["barcode"].astype(str).str.strip()
+    df["barcode"] = df["barcode"].astype(str) if exact_keys else df["barcode"].astype(str).str.strip()
     if df["barcode"].str.strip().eq("").any():
         raise ValueError(f"{fn}: barcode contains empty values")
     df.set_index("barcode", inplace=True)
@@ -289,14 +293,14 @@ def _barcode_info_reader(
         for key in ("Sample_ID", "library_id"):
             if df[key].isna().any():
                 raise ValueError(f"{fn}: primary barcode metadata {key} contains missing values")
-            df[key] = df[key].astype(str) if preserve_text else df[key].astype(str).str.strip()
+            df[key] = df[key].astype(str) if exact_keys else df[key].astype(str).str.strip()
             if df[key].str.strip().eq("").any():
                 raise ValueError(f"{fn}: primary barcode metadata {key} contains empty values")
 
         if "source_barcode" in df.columns:
             if df["source_barcode"].isna().any():
                 raise ValueError(f"{fn}: primary barcode metadata source_barcode contains missing values")
-            df["source_barcode"] = df["source_barcode"].astype(str) if preserve_text else df["source_barcode"].astype(str).str.strip()
+            df["source_barcode"] = df["source_barcode"].astype(str) if exact_keys else df["source_barcode"].astype(str).str.strip()
             if df["source_barcode"].str.strip().eq("").any():
                 raise ValueError(f"{fn}: primary barcode metadata source_barcode contains empty values")
 
@@ -616,11 +620,11 @@ class MetadataArgumentParser(argparse.ArgumentParser):
         parsed = super().parse_args(args, namespace)
         parsed.parse_metadata = parsed.input_format in {"splitpipe", "splitpipe_aggr", "parsebio_starsolo"}
         if parsed.sample_info is not None:
-            parsed.sample_info = _sample_info_reader(parsed.sample_info, preserve_text=parsed.parse_metadata)
+            parsed.sample_info = _sample_info_reader(parsed.sample_info, exact_keys=parsed.parse_metadata)
         if parsed.library_info is not None:
-            parsed.library_info = _library_info_reader(parsed.library_info, preserve_text=parsed.parse_metadata)
+            parsed.library_info = _library_info_reader(parsed.library_info, exact_keys=parsed.parse_metadata)
         if parsed.barcode_info is not None:
-            parsed.barcode_info = [_barcode_info_reader(path, preserve_text=parsed.parse_metadata) for path in parsed.barcode_info]
+            parsed.barcode_info = [_barcode_info_reader(path, exact_keys=parsed.parse_metadata) for path in parsed.barcode_info]
         return parsed
 
 
@@ -2346,6 +2350,20 @@ def anndata_friendly_dtypes(
         s = out[col]
 
         # ------------------------------------------------------------
+        # Protected identifiers: never infer numeric/bool/category, whatever
+        # their stored dtype (a categorical 001 and 1 stay two identities, #604)
+        # ------------------------------------------------------------
+        if col in protect_cols:
+            if isinstance(s.dtype, pd.CategoricalDtype) or s.dtype.kind in {"U", "S"}:
+                s = s.astype(object)
+            out[col] = (
+                s.astype("string")
+                if allow_string_dtype
+                else s.astype(object)
+            )
+            continue
+
+        # ------------------------------------------------------------
         # Native bool / numeric dtypes
         # ------------------------------------------------------------
         if is_bool_dtype(s.dtype):
@@ -2396,17 +2414,6 @@ def anndata_friendly_dtypes(
         # ------------------------------------------------------------
         if s.dtype.kind in {"U", "S"}:
             s = s.astype(object)
-
-        # ------------------------------------------------------------
-        # Protected identifiers: never infer numeric/bool/category
-        # ------------------------------------------------------------
-        if col in protect_cols:
-            out[col] = (
-                s.astype("string")
-                if allow_string_dtype
-                else s.astype(object)
-            )
-            continue
 
         # ------------------------------------------------------------
         # Object / string-like metadata
@@ -2508,6 +2515,11 @@ def to_anndata_lightweight(adata):
     if not sp.issparse(X): X = sp.csr_matrix(X)
     elif X.format != "csr": X = X.tocsr()
     lw = anndata.AnnData(X=X, obs=obs_min, var=var_min)
+    # Lightweight files are read by images with anndata 0.8-0.10 (solo-sc, socube, cellbender), which cannot
+    # read the nullable-string encoding written for pandas string indexes; object indexes give string-array.
+    lw.obs.index = lw.obs.index.astype(object)
+    lw.var.index = lw.var.index.astype(object)
+    lw.var["gene_symbol"] = lw.var["gene_symbol"].astype(object)
     lw.var.index.name = "gene_id"
     lw.uns.clear(); lw.layers.clear(); lw.obsm.clear(); lw.varm.clear(); lw.obsp.clear()
     return lw
@@ -2976,9 +2988,8 @@ if __name__ == "__main__":
                     logger.info(f"  * {a}")
                 
         data.obs = drop_ci_identical_same_name(data.obs)
-        protected = ("barcode", "cell_barcode", "stype")
-        if args.parse_metadata:
-            protected += ("Sample_ID", "library_id", "source_barcode")
+        # identities stay text for every input format, so the sample and library tables join on them as written
+        protected = ("barcode", "cell_barcode", "stype", "Sample_ID", "library_id", "source_barcode")
         data.obs = anndata_friendly_dtypes(data.obs, protect_cols=protected, allow_string_dtype=False)
 
     # -------------------------

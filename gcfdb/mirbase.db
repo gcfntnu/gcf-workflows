@@ -1,14 +1,7 @@
 
 #-*- mode:snakemake -*-
-from datetime import datetime
+import hashlib
 
-# config
-extra_conf_fn = src_gcf('mirbase.config')
-if os.path.exists(extra_conf_fn):
-    with open(extra_conf_fn) as fh:
-        c  = yaml.load(fh, Loader=Loader) or {}
-        update_config2(config, c)
-        
 MIRBASE_RELEASE = str(config['db']['mirbase']['release'])
 config['db']['mirbase']['release'] = MIRBASE_RELEASE
 ORG = config.get('organism', 'homo_sapiens')
@@ -34,7 +27,6 @@ rule mirbase_hairpin_fasta:
         script = src_gcf('scripts/mirbase_species_fasta.py'),
         mirbase_org = MIR_ORG[ORG],
         proxy = config.get('proxy', {}).get('wget', ''),
-        date = datetime.now().strftime("%d-%m-%Y")
     output:
         fasta = join(MIRBASE_EXT, 'fasta', 'hairpin.fa')
     log:
@@ -42,7 +34,7 @@ rule mirbase_hairpin_fasta:
     shell:
         """
         wget {params.proxy} {params.url} -O- | python {params.script} --species {params.mirbase_org} - > {output.fasta}
-        echo "Mirbase hairpin,{MIRBASE_RELEASE},{params.url},{params.date}" > {log}
+        echo "Mirbase hairpin,{MIRBASE_RELEASE},{params.url},$(date +%d-%m-%Y)" > {log}
         """
 
 rule mirbase_mature_fasta:
@@ -51,7 +43,6 @@ rule mirbase_mature_fasta:
         script = src_gcf('scripts/mirbase_species_fasta.py'),
         mirbase_org = MIR_ORG[ORG],
         proxy = config.get('proxy', {}).get('wget', ''),
-        date = datetime.now().strftime("%d-%m-%Y")
     output:
         fasta = join(MIRBASE_EXT, 'fasta', 'mature.fa')
     log:
@@ -59,17 +50,16 @@ rule mirbase_mature_fasta:
     shell:
         """
         wget {params.proxy} {params.url} -O- | python {params.script} --species {params.mirbase_org} - > {output.fasta}
-        echo "Mirbase mature,{MIRBASE_RELEASE},{params.url},{params.date}" > {log}
+        echo "Mirbase mature,{MIRBASE_RELEASE},{params.url},$(date +%d-%m-%Y)" > {log}
         """
 
-rule mirbase_gff:        
+rule mirbase_gff_download:
+    output:
+        join(MIRBASE_EXT, 'sources', '{}.gff3'.format(MIR_ORG[ORG]))
     params:
         url = URLS['gff'],
         mirbase_org = MIR_ORG[ORG],
         proxy = config.get('proxy', {}).get('wget', ''),
-        date = datetime.now().strftime("%d-%m-%Y")
-    output:
-        join(MIRBASE_EXT, 'anno', 'genes.gff3')
     log:
        join(MIRBASE_EXT, 'logs', 'gff.log')
     shell:
@@ -77,8 +67,48 @@ rule mirbase_gff:
         wget {params.proxy} -O - {params.url}/{params.mirbase_org}.gff3 > {output}
         head -n 1 {output} | grep -qx '##gff-version 3' || {{ echo "{params.url}/{params.mirbase_org}.gff3 is not GFF3" >&2; exit 1; }}
         grep -q '^# microRNAs: *miRBase v{MIRBASE_RELEASE}$' {output} || {{ echo "{params.url}/{params.mirbase_org}.gff3 is not miRBase release {MIRBASE_RELEASE}" >&2; exit 1; }}
-        echo "Mirbase gff,{MIRBASE_RELEASE},{params.url},{params.date}" > {log}
+        echo "Mirbase gff,{MIRBASE_RELEASE},{params.url},$(date +%d-%m-%Y)" > {log}
         """
+
+# The GFF3 every consumer reads (UNITAS's annotation and genes.tsv, and the references built from it):
+# miRBase's file corrected with the reviewed rows of tables/mirbase_gff_corrections.tsv, then checked against the
+# release's hairpin and mature sequences; a disagreement the table does not list stops the build
+# (scripts/mirbase_gff_correct.py, #429).
+# It and its record are named by a digest of the table and the script (MIRBASE_GFF_ID, #438). A change to either gives
+# new files, which an EXT_DIR then builds, and the consumers rebuild through the new path; unchanged files are never
+# rebuilt. The shared files built from it carry the same identity (#440): genes.<ID>.tsv here, and `gff-<ID>` in the
+# references built from it, so two code versions with different corrections in one EXT_DIR each use their own. The table is therefore an ancient() input: a checkout gives it the checkout time, which would otherwise
+# rebuild the same file, and everything built from it, in every new project.
+def mirbase_gff_id():
+    """The first 12 hex digits of a SHA-256 over the SHA-256 of the correction table and of the correction script."""
+    digest = hashlib.sha256()
+    for name in ('tables/mirbase_gff_corrections.tsv', 'scripts/mirbase_gff_correct.py'):
+        with open(src_gcf(name), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    return digest.hexdigest()[:12]
+
+MIRBASE_GFF_ID = mirbase_gff_id()
+MIRBASE_GFF = join(MIRBASE_EXT, 'anno', 'genes.{}.gff3'.format(MIRBASE_GFF_ID))
+
+rule mirbase_gff:
+    input:
+        gff = rules.mirbase_gff_download.output,
+        hairpins = rules.mirbase_hairpin_fasta.output.fasta,
+        matures = rules.mirbase_mature_fasta.output.fasta,
+        table = ancient(src_gcf('tables/mirbase_gff_corrections.tsv'))
+    output:
+        MIRBASE_GFF
+    params:
+        script = src_gcf('scripts/mirbase_gff_correct.py'),
+        release = MIRBASE_RELEASE,
+        organism = ORG
+    log:
+        join(MIRBASE_EXT, 'logs', 'gff_corrections.{}.tsv'.format(MIRBASE_GFF_ID))
+    container:
+        'docker://' + config['docker']['default']
+    shell:
+        'python {params.script} --gff {input.gff} --hairpins {input.hairpins} --matures {input.matures} '
+        '--release {params.release} --organism {params.organism} --table {input.table} --output {output} --record {log}'
 
 rule mirbase_genes:
     input:
@@ -86,7 +116,7 @@ rule mirbase_genes:
     params:
         script = src_gcf('scripts/mirbase_gff2genes.py')
     output:
-        join(MIRBASE_EXT, 'anno', 'genes.tsv')
+        join(MIRBASE_EXT, 'anno', 'genes.{}.tsv'.format(MIRBASE_GFF_ID))
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -96,5 +126,5 @@ rule mirbase_db_all:
     input:
         join(MIRBASE_EXT, 'fasta', 'hairpin.fa'),
         join(MIRBASE_EXT, 'fasta', 'mature.fa'),
-        join(MIRBASE_EXT, 'anno', 'genes.gff3')
+        MIRBASE_GFF
                 

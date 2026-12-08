@@ -41,6 +41,7 @@ Review, merging, production promotion and deployment are separate, deliberate st
 - **Configuration.** `main.config` holds reference-database (`gcfdb`) configuration and defaults shared across workflows; `<workflow>.config` holds workflow-specific defaults. Mind the merge order ([configuration.md](docs/configuration.md#effective-precedence)): a workflow config cannot override `main.config`.
 - **Reference getters** resolve outputs under `EXT_DIR`. They never assign it or hardcode an absolute root (`gcfdb/.tests` checks this).
 - **Download rules** that call `wget` or `curl` have no `container:` directive. They run in the BFQ image, which provides `wget` and `curl`, so they do not depend on a container image (`.tests/test_download_rules.py` checks this).
+- **No workflow-level `container:`.** A top-level directive applies to every later rule without its own container, including rules in later includes. Set `container:` on each rule (`.tests/test_workflow_containers.py` checks this).
 - **Tests.** Add regression coverage that proves the changed behaviour, using synthetic inputs in temporary directories. Fixture changes must keep config, PEP and `sample_info.tsv` consistent.
 - **Documentation.** Update the relevant documentation in the same PR as the behaviour it describes.
 - **Public content.** Use only synthetic identifiers and general descriptions in code, fixtures, commits, issues, PRs and logs ([AGENTS.md](AGENTS.md#public-repository-content)). Site-specific settings, real fixtures and operational procedures do not belong in this repository.
@@ -63,7 +64,8 @@ A change that alters what another repository reads, or that needs a change there
 
 ## Verify
 
-Run `test-all.sh` and the checks for every area the change touches ([development guide](docs/development.md#run-the-checks)).
+Run the checks for every area the change touches, and the dry run of each workflow the change can affect ([development guide](docs/development.md#run-the-checks)).
+CI dry-runs the workflows on every PR commit (small RNA's when the change can reach it); run `test-all.sh` locally when the change reaches most workflows, e.g. configuration merging or `src_gcf`.
 Record exact commands, environments and results. An aggregate "all green" is not enough.
 
 Local checks are dry runs and unit tests on synthetic data. They do not show that tools run, containers start, reports render or results are scientifically correct.

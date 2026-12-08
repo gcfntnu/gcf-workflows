@@ -1,0 +1,22 @@
+# SHA-256 of the miRBase files the name table is built from (gcfdb/mirbase_names.db, #582), as served by
+# https://www.mirbase.org/download_version_files/<release>/ and download_version_genome_files/<release>/ on 04-12-2026.
+aa62f26f9cb8b21c0e47e28ed09b253eea7c3401b3b326d8b387eaebced736bd  release-20/mature.fa
+cf5ee366b28c2cdecf0022d0770e34642ec93292be56ba7614fb9e7d8d104c74  release-20/hairpin.fa
+d58897085c97fd747fbdc3ccded8b761fa71249c732d6fdafba0bcc4355dbb18  release-20/hsa.gff3
+51333870ee7b58f3e97515f58ac040ad4ccaffd40ad46a629bd6c41874d6916d  release-20/mmu.gff3
+e220f46ec83465124d42ee98ffba626d8d31708364682024b2b2ae823ac5da2f  release-20/rno.gff3
+30bc16c1d489d0342b50678c643fba736664e291870a35165640a27257aabb74  release-21/mature.fa
+fc5d600a3a934c3fb355c5ee46481661632747c2fb535ca8928b65324f114931  release-21/hairpin.fa
+6ef9efb0da29f356c1b39f1e840ad64cee228c92768fee9ffa487b0552bc39e1  release-21/hsa.gff3
+0dc69ec0b314eb012f2fdfb3ca03fd138a8c0963e1ee42cba212b5781f79c383  release-21/mmu.gff3
+671940c3b4d38a7c2cef441d5a3bf2b93555ef2688676c330a502193a5014ffa  release-21/rno.gff3
+3c521fc9bea3c7993e71cf188b11caf73e2d40ac83454e32876455317cc6d342  release-22/mature.fa
+57419931ac0421c5dcbe871128b48d4b2ee1af219313f6183388be8da9b52517  release-22/hairpin.fa
+d02c0b4e9a401e66240418a572a10732b103dd64acfd10f59df171bcbbd40f59  release-22/hsa.gff3
+3d56be0a52a93131cae3fdccb7aad7694c615f9ac6890a287e64ac488285f1c1  release-22/mmu.gff3
+9f74993095c70597cc4bf3a892b39b656c15907e03991ac834960a4083d7b8d2  release-22/rno.gff3
+52d69eeb3c23c5ed0f66c8c9f24e1ad2cd94cc34e72e4fc376c0dd438d2779ff  release-23.1/mature.fa
+0b315c6071e84ee3bd8357c9696845f99b55842ec1cf8a83116fa01749467a5b  release-23.1/hairpin.fa
+45b2aa4f8306dc6b86831f652acb166567efe9e59c599d1b6f009f15d3424d07  release-23.1/hsa.gff3
+796745ab448627e290d794f4a581c5d9d3b39d0cd9fe3ffaeeb273e52b8c9794  release-23.1/mmu.gff3
+5113aacc85748d6c0dbc08742b7b56487081366f0b310f02d6886233314d7cf8  release-23.1/rno.gff3

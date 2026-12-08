@@ -37,7 +37,7 @@ def leaves(settings, prefix=()):
 
 
 class ConfigurationTests(unittest.TestCase):
-    def load_fixture(self, workflow, overrides=None, initialize=False, secrets=None, success=True):
+    def load_fixture(self, workflow, overrides=None, initialize=False, secrets=None, success=True, workflow_defaults=None):
         temporary = tempfile.TemporaryDirectory(prefix='workflow-config-')
         self.addCleanup(temporary.cleanup)
         work = Path(temporary.name)
@@ -65,9 +65,14 @@ class ConfigurationTests(unittest.TestCase):
                         path.parent.mkdir(parents=True, exist_ok=True)
                         path.touch()
         (work / 'config.yaml').write_text(yaml.safe_dump(settings))
+        source_root = ROOT
+        if workflow_defaults is not None:
+            source_root = work / 'workflows'
+            shutil.copytree(ROOT, source_root, ignore=shutil.ignore_patterns('.git', '.dev', '.tests', '.snakemake', '__pycache__'))
+            (source_root / workflow / (workflow + '.config')).write_text(yaml.safe_dump(workflow_defaults))
         (work / 'Snakefile').write_text(
             'pepfile: "pep/pep_config.yaml"\nconfigfile: "config.yaml"\n'
-            f'include: {str(ROOT / workflow / (workflow + ".smk"))!r}\n'
+            f'include: {str(source_root / workflow / (workflow + ".smk"))!r}\n'
             'import json\nfrom pathlib import Path\n'
             'Path("effective.json").write_text(json.dumps(config, default=str))\n'
         )
@@ -115,10 +120,17 @@ class ConfigurationTests(unittest.TestCase):
         shared = set(leaves(yaml.safe_load((ROOT / 'main.config').read_text())))
         for workflow in WORKFLOWS:
             path = ROOT / workflow / (workflow + '.config')
-            specific = set(leaves(yaml.safe_load(path.read_text()) or {})) if path.exists() else set()
+            specific = set(leaves(yaml.safe_load(path.read_text()) or {}))
             with self.subTest(workflow=workflow):
                 conflicts = {(a, b) for a in shared for b in specific if a[:len(b)] == b or b[:len(a)] == a}
                 self.assertEqual(conflicts, set())
+
+    def test_wgs_defaults_fill_missing_values_and_preserve_project_settings(self):
+        config, _ = self.load_fixture('wgs', {'qc': {'min_coverage': 5}}, workflow_defaults={
+            'qc': {'min_coverage': 1, 'coverage_thresholds': [10, 20]},
+        })
+        self.assertEqual(config['qc']['min_coverage'], 5)
+        self.assertEqual(config['qc']['coverage_thresholds'], [10, 20])
 
     def test_rnaseq_defaults_and_explicit_precedence(self):
         for project, secret, expected in (({}, {}, 'fastq'), ({}, {'assembly': {'transcriptome': {'merge': {'type': 'bam'}}}}, 'bam'),
@@ -136,14 +148,28 @@ class ConfigurationTests(unittest.TestCase):
                 self.assertNotIn('method', config['align'])
                 self.assertNotIn('transcriptome', config['align'])
 
-    def test_smallrna_defaults_keep_existing_kit_trimming(self):
+    def test_project_scientific_values_survive_initialization_and_defaults(self):
+        config, _ = self.load_fixture('rnaseq', {
+            'libprepkit': MRNA_KIT, 'read_geometry': [75, 150],
+            'assembly': {'transcriptome': {'merge': {'type': 'bam'}, 'future_rule': {'levels': [2, 3]}}},
+        }, initialize=True)
+        assembly = config['assembly']['transcriptome']
+        self.assertEqual(assembly['merge']['type'], 'bam')
+        self.assertEqual(assembly['merge']['col_id'], 'all_samples')
+        self.assertEqual(assembly['future_rule']['levels'], [2, 3])
+
+    def test_smallrna_defaults_keep_kit_trimming(self):
         config, _ = self.load_fixture('smallrna')
-        self.assertEqual(config['align']['genome']['aligner'], 'star')
+        self.assertNotIn('align', config)  # small RNA no longer aligns to the genome (#670)
         self.assertIsNone(config['filter']['spikein']['ref'])
+        self.assertEqual(config['filter']['spikein']['quantifier'], 'bowtie')
         self.assertEqual(config['filter']['ribosomal']['ref'], 'ncbi')
         self.assertEqual(config['filter']['contaminants']['ref'], 'univec_core')
-        before = LibprepConfig.load(ROOT / 'libprep.config').select(config['libprepkit'], [75]).parameters
-        self.assertEqual(config['filter']['trim']['fastp']['args'], before['filter']['trim']['fastp']['args'])
+        kit = LibprepConfig.load(ROOT / 'libprep.config').select(config['libprepkit'], [75]).parameters
+        # cutadapt is the kit default (#350); main.config's shared fastp params stay empty, and no kit fastp args
+        self.assertEqual(config['filter']['trim']['quantifier'], 'cutadapt')
+        self.assertEqual(config['filter']['trim']['cutadapt'], kit['filter']['trim']['cutadapt'])
+        self.assertNotIn('args', config['filter']['trim']['fastp'])
         self.assertNotIn('trim_args', config['filter']['trim']['fastp'])
 
     def test_singlecell_sample_id_is_a_live_qc_default(self):
@@ -168,6 +194,19 @@ class ConfigurationTests(unittest.TestCase):
             with self.subTest(name=name):
                 output = self.load_fixture('rnaseq', {'libprepkit': name, 'read_geometry': [75, 150]}, success=False)
                 self.assertIn(message, output)
+
+    def test_project_workflow_is_independent_of_recorded_kit_default(self):
+        kit = 'WGS Custom'
+        reads = [151, 151]
+        recorded = LibprepConfig.load(ROOT / 'libprep.config').select(kit, reads).diagnostics()
+        self.assertEqual(recorded['workflow'], 'wgs')
+        config, _ = self.load_fixture('metagenome', {
+            'workflow': 'metagenome', 'libprepkit': kit, 'libprep_selection': recorded,
+            'read_geometry': reads, 'db': {'reference_db': 'langmead'},
+        })
+        self.assertEqual(config['workflow'], 'metagenome')
+        self.assertEqual(config['libprep_selection']['workflow'], 'wgs')
+        self.assertEqual(config['db']['reference_db'], 'langmead')
 
     def test_recorded_selection_mismatch_fails(self):
         selection = LibprepConfig.load(ROOT / 'libprep.config').select(MRNA_KIT, [75, 150]).diagnostics()

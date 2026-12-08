@@ -1,0 +1,177 @@
+# Statistical models
+
+One set of flat keys for statistical models, shared by the workflows, so that a key means the same thing in smallrna,
+rnaseq and later workflows (#548).
+
+This is a convenience for recurring analyses, not a framework for research code. It describes the current
+implementation, small-RNA differential expression (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
+[downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
+
+Models drive independent analyses: research on the delivered data, run on request after production
+([terms](analysis-architecture.md#service-levels-and-terms)).
+`multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
+may have errors or be out of date, which is handled during the analysis.
+The two never share a run: production never includes an analysis entry file or `common/models.smk`, so a wrong model,
+a missing models file or a broken analysis run this way cannot stop it.
+
+Two older analyses are still part of production, until they move to entry files:
+
+- microbiome includes its analysis rules, which read `models:` (in an older format of their own) when the Snakefile is
+  read;
+- singlecell includes its analysis rules (automatic QC).
+
+## Running an analysis
+
+Each analysis is its own entry file, `<workflow>/analysis/<name>.smk`, run with the project's configuration from the
+project directory after production, or from a workspace of its own:
+
+```bash
+snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 8 de_all
+```
+
+```python
+# smallrna/analysis/de.smk
+include: '../../common/models.smk'                 # nothing of production
+
+DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
+DE_OBJECT = de_setting('de_object', <the project's delivered object>)   # each input a key
+
+rule de:
+    input:
+        object=DE_OBJECT,
+    ...
+    params:
+        script=join(str(workflow.current_basedir), 'scripts', 'de.R'),
+        args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=['counts', 'output'])
+    shell:
+        'Rscript {params.script} --counts={input.counts} --output={output} {params.args:q}'
+
+rule de_all:
+    input: lambda wildcards: expand(..., model=get_models())
+```
+
+- **Nothing of production is included** (#656). The analysis reads existing files: its inputs and output folder are
+  keys, whose defaults are the project's files. A missing input stops the call; it never plans the production job that
+  would make it, and it never rebuilds a production output.
+  So run it after a complete production run, or point its keys at a delivery.
+- **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
+  analysis.
+  Code shared by analyses goes in a file that the analyses needing it include.
+- **Each entry file comes with dry-run tests**; the first is smallrna's
+  [differential expression](../smallrna/docs/differential-expression.md).
+
+## Where models come from
+
+```yaml
+# config.yaml
+models_file: models.yaml
+
+# models.yaml: model names to models
+treated_vs_control:
+  ref_level: control
+paired:
+  ref_level: control
+  block: subject
+  contrasts: ["treated - control"]
+```
+
+- **Models** come from `models:` in the project configuration and from the file `models_file:` names.
+  - The file has the same form as `models:`: model names to models.
+  - The workflow does not look for a models file it is not given.
+  - A model name defined in both, or twice in the file, is an error.
+  - A model's name is its output folder: it starts with a letter or digit, and holds only letters, digits, `_`, `.` and
+    `-`. Quote a name that YAML would read as a number or a boolean, such as `"1"` or `"no"`.
+- **Defaults** are the analysis's own: a flat file next to its entry file, such as `smallrna/analysis/de.defaults.yaml`.
+  A model states only what differs, and a `null` in a model removes a default.
+  There are no project-wide defaults: a project's models state what the project needs.
+- **Simple models can be written before the run starts.**
+  Their analysis still runs as its own call after production.
+- **rnaseq** still uses a hand-edited include of its SARTools rules, its `load_model('models.yaml')` call and SARTools'
+  own keys, until it moves to `rnaseq/analysis/sartools.smk` and these keys (#548).
+  microbiome's `models:` is a different, older format, and is not covered here.
+
+## Keys
+
+A workflow's engine documents which keys it supports, and stops on any other.
+
+| Key | Meaning |
+| --- | --- |
+| `condition` | the sample-sheet column of the variable of interest |
+| `ref_level` | the condition's reference level; required |
+| `contrasts` | expressions over the condition's levels, such as `treated - control` or `(low + high)/2 - control`; none: every level against `ref_level` |
+| `covariates` | sample-sheet columns added as fixed nuisance terms |
+| `block` | the sample-sheet column of correlated units: pairs, repeated measures |
+| `formula` | a design formula such as `~ batch + treatment`, in place of `covariates` |
+| `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
+| `exclude` | sample IDs left out |
+| `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
+| `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
+| `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
+| `method` | `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2` |
+| `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
+| `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
+| `alpha` | the significance level for adjusted p-values |
+| `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
+| `lfc` | the smallest log2 fold change tested for (TREAT) |
+
+- **Role words, not tool words.**
+  A key says what a variable is for, and the method decides how to use it.
+- **`block`** covers pairs and repeated measures; there is no separate `pairing` key.
+  - edgeR and DESeq2 add it as a fixed term.
+  - limma adds it as a fixed term when the condition varies within the blocks (pairs), and estimates the correlation
+    within blocks (`duplicateCorrelation`, `voomLmFit(block=)`) when it varies between them (repeated samples of a
+    subject).
+    A design that mixes the two is not decided yet; until it is, the engine stops with a message.
+- **Formulas** use the part of R's formula syntax that other formula parsers read the same way: terms, `+`, `:`, `*`,
+  and `0 +` or `- 1`.
+  There is no random-effect syntax such as `(1 | subject)`: that is what `block` is for.
+- **Contrasts** are read as limma's `makeContrasts` reads them.
+  A formula with an interaction involving the condition (such as `~ treatment * tissue`) makes a contrast between the
+  condition's levels ambiguous: its effect can differ between tissues.
+  Until a later version defines that, the engine stops on such a formula.
+- **Library size** belongs to what a workflow counts, not to a key.
+  In smallrna it is a sample's total in the counted miRNA matrix, before filtering
+  ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)), for every `type`.
+- **`type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is planned, as
+  `feature` would be (below); in smallrna a `usage` model's results go to a folder of their own
+  ([isomir and usage models](../smallrna/docs/differential-expression.md#isomir-and-usage-models)).
+
+## From a model to its engine
+
+[common/models.smk](../common/models.smk) holds the helpers, functions only:
+
+- **`get_models()`** returns the models of `models:` and of the models file.
+- **`model_args(name, defaults, reserved)`** merges the model over the analysis's defaults file and returns its
+  arguments, for `{params.args:q}`.
+  - Each key becomes `--<key>=<value>`, in key order.
+  - A list becomes one comma-separated value, and a comma inside an item is an error.
+  - `true` and `false` stay `true` and `false`.
+  - A `null` or an empty list leaves the argument out.
+  - A nested mapping, a line break or another control character in a value is an error.
+  - `reserved` lists the rule's own flags, such as `counts` and `output`. A model that sets one is an error, so it
+    cannot replace a rule's input or output.
+- **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
+- **The logged command is what ran.**
+  A changed model or a changed default reruns that model's job; reordering a file does not.
+  For this the params function takes only `wildcards`: Snakemake does not compare a params function that also takes
+  `input`.
+- **Quote levels that YAML would read as something else,** such as `ref_level: "no"` (YAML reads `no` as false) or
+  `ref_level: "010"` (YAML reads `010` as 8).
+- **When errors appear.** `get_models()` and `model_args()` stop with a message when Snakemake plans an analysis
+  call, as does any key that selects a rule's inputs, such as `feature`, `type` or `composition`.
+  Everything else is the engine's to check, when its job runs.
+
+## The engine
+
+An engine is a script (R or Python) that a rule runs and that also runs without Snakemake, given the same arguments.
+It must:
+
+- take every value as an argument, with no defaults of its own, so the logged command is complete;
+- reject any flag that is not exactly one of its own: R's optparse otherwise accepts a prefix (`--level` for
+  `--ref_level`);
+- compare levels as text, and match sample IDs exactly as written, spaces included;
+- check values, sample-sheet columns, levels, `subset`, the formula and the contrasts, and stop with a message;
+- reject numbers that are not finite, such as `.inf`;
+- check that the reference level and every level a contrast names still have samples after `subset`, `exclude` and
+  the count input have removed some;
+- write a record of what ran, with its package versions, beside its results.

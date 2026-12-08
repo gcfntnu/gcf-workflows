@@ -1,0 +1,107 @@
+#-*- mode:snakemake -*-
+"""The miRBase name table of the organism (#582, scripts/mirbase_names.py): every name and accession of its matures and
+hairpins in each release miRBase serves (MIRBASE_RELEASES), and the matures of each hairpin. Knowledge resources are
+resolved with it in the release their names come from, never across releases.
+
+The sources (mature.fa, hairpin.fa and the organism's GFF3 of each release) are kept as downloaded under
+`EXT_DIR/mirbase/downloads/release-<release>/` and must have the SHA-256 in checksums/mirbase_names.sha256, checked when
+downloaded and again before every build, so a changed or stale download stops the build. The table and its links are named by a digest of that checksum file and the build scripts
+(MIRBASE_NAMES_ID), as the corrected GFF3 is (mirbase.db): a change to any of them gives new files beside the old ones.
+These rules leave mirbase.db's rules for the configured release unchanged.
+"""
+import hashlib
+import re
+
+include:
+    'mirbase.db'
+
+MIRBASE_NAMES_CHECKSUMS = src_gcf('checksums/mirbase_names.sha256')
+MIRBASE_NAMES_FILES = ('mature.fa', 'hairpin.fa', '{}.gff3'.format(MIR_ORG[ORG]))
+
+
+def mirbase_names_checksums():
+    """{'release-<release>/<file>': SHA-256} of checksums/mirbase_names.sha256; every source of every release needed."""
+    sums = {}
+    with open(MIRBASE_NAMES_CHECKSUMS) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith('#'):
+                digest, path = line.split()
+                sums[path] = digest
+    missing = ['release-{}/{}'.format(r, f) for r in MIRBASE_RELEASES for f in MIRBASE_NAMES_FILES
+               if 'release-{}/{}'.format(r, f) not in sums]
+    if missing:
+        raise ValueError('{} has no SHA-256 for {}'.format(MIRBASE_NAMES_CHECKSUMS, ', '.join(missing)))
+    return sums
+
+
+def mirbase_names_id():
+    """The first 12 hex digits of a SHA-256 over the SHA-256 of the checksum file, the build script and the FASTA reader
+    it imports."""
+    digest = hashlib.sha256()
+    for name in ('checksums/mirbase_names.sha256', 'scripts/mirbase_names.py', 'scripts/mirbase_species_fasta.py'):
+        with open(src_gcf(name), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    return digest.hexdigest()[:12]
+
+
+MIRBASE_NAMES_SHA256 = mirbase_names_checksums()
+MIRBASE_NAMES_ID = mirbase_names_id()
+MIRBASE_DOWNLOADS = join(EXT_DIR, 'mirbase', 'downloads')
+MIRBASE_NAMES_DIR = join(EXT_DIR, 'mirbase', ORG, 'names')
+MIRBASE_NAMES = join(MIRBASE_NAMES_DIR, 'mirbase_names.{}.tsv'.format(MIRBASE_NAMES_ID))
+MIRBASE_HAIRPIN_MATURES = join(MIRBASE_NAMES_DIR, 'mirbase_hairpin_matures.{}.tsv'.format(MIRBASE_NAMES_ID))
+
+
+def mirbase_names_sources(name):
+    """The downloads of one kind of source, in the order of MIRBASE_RELEASES."""
+    return [join(MIRBASE_DOWNLOADS, 'release-{}'.format(r), name) for r in MIRBASE_RELEASES]
+
+
+def mirbase_names_pins():
+    """[SHA-256, download, ...] of every source of the table, for sha256sum -c before the build."""
+    return [x for r in MIRBASE_RELEASES for name in MIRBASE_NAMES_FILES
+            for x in (MIRBASE_NAMES_SHA256['release-{}/{}'.format(r, name)], join(MIRBASE_DOWNLOADS, 'release-{}'.format(r), name))]
+
+
+rule mirbase_names_download:
+    output:
+        join(MIRBASE_DOWNLOADS, 'release-{release}', '{name}')
+    params:
+        url = lambda wildcards: 'https://www.mirbase.org/{}/{}/{}'.format(
+            'download_version_genome_files' if wildcards.name.endswith('.gff3') else 'download_version_files', wildcards.release, wildcards.name),
+        sha256 = lambda wildcards: MIRBASE_NAMES_SHA256['release-{}/{}'.format(wildcards.release, wildcards.name)],
+        proxy = config.get('proxy', {}).get('wget', ''),
+    log:
+        join(MIRBASE_DOWNLOADS, 'logs', 'release-{release}_{name}.log')
+    wildcard_constraints:
+        release = '|'.join(re.escape(r) for r in MIRBASE_RELEASES),
+        name = '|'.join(re.escape(n) for n in ['mature.fa', 'hairpin.fa'] + ['{}.gff3'.format(o) for o in sorted(set(MIR_ORG.values()))])
+    shell:
+        """
+        wget {params.proxy} -q -O {output:q}.download {params.url}
+        printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ echo "{params.url}: not the SHA-256 of gcfdb/checksums/mirbase_names.sha256" >&2; rm -f {output:q}.download; exit 1; }}
+        mv {output:q}.download {output:q}
+        echo "Mirbase {wildcards.name},{wildcards.release},{params.url},$(date +%d-%m-%Y)" > {log:q}
+        """
+
+rule mirbase_names:
+    input:
+        matures = mirbase_names_sources('mature.fa'),
+        hairpins = mirbase_names_sources('hairpin.fa'),
+        gff3 = mirbase_names_sources(MIRBASE_NAMES_FILES[2])
+    output:
+        names = MIRBASE_NAMES,
+        links = MIRBASE_HAIRPIN_MATURES
+    params:
+        script = src_gcf('scripts/mirbase_names.py'),
+        species = MIR_ORG[ORG],
+        releases = ' '.join(MIRBASE_RELEASES),
+        pins = mirbase_names_pins()
+    log:
+        join(MIRBASE_NAMES_DIR, 'logs', 'mirbase_names.{}.tsv'.format(MIRBASE_NAMES_ID))
+    shell:
+        'printf "%s  %s\\n" {params.pins:q} | sha256sum -c --quiet - || {{ echo "mirbase_names: a source is not the download '
+        'pinned in gcfdb/checksums/mirbase_names.sha256; delete it to download it again" >&2; exit 1; }}; '
+        'python {params.script:q} build --species {params.species} --releases {params.releases} '
+        '--matures {input.matures:q} --hairpins {input.hairpins:q} --gff3 {input.gff3:q} '
+        '--names {output.names:q} --links {output.links:q} --record {log:q}'
