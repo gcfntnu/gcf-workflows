@@ -751,8 +751,9 @@ def recipe(language):
 
 def recipe_matches(mdata, by_5p, possible, arms):
     """The recipe's results, as plain values, against the builders: `by_5p` {'<miRNA>|<offset>': counts per sample},
-    `possible` {mature: {'5p': offsets, '3p': offsets, 'joint': [(iso_5p, iso_3p)]}} with an 'edge' mature at EDGE's
-    anchors, and `arms` {'<hairpin>|<arm>': counts per sample}."""
+    `possible` {mature: {'5p': offsets, '3p': offsets, 'joint': [(iso_5p, iso_3p)]}} with an 'edge' mature of 22 nt at
+    EDGE's anchors and, in a window of 8, a 'wide' one of 16 nt (#706 review: a pair without templated bases is not
+    possible), and `arms` {'<hairpin>|<arm>': counts per sample}."""
     five, three = (getattr(proc, name)(mdata).mod['components'] for name in ('processing_5p', 'processing_3p'))
     keys = five.var['parent'].astype(str) + '|' + five.var['offset'].astype(int).astype(str)
     counts = dict(zip(keys, _dense(five.X).T.tolist()))
@@ -771,6 +772,9 @@ def recipe_matches(mdata, by_5p, possible, arms):
     mature = 'ACGT' * 5 + 'AC'
     edge = proc.allowed_pairs(mature, [('A' * a + mature + 'A' * b, a, b) for a, b in EDGE], 3)
     assert sorted(map(tuple, possible['edge']['joint'])) == sorted(edge) and (-3, 3) not in edge
+    short = mature[:16]
+    wide = proc.allowed_pairs(short, [('A' * a + short + 'A' * b, a, b) for a, b in EDGE], 8)
+    assert sorted(map(tuple, possible['wide']['joint'])) == sorted(wide) and (8, -8) not in wide and (-1, 8) in wide
     arm = proc.arm_usage(mdata).mod['components']
     built = dict(zip(arm.var_names, _dense(arm.X).T.tolist()))
     assert set(arms) == {f for f, ok in zip(arm.var_names, arm.var['possible']) if ok} and arms
@@ -784,10 +788,20 @@ def test_the_documented_filters_and_sums_give_the_builders_results(objects, tmp_
     objects['extended'].write(tmp_path / 'object.h5mu')
     ns = {'path': str(tmp_path / 'object.h5mu')}
     exec(recipe('python'), ns)
-    ns['anchors']['edge'] = EDGE
+    ns['anchors']['edge'], ns['lengths']['edge'] = EDGE, 22
     window = range(-3, 4)
     possible = {n: {'5p': [s for s in window if ns['possible'](n, iso_5p=s)], '3p': [e for e in window if ns['possible'](n, iso_3p=e)],
                     'joint': [(s, e) for s in window for e in window if ns['possible'](n, s, e)]} for n in ns['anchors']}
+    ns['window'], ns['lengths']['edge'] = 8, 16
+    possible['wide'] = {'joint': [(s, e) for s in range(-8, 9) for e in range(-8, 9) if ns['possible']('edge', s, e)]}
     by_5p = {'{}|{}'.format(m, int(o)): ns['by_5p'][(m, o)].tolist() for m, o in ns['by_5p'].columns}
     arms = {'{}|{}'.format(h, a): ns['arms'][(h, a)].tolist() for h, a in ns['arms'].columns}
     recipe_matches(objects['extended'], by_5p, possible, arms)
+
+
+def test_the_documented_arm_recipe_stops_without_genome_loci(tmp_path):
+    """#706 review: on an object from MirGeneDB every identity is empty, so the recipe stops, as arm_usage does, rather
+    than give no hairpins."""
+    mirgenedb_object(inputs(tmp_path)).write(tmp_path / 'mirgenedb.h5mu')
+    with pytest.raises(ValueError, match='arm_usage needs the genome loci'):
+        exec(recipe('python'), {'path': str(tmp_path / 'mirgenedb.h5mu')})

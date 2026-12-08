@@ -199,6 +199,11 @@ def read_mirna_loci(path):
         fail('{}: {} must be integers'.format(path, ', '.join(mirgff3.MIRNA_LOCI_INTEGERS)))
 
 
+def hairpin_list(value):
+    """The hairpins of a var['hairpins'] value, in order; an empty name is kept, so that the validator rejects it."""
+    return value.split(',') if value else []
+
+
 def anchor(mature, hairpin):
     """(offset, after) of the first copy of `mature` in `hairpin`, where mirgff3.place() anchors a read: its 0-based start
     and the number of hairpin bases after it; None when the hairpin does not hold the mature."""
@@ -214,7 +219,7 @@ def core_holders(var, hairpins, max_offset):
     whose copy differs at an end, #701)."""
     names, sequences = hairpins['hairpin'].astype(str).tolist(), hairpins['sequence'].astype(str).tolist()
     matures = var.loc[var['kind'].astype(str) == 'mature', ['sequence', 'hairpins']].astype(str)
-    own = {name: {h for h in on.split(',') if h} for name, on in zip(matures.index, matures['hairpins'])}
+    own = {name: set(hairpin_list(on)) for name, on in zip(matures.index, matures['hairpins'])}
     listed = {}
     for name, sequence in zip(matures.index, matures['sequence']):
         listed.setdefault(sequence, set()).update(own[name])
@@ -239,8 +244,8 @@ def hairpin_identity(var, hairpins, loci):
     matures = var.loc[var['kind'].astype(str) == 'mature', ['hairpins', 'shares_with']].astype(str)
     shares, on = {h: set() for h in names}, {h: [] for h in names}
     for name, own, others in zip(matures.index, matures['hairpins'], matures['shares_with']):
-        own = [h for h in own.split(',') if h]
-        holding = set(own) | {h for h in others.split(',') if h}
+        own = hairpin_list(own)
+        holding = set(own) | set(hairpin_list(others))
         for h in own:
             if h in on:
                 on[h].append(str(name))
@@ -263,7 +268,7 @@ def mature_identity(var, table):
     out = {}
     for name, kind, on in zip(var.index, var['kind'].astype(str), var['hairpins'].astype(str)):
         if kind == 'mature':
-            found = set().union(*(reasons.get(h, set()) for h in on.split(',') if h))
+            found = set().union(*(reasons.get(h, set()) for h in hairpin_list(on)))
             out[name] = '; '.join(r for r in IDENTITY_REASONS if r in found) or IDENTIFIABLE
     return out
 
@@ -282,8 +287,8 @@ def reference_geometry(var, hairpins, loci, max_offset):
     for name, kind, mature, on in zip(var.index, var['kind'].astype(str), var['sequence'].astype(str), var['hairpins'].astype(str)):
         if kind != 'mature':
             continue
-        anchors = [anchor(mature, sequence.get(h, '')) for h in on.split(',') if h]
-        if None in anchors:
+        anchors = [anchor(mature, sequence[h]) if h in sequence else None for h in hairpin_list(on)]
+        if not anchors or None in anchors:
             outside.append(name)
             continue
         out.loc[name, ['hairpin_offsets', 'hairpin_after', 'shares_with']] = [
@@ -1078,7 +1083,7 @@ def geometry_errors(mirna):
     if not isinstance(table, pd.DataFrame) or [c for c in mirgff3.HAIRPIN_COLUMNS if c not in table.columns]:
         return []  # reported by hairpin_errors()
     sequence = dict(zip(table['hairpin'].astype(str), table['sequence'].astype(str)))
-    items = lambda s: s.split(',') if s else []  # noqa: E731
+    items = hairpin_list
     columns = var[['kind', 'sequence', 'hairpins'] + list(GEOMETRY_COLUMNS)].astype(str)
     arms, anchors, shares, holding = [], [], [], {}
     for name, row in zip(columns.index, columns.itertuples(index=False)):
@@ -1087,7 +1092,9 @@ def geometry_errors(mirna):
                 arms.append(name)
             continue
         on, others = items(row.hairpins), items(row.shares_with)
-        if all(h in sequence for h in on):
+        if not on or not all(h in sequence for h in on):  # an empty or unknown name (unknown: also hairpin_errors())
+            anchors.append(name)
+        else:
             expected = [anchor(row.sequence, sequence[h]) for h in on]
             if None in expected or row.hairpin_offsets != ','.join(str(a) for a, _ in expected) or \
                     row.hairpin_after != ','.join(str(b) for _, b in expected):

@@ -81,11 +81,18 @@ path <- args[2]
 {recipe}
 offsets[['edge']] <- c({offsets})
 after[['edge']] <- c({after})
-window <- -3:3
-pairs <- expand.grid(s = window, e = window)
+lengths[['edge']] <- 22L
+joint <- function(n, range) {{
+  pairs <- expand.grid(s = range, e = range)
+  unname(as.matrix(pairs[mapply(function(s, e) possible(n, s, e), pairs$s, pairs$e), ]))
+}}
+range <- -window:window
 found <- lapply(setNames(names(offsets), names(offsets)), function(n) list(
-  five = window[sapply(window, function(s) possible(n, iso_5p = s))], three = window[sapply(window, function(e) possible(n, iso_3p = e))],
-  joint = unname(as.matrix(pairs[mapply(function(s, e) possible(n, s, e), pairs$s, pairs$e), ]))))
+  five = range[sapply(range, function(s) possible(n, iso_5p = s))], three = range[sapply(range, function(e) possible(n, iso_3p = e))],
+  joint = joint(n, range)))
+window <- 8L
+lengths[['edge']] <- 16L
+found[['wide']] <- list(five = list(), three = list(), joint = joint('edge', -8:8))
 jsonlite::write_json(list(by_5p = list(columns = colnames(by_5p), values = unname(by_5p)), arms = list(columns = colnames(arms), values = unname(arms)),
                           possible = found), args[3], digits = NA)
 """

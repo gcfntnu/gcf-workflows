@@ -68,7 +68,7 @@ def mature_placements(mdata):
     sequence = dict(zip(mirna.uns['hairpins']['hairpin'].astype(str), mirna.uns['hairpins']['sequence'].astype(str)))
     var = mirna.var[['kind', 'sequence', 'hairpins', 'hairpin_offsets', 'hairpin_after']].astype(str)
     return {name: allowed_pairs(row.sequence, [(sequence[h], int(at), int(after)) for h, at, after in
-                                               zip(row.hairpins.split(','), row.hairpin_offsets.split(','), row.hairpin_after.split(','))], limit)
+                                               zip(smallrna_mudata.hairpin_list(row.hairpins), row.hairpin_offsets.split(','), row.hairpin_after.split(','))], limit)
             for name, row in zip(var.index, var.itertuples(index=False)) if row.kind == 'mature'}
 
 

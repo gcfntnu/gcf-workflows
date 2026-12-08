@@ -157,7 +157,8 @@ Later levels (e.g. `isotrf`) are added after them.
   | `shares_with` | the hairpins other than its own that hold its core (its sequence without `max_offset` bases at each end, `uns['placement_window']`) or list a feature of its sequence: other hairpins its placed reads can come from |
 
   An offset pair (`iso_5p`, `iso_3p`) is possible for a mature when, on one of its hairpins, `iso_5p` ≥ −`hairpin_offsets`
-  and `iso_3p` ≤ `hairpin_after`, each within the window; the seed at a 5' offset `s` is that hairpin's sequence from
+  and `iso_3p` ≤ `hairpin_after`, each within the window (`uns['placement_window']['max_offset']`), and the read keeps
+  templated bases (the mature's length + `iso_3p` − `iso_5p` > 0); the seed at a 5' offset `s` is that hairpin's sequence from
   `hairpin_offsets` + `s` + 1, 7 bases. `identity` is relative to the reference the object represents: its hairpins and
   annotated loci, not a unique genomic origin. How the representations use these, and the same filters and sums in
   Python and R: [analytical representations](analytical-representations.md#without-the-builders-filters-and-sums).

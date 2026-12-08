@@ -853,6 +853,7 @@ GEOMETRY_IDENTITY = "var['identity'] must be identifiable or the reasons its hai
     ('miR-9001-5p', {'hairpin_after': '55'}, GEOMETRY_ANCHORS),
     ('let-7z-5p', {'hairpin_offsets': '12'}, GEOMETRY_ANCHORS),  # one hairpin of two
     ('let-7z-5p', {'hairpin_offsets': '14,12', 'hairpin_after': '56,56'}, GEOMETRY_ANCHORS),  # not in var['hairpins'] order
+    ('miR-9001-5p', {'hairpins': ',miR-9001', 'hairpin_offsets': ',12', 'hairpin_after': ',56'}, GEOMETRY_ANCHORS),  # #706 review: an empty name
     ('miR-9001-5p', {'hairpin_after': 56}, "var's hairpin_offsets, hairpin_after, identity, shares_with must be text"),
     ('miR-9001-3p', {'hairpin_offsets': '12'}, "arm features with reference geometry in var"),
     ('miR-9001-5p', {'shares_with': 'miR-9001'}, GEOMETRY_SHARES),

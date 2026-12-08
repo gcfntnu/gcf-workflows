@@ -256,12 +256,13 @@ remain the tested implementation, with the checks above. The code below is teste
 | `arm_usage` | the matures' counts in `mod['mirna'].layers[<rule>]`, those with `identity` `identifiable` and `counted_in` `all` | `hairpins` and `arm` |
 
 The parents' totals are `mod['mirna'].layers[<rule>]`. A sum per group gives the groups observed; the fixed categories
-with their zeros, `possible` and `in_universe` come from the definitions above. The window is
-`uns['placement_window']['max_offset']` (3) at the file's root.
+with their zeros, `possible` and `in_universe` come from the definitions above. The window is the object's
+`uns['placement_window']['max_offset']`, at the file's root.
 
 In Python with `mudata`, `path` the object:
 
 ```python
+import h5py
 import mudata
 import numpy as np
 import pandas as pd
@@ -288,17 +289,26 @@ def group_sum(rule, *keys):
 by_5p = group_sum('templated_tails', 'mirna', 'iso_5p')  # processing_5p: the 5' offsets observed, per miRNA
 totals = pd.DataFrame(mirna.layers['templated_tails'], index=mirna.obs_names, columns=mirna.var_names)  # the parents
 
-# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after (each offset within the window)
+# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after, both within the recorded window, for
+# a read with templated bases; an end not given can be any
+window = int(h5py.File(path, 'r')['uns/placement_window/max_offset'][()])
 matures = mirna.var[mirna.var['kind'] == 'mature'].astype(str)
+lengths = matures['sequence'].str.len()
 anchors = {name: [(int(a), int(b)) for a, b in zip(offsets.split(','), after.split(','))]
            for name, offsets, after in zip(matures.index, matures['hairpin_offsets'], matures['hairpin_after'])}
 
 
-def possible(name, iso_5p=np.inf, iso_3p=-np.inf):
-    return any(iso_5p >= -a and iso_3p <= b for a, b in anchors[name])
+def possible(name, iso_5p=None, iso_3p=None):
+    offsets = range(-window, window + 1)
+    return any(lengths[name] + e - s > 0 and s >= -a and e <= b for a, b in anchors[name]
+               for s in (offsets if iso_5p is None else [iso_5p] if abs(iso_5p) <= window else [])
+               for e in (offsets if iso_3p is None else [iso_3p] if abs(iso_3p) <= window else []))
 
 
-# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm
+# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm; the
+# identity needs the genome loci, which an object from MirGeneDB does not have
+if (matures['identity'] == '').all():
+    raise ValueError("arm_usage needs the genome loci (mod['mirna'].uns['mirna_loci']), which this object does not have")
 counted = matures[(matures['identity'] == 'identifiable') & (matures['counted_in'] == 'all')]
 arms = totals[counted.index].T.groupby([counted['hairpins'], counted['arm']]).sum().T
 ```
@@ -327,15 +337,25 @@ by_5p <- group_sum('templated_tails', 'mirna', 'iso_5p')  # processing_5p: the 5
 totals <- mirna$layers[['templated_tails']]  # the parents
 dimnames(totals) <- list(mirna$obs_names, mirna$var_names)
 
-# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after (each offset within the window)
+# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after, both within the recorded window, for
+# a read with templated bases; an end not given can be any
+window <- as.integer(rhdf5::h5read(path, '/uns/placement_window/max_offset'))
 mature <- mirna$var$kind == 'mature'
 matures <- mirna$var[mature, ]
 as_lists <- function(x) setNames(lapply(strsplit(as.character(x), ','), as.integer), mirna$var_names[mature])
 offsets <- as_lists(matures$hairpin_offsets)
 after <- as_lists(matures$hairpin_after)
-possible <- function(name, iso_5p = Inf, iso_3p = -Inf) any(iso_5p >= -offsets[[name]] & iso_3p <= after[[name]])
+lengths <- setNames(nchar(as.character(matures$sequence)), mirna$var_names[mature])
+possible <- function(name, iso_5p = NULL, iso_3p = NULL) {
+  ends <- function(x) if (is.null(x)) -window:window else x[abs(x) <= window]
+  pairs <- expand.grid(s = ends(iso_5p), e = ends(iso_3p))
+  pairs <- pairs[lengths[[name]] + pairs$e - pairs$s > 0, ]
+  any(outer(pairs$s, -offsets[[name]], '>=') & outer(pairs$e, after[[name]], '<='))
+}
 
-# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm
+# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm; the
+# identity needs the genome loci, which an object from MirGeneDB does not have
+if (all(matures$identity == '')) stop("arm_usage needs the genome loci (mod['mirna'].uns['mirna_loci']), which this object does not have")
 counted <- matures$identity == 'identifiable' & matures$counted_in == 'all'
 arms <- t(rowsum(t(totals[, mirna$var_names[mature][counted], drop = FALSE]), paste(matures$hairpins, matures$arm, sep = '|')[counted]))
 ```
