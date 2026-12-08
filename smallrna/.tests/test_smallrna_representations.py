@@ -3,6 +3,8 @@ the compositions of smallrna_representations.py and smallrna_processing.py, and 
 smallrna_processing.py, on the synthetic UNITAS object of test_smallrna_mudata.py, also written and read back, on
 hand-changed copies of it and on hand-made tables. Needs mudata; skipped without it."""
 import copy
+from pathlib import Path
+import re
 import sys
 
 import pytest
@@ -12,7 +14,7 @@ import numpy as np  # noqa: E402
 import pandas as pd  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from test_smallrna_mudata import build_object, inputs, mirgenedb_object  # noqa: E402
+from test_smallrna_mudata import build_object, inputs, mirgenedb_object, refresh_geometry  # noqa: E402
 from unitas_fixture import EVIDENCE_9001, H1, H9001, H9002, LET7, SAMPLES, SCRIPTS, SWITCH_LABELS, SWITCH_READ, switch_rows, tail_for  # noqa: E402
 
 sys.path.insert(0, str(SCRIPTS))
@@ -395,7 +397,7 @@ def single_locus(mdata, hairpin='miR-9002'):
     mirna.var = var
     loci = mirna.uns['mirna_loci']
     mirna.uns['mirna_loci'] = loci[(loci['hairpin'] != hairpin) | (loci['mirbase_hairpin'] == first['mirbase_hairpins'])].reset_index(drop=True)
-    assert smallrna_mudata.check(mdata) == []
+    assert smallrna_mudata.check(refresh_geometry(mdata)) == []
     return mdata
 
 
@@ -404,14 +406,19 @@ def duplex(tmp_path_factory):
     return single_locus(build_object(inputs(tmp_path_factory.mktemp('duplex'), per_sample=duplex_samples)))
 
 
+def pairs_on(mature, hairpins):
+    """allowed_pairs() from the anchors the object stores for `mature` on `hairpins` (#704)."""
+    return proc.allowed_pairs(mature, [(h, *smallrna_mudata.anchor(mature, h)) for h in hairpins], 3)
+
+
 def test_the_possible_offsets_are_those_mirgff3_place_gives():
     """A read for every pair of 5' and 3' offsets of the window: where it lies in the hairpin, place() gives it exactly
-    those offsets and placements() lists the pair with the read's seed; where it does not, placements() leaves the
-    pair out. The matures lie 1 nt from the hairpin's start, 2 nt from its end, and in the middle."""
+    those offsets and allowed_pairs() lists the pair with the read's seed; where it does not, allowed_pairs() leaves
+    the pair out. The matures lie 1 nt from the hairpin's start, 2 nt from its end, and in the middle."""
     rng = np.random.default_rng(695)
     hairpin = ''.join(rng.choice(list('ACGT'), 60))
     for mature in (hairpin[1:23], hairpin[36:58], hairpin[19:41]):
-        found, at = proc.placements(mature, [hairpin], 3), hairpin.find(mature)
+        found, at = pairs_on(mature, [hairpin]), hairpin.find(mature)
         for start in range(-3, 4):
             for end in range(-3, 4):
                 begin, stop = at + start, at + len(mature) + end
@@ -421,8 +428,8 @@ def test_the_possible_offsets_are_those_mirgff3_place_gives():
                     placed = mirgff3.place(hairpin[begin:stop], mature, {'h': hairpin})
                     assert (placed.iso_5p, placed.iso_3p, placed.add) == (start, end, '')
                     assert found[(start, end)] == [hairpin[begin + 1:begin + 8]]
-    assert {s for s, _ in proc.placements(hairpin[1:23], [hairpin], 3)} == {-1, 0, 1, 2, 3}
-    assert {e for _, e in proc.placements(hairpin[36:58], [hairpin], 3)} == {-3, -2, -1, 0, 1, 2}
+    assert {s for s, _ in pairs_on(hairpin[1:23], [hairpin])} == {-1, 0, 1, 2, 3}
+    assert {e for _, e in pairs_on(hairpin[36:58], [hairpin])} == {-3, -2, -1, 0, 1, 2}
 
 
 def test_a_joint_product_needs_both_ends_on_one_hairpin():
@@ -430,7 +437,7 @@ def test_a_joint_product_needs_both_ends_on_one_hairpin():
     the 3' offset +3 are each possible, the product (-3, +3) is not."""
     rng = np.random.default_rng(6950)
     mature, flanks = (''.join(rng.choice(list('ACGT'), n)) for n in (22, 6))
-    found = proc.placements(mature, [flanks[:3] + mature, mature + flanks[3:]], 3)
+    found = pairs_on(mature, [flanks[:3] + mature, mature + flanks[3:]])
     assert {s for s, _ in found} == set(range(-3, 4)) and {e for _, e in found} == set(range(-3, 4))
     assert (-3, 0) in found and (0, 3) in found and (-3, 3) not in found and (-1, 1) not in found
 
@@ -561,14 +568,16 @@ def test_the_processing_representations_refuse_rules_they_are_not_defined_for(ob
         proc.form_usage(objects['plain'], 'templated_tails')
 
 
-def identity_tables(hairpins, matures, loci):
-    """var, uns['hairpins'] and uns['mirna_loci'] as hairpin_identity() reads them, from {hairpin: sequence},
-    {mature: (sequence, [hairpins])} and {hairpin: [(chromosome, start, strand)]}."""
+def identity_of(hairpins, matures, loci):
+    """(hairpin_identity() table by hairpin, var with the reference geometry), as the writer computes them, from
+    {hairpin: sequence}, {mature: (sequence, [hairpins])} and {hairpin: [(chromosome, start, strand)]}."""
     var = pd.DataFrame({'kind': 'mature', 'sequence': [s for s, _ in matures.values()], 'hairpins': [','.join(h) for _, h in matures.values()]},
                        index=list(matures))
     table = pd.DataFrame({'hairpin': list(hairpins), 'sequence': list(hairpins.values())})
     rows = [(h, chromosome, start, start + 79, strand) for h, places in loci.items() for chromosome, start, strand in places]
-    return var, table, pd.DataFrame(rows, columns=['hairpin', 'chromosome', 'hairpin_start', 'hairpin_end', 'strand'])
+    loci = pd.DataFrame(rows, columns=['hairpin', 'chromosome', 'hairpin_start', 'hairpin_end', 'strand'])
+    var = var.join(smallrna_mudata.reference_geometry(var, table, loci, 3))
+    return smallrna_mudata.hairpin_identity(var, table['hairpin'], loci).set_index('hairpin'), var
 
 
 def test_a_hairpin_that_holds_the_core_of_a_mature_listed_elsewhere_is_not_identifiable():
@@ -583,16 +592,19 @@ def test_a_hairpin_that_holds_the_core_of_a_mature_listed_elsewhere_is_not_ident
                 'mir-c': seq(80)}
     matures = {'miR-a-5p': (mature, ['mir-a-1']), 'miR-a-2-3p': (hairpins['mir-a-2'][58:80], ['mir-a-2']), 'miR-c-3p': (hairpins['mir-c'][55:77], ['mir-c'])}
     loci = {'mir-a-1': [('1', 100, '+')], 'mir-a-2': [('2', 100, '-')], 'mir-b': [('3', 100, '+')], 'mir-c': [('1', 900, '-')]}
-    identity = proc.hairpin_identity(*identity_tables(hairpins, matures, loci), 3).set_index('hairpin')
+    identity, var = identity_of(hairpins, matures, loci)
     assert identity['identifiable'].to_dict() == {'mir-a-1': False, 'mir-a-2': False, 'mir-b': True, 'mir-c': True}
     assert identity.loc['mir-a-2', ['matures', 'shares_with', 'reason']].tolist() == ['miR-a-2-3p', 'mir-a-1', 'shares a mature core']
     assert identity.loc['mir-a-1', ['matures', 'shares_with']].tolist() == ['miR-a-5p', 'mir-a-2']
+    # in var: the paralog holds miR-a-5p's core; miR-a-2-3p's own core is on its hairpin only, which is not identifiable
+    assert var[['shares_with', 'identity']].to_dict('index') == {'miR-a-5p': {'shares_with': 'mir-a-2', 'identity': 'shares a mature core'},
+                                                                 'miR-a-2-3p': {'shares_with': '', 'identity': 'shares a mature core'},
+                                                                 'miR-c-3p': {'shares_with': '', 'identity': 'identifiable'}}
     # identifiable is relative to the hairpins the reference represents: without the paralog, mir-a-1 is
     kept = ({k: v for k, v in table.items() if k != 'mir-a-2'} for table in (hairpins, loci))
     alone = dict(zip(['hairpins', 'loci'], kept))
-    identity = proc.hairpin_identity(*identity_tables(alone['hairpins'], {k: v for k, v in matures.items() if k != 'miR-a-2-3p'},
-                                                      alone['loci']), 3).set_index('hairpin')
-    assert identity.loc['mir-a-1', ['identifiable', 'shares_with']].tolist() == [True, '']
+    identity, var = identity_of(alone['hairpins'], {k: v for k, v in matures.items() if k != 'miR-a-2-3p'}, alone['loci'])
+    assert identity.loc['mir-a-1', ['identifiable', 'shares_with']].tolist() == [True, ''] and var.at['miR-a-5p', 'identity'] == 'identifiable'
 
 
 def test_hairpin_identity_of_the_fixture(objects):
@@ -600,14 +612,22 @@ def test_hairpin_identity_of_the_fixture(objects):
     has loci on both strands: several loci. Two matures at one locus count it once; a hairpin without a locus is not
     identifiable either."""
     mirna = objects['plain'].mod['mirna']
-    identity = proc.hairpin_identity(mirna.var, mirna.uns['hairpins'], mirna.uns['mirna_loci'], 3).set_index('hairpin')
+    identity = proc.hairpin_identity(objects['plain']).set_index('hairpin')
     shared = 'shares a mature core'
     assert identity['reason'].to_dict() == {'let-7z-1': shared, 'let-7z-2': shared, 'miR-9001': '', 'miR-9002': 'several loci',
                                             'miR-9003a': shared, 'miR-9003b': shared, 'miR-9004': 'several loci'}
     assert identity['loci'].to_dict() == {'let-7z-1': 1, 'let-7z-2': 1, 'miR-9001': 1, 'miR-9002': 2, 'miR-9003a': 1, 'miR-9003b': 1, 'miR-9004': 2}
-    loci = mirna.uns['mirna_loci']
-    without = proc.hairpin_identity(mirna.var, mirna.uns['hairpins'], loci[loci['hairpin'] != 'miR-9001'], 3).set_index('hairpin')
+    # the matures' var['identity'] is that of their hairpins, the reasons of all of them
+    identities = mirna.var.loc[mirna.var['kind'] == 'mature', 'identity'].to_dict()
+    assert identities['miR-9001-5p'] == 'identifiable' and identities['let-7z-5p'] == shared
+    assert {identities[m] for m in identity.loc['miR-9002', 'matures'].split(',')} == {'several loci'}
+    mdata = objects['plain'].copy()
+    loci = mdata.mod['mirna'].uns['mirna_loci']
+    mdata.mod['mirna'].uns['mirna_loci'] = loci[loci['hairpin'] != 'miR-9001'].reset_index(drop=True)
+    assert any("var['identity']" in e for e in smallrna_mudata.check(mdata))  # the stored identity no longer fits
+    without = proc.hairpin_identity(refresh_geometry(mdata)).set_index('hairpin')
     assert without.loc['miR-9001', ['loci', 'identifiable', 'reason']].tolist() == [0, False, 'no locus']
+    assert mdata.mod['mirna'].var.at['miR-9001-5p', 'identity'] == 'no locus'
 
 
 def test_arm_usage_divides_an_identifiable_hairpins_count_by_arm(duplex):
@@ -716,3 +736,72 @@ def test_the_precursor_builders_need_the_genome_loci_and_leave_the_object_as_it_
     for builder in (proc.arm_usage, proc.duplex_offsets):
         with pytest.raises(rep.RepresentationError, match=r"needs mod\['mirna'\].uns\['mirna_loci'\]"):
             builder(mdata)
+
+
+# The representations doc's filters and sums (#704): its code, run on the object's file, against the builders.
+DOC = Path(__file__).resolve().parents[1] / 'docs/analytical-representations.md'
+EDGE = [(1, 40), (30, 2)]  # anchors of a mature 1 nt from one hairpin's start and 2 nt from another's end
+
+
+def recipe(language):
+    """The `language` code block of the doc's section on filters and sums."""
+    section = DOC.read_text().split('\n## Without the builders: filters and sums\n')[1].split('\n## ')[0]
+    return re.search(r'```{}\n(.*?)```'.format(language), section, re.S).group(1)
+
+
+def recipe_matches(mdata, by_5p, possible, arms):
+    """The recipe's results, as plain values, against the builders: `by_5p` {'<miRNA>|<offset>': counts per sample},
+    `possible` {mature: {'5p': offsets, '3p': offsets, 'joint': [(iso_5p, iso_3p)]}} with an 'edge' mature of 22 nt at
+    EDGE's anchors and, in a window of 8, a 'wide' one of 16 nt (#706 review: a pair without templated bases is not
+    possible), and `arms` {'<hairpin>|<arm>': counts per sample}."""
+    five, three = (getattr(proc, name)(mdata).mod['components'] for name in ('processing_5p', 'processing_3p'))
+    keys = five.var['parent'].astype(str) + '|' + five.var['offset'].astype(int).astype(str)
+    counts = dict(zip(keys, _dense(five.X).T.tolist()))
+    assert set(by_5p) <= set(counts) and by_5p
+    for key, values in counts.items():
+        np.testing.assert_allclose(by_5p.get(key, [0.0] * len(values)), values, rtol=1e-12, atol=1e-9, err_msg=key)
+    for comp, side in ((five, '5p'), (three, '3p')):
+        expected = {}
+        for parent, offset, ok in zip(comp.var['parent'].astype(str), comp.var['offset'].astype(int), comp.var['possible']):
+            expected.setdefault(parent, [])
+            if ok:
+                expected[parent].append(offset)
+        assert {n: sorted(possible[n][side]) for n in expected} == {n: sorted(v) for n, v in expected.items()}, side
+    placements = proc.mature_placements(mdata)
+    assert {n: sorted(map(tuple, possible[n]['joint'])) for n in placements} == {n: sorted(v) for n, v in placements.items()}
+    mature = 'ACGT' * 5 + 'AC'
+    edge = proc.allowed_pairs(mature, [('A' * a + mature + 'A' * b, a, b) for a, b in EDGE], 3)
+    assert sorted(map(tuple, possible['edge']['joint'])) == sorted(edge) and (-3, 3) not in edge
+    short = mature[:16]
+    wide = proc.allowed_pairs(short, [('A' * a + short + 'A' * b, a, b) for a, b in EDGE], 8)
+    assert sorted(map(tuple, possible['wide']['joint'])) == sorted(wide) and (8, -8) not in wide and (-1, 8) in wide
+    arm = proc.arm_usage(mdata).mod['components']
+    built = dict(zip(arm.var_names, _dense(arm.X).T.tolist()))
+    assert set(arms) == {f for f, ok in zip(arm.var_names, arm.var['possible']) if ok} and arms
+    for key, values in arms.items():
+        np.testing.assert_allclose(values, built[key], rtol=1e-12, atol=1e-9, err_msg=key)
+
+
+def test_the_documented_filters_and_sums_give_the_builders_results(objects, tmp_path):
+    """#704: the doc's Python, on the object's file, gives processing_5p's counts, the possible offsets of processing_5p,
+    processing_3p and processing_joint from var's anchors, and arm_usage's counts from var['identity']."""
+    objects['extended'].write(tmp_path / 'object.h5mu')
+    ns = {'path': str(tmp_path / 'object.h5mu')}
+    exec(recipe('python'), ns)
+    ns['anchors']['edge'], ns['lengths']['edge'] = EDGE, 22
+    window = range(-3, 4)
+    possible = {n: {'5p': [s for s in window if ns['possible'](n, iso_5p=s)], '3p': [e for e in window if ns['possible'](n, iso_3p=e)],
+                    'joint': [(s, e) for s in window for e in window if ns['possible'](n, s, e)]} for n in ns['anchors']}
+    ns['window'], ns['lengths']['edge'] = 8, 16
+    possible['wide'] = {'joint': [(s, e) for s in range(-8, 9) for e in range(-8, 9) if ns['possible']('edge', s, e)]}
+    by_5p = {'{}|{}'.format(m, int(o)): ns['by_5p'][(m, o)].tolist() for m, o in ns['by_5p'].columns}
+    arms = {'{}|{}'.format(h, a): ns['arms'][(h, a)].tolist() for h, a in ns['arms'].columns}
+    recipe_matches(objects['extended'], by_5p, possible, arms)
+
+
+def test_the_documented_arm_recipe_stops_without_genome_loci(tmp_path):
+    """#706 review: on an object from MirGeneDB every identity is empty, so the recipe stops, as arm_usage does, rather
+    than give no hairpins."""
+    mirgenedb_object(inputs(tmp_path)).write(tmp_path / 'mirgenedb.h5mu')
+    with pytest.raises(ValueError, match='arm_usage needs the genome loci'):
+        exec(recipe('python'), {'path': str(tmp_path / 'mirgenedb.h5mu')})

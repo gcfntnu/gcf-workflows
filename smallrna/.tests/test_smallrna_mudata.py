@@ -264,7 +264,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     route's own names and hits) are recorded elsewhere."""
     _, mdata = built
     assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window', 'obs_column_names'}
-    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '1'
+    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '2'
     assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22', 'genome_assembly': GENOME_ASSEMBLY,
                                             'gene_annotation': GENE_ANNOTATION}
     # the shared obsm holds only mudata's own masks of which samples each modality has
@@ -364,7 +364,7 @@ def test_the_object_flags_the_matures_the_filter_removes_and_holds_their_reads(b
     result, out = export_cli(base / 'unitas.h5mu', tmp_path, mirna_low_complexity=True)
     assert result.returncode == 0, result.stderr
     assert out['mirna_low_complexity'].read_text() == (base / 'lc/reads.tsv').read_text()
-    assert out['mir_features'].read_text().splitlines()[0].endswith('\tcounted_in\tlow_complexity')
+    assert out['mir_features'].read_text().splitlines()[0].endswith('\tcounted_in\t{}\tlow_complexity'.format('\t'.join(smallrna_mudata.GEOMETRY_COLUMNS)))
 
 
 @pytest.mark.parametrize('flagged, reads, removed, rows', [((), {}, 0, 0), (None, {}, 3, 0), ((), None, 0, 5)],
@@ -811,6 +811,80 @@ def test_the_loci_go_with_a_mirbase_reference_and_its_genome(fresh):
     assert "an object from miRBase needs uns['mirna_loci']" in ' | '.join(smallrna_mudata.check(fresh))
 
 
+def test_the_matures_carry_their_reference_geometry(built):
+    """#704: mod['mirna'].var's hairpin_offsets and hairpin_after give each mature's first copy in each hairpin of
+    var['hairpins'], in that order; identity is that of its hairpins (two loci, or a mature on two hairpins);
+    shares_with is empty where no other hairpin holds a core; an arm feature has none of them; text through the file."""
+    base, mdata = built
+    mirna = mdata.mod['mirna']
+    sequence = dict(zip(mirna.uns['hairpins']['hairpin'], mirna.uns['hairpins']['sequence']))
+    var = mirna.var
+    for name, row in var[var['kind'] == 'mature'].iterrows():
+        on, mature = row['hairpins'].split(','), row['sequence']
+        assert row['hairpin_offsets'] == ','.join(str(sequence[h].find(mature)) for h in on), name
+        assert row['hairpin_after'] == ','.join(str(len(sequence[h]) - sequence[h].find(mature) - len(mature)) for h in on), name
+    assert var.loc['miR-9003a-3p', ['hairpins', 'hairpin_offsets', 'hairpin_after']].tolist() == ['miR-9003a,miR-9003b', '56,54', '12,14']
+    assert var['identity'].to_dict() == {
+        'let-7z-5p': 'shares a mature core', 'miR-9001-5p': 'identifiable', 'miR-9002-5p': 'several loci', 'miR-9002-3p': 'several loci',
+        'miR-9003a-3p': 'shares a mature core', 'miR-9003b-3p': 'shares a mature core', 'miR-9004-5p': 'several loci',
+        'let-7z-1-3p': '', 'let-7z-2-3p': '', 'miR-9001-3p': '', 'miR-9003a-5p': '', 'miR-9003b-5p': ''}
+    assert (var.loc[var['kind'] == 'arm', list(smallrna_mudata.GEOMETRY_COLUMNS)] == '').all().all() and (var['shares_with'] == '').all()
+    back = mudata.read_h5mu(base / 'unitas.h5mu').mod['mirna'].var
+    columns = list(smallrna_mudata.GEOMETRY_COLUMNS)
+    assert back[columns].astype(str).equals(var[columns].astype(str))
+
+
+def change_mirna_var(mdata, feature, **values):
+    var = mdata.mod['mirna'].var.copy()
+    for column, value in values.items():
+        var[column] = var[column].astype(object)
+        var.at[feature, column] = value
+    mdata.mod['mirna'].var = var
+    return ' | '.join(smallrna_mudata.check(mdata))
+
+
+GEOMETRY_ANCHORS = "var['hairpin_offsets'] and var['hairpin_after'] must give each mature's first copy"
+GEOMETRY_SHARES = "var['shares_with'] must name other hairpins of uns['hairpins'] than the mature's own"
+GEOMETRY_IDENTITY = "var['identity'] must be identifiable or the reasons its hairpins are not"
+
+
+@pytest.mark.parametrize('feature, values, message', [
+    ('miR-9001-5p', {'hairpin_offsets': '13'}, GEOMETRY_ANCHORS),
+    ('miR-9001-5p', {'hairpin_after': '55'}, GEOMETRY_ANCHORS),
+    ('let-7z-5p', {'hairpin_offsets': '12'}, GEOMETRY_ANCHORS),  # one hairpin of two
+    ('let-7z-5p', {'hairpin_offsets': '14,12', 'hairpin_after': '56,56'}, GEOMETRY_ANCHORS),  # not in var['hairpins'] order
+    ('miR-9001-5p', {'hairpins': ',miR-9001', 'hairpin_offsets': ',12', 'hairpin_after': ',56'}, GEOMETRY_ANCHORS),  # #706 review: an empty name
+    ('miR-9001-5p', {'hairpin_after': 56}, "var's hairpin_offsets, hairpin_after, identity, shares_with must be text"),
+    ('miR-9001-3p', {'hairpin_offsets': '12'}, "arm features with reference geometry in var"),
+    ('miR-9001-5p', {'shares_with': 'miR-9001'}, GEOMETRY_SHARES),
+    ('miR-9001-5p', {'shares_with': 'miR-0000'}, GEOMETRY_SHARES),
+    ('miR-9001-5p', {'shares_with': 'miR-9004,miR-9004'}, GEOMETRY_SHARES),
+    ('miR-9003a-3p', {'shares_with': 'miR-9004'}, GEOMETRY_SHARES),  # miR-9003b-3p, the same sequence, does not
+    ('miR-9001-5p', {'identity': 'several loci'}, GEOMETRY_IDENTITY),
+    ('miR-9001-5p', {'identity': ''}, GEOMETRY_IDENTITY),
+    ('miR-9001-5p', {'shares_with': 'miR-9004'}, GEOMETRY_IDENTITY),  # then both hairpins share a core
+    ('miR-9002-5p', {'identity': 'several loci; no locus'}, GEOMETRY_IDENTITY),
+])
+def test_each_geometry_rule_fails(fresh, feature, values, message):
+    assert message in change_mirna_var(fresh, feature, **values)
+
+
+def test_an_object_without_the_geometry_or_loci_gives_it_so(fresh):
+    """An object without the columns (contract version 1) breaks the contract; one without uns['mirna_loci'] has no
+    identity but its anchors and shares_with."""
+    var = fresh.mod['mirna'].var
+    fresh.mod['mirna'].var = var.drop(columns='identity')
+    assert "mirna: var lacks ['identity']" in ' | '.join(smallrna_mudata.check(fresh))
+    fresh.mod['mirna'].var = var
+    loci = fresh.mod['mirna'].uns.pop('mirna_loci')
+    geometry = smallrna_mudata.reference_geometry(var, fresh.mod['mirna'].uns['hairpins'], None, 3)
+    assert (geometry['identity'] == '').all() and geometry.drop(columns='identity').equals(var[list(geometry.columns)].drop(columns='identity'))
+    fresh.mod['mirna'].uns['mirna_loci'] = loci
+    with pytest.raises(ValueError, match="matures whose sequence is not in each of their hairpins: \\['miR-9001-5p'\\]"):
+        table = fresh.mod['mirna'].uns['hairpins']
+        smallrna_mudata.reference_geometry(var, table.assign(sequence=table['sequence'].where(table['hairpin'] != 'miR-9001', 'A' * 80)), loci, 3)
+
+
 def test_the_build_takes_the_loci_with_their_genome_for_a_mirbase_reference(tmp_path):
     files = inputs(tmp_path)
     result = build_cli(dict(files, genome_assembly=None, gene_annotation=None), tmp_path / 'x.h5mu')
@@ -1048,7 +1122,7 @@ def mirgenedb_object(files):
         set_var(mdata, 'mirna', column, '')
     del mdata.mod['mirna'].uns['mirna_loci']
     mdata.uns['reference'] = {'mirna_database': 'mirgenedb', 'mirna_release': '3.0'}
-    return mdata
+    return refresh_geometry(mdata)
 
 
 def test_a_mirgenedb_object_gives_no_genome_loci(tmp_path):
@@ -1247,12 +1321,12 @@ def length_inputs(base, route):
 def test_the_lengths_modality_holds_each_class_and_family_by_read_length(tmp_path, route):
     """#666: mod['lengths'], last, over the shared obs as text: a feature per class row or misc ncRNA family and length
     (`<kind>|<row>|<length>`), the class rows in mod['classes'] order, then the families, each by length; sparse. With
-    spike-ins counted before the route (biocore here) their row comes from the filter's table. Contract version 1."""
+    spike-ins counted before the route (biocore here) their row comes from the filter's table. Contract version 2 (#704)."""
     files = length_inputs(tmp_path, route)
     result = build_cli(files, tmp_path / 'route.h5mu', route=route)
     assert result.returncode == 0, result.stderr
     mdata = mudata.read_h5mu(tmp_path / 'route.h5mu')
-    assert list(mdata.mod)[-1] == 'lengths' and smallrna_mudata.check(mdata) == [] and mdata.uns['contract']['version'] == '1'
+    assert list(mdata.mod)[-1] == 'lengths' and smallrna_mudata.check(mdata) == [] and mdata.uns['contract']['version'] == '2'
     lengths, classes = mdata.mod['lengths'], mdata.mod['classes']
     assert sp.issparse(lengths.X) and lengths.X.dtype == np.float64
     assert list(lengths.obs_names) == SAMPLES and smallrna_mudata.same_values(lengths.obs, mdata.obs)
@@ -1467,6 +1541,18 @@ def test_build_stops_on_unresolved_samples(tmp_path):
 def errors_after(mdata, change):
     change(mdata)
     return ' | '.join(smallrna_mudata.check(mdata))
+
+
+def refresh_geometry(mdata):
+    """mod['mirna'].var's reference geometry (#704) recomputed, as the writer computes it, after a test edits the
+    features, hairpins or loci; returns the object."""
+    mirna = mdata.mod['mirna']
+    geometry = smallrna_mudata.reference_geometry(mirna.var, mirna.uns['hairpins'], mirna.uns.get('mirna_loci'),
+                                                  int(mdata.uns['placement_window']['max_offset']))
+    var = mirna.var.copy()
+    var[list(geometry.columns)] = geometry
+    mirna.var = var
+    return mdata
 
 
 def set_var(mdata, mod, column, values):

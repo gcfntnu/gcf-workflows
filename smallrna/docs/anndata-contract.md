@@ -1,8 +1,9 @@
-# Small-RNA MuData contract (v1)
+# Small-RNA MuData contract (v2)
 
 ## Scope
 
-Version 1 adds the `lengths` modality (#666) to version 0. Both are drafts, before the contract's first release: fields
+Version 2 adds the matures' reference geometry to `mod['mirna'].var` (#704); version 1 added the `lengths` modality
+(#666) to version 0. All are drafts, before the contract's first release: fields
 can still change without a new version, and an object written under an earlier draft is rebuilt from the route's
 outputs, not migrated.
 
@@ -144,6 +145,24 @@ Later levels (e.g. `isotrf`) are added after them.
   they count as one, all their reads on one member (the name UNITAS keeps for the sequence); the others have no reads
   (`counted_in` `none`).
 
+  The matures' reference geometry follows (#704): what the hairpins in `uns['hairpins']` and the loci in
+  `uns['mirna_loci']` give each mature, so that a reader needs no sequence search. Text; a list follows
+  `var['hairpins']`, comma-separated; empty for an arm.
+
+  | Column | Content |
+  | --- | --- |
+  | `hairpin_offsets` | the 0-based start of the mature's first copy in each of its hairpins, where the placement anchors its reads' offsets |
+  | `hairpin_after` | the number of hairpin bases after that copy, on each hairpin |
+  | `identity` | `identifiable` when each of its hairpins has one genome locus in `uns['mirna_loci']` and shares no mature core with another hairpin; else the reasons, in this order and joined by `; `: `no locus`, `several loci`, `shares a mature core`. Empty without `uns['mirna_loci']` (MirGeneDB) |
+  | `shares_with` | the hairpins other than its own that hold its core (its sequence without `max_offset` bases at each end, `uns['placement_window']`) or list a feature of its sequence: other hairpins its placed reads can come from |
+
+  An offset pair (`iso_5p`, `iso_3p`) is possible for a mature when, on one of its hairpins, `iso_5p` ≥ −`hairpin_offsets`
+  and `iso_3p` ≤ `hairpin_after`, each within the window (`uns['placement_window']['max_offset']`), and the read keeps
+  templated bases (the mature's length + `iso_3p` − `iso_5p` > 0); the seed at a 5' offset `s` is that hairpin's sequence from
+  `hairpin_offsets` + `s` + 1, 7 bases. `identity` is relative to the reference the object represents: its hairpins and
+  annotated loci, not a unique genomic origin. How the representations use these, and the same filters and sums in
+  Python and R: [analytical representations](analytical-representations.md#without-the-builders-filters-and-sums).
+
   A route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559) adds one column, after these:
 
   | Column | Type | Content |
@@ -189,7 +208,7 @@ Later levels (e.g. `isotrf`) are added after them.
 
   The route's mirGFF3 script writes the table beside the mirGFF3 (`mirgff3.HAIRPIN_COLUMNS`), and
   `smallrna_mudata.py build --hairpin-table` reads it with format v1's reader. It sits in the modality for the reason
-  `uns['loci']` does (section 3).
+  `uns['loci']` does (section 3). The writer computes `var`'s reference geometry from it (above).
 - **`uns['mirna_loci']`** (#556, an object from miRBase): where the matures lie on the genome, to join them to genomic
   resources (variants, QTLs, host genes, promoters). One row per mature feature, miRBase hairpin and locus of that
   hairpin; a table, not `var` columns, because a mature can lie in several hairpins and a read cannot say which locus
@@ -441,7 +460,9 @@ These stop the rule; nothing becomes zero or empty silently:
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 9, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
-  the placed isomiRs, the loci table against the features and hairpins, the low-complexity flag and reads against the
+  the placed isomiRs, the loci table against the features and hairpins, the matures' reference geometry against both
+  (the anchors recomputed, `identity` from the loci and `shares_with`; which hairpins hold a core is the writer's
+  search, checked by the tests), the low-complexity flag and reads against the
   features, the samples and the `low_complexity` class row, no sparse `obsm`, the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 9), and the spike-ins:
   at least one spike-in, `__ambiguous` last and only there (zero with one spike-in), every spike-in with its set and
@@ -462,7 +483,7 @@ These stop the rule; nothing becomes zero or empty silently:
 
 | Key | Content |
 | --- | --- |
-| `contract` | name, version (`1`), this document |
+| `contract` | name, version (`2`), this document |
 | `route` | e.g. `unitas` |
 | `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a reference folder of its own, `ref_dir` or `GCF_REFDIR`, which may hold another release) |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |

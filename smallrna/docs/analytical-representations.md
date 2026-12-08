@@ -21,8 +21,9 @@ The module imports the object's validator (`smallrna_mudata.py`) and the layer r
 cannot count other rows than the object's layers do. It builds a representation in memory from a valid object; writing
 one to a file on request comes with its CLI and rule (#578). The DE analysis's step (above) writes the two it reads.
 `smallrna_processing.py` builds on `smallrna_representations.py` (its compositions go through `compose()`), in a module
-of its own because the DE step's code digest (`smallrna/analysis/de.smk`) includes the bytes of
-`smallrna_representations.py`: adding measurements there would rerun existing DE analyses.
+of its own. The reference geometry both read, where each mature lies in its hairpins and whether a hairpin is
+identifiable, is stored in the object's `mod['mirna'].var` (#704); each representation is also a filter and a sum per
+group of the object's columns ([below](#without-the-builders-filters-and-sums)).
 
 ## The universe
 
@@ -126,24 +127,24 @@ base upstream; `iso_3p` is the end of the read's templated part against the matu
 not move it. The window's largest offset is read from `uns['placement_window']`.
 
 - **`processing_5p(mdata, layer='templated_tails')`**: the rows by `iso_5p`. Annotations: `offset`; `possible`, whether
-  the reference geometry allows that start on one of the mature's hairpins (`placements()`: the window around the
-  mature's first copy, as `mirgff3.place()` anchors it, on the hairpins the feature names and their sequences in
-  `mod['mirna'].uns['hairpins']`). False is certain: no placed read can have the offset. True means the read fits the
-  hairpin; in a repetitive sequence `place()` can still rank smaller offsets first for it;
+  the reference geometry allows that start on one of the mature's hairpins (`mature_placements()`: `iso_5p` ≥
+  −`var['hairpin_offsets']`, the mature's first copy, where `mirgff3.place()` anchors it, within the window). False is
+  certain: no placed read can have the offset. True means the read fits the hairpin; in a repetitive sequence
+  `place()` can still rank smaller offsets first for it;
   `in_universe`, whether the layer's rule counts such a read at all (`mirgff3.in_layer`; under `canonical` only offset
-  0); `seed`, read positions 2–8 at that start, taken from the hairpins (7 nt, as targeting tools define the seed; the
+  0); `seed`, read positions 2–8 at that start, taken from the hairpins' sequences in `uns['hairpins']` (7 nt, as targeting tools define the seed; the
   contract's `iso_snv_region` calls positions 2–7 `seed`). Several seeds, comma-separated, where the mature's hairpins
   differ upstream of it; empty where the offset is not possible. Without substitutions in the placed rules, the seed
   is fixed by the mature and the 5' offset where the offset has one seed, and there this composition is also the
   within-miRNA seed usage. Where it lists several (offsets −2 and −3 of a mature whose hairpins differ upstream), the
   component counts the reads of all of them together: endpoint usage with candidate seeds, not seed usage.
-- **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset`, `possible` and
-  `in_universe`.
+- **`processing_3p(mdata, layer='templated_tails')`**: the rows by `iso_3p`, with `offset`, `possible` (`iso_3p` ≤
+  `var['hairpin_after']` on one of the mature's hairpins) and `in_universe`.
 - **`processing_joint(mdata, layer='templated_tails')`**: the rows by (`iso_5p`, `iso_3p`), the products observed in
   the project, with both offsets as annotations. Summed over 3' offsets it is `processing_5p`, over 5' offsets
   `processing_3p` (the tests check both). It separates a mature's most frequent product from the most frequent 5' and
   3' ends chosen apart, which need not belong to one product. A product without rows has no component: it is zero in
-  every sample. Whether it is possible needs both ends on one hairpin (`placements()` lists such pairs); it does not
+  every sample. Whether it is possible needs both ends on one hairpin (`mature_placements()` lists such pairs); it does not
   follow from the two offsets' `possible` where a mature lies on several hairpins, as one can allow the 5' offset and
   another the 3' offset.
 - **`tailing(mdata, layer='templated_tails')`**: the rows by their non-templated 3' bases (`iso_add3p_nt`): `none`; `A`
@@ -180,11 +181,13 @@ part of precision: `form_usage`'s `beyond_limits` and `substituted` against the 
 These measure a precursor (a hairpin of `mod['mirna'].uns['hairpins']`) rather than a mature: they need the hairpins'
 genome loci (`uns['mirna_loci']`, an object from miRBase) and stop on an object without them.
 
-- **`hairpin_identity(var, hairpins, loci, max_offset)`**: whether the object ties a hairpin's reads to one locus, a
-  row per hairpin with `loci`, `matures`, `shares_with`, `identifiable` and `reason`. A hairpin is identifiable when it
+- **`hairpin_identity(mdata)`**: whether the object ties a hairpin's reads to one locus, a row per hairpin with `loci`,
+  `matures`, `shares_with`, `identifiable` and `reason`, from the matures' `var['shares_with']` and `uns['mirna_loci']`;
+  each mature's `var['identity']` is that of its hairpins (#704). A hairpin is identifiable when it
   has one genome locus and no mature's core lies in it and in another hairpin. The core is the mature without its first
   and last `max_offset` bases; every placed templated read of the mature holds it, so a read of that mature could come
-  from any hairpin that holds the core, whichever hairpin the route names. This covers a mature listed on several
+  from any hairpin that holds the core, whichever hairpin the route names; the object's writer searches the hairpins
+  for the cores once (`smallrna_mudata.core_holders()`), into `var['shares_with']`. This covers a mature listed on several
   hairpins, identical hairpins at several loci, and a paralog that holds a mature's core but not the whole mature
   (`mmu-let-7f-2` in miRBase 23.1, #701). Reasons: `no locus`, `several loci`, `shares a mature core`.
   Identifiable is relative to the reference the object represents, its hairpins and their annotated loci: a hairpin
@@ -233,6 +236,129 @@ these measurements.
 | No reads | the parent's total is 0 in that sample: every component is 0 and the composition is undefined. In `duplex_offsets`: an arm `total` of 0, an empty `product`, NaN offsets |
 | Low depth | the parent's total (and in `duplex_offsets` each arm's `total` and the product's `count`) stands beside every component; nothing is cut at a threshold |
 | Observed zero | `possible` and `in_universe` True (where annotated), the parent's total above 0, the component 0 |
+
+## Without the builders: filters and sums
+
+Every count rule is a filter on `mod['isomir'].var`, and every composition is that filter plus a sum per group; the
+reference geometry the builders use is in `mod['mirna'].var` (#704, [contract](anndata-contract.md)). So a
+representation can be computed from the object in a few lines, in Python or R, without these modules. The builders
+remain the tested implementation, with the checks above. The code below is tested against them:
+`test_smallrna_representations.py` runs the Python, `test_smallrna_mudata_r.py` the R in the `r-analysis` image.
+
+| Representation | Rows (the universe) | Summed per |
+| --- | --- | --- |
+| `isomir_usage` | the rule's | `mirna` and row |
+| `canonical_usage` | the rule's | `mirna`, and whether `canonical` counts the row |
+| `processing_5p`, `processing_3p` | the rule's | `mirna` and `iso_5p` (`iso_3p`) |
+| `processing_joint` | the rule's | `mirna`, `iso_5p` and `iso_3p` |
+| `tailing` | the rule's | `mirna` and the tail category of `iso_add3p_nt` (above) |
+| `form_usage` | every row | `mirna` and form (above) |
+| `arm_usage` | the matures' counts in `mod['mirna'].layers[<rule>]`, those with `identity` `identifiable` and `counted_in` `all` | `hairpins` and `arm` |
+
+The parents' totals are `mod['mirna'].layers[<rule>]`. A sum per group gives the groups observed; the fixed categories
+with their zeros, `possible` and `in_universe` come from the definitions above. The window is the object's
+`uns['placement_window']['max_offset']`, at the file's root.
+
+In Python with `mudata`, `path` the object:
+
+```python
+import h5py
+import mudata
+import numpy as np
+import pandas as pd
+import scipy.sparse as sp
+
+isomir = mudata.read_h5ad(path, 'isomir')  # samples by isomiR rows; var: each row's miRNA and variant fields
+mirna = mudata.read_h5ad(path, 'mirna')    # samples by miRNA features; layers: their counts under each rule
+v = isomir.var
+placed = v['placement'] == 'placed'
+rules = {'canonical': placed & (v['iso_5p'] == 0) & (v['iso_3p'] == 0) & (v['iso_add3p'] == 0) & (v['iso_snv'] == 0),
+         'templated': placed & (v['iso_add3p'] == 0) & (v['iso_snv'] == 0),
+         'templated_tails': placed & (v['iso_snv'] == 0),
+         'all_forms': pd.Series(True, index=v.index)}
+
+
+def group_sum(rule, *keys):
+    """The counts of the rule's rows summed per group of `keys` (columns of isomir.var): samples by groups."""
+    rows = rules[rule].to_numpy()
+    codes, groups = pd.MultiIndex.from_frame(v.loc[rows, list(keys)].astype(str)).factorize()
+    member = sp.csr_matrix((np.ones(len(codes)), (np.arange(len(codes)), codes)), shape=(len(codes), len(groups)))
+    return pd.DataFrame((sp.csr_matrix(isomir.X)[:, rows] @ member).toarray(), index=isomir.obs_names, columns=groups)
+
+
+by_5p = group_sum('templated_tails', 'mirna', 'iso_5p')  # processing_5p: the 5' offsets observed, per miRNA
+totals = pd.DataFrame(mirna.layers['templated_tails'], index=mirna.obs_names, columns=mirna.var_names)  # the parents
+
+# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after, both within the recorded window, for
+# a read with templated bases; an end not given can be any
+window = int(h5py.File(path, 'r')['uns/placement_window/max_offset'][()])
+matures = mirna.var[mirna.var['kind'] == 'mature'].astype(str)
+lengths = matures['sequence'].str.len()
+anchors = {name: [(int(a), int(b)) for a, b in zip(offsets.split(','), after.split(','))]
+           for name, offsets, after in zip(matures.index, matures['hairpin_offsets'], matures['hairpin_after'])}
+
+
+def possible(name, iso_5p=None, iso_3p=None):
+    offsets = range(-window, window + 1)
+    return any(lengths[name] + e - s > 0 and s >= -a and e <= b for a, b in anchors[name]
+               for s in (offsets if iso_5p is None else [iso_5p] if abs(iso_5p) <= window else [])
+               for e in (offsets if iso_3p is None else [iso_3p] if abs(iso_3p) <= window else []))
+
+
+# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm; the
+# identity needs the genome loci, which an object from MirGeneDB does not have
+if (matures['identity'] == '').all():
+    raise ValueError("arm_usage needs the genome loci (mod['mirna'].uns['mirna_loci']), which this object does not have")
+counted = matures[(matures['identity'] == 'identifiable') & (matures['counted_in'] == 'all')]
+arms = totals[counted.index].T.groupby([counted['hairpins'], counted['arm']]).sum().T
+```
+
+In R with `read_h5mu_modality()` of [`common/scripts/read_h5mu.R`](../../common/scripts/read_h5mu.R) sourced, `path`
+the object:
+
+```r
+isomir <- read_h5mu_modality(path, 'isomir')  # samples by isomiR rows; var: each row's miRNA and variant fields
+mirna <- read_h5mu_modality(path, 'mirna')    # samples by miRNA features; layers: their counts under each rule
+v <- isomir$var
+placed <- v$placement == 'placed'
+rules <- list(canonical = placed & v$iso_5p %in% 0 & v$iso_3p %in% 0 & v$iso_add3p %in% 0 & v$iso_snv %in% 0,
+              templated = placed & v$iso_add3p %in% 0 & v$iso_snv %in% 0,
+              templated_tails = placed & v$iso_snv %in% 0,
+              all_forms = rep(TRUE, nrow(v)))
+
+# the counts of the rule's rows summed per group of the columns `...` of isomir$var: samples by groups
+group_sum <- function(rule, ...) {
+  rows <- which(rules[[rule]])
+  group <- interaction(v[rows, c(...), drop = FALSE], sep = '|', drop = TRUE, lex.order = TRUE)
+  as.matrix(isomir$X[, rows, drop = FALSE] %*% Matrix::t(Matrix::fac2sparse(group)))
+}
+
+by_5p <- group_sum('templated_tails', 'mirna', 'iso_5p')  # processing_5p: the 5' offsets observed, per miRNA
+totals <- mirna$layers[['templated_tails']]  # the parents
+dimnames(totals) <- list(mirna$obs_names, mirna$var_names)
+
+# possible: on one hairpin of the mature, iso_5p >= -offset and iso_3p <= after, both within the recorded window, for
+# a read with templated bases; an end not given can be any
+window <- as.integer(rhdf5::h5read(path, '/uns/placement_window/max_offset'))
+mature <- mirna$var$kind == 'mature'
+matures <- mirna$var[mature, ]
+as_lists <- function(x) setNames(lapply(strsplit(as.character(x), ','), as.integer), mirna$var_names[mature])
+offsets <- as_lists(matures$hairpin_offsets)
+after <- as_lists(matures$hairpin_after)
+lengths <- setNames(nchar(as.character(matures$sequence)), mirna$var_names[mature])
+possible <- function(name, iso_5p = NULL, iso_3p = NULL) {
+  ends <- function(x) if (is.null(x)) -window:window else x[abs(x) <= window]
+  pairs <- expand.grid(s = ends(iso_5p), e = ends(iso_3p))
+  pairs <- pairs[lengths[[name]] + pairs$e - pairs$s > 0, ]
+  any(outer(pairs$s, -offsets[[name]], '>=') & outer(pairs$e, after[[name]], '<='))
+}
+
+# arm_usage: the counted matures of identifiable hairpins (each on that hairpin only), summed by hairpin and arm; the
+# identity needs the genome loci, which an object from MirGeneDB does not have
+if (all(matures$identity == '')) stop("arm_usage needs the genome loci (mod['mirna'].uns['mirna_loci']), which this object does not have")
+counted <- matures$identity == 'identifiable' & matures$counted_in == 'all'
+arms <- t(rowsum(t(totals[, mirna$var_names[mature][counted], drop = FALSE]), paste(matures$hairpins, matures$arm, sep = '|')[counted]))
+```
 
 ## The result
 
