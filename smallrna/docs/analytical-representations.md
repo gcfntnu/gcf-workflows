@@ -173,8 +173,8 @@ tail categories describe observed bases, not which enzyme or error made them.
 **Precision is conditional on eligibility.** Endpoint and tail measurements on `templated_tails` describe the reads
 the placement window accepts, without substitutions. The reads outside it are a complementary measurement, not a
 part of precision: `form_usage`'s `beyond_limits` and `substituted` against the parent's `all_forms` count. Under
-`all_forms` a read outside the window has no offsets, and the hairpin coordinates of such rows are not reliable yet
-(#700); no representation here reads them.
+`all_forms` a read outside the window has no offsets; its hairpin coordinates are where it lies, clipped to the
+hairpin where it runs past it (#700, [contract](anndata-contract.md)), and `isomir_usage` carries them as they are.
 
 ### Precursors (#695)
 

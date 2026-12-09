@@ -1063,6 +1063,46 @@ def hairpin_errors(mirna, isomir, database):
         if wrong:
             errors.append("isomir: placed reads whose templated part is not their hairpin's sequence in mirna.uns['hairpins'] "
                           "at their span: {}".format(wrong[:5]))
+    errors += span_errors(isomir.var, sequence)
+    return errors
+
+
+def span_errors(var, sequence):
+    """An isomiR's `start` and `end` (#700): within its hairpin (`sequence`, {hairpin: DNA}), but for a placed read's
+    non-templated 3' bases, which can run past the hairpin's last base; a placed read's span is the whole read, its
+    added bases included; a read without placement spans at most the read, and less only where it runs past its hairpin,
+    clipped to its bases on it (mirgff3.locate()): then they match the hairpin's first or last bases exactly, or the
+    read spans the whole hairpin."""
+    try:
+        start, end = var['start'].astype('int64').to_numpy(), var['end'].astype('int64').to_numpy()
+    except (TypeError, ValueError):
+        return []  # reported by the type checks
+    names, reads = var['hairpin'].astype(str).to_numpy(), var['read'].astype(str).to_numpy()
+    placed = (var['placement'].astype(str) == mirgff3.PLACED).to_numpy()
+    added = var['iso_add3p'].fillna(0).astype('int64').to_numpy() if 'iso_add3p' in var.columns else np.zeros(len(var), dtype='int64')
+    outside, partial, clipped = [], [], []
+    for i, (h, read) in enumerate(zip(names, reads)):
+        if h not in sequence:
+            continue  # reported by hairpin_errors()
+        hairpin, on = sequence[h], end[i] - start[i] + 1
+        if start[i] < 1 or end[i] - (added[i] if placed[i] else 0) > len(hairpin) or on < 1 or on > len(read):
+            outside.append(var.index[i])
+        elif placed[i] and on != len(read):
+            partial.append(var.index[i])
+        elif on < len(read) and not (
+                (start[i] == 1 and end[i] == len(hairpin)) or
+                (start[i] == 1 and read[-on:] == hairpin[:on]) or
+                (end[i] == len(hairpin) and read[:on] == hairpin[start[i] - 1:])):
+            clipped.append(var.index[i])
+    errors = []
+    if outside:
+        errors.append("isomir: rows whose start and end are not within their hairpin (a placed read's added bases aside), or span "
+                      "more than the read: {}".format(outside[:5]))
+    if partial:
+        errors.append("isomir: placed rows whose start and end do not span the whole read: {}".format(partial[:5]))
+    if clipped:
+        errors.append("isomir: rows clipped to part of the read that neither match their hairpin's first or last bases "
+                      "nor span the whole hairpin: {}".format(clipped[:5]))
     return errors
 
 

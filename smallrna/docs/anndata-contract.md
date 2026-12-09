@@ -260,7 +260,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | --- | --- | --- |
   | `read` | str | the read sequence (DNA), with its non-templated bases |
   | `mirna` | str | the parent: a `var_name` of `mod['mirna']` |
-  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it (for a read without placement: its best ungapped position) |
+  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it, its non-templated 3' bases included (they can run past the hairpin's last base). A read without placement: its exact or best ungapped position; one that runs past the hairpin (biocore counts a read that overlaps an arm) spans only its bases on the hairpin, so `end` − `start` + 1 is less than the read's length: at `start` 1 its first bases lie before the hairpin, at the hairpin's last base its last ones after it, and a read longer than the hairpin spans all of it; the mirGFF3's `Cigar` soft-clips them (#700) |
   | `placement` | str | `placed`; `beyond_limits` (outside the window); `no_mature` (counted on an `arm` feature) |
   | `iso_5p` | int | read start against the mature start: -1 one base upstream, +1 one downstream |
   | `iso_3p` | int | end of the templated part against the mature end: +1 one templated base longer, -1 shorter |
@@ -310,7 +310,10 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | `placement`, `weight` (this workflow's attributes) | the same columns; `route_name` and `route_hits` (the route's own names and hits for the read) stay in the file |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
-file, and missing variant fields in the object.
+file, and missing variant fields in the object. A read without placement that runs past its hairpin has start/end of
+its bases on the hairpin and a soft-clipped `Cigar` (`12M10S`: its last 10 bases lie after the hairpin's last base;
+`mirgff3.locate()`, #700). It is taken to run past an end when at least 12 of its first or last bases are the
+hairpin's last or first bases exactly and it matches the hairpin nowhere exactly.
 This file names reads by the route's features and hairpins, gives each line the read's share (`weight`) and writes no
 `UID`, so mirtop's database-dependent commands find none of its lines. For mirtop and isomiRs, a copy is made from it
 (`quant/unitas/unitas.mirtop.gff`, delivered as `exprs/isomirs.mirtop.gff`; a miRBase dump only;
@@ -459,7 +462,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 9, `hits`
-  and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
+  and `weight`, the `uns` keys, placed rows inside the placement window, every row's start and end within its hairpin
+  and over its read (section 3), the hairpin table against the features and
   the placed isomiRs, the loci table against the features and hairpins, the matures' reference geometry against both
   (the anchors recomputed, `identity` from the loci and `shares_with`; which hairpins hold a core is the writer's
   search, checked by the tests), the low-complexity flag and reads against the

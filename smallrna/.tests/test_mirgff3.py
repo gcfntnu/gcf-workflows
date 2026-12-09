@@ -186,11 +186,42 @@ def test_a_read_longer_than_every_hairpin_spans_the_one_it_holds_best():
     # biocore counts a read that only overlaps an arm (#628): one longer than the hairpin is beyond the window
     read = 'AC' + HAIRPIN[:40] + other(HAIRPIN[40]) + HAIRPIN[41:] + 'GT'
     worse = HAIRPIN[:30] + ''.join(other(b) for b in HAIRPIN[30:50]) + HAIRPIN[50:]
-    assert mirgff3.locate(read, {'hp': HAIRPIN, 'hq': worse}) == ('hp', 1, 90)
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'hq': worse}) == ('hp', 1, 90, '2S90M2S')
     # a hairpin the read fits comes first, as before
-    assert mirgff3.locate(read, {'hp': HAIRPIN, 'long': 'TTTT' + HAIRPIN + 'TTTT'}) == ('long', 3, 96)
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'long': 'TTTT' + HAIRPIN + 'TTTT'}) == ('long', 3, 96, '')
     row, = mirgff3.isomir_rows([(read, 'm5', [2], 'm5', 1)], features(), {'hp': HAIRPIN})
-    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['variant']) == (mirgff3.BEYOND, 'hp', 1, 90, 'NA')
+    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['variant'], row['cigar']) == \
+        (mirgff3.BEYOND, 'hp', 1, 90, 'NA', '2S90M2S')
+
+
+def flank(n, avoid):
+    """`n` bases that, before or after `avoid`, make a read that matches no hairpin position exactly."""
+    rng = random.Random(700 + n)
+    while True:
+        bases = ''.join(rng.choice('ACGT') for _ in range(n))
+        if bases + avoid not in HAIRPIN and avoid + bases not in HAIRPIN:
+            return bases
+
+
+def test_a_read_that_runs_past_its_hairpin_is_clipped_to_its_bases_on_it():
+    """#700: biocore counts a read on an arm it overlaps, so a read can run from the arm past the hairpin's end into
+    the genome's flank. Its start and end are its bases on the hairpin, and its Cigar soft-clips the others; at either
+    end, from MIN_OVERLAP bases on. A read that matches the hairpin exactly somewhere lies there."""
+    after = HAIRPIN[-12:] + flank(10, HAIRPIN[-12:])  # 12 nt of the 3p arm's end, then 10 of the flank
+    assert mirgff3.locate(after, {'hp': HAIRPIN}) == ('hp', 79, 90, '12M10S')
+    before = flank(10, HAIRPIN[:14]) + HAIRPIN[:14]
+    assert mirgff3.locate(before, {'hp': HAIRPIN}) == ('hp', 1, 14, '10S14M')
+    short = HAIRPIN[-11:] + flank(11, HAIRPIN[-11:])  # 11 nt: too few to say, so the best ungapped position
+    hairpin, start, end, cigar = mirgff3.locate(short, {'hp': HAIRPIN})
+    assert cigar == '' and end - start + 1 == len(short)
+    inside = HAIRPIN[60:82]  # its last 12 nt would also fit the end of another hairpin
+    assert mirgff3.locate(inside, {'hp': HAIRPIN, 'hq': flank(30, '') + HAIRPIN[70:82]}) == ('hp', 61, 82, '')
+    # the longest overlap, whichever hairpin it is on
+    longer = HAIRPIN[-16:] + flank(6, HAIRPIN[-16:])  # 16 nt end 'hp'; 13 of them end 'aa', which comes first by name
+    assert mirgff3.locate(longer, {'aa': flank(40, '') + longer[:13], 'hp': HAIRPIN}) == ('hp', 75, 90, '16M6S')
+    # through isomir_rows and the file: beyond the window, the clip in the Cigar
+    row, = mirgff3.isomir_rows([(after, 'm3', [3], 'm3', 1)], features(), {'hp': HAIRPIN})
+    assert (row['placement'], row['start'], row['end'], row['cigar'], row['variant']) == (mirgff3.BEYOND, 79, 90, '12M10S', 'NA')
 
 
 def test_isomir_rows_reject_a_read_given_two_hit_counts():
@@ -220,6 +251,7 @@ def test_mirgff3_round_trip(tmp_path):
     reads = [mature('5p'), substitute(window('5p', -1, 2), 9) + tail('5p', 2, 1), window('5p', -5, 0), mature('3p') + tail('3p', 0, 2)]
     counted = [(r, 'm5' if i < 3 else 'm3', [i + 1, 0.25 * i], 'name {};x'.format(i), i + 1) for i, r in enumerate(reads)]
     counted.append((window('3p', 1, 0), 'hp-arm', [0, 7], 'hp-arm', 1))
+    counted.append((HAIRPIN[-12:] + flank(10, HAIRPIN[-12:]), 'm3', [0, 2], 'past', 1))  # runs past the hairpin (#700)
     rows = mirgff3.isomir_rows(counted, features(), {'hp': HAIRPIN})
     path = tmp_path / 'route.gff'
     mirgff3.write(path, rows, ['S1', 'S 2'], 'mirbase', '22', ['unitas image:1'], ['REFERENCE: x'])
@@ -231,6 +263,8 @@ def test_mirgff3_round_trip(tmp_path):
     assert 'Variant=NA;Cigar=22M;Hits=1;Expression=1,0;Filter=PASS;placement=placed' in canonical[8]
     assert 'route_name=name%200%3Bx' in canonical[8] and 'UID=' not in canonical[8]
     assert any('Filter=PASS:ignore;placement=beyond_limits' in line for line in text)
+    past = next(line for line in text if 'route_name=past' in line).split('\t')
+    assert past[3:5] == ['79', '90'] and 'Variant=NA;Cigar=12M10S;' in past[8]
     header, samples, back = mirgff3.read(path)
     assert samples == ['S1', 'S 2'] and header['mirGFF3'] == '1.2' and header['REFERENCE'] == 'x'
     keys = ['read', 'mirna', 'hairpin', 'start', 'end', 'counts', 'hits', 'weight', 'placement', 'route_name', 'route_hits',
