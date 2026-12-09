@@ -75,6 +75,32 @@ run. The collector references these named outputs directly. Canonical UMAP figur
 depend on the finalized preprocessed AnnData and are collected only when
 preprocessing is enabled.
 
+### Whole-library Cell Ranger BAM
+
+Cell Ranger 11 partitions alignments between the sample BAM and `outs/unassigned_alignments.bam` even for a singleplex run.
+Reads lacking an assigned cell barcode can go to the unassigned BAM. The workflow merges both coordinate-sorted partitions
+into its existing `outs/possorted_genome_bam.bam` and writes a matching BAI or CSI index. The native BAMs stay available.
+[10x BAM outputs](https://www.10xgenomics.com/support/software/cell-ranger/latest/analysis/cr-outputs-bam)
+
+### Cell Ranger count metrics in BFQ reports
+
+BFQ delivers one wide `logs/<sample>.metrics_summary.csv` per GEX library. The native Cell Ranger 11 CSV remains in the count
+pipestance under `outs/per_sample_outs/<sample>/metrics_summary.csv`. The workflow selects the following GEX metrics from its rows
+for the existing MultiQC Cell Ranger Count module. A cached wide summary from Cell Ranger 10 is copied verbatim.
+
+| Native scope | Report columns |
+| --- | --- |
+| `Library`, `Physical library ID` | Number of Reads, Estimated Number of Cells (native `Cells`), Mean Reads per Cell, Valid Barcodes, Sequencing Saturation and whole-library mapping rates |
+| `Library`, `Fastq ID` | Q30 Bases in Barcode and Q30 Bases in RNA Read |
+| `Cells`, whole sample or a single genome | Median Genes per Cell, Median UMI Counts per Cell and Total Genes Detected |
+
+The report converts bare fractions to percentages and preserves values already marked with a percent sign.
+The single-library run must supply read and cell counts. Other unavailable metrics stay empty.
+On a mixed-genome run, separate per-genome medians and gene counts remain in the native CSV.
+The workflow uses the sample-wide measurement if one is present.
+[10x count metrics format](https://www.10xgenomics.com/support/software/cell-ranger/latest/analysis/cr-3p-outputs-metrics-count)
+and [10x metric definitions for the multi pipeline adopted by v11 count](https://github.com/10XGenomics/cellranger/tree/669395e208db7ce03354091e271d893074294d28/lib/rust/cr_websummary/src/multi).
+
 `python -m pytest -q singlecell/.tests/test_bfq_delivery.py` constructs synthetic
 reporting DAGs for all four methods with preprocessing enabled and disabled. It
 checks delivery dependencies without executing quantifiers or downloading inputs.

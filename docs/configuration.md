@@ -220,6 +220,7 @@ Any other key in an entry is merged into the configuration like these.
 ### `docker.config`
 
 A single `docker:` mapping from image key to image reference (tag or digest).
+When adding or updating a `gcfntnu` image, select its published version tag, for example `gcfntnu/cellranger:11.0.0`.
 
 | Reader | How |
 | --- | --- |
