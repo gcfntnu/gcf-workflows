@@ -16,7 +16,7 @@ jobs:
       with:
         python-version: '3.11'
     - name: Install focused regression dependencies
-      run: python -m pip install 'snakemake==9.7.1' pandas -r .tests/requirements-config.txt
+      run: python -m pip install 'snakemake==9.7.1' pandas peppy -r .tests/requirements-config.txt
     - name: Check Bracken database paths and producer dependencies
       run: python -m unittest discover -s metagenome/.tests -p 'test_*.py' -v
     - name: Check reference root resolution
