@@ -63,6 +63,8 @@ logs/krona_all_samples_kraken.html
 logs/<sample>/<sample>.fastp.html, .fastp.json, _fastqc.html, _fastqc.zip, .kraken.kreport, .kraken.out
 ```
 
+The Cell Ranger MultiQC report shows General Statistics, UMAP, fastp, FastQC, Cell Ranger Count, Kraken and Software Versions in that order when their data are present.
+
 BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([README outputs](../README.md#outputs)).
 
 ## Key configuration
@@ -74,6 +76,7 @@ BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([READ
 | `quant.aggregate`, `quant.cellbender`, `quant.doublet_detection`, `quant.demultiplex` | See file | `singlecell.config`; [rules/quant/multiplex.config](rules/quant/multiplex.config) when demultiplexing |
 | `preprocessing.*`, `celltype_annotation.*`, `qc.*`, `pseudobulk.*` | See file | `singlecell.config` |
 | `db.reference_db` | Per kit | Kit entry, releases in [main.config](../main.config) |
+| `db.10xgenomics.release` | `2024-A` | Project configuration ([10x bundles and release selection](../gcfdb/README.md#10x-gene-expression-reference-bundles)) |
 | `ref_dir` | Unset uses the configured provider | Top-level project configuration ([augmented reference example](../gcfdb/README.md#project-reference-for-cell-ranger)) |
 | `docker.*` | Pinned images, for example `splitpipe_immune` | [docker.config](../docker.config) |
 

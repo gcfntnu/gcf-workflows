@@ -34,10 +34,29 @@ Cell Ranger's `mkref` takes this FASTA as `--fasta` and this GTF as `--genes`.
 The subsequent `count` takes `refs/panel-v1/cellranger` as `--transcriptome`.
 The workflow also uses the selected annotation to build `anno/genes.tsv` for the report.
 
-If `ref_dir` is absent, empty or null, the standard 10x kit uses the configured vendor bundle for a supported organism.
-Omit `db.10xgenomics.release` to inherit the default. A supported organism requires a nonempty effective release.
-For an organism with a matching Ensembl reference and no supported bundle, the workflow uses that Ensembl FASTA and GTF for the build and reporting.
-For example, Ensembl release 116 supplies assembly `Ssal_v3.1` for `salmo_salar`.
+### 10x gene-expression reference bundles
+
+When `ref_dir` is absent, empty or null, standard 10x kits select a vendor bundle by organism and release.
+Projects that omit the release inherit `2024-A`. To reproduce an analysis that used `2020-A`, pin the earlier release in the project’s `config.yaml`.
+
+```yaml
+db:
+  10xgenomics:
+    release: '2020-A'
+```
+
+| Project organism | `2020-A` | `2024-A` |
+| --- | --- | --- |
+| `homo_sapiens` | GRCh38, GENCODE v32 | GRCh38, GENCODE v44 |
+| `mus_musculus` | GRCm38 (mm10), GENCODE vM23 | GRCm39, GENCODE vM33 |
+| `homo_sapiens__mus_musculus` | GRCh38 + GRCm38 | GRCh38 + GRCm39 |
+
+The combined bundle uses the human and mouse annotations from its release. Each release has its own directory under
+`EXT_DIR/10xgenomics/release-<release>/<organism>/<assembly>/`. Human gene counts can change even though both releases use GRCh38.
+See the [10x reference release notes](https://www.10xgenomics.com/support/software/cell-ranger/latest/release-notes/cr-reference-release-notes).
+
+For organisms outside this table, a matching Ensembl reference supplies the FASTA and GTF for the build and reporting.
+With Ensembl release 116, `salmo_salar` uses `Ssal_v3.1` and `rattus_norvegicus` uses `GRCr8`.
 
 ### Download dates in logs
 
