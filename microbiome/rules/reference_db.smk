@@ -2,8 +2,8 @@
 
 if 'REF_DIR' in locals() and REF_DIR is not None:
     pass
-elif config.get('ref_dir') or environ.get('GCF_REFDIR'):
-    REF_DIR = config.get('ref_dir') or environ.get('GCF_REFDIR')
+elif config.get('ref_dir'):
+    REF_DIR = config['ref_dir']
 elif 'reference_db' in config['db']:
     ref = config['db']['reference_db']
     if ref == 'silva':

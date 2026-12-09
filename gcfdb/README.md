@@ -14,6 +14,31 @@ private fixtures, provenance and storage locations belong in the operator's
 private configuration/runbook. Changing a test override does not change the
 suite's scientific defaults.
 
+### Project reference for Cell Ranger
+
+For a genome augmented with a reporter contig, set the top-level path in the project's `config.yaml`.
+
+```yaml
+ref_dir: refs/panel-v1
+```
+
+Relative paths start at the Snakemake working directory. The directory can have any name.
+Prepare both files before starting the workflow.
+
+| File | Contents |
+| --- | --- |
+| `refs/panel-v1/fasta/genome.fa` | The genome FASTA with the reporter contig added |
+| `refs/panel-v1/anno/genes.gtf` | Matching annotation, including gene and exon records for the reporter on that contig |
+
+Cell Ranger's `mkref` takes this FASTA as `--fasta` and this GTF as `--genes`.
+The subsequent `count` takes `refs/panel-v1/cellranger` as `--transcriptome`.
+The workflow also uses the selected annotation to build `anno/genes.tsv` for the report.
+
+If `ref_dir` is absent, empty or null, the standard 10x kit uses the configured vendor bundle for a supported organism.
+Omit `db.10xgenomics.release` to inherit the default. A supported organism requires a nonempty effective release.
+For an organism with a matching Ensembl reference and no supported bundle, the workflow uses that Ensembl FASTA and GTF for the build and reporting.
+For example, Ensembl release 116 supplies assembly `Ssal_v3.1` for `salmo_salar`.
+
 ### Download dates in logs
 
 Reference rules write their source and download date to the rule's log (e.g.

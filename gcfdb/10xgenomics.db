@@ -5,18 +5,12 @@ support.10xgenomics.com/single-cell-gene-expression/software/downloads
 
 """
 
-_ASSEMBLY = {'homo_sapiens': 'GRCh38',
-             'mus_musculus': 'GRCm38',
-             'homo_sapiens__mus_musculus': 'GRCh38_GRCm38'}
+DB_CONF = config['db']['10xgenomics']
+TX_RELEASE = DB_CONF.get('release')
+if not isinstance(TX_RELEASE, str) or not TX_RELEASE.strip():
+    raise ValueError(f"{ORG}: 10xgenomics requires a nonempty db.10xgenomics.release")
 
-# config
-ORG = config['organism']
-if ORG not in ['homo_sapiens', 'mus_musculus', 'homo_sapiens__mus_musculus']:
-    logger.warning('No 10x prebuild for org: {}'.format(ORG))
-
-DB_CONF = config['db'].get('10xgenomics', {})
-TX_RELEASE = DB_CONF.get('release', '2020-A')
-TX_ASSEMBLY = config['db']['assembly'] = DB_CONF['assembly'] = _ASSEMBLY.get(ORG, '')
+TX_ASSEMBLY = config['db']['assembly'] = DB_CONF['assembly'] = TENX_ASSEMBLIES[ORG]
 
 def get_10x_url(wildcards):
     base = 'https://cf.10xgenomics.com/supp/cell-exp'
@@ -57,7 +51,7 @@ rule txgenomics_org_prebuild:
         gtf = join(EXT_DIR, '10xgenomics', 'release-{release}', '{organism}', '{assembly}', 'logs', 'gtf.log')
     shell:
         """
-        curl {params.proxy} {params.url} | tar xvz --strip-components=1 -C {params.out}
+        curl -fL {params.proxy} {params.url} | tar xvz --strip-components=1 -C {params.out}
         python {params.script:q} {params.out:q}/genes {output.gtf:q}
         echo "10xGenomics Genome,release-{wildcards.release},{params.url},`date -I`" > {log.genome}
         echo "10xGenomics GTF ,release-{wildcards.release},{params.url},`date -I`" > {log.gtf}
