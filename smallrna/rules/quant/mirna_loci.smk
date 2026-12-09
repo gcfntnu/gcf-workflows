@@ -10,9 +10,9 @@ import shlex
 MIRNA_LOCI = join(QUANT_INTERIM, '{route}', 'mirna_loci.tsv')
 MIRNA_LOCI_GTF = join(REF_DIR, 'anno', 'genes.gtf')
 # The genome and the gene annotation the object records with the table: the Ensembl release when the workflow chose that
-# release's reference folder itself, else the GTF's path. A folder named by ref_dir or GCF_REFDIR (gcfdb/reference_db.db)
-# can hold another release's GTF, also at that release's path (#642 review).
-MIRNA_LOCI_ENSEMBL = (not (config.get('ref_dir') or os.environ.get('GCF_REFDIR')) and
+# release's reference folder itself, else the GTF's path. An explicit ref_dir can hold another release's GTF
+# even at the configured release's path.
+MIRNA_LOCI_ENSEMBL = (not config.get('ref_dir') and
                       os.path.normpath(REF_DIR) == os.path.normpath(join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY)))
 MIRNA_LOCI_GENOME = (ENS_ASSEMBLY, 'Ensembl {}'.format(ENS_RELEASE) if MIRNA_LOCI_ENSEMBL else MIRNA_LOCI_GTF)
 

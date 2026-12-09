@@ -47,9 +47,14 @@ logs/<sample>/<sample>.fastp.html, .fastp.json, _R1_fastqc.html, _R1_fastqc.zip,
 | `db.langmead.release`, `db.langmead.assembly` | Full `k2_pluspf`, release in `main.config` | [main.config](../main.config); see [gcfdb/README.md](../gcfdb/README.md#langmead-prebuilt-kraken-databases) |
 | `db.ncbi_16s.*` | Release in `main.config` | `main.config` |
 | `db.primers` | Not set; QIAseq region primers enable Cutadapt | Kit entry |
-| `ref_dir` / `GCF_REFDIR` | Not set; custom reference directory | Project / environment ([#240](https://github.com/gcfntnu/gcf-workflows/issues/240)) |
+| `ref_dir` | Omitted, empty or null uses the configured provider | Top-level project setting |
 
 [metagenome.config](metagenome.config) is empty. Precedence is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
+
+For a prepared classification database, set e.g. `ref_dir: refs/panel-v1` in the project configuration.
+Kraken2 reads `hash.k2d`, `opts.k2d` and `taxo.k2d` in that directory. Bracken uses the same directory and requires
+the distribution for the supported read length nearest to the first read's length (e.g. `database150mers.kmer_distrib` for 151 bases).
+The configured provider and assembly still determine the supported lengths and output layout.
 
 ## Tests
 

@@ -221,6 +221,7 @@ Reference getters in [gcfdb/](gcfdb/) download and build databases, genomes and 
 Getters and rules must not hardcode another root. `gcfdb/.tests/test_reference_roots.py` checks this.
 Releases and assemblies are selected in `main.config` and the project configuration.
 [gcfdb/README.md](gcfdb/README.md) describes resource identity and how to override reduced test resources.
+A project can select a prepared reference with the top-level `ref_dir` setting. See the [augmented-genome example](gcfdb/README.md#project-reference-for-cell-ranger).
 
 ## Branches, versions and production
 

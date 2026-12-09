@@ -52,13 +52,13 @@ def get_ensembl_divisions():
 ###
 
 ENS_RELEASE = config['db']['ensembl'].get('release')
-if ENS_RELEASE is None:
+if ENS_RELEASE is None and not config.get('ref_dir'):
     ENS_RELEASE = config['db']['ensembl']['release'] = get_ensembl_release()
 ENSG_RELEASE = config['db']['ensemblgenomes'].get('release')
-if ENSG_RELEASE is None:
+if ENSG_RELEASE is None and not config.get('ref_dir'):
     ENSG_RELEASE = config['db']['ensemblgenomes']['release'] = get_ensemblgenomes_release(release=ENS_RELEASE)
 DIVISIONS = config['db']['ensembl'].get('all_divisions')
-if DIVISIONS is None:
+if DIVISIONS is None and not config.get('ref_dir'):
     DIVISIONS = config['db']['ensembl']['all_divisions'] = get_ensembl_divisions()
 elif isinstance(DIVISIONS, str):
     DIVISIONS = DIVISIONS.split(',')
@@ -92,7 +92,7 @@ rule ensembl_filter:
         
 rule ensembl_build_lookuptable:
     input:
-        expand(rules.ensembl_filter.output, release=ENS_RELEASE, division=DIVISIONS)
+        expand(rules.ensembl_filter.output, release=ENS_RELEASE, division=DIVISIONS or [])
     output:
         src_gcf('tables/ensembl-{}.gz'.format(ENS_RELEASE))
     shell:

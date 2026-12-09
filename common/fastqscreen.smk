@@ -25,9 +25,7 @@ def fastq_screen_indexes(*args, **kw):
    org = config.get('organism')
    if org not in ['homo_sapiens', 'N/A', 'n/a']:
       if config['db'].get('reference_db') in ['ensembl', '10xgenomics']:
-         release = config['db']['ensembl']['release']
-         assembly = config['db']['ensembl']['assembly']
-         index = join(EXT_DIR, 'ensembl', 'release-{}'.format(release), org, assembly, 'index', 'genome', 'bowtie2', 'genome.1.bt2')
+         index = join(ENS_REF_DIR, 'index', 'genome', 'bowtie2', 'genome.1.bt2')
          INDEXES[org] = index
       elif config['db'].get('reference_db') == 'custom_reference':
          assembly = config['db']['custom_reference'].get('assembly', '')

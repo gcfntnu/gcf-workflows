@@ -58,7 +58,7 @@ def init_ensembl(els):
         return config
 
     for k in ['assembly', 'division']:
-        if els.get(k) is not None:
+        if els.get(k) is not None and not (config.get('ref_dir') and config['db']['ensembl'].get(k)):
             config['db']['ensembl'][k] = els[k]
 
     return config
@@ -72,7 +72,7 @@ config = init_ensembl(ensembl_lookup(ENS_LOOKUP))
 ENS_DIVISION = config['db']['ensembl'].get('division', '')
 ENS_ASSEMBLY = config['db']['ensembl'].get('assembly', '')
 
-if not ENS_ASSEMBLY and os.path.exists(ENS_LOOKUP):
+if not config.get('ref_dir') and not ENS_ASSEMBLY and os.path.exists(ENS_LOOKUP):
     # lookup exists, but organism was not found
     ref = config['db'].get('reference_db')
     if ref is None:
@@ -89,42 +89,52 @@ if not ENS_ASSEMBLY and os.path.exists(ENS_LOOKUP):
         config['db']['reference_db'] = 'custom_reference'
 
 
-if ENS_DIVISION == 'vertebrates':
-    URL = 'ftp.ensembl.org/pub/release-{}/{{}}/{{}}'.format(ENS_RELEASE)
+HUMAN_URL = 'ftp.ensembl.org/pub/release-{}/{{}}/{{}}'.format(ENS_RELEASE)
+if not ENS_DIVISION or ENS_DIVISION == 'vertebrates':
+    ENS_ARCHIVE_RELEASE = ENS_RELEASE
+    URL = HUMAN_URL
 else:
-    ENSG_RELEASE = str(config['db']['ensemblgenomes']['release'])
-    URL = 'ftp.ebi.ac.uk/ensemblgenomes/pub/release-{}/{}/{{}}/{{}}'.format(ENSG_RELEASE, ENS_DIVISION)
+    ENS_ARCHIVE_RELEASE = str(config['db']['ensemblgenomes']['release'])
+    URL = 'ftp.ebi.ac.uk/ensemblgenomes/pub/release-{}/{}/{{}}/{{}}'.format(ENS_ARCHIVE_RELEASE, ENS_DIVISION)
 
-rule ensembl_genome:
-    params:
-        proxy = config.get('proxy', {}).get('wget', ''),
-        url = join(PROTOCOL + URL.format('fasta', ORG), 'dna'),
-        filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, 'dna', 'primary_assembly', 'fa', 'gz']) if ORG in ['homo_sapiens', 'mus_musculus'] else '.'.join([ORG.capitalize(), ENS_ASSEMBLY, 'dna', 'toplevel', 'fa', 'gz']),
-        release = ENS_RELEASE
-    output:
-        genome = join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'fasta', 'genome.fa')
-    threads: 
-        24
-    log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'logs', 'genome.log')
-    shell:
-        """
-        wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output.genome}
-        echo "Ensembl DNA,release-{params.release},{params.url}/{params.filename},`date -I`" > {log}
-        """
+ENS_REF_DIR = join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_ARCHIVE_RELEASE), ORG, ENS_ASSEMBLY)
+
+# An explicit directory may itself be a populated provider cache. Its curated
+# files must not acquire download or symlink producers in this project's DAG.
+def is_project_reference(path):
+    return config.get('ref_dir') and os.path.realpath(path) == os.path.realpath(config['ref_dir'])
+
+if not is_project_reference(ENS_REF_DIR):
+    rule ensembl_genome:
+        params:
+            proxy = config.get('proxy', {}).get('wget', ''),
+            url = join(PROTOCOL + URL.format('fasta', ORG), 'dna'),
+            filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, 'dna', 'primary_assembly', 'fa', 'gz']) if ORG in ['homo_sapiens', 'mus_musculus'] else '.'.join([ORG.capitalize(), ENS_ASSEMBLY, 'dna', 'toplevel', 'fa', 'gz']),
+            release = ENS_ARCHIVE_RELEASE
+        output:
+            genome = join(ENS_REF_DIR, 'fasta', 'genome.fa')
+        threads:
+            24
+        log:
+            join(ENS_REF_DIR, 'logs', 'genome.log')
+        shell:
+            """
+            wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output.genome}
+            echo "Ensembl DNA,release-{params.release},{params.url}/{params.filename},`date -I`" > {log}
+            """
 
 rule ensembl_noncoding:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
         url = join(PROTOCOL + URL.format('fasta', ORG), 'ncrna'),
         filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, 'ncrna', 'fa', 'gz']),
-        release = ENS_RELEASE
+        release = ENS_ARCHIVE_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'fasta', 'ncrna.fa')
+        join(ENS_REF_DIR, 'fasta', 'ncrna.fa')
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'logs', 'ncrna.log')
+        join(ENS_REF_DIR, 'logs', 'ncrna.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
@@ -135,14 +145,14 @@ rule ensembl_gff:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
         url = PROTOCOL + URL.format('gff3', ORG),
-        filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, ENS_RELEASE, 'gff3', 'gz']),
-        release = ENS_RELEASE
+        filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, ENS_ARCHIVE_RELEASE, 'gff3', 'gz']),
+        release = ENS_ARCHIVE_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_RELEASE, 'gff']) )
+        join(ENS_REF_DIR, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_ARCHIVE_RELEASE, 'gff']) )
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'logs', 'gff.log')
+        join(ENS_REF_DIR, 'logs', 'gff.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
@@ -153,68 +163,70 @@ rule ensembl_gtf:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
         url = PROTOCOL + URL.format('gtf', ORG),
-        filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, ENS_RELEASE, 'gtf', 'gz']),
-        release = ENS_RELEASE
+        filename = '.'.join([ORG.capitalize(), ENS_ASSEMBLY, ENS_ARCHIVE_RELEASE, 'gtf', 'gz']),
+        release = ENS_ARCHIVE_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_RELEASE, 'gtf']))
+        join(ENS_REF_DIR, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_ARCHIVE_RELEASE, 'gtf']))
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'logs', 'gtf.log')
+        join(ENS_REF_DIR, 'logs', 'gtf.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
         echo 'Ensembl GTF,release-{params.release},{params.url}/{params.filename},`date -I`' > {log}
         """
 
-rule ensembl_symlink_genes:
-    input:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_RELEASE, '{ext}']))
-    output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), ORG, ENS_ASSEMBLY, 'anno', 'genes.{ext}')
-    wildcard_constraints:
-        ext = 'g.+f$'
-    shell:
-        'ln -sr {input} {output}'
-
-
+if not is_project_reference(ENS_REF_DIR):
+    rule ensembl_symlink_genes:
+        input:
+            join(ENS_REF_DIR, 'anno', '.'.join([ORG, ENS_ASSEMBLY, ENS_ARCHIVE_RELEASE, '{ext}']))
+        output:
+            join(ENS_REF_DIR, 'anno', 'genes.{ext}')
+        wildcard_constraints:
+            ext = 'g.+f$'
+        shell:
+            'ln -sr {input} {output}'
 
 ## special casing human genome rules for some rules that need the human genome when working in other organisms (mostly contamination checks)
-ruleorder: human_ensembl_genome > ensembl_genome
+HUMAN_ENS_DIR = join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38')
+if not is_project_reference(HUMAN_ENS_DIR) and not is_project_reference(ENS_REF_DIR):
+    ruleorder: human_ensembl_genome > ensembl_genome
 ruleorder: human_ensembl_noncoding > ensembl_noncoding
 ruleorder: human_ensembl_gff > ensembl_gff
 ruleorder: human_ensembl_gtf > ensembl_gtf
 
-rule human_ensembl_genome:
-    params:
-        proxy = config.get('proxy', {}).get('wget', ''),
-        url = join(PROTOCOL + URL.format('fasta', 'homo_sapiens'), 'dna'),
-        filename = '.'.join(['homo_sapiens'.capitalize(), 'GRCh38', 'dna', 'primary_assembly', 'fa', 'gz']),
-        release = ENS_RELEASE
-    output:
-        genome = join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'fasta', 'genome.fa')
-    threads: 
-        24
-    log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'logs', 'genome.log')
-    shell:
-        """
-        wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output.genome}
-        echo 'Ensembl DNA,release-{params.release},{params.url}/{params.filename},`date -I`' >> {log}
-        """
+if not is_project_reference(HUMAN_ENS_DIR):
+    rule human_ensembl_genome:
+        params:
+            proxy = config.get('proxy', {}).get('wget', ''),
+            url = join(PROTOCOL + HUMAN_URL.format('fasta', 'homo_sapiens'), 'dna'),
+            filename = '.'.join(['homo_sapiens'.capitalize(), 'GRCh38', 'dna', 'primary_assembly', 'fa', 'gz']),
+            release = ENS_RELEASE
+        output:
+            genome = join(HUMAN_ENS_DIR, 'fasta', 'genome.fa')
+        threads:
+            24
+        log:
+            join(HUMAN_ENS_DIR, 'logs', 'genome.log')
+        shell:
+            """
+            wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output.genome}
+            echo 'Ensembl DNA,release-{params.release},{params.url}/{params.filename},`date -I`' >> {log}
+            """
 
 rule human_ensembl_noncoding:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
-        url = join(PROTOCOL + URL.format('fasta', 'homo_sapiens'), 'ncrna'),
+        url = join(PROTOCOL + HUMAN_URL.format('fasta', 'homo_sapiens'), 'ncrna'),
         filename = '.'.join(['homo_sapiens'.capitalize(), 'GRCh38', 'ncrna', 'fa', 'gz']),
         release = ENS_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'fasta', 'ncrna.fa')
+        join(HUMAN_ENS_DIR, 'fasta', 'ncrna.fa')
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'logs', 'ncrna.log')
+        join(HUMAN_ENS_DIR, 'logs', 'ncrna.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
@@ -224,15 +236,15 @@ rule human_ensembl_noncoding:
 rule human_ensembl_gff:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
-        url = PROTOCOL + URL.format('gff3', 'homo_sapiens'),
+        url = PROTOCOL + HUMAN_URL.format('gff3', 'homo_sapiens'),
         filename = '.'.join(['homo_sapiens'.capitalize(), 'GRCh38', ENS_RELEASE, 'gff3', 'gz']),
         release = ENS_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'anno', '.'.join(['homo_sapiens', 'GRCh38', ENS_RELEASE, 'gff']))
+        join(HUMAN_ENS_DIR, 'anno', '.'.join(['homo_sapiens', 'GRCh38', ENS_RELEASE, 'gff']))
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'logs', 'gff.log')
+        join(HUMAN_ENS_DIR, 'logs', 'gff.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
@@ -242,15 +254,15 @@ rule human_ensembl_gff:
 rule human_ensembl_gtf:
     params:
         proxy = config.get('proxy', {}).get('wget', ''),
-        url = PROTOCOL + URL.format('gtf', 'homo_sapiens'),
+        url = PROTOCOL + HUMAN_URL.format('gtf', 'homo_sapiens'),
         filename = '.'.join(['homo_sapiens'.capitalize(), 'GRCh38', ENS_RELEASE, 'gtf', 'gz']),
         release = ENS_RELEASE
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'anno', '.'.join(['homo_sapiens', 'GRCh38', ENS_RELEASE, 'gff']))
+        join(HUMAN_ENS_DIR, 'anno', '.'.join(['homo_sapiens', 'GRCh38', ENS_RELEASE, 'gff']))
     threads: 
         24
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'logs', 'gtf.log')
+        join(HUMAN_ENS_DIR, 'logs', 'gtf.log')
     shell: 
         """
         wget {params.proxy} -O- {params.url}/{params.filename} | gunzip -c >> {output}
@@ -263,9 +275,9 @@ rule human_ensembl_common_snps:
         proxy = config.get('proxy', {}).get('wget', ''),
         url = join(config.get('winecellar', {}).get('url', ''), 'thousand_genomes', 'common_variants_grch38_chr_nochr.vcf')
     output:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'anno', 'common_variants.vcf')
+        join(HUMAN_ENS_DIR, 'anno', 'common_variants.vcf')
     log:
-        join(EXT_DIR, 'ensembl', 'release-{}'.format(ENS_RELEASE), 'homo_sapiens', 'GRCh38', 'logs', 'common_variants.log')
+        join(HUMAN_ENS_DIR, 'logs', 'common_variants.log')
     shell:
         'wget {params.proxy} -O {output} {params.url} && '
         'echo "1000genomes common snps,NA,{params.url},$(date +%d-%m-%Y)" > {log} '

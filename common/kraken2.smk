@@ -4,12 +4,15 @@
 """
 
 
-include:
-    join(GCFDB_DIR, 'langmead.db')
-
-
-K2_DB = join(EXT_DIR, 'langmead', 'release-{}'.format(LM_RELEASE), "metagenome", LM_ASSEMBLY)
-K2_SHMEM = rules.langmead_shmem.output
+langmead = config['db']['langmead']
+screen_db_path = join('langmead', f"release-{langmead['release']}", 'metagenome', langmead['assembly'] or '')
+# If the project supplies the screening database itself, its files have no acquisition rule.
+project_db = config.get('ref_dir') if config.get('workflow') == 'metagenome' else None
+if project_db and os.path.realpath(project_db) in {os.path.realpath(join(root, screen_db_path)) for root in (EXT_DIR, '/dev/shm')}:
+    K2_INDEX = [join(project_db, filename) for filename in ('hash.k2d', 'opts.k2d', 'taxo.k2d')]
+else:
+    include: join(GCFDB_DIR, 'langmead.db')
+    K2_INDEX = rules.langmead_shmem.output
 
 
 include:
@@ -55,12 +58,12 @@ else:
 rule k2_screen:
     input:
         fastq = FASTQ,
-        shmem = K2_SHMEM,
+        index = K2_INDEX,
     output:
         report = join(QC_INTERIM, 'kraken2', '{sample}.kraken.kreport'),
         output = join(QC_INTERIM, 'kraken2', '{sample}.kraken.out'),
     params:
-        db = os.path.dirname(K2_SHMEM[0]),
+        db = os.path.dirname(K2_INDEX[0]),
         script = src_gcf('scripts/k2_screen.sh'),
     threads:
         6
