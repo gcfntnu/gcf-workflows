@@ -30,7 +30,7 @@ Prepare both files before starting the workflow.
 | `refs/panel-v1/fasta/genome.fa` | The genome FASTA with the reporter contig added |
 | `refs/panel-v1/anno/genes.gtf` | Matching annotation, including gene and exon records for the reporter on that contig |
 
-Cell Ranger's `mkref` takes this FASTA as `--fasta` and this GTF as `--genes`.
+Cell Ranger 11's `buildref gex` takes this FASTA as `--fasta` and this GTF as `--genes`.
 The subsequent `count` takes `refs/panel-v1/cellranger` as `--transcriptome`.
 The workflow also uses the selected annotation to build `anno/genes.tsv` for the report.
 

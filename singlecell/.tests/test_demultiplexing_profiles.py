@@ -28,4 +28,5 @@ def test_conversion_matrix_is_bounded_and_preserves_legacy_images():
     assert images['cellranger-mkfastq'].startswith('gcfntnu/cellranger@sha256:')
     for key in ('cellranger-mkfastq', 'cellranger-atac-mkfastq', 'spaceranger-mkfastq'):
         assert len(images[key].split('@sha256:')[1]) == 64
-    assert images['cellranger'] == 'gcfntnu/cellranger:10.0.0'
+    assert images['cellranger'] == 'gcfntnu/cellranger@sha256:727ff4d815e36a36afcc5c70bdbb384e232cfda30c5c3dd384a27ba65b28f7de'
+    assert images['cellranger'] != images['cellranger-mkfastq']
