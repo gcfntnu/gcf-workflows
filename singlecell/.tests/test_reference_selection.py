@@ -69,6 +69,7 @@ def assert_gene_metadata(log, ref):
 @pytest.mark.parametrize('organism,assembly,provider,settings', [
     ('salmo_salar', 'Ssal_v3.1', 'ensembl', {}),
     ('arabidopsis_thaliana', 'TAIR10', 'ensemblgenomes', {'db': {'10xgenomics': {'release': None}}}),
+    ('rattus_norvegicus', 'GRCr8', 'ensembl', {'db': {'10xgenomics': {'release': '2024-A'}}}),
 ])
 def test_ensembl_fallback_through_reporting(tmp_path, organism, assembly, provider, settings):
     log = plan(tmp_path, organism, **settings)
@@ -89,7 +90,7 @@ def test_ensembl_fallback_through_reporting(tmp_path, organism, assembly, provid
 @pytest.mark.parametrize('settings', [{}, {'ref_dir': ''}, {'ref_dir': None}])
 def test_vendor_inherits_default_release(tmp_path, settings):
     log = plan(tmp_path, 'homo_sapiens', **settings)
-    release = DB['10xgenomics']['release']
+    release = '2020-A'
     ref = f'data/ext/10xgenomics/release-{release}/homo_sapiens/GRCh38'
     assert f'refdata-gex-GRCh38-{release}.tar.gz' in log
     assert arguments(log, 'cellranger count ', '--transcriptome') == {ref}
@@ -97,7 +98,39 @@ def test_vendor_inherits_default_release(tmp_path, settings):
     assert 'cellranger mkref ' not in log
 
 
-@pytest.mark.parametrize('release', [None, ''])
+@pytest.mark.parametrize('release,organism,assembly,archive_genome', [
+    ('2020-A', 'homo_sapiens', 'GRCh38', 'GRCh38'),
+    ('2020-A', 'mus_musculus', 'GRCm38', 'mm10'),
+    ('2020-A', 'homo_sapiens__mus_musculus', 'GRCh38_GRCm38', 'GRCh38-and-mm10'),
+    ('2024-A', 'homo_sapiens', 'GRCh38', 'GRCh38'),
+    ('2024-A', 'mus_musculus', 'GRCm39', 'GRCm39'),
+    ('2024-A', 'homo_sapiens__mus_musculus', 'GRCh38_GRCm39', 'GRCh38_and_GRCm39'),
+])
+def test_vendor_bundle_through_reporting(tmp_path, release, organism, assembly, archive_genome):
+    log = plan(tmp_path, organism, db={'10xgenomics': {'release': release}})
+    ref = f'data/ext/10xgenomics/release-{release}/{organism}/{assembly}'
+    url = f'https://cf.10xgenomics.com/supp/cell-exp/refdata-gex-{archive_genome}-{release}.tar.gz'
+    download, = [line for line in log.splitlines() if 'curl ' in line and 'refdata-gex-' in line]
+    assert url in shlex.split(download)
+    assert arguments(download, 'tar ', '-C') == {ref}
+    for kind in ['genome', 'gtf']:
+        record, = [line for line in log.splitlines() if 'echo ' in line and f'> {ref}/logs/{kind}.log' in line]
+        assert f'release-{release},{url},' in record
+    assert f'{ref}/genes {ref}/anno/genes.gtf' in log
+    assert arguments(log, 'cellranger count ', '--transcriptome') == {ref}
+    assert_gene_metadata(log, ref)
+    assert 'cellranger mkref ' not in log
+
+
+def test_direct_bundle_target_rejects_mismatched_assembly(tmp_path):
+    organism = 'homo_sapiens__mus_musculus'
+    target = f'data/ext/10xgenomics/release-2024-A/{organism}/GRCh38_GRCm38/reference.json'
+    log = plan(tmp_path, organism, target, expect_success=False, db={'10xgenomics': {'release': '2024-A'}})
+    assert 'GRCh38_GRCm39' in log and 'GRCh38_GRCm38' in log
+    assert 'refdata-gex-' not in log
+
+
+@pytest.mark.parametrize('release', [None, '', 'unknown-release'])
 def test_vendor_requires_effective_release(tmp_path, release):
     log = plan(tmp_path, 'homo_sapiens', COUNT_TARGET, expect_success=False, db={'10xgenomics': {'release': release}})
     assert 'homo_sapiens' in log and 'db.10xgenomics.release' in log

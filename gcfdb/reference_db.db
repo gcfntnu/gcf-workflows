@@ -15,8 +15,22 @@ by provider, release, organism and assembly under EXT_DIR.
 """
 REF_DIR = config.get('ref_dir')
 requested_provider = ref = config['db']['reference_db']
-TENX_ASSEMBLIES = {'homo_sapiens': 'GRCh38', 'mus_musculus': 'GRCm38', 'homo_sapiens__mus_musculus': 'GRCh38_GRCm38'}
-USE_TENX_PREBUILT = not REF_DIR and ref == '10xgenomics' and ORG in TENX_ASSEMBLIES
+# Per release: (assembly in the reference directory, identifier in the 10x archive name).
+TENX_BUNDLES = {
+    'homo_sapiens': {
+        '2020-A': ('GRCh38', 'GRCh38'),
+        '2024-A': ('GRCh38', 'GRCh38'),
+    },
+    'mus_musculus': {
+        '2020-A': ('GRCm38', 'mm10'),
+        '2024-A': ('GRCm39', 'GRCm39'),
+    },
+    'homo_sapiens__mus_musculus': {
+        '2020-A': ('GRCh38_GRCm38', 'GRCh38-and-mm10'),
+        '2024-A': ('GRCh38_GRCm39', 'GRCh38_and_GRCm39'),
+    },
+}
+USE_TENX_PREBUILT = not REF_DIR and ref == '10xgenomics' and ORG in TENX_BUNDLES
 
 if REF_DIR:
     if not os.path.isdir(REF_DIR):
