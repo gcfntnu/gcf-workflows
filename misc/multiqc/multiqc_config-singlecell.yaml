@@ -42,22 +42,28 @@ report_section_order:
     order: 960
   parse:
     order: 960
+  # MultiQC gives unlisted modules positive orders. Keep project-named UMAPs
+  # (umap_<aggregate>_mqc.png) ahead of these sections too.
   fastp:
-    order: 950
+    order: -10
   fastqc_rnaseq:
-    order: 900
+    order: -20
   fastqc:
-    order: 900
+    order: -20
+  cellranger_count:
+    order: -30
   fastq_screen:
-    order: 800
+    order: -40
   kraken:
-    order: 800
+    order: -40
   star:
-    order: 700
+    order: -50
   picard:
-    order: 650
+    order: -60
   starsolo:
-    order: 600
+    order: -70
+  multiqc_software_versions:
+    order: -100
 
 remove_sections:
  - fastqc_rnaseq_sequence_counts

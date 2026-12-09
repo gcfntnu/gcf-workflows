@@ -17,7 +17,9 @@ spec.loader.exec_module(module)
 def test_reference_annotation_cli_preserves_plain_and_compressed_bytes(tmp_path, compressed):
     genes = tmp_path / 'genes'
     genes.mkdir()
-    expected = b'# reference annotation\nchr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "example";\n'
+    expected = (b'# mixed reference annotation\n'
+                b'GRCh38_chr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "GRCh38_example";\n'
+                b'GRCm39_chr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "GRCm39_example";\n')
     source = genes / ('genes.gtf.gz' if compressed else 'genes.gtf')
     source.write_bytes(gzip.compress(expected) if compressed else expected)
     destination = tmp_path / 'anno/genes.gtf'
