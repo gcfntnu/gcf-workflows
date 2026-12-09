@@ -142,11 +142,12 @@ def test_project_directory_requires_each_input(tmp_path, missing):
     assert 'cellranger mkref ' not in log
 
 
-@pytest.mark.parametrize('provider', ['custom_reference', 'ensembl'])
-def test_configured_custom_assembly(tmp_path, provider):
-    db = {'reference_db': provider, 'custom_reference': {'assembly': 'Rtarandus_2.1'}}
+@pytest.mark.parametrize('provider,assembly', [('custom_reference', 'Rtarandus_2.1'), ('ensembl', 'Rtarandus_2.1'), ('custom_reference', 0)])
+def test_configured_custom_assembly(tmp_path, provider, assembly):
+    db = {'reference_db': provider, 'custom_reference': {'assembly': assembly}}
     log = plan(tmp_path, 'rangifer_tarandus', COUNT_TARGET, db=db)
-    assert_local_build(log, 'data/ext/custom_reference/rangifer_tarandus/Rtarandus_2.1')
+    assert_local_build(log, f'data/ext/custom_reference/rangifer_tarandus/{assembly}')
+    assert arguments(log, 'cellranger mkref ', '--genome') == {str(assembly).replace('.', '_')}
     if provider == 'ensembl':
         assert re.search(r'no hits in ensembl lookup file.*custom_reference', log, re.I)
 

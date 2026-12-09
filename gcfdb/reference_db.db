@@ -32,6 +32,10 @@ else:
         include: '{}.db'.format(ref)
 
 DB_CONF = config['db'].get(ref, {})
+# An unquoted numeric YAML assembly is an identifier in paths and tool arguments.
+if DB_CONF.get('assembly') is not None:
+    DB_CONF['assembly'] = str(DB_CONF['assembly'])
+
 if not REF_DIR:
     if ref == 'ensembl':
         REF_DIR = ENS_REF_DIR

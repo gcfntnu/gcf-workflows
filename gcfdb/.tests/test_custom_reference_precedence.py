@@ -1,10 +1,13 @@
 """Dry-run each custom-reference reader; no scientific tools or downloads."""
 import os
 from pathlib import Path
+import shutil
 import subprocess
 import sys
 import tempfile
 import unittest
+
+import yaml
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -44,6 +47,26 @@ class CustomReferenceTests(unittest.TestCase):
                     self.assertIn('rule reference_probe:', output)
                     self.assertIn(expected, output)
                     self.assertFalse((work / 'probe.txt').exists())
+
+    def test_wgs_report_uses_numeric_custom_assembly(self):
+        fixture = ROOT / 'wgs/.tests'
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            for name in ('pep', 'data'):
+                shutil.copytree(fixture / name, work / name)
+            settings = yaml.safe_load((fixture / 'config.yaml').read_text())
+            settings['db']['custom_reference']['assembly'] = 2024
+            (work / 'config.yaml').write_text(yaml.safe_dump(settings))
+            result = subprocess.run(
+                [sys.executable, '-m', 'snakemake', '-s', str(fixture / 'Snakefile'), '-n', '-p', '--cores', '1', 'multiqc_report'],
+                cwd=work, env={k: v for k, v in os.environ.items() if not k.startswith('GCF_')},
+                stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True, timeout=120,
+            )
+            self.assertEqual(result.returncode, 0, result.stdout)
+            ref = 'data/ext/custom_reference/rangifer_tarandus/2024'
+            self.assertIn(f'bwa index {ref}/fasta/genome.fa', result.stdout)
+            self.assertRegex(result.stdout, rf'bwa mem [^\n]* {ref}/index/genome/bwa/genome ')
+            self.assertIn('rule multiqc_report:', result.stdout)
 
 
 if __name__ == '__main__':
