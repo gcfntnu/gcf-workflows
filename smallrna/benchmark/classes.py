@@ -8,7 +8,7 @@ others, #659; project_files.route_dir):
 - UNITAS: `unitas/<sample>/unitas.full_annotation_matrix.txt` (sequence, reads, annotations), read as the route's
   object counts it (unitas_ncrna.py, #555), with that script's own code and the dump the run recorded
   (`quant/unitas/reference.tsv`): a read's labels go to the units of the classes with the lowest level, shared in
-  proportion to each unit's reads alone over the samples the route counted; miRNA, low complexity, piRNA-cluster
+  proportion to each unit's reads alone over the samples the route counted; miRNA, piRNA-cluster
   (the object's `no annotation` part, here piRNA), spike-in and contaminant reads as the script counts them;
   unannotated reads are unassigned. Each sample's classes must be the object's exported `class_counts.tsv`. UNITAS's
   own even split over a read's annotations (its `annotation_summary.txt`) is kept for the depth series (#409,
@@ -62,7 +62,7 @@ import unitas_ncrna
 CLASS_MAP = Path(__file__).resolve().parents[1] / 'rules' / 'quant' / 'rna_classes.tsv'
 
 CLASSES = ('miRNA', 'miRNA (other species)', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA',
-           'lncRNA', 'mRNA', 'intron', 'pseudogene', 'TE', 'low complexity', 'ncRNA (miRge3, lumped)',
+           'lncRNA', 'mRNA', 'intron', 'pseudogene', 'TE', 'ncRNA (miRge3, lumped)',
            'structural RNA (TEsmall, lumped)', 'gene exons (TEsmall, lumped)', 'other', 'unmapped', 'unassigned')
 LUMP_MIRGE3, LUMP_TESMALL, LUMP_EXONS = 'ncRNA (miRge3, lumped)', 'structural RNA (TEsmall, lumped)', 'gene exons (TEsmall, lumped)'
 ROUTES = ('unitas', 'biocore', 'mirge3', 'tesmall', 'tinyrna', 'smrnaseq', 'biocore_htseq', 'biocore_miraligner')
@@ -87,7 +87,7 @@ NATIVE = {
     'protein_coding': 'mRNA', 'mRNA': 'mRNA', 'exon': LUMP_EXONS, 'nonsense_mediated_decay': 'mRNA',
     'non_stop_decay': 'mRNA', 'retained_intron': 'mRNA', 'protein_coding_CDS_not_defined': 'mRNA',
     'protein_coding_LoF': 'mRNA',
-    'intron': 'intron', 'sense_TE': 'TE', 'anti_TE': 'TE', 'low_complexity': 'low complexity',
+    'intron': 'intron', 'sense_TE': 'TE', 'anti_TE': 'TE',
     'ncrna others': LUMP_MIRGE3, 'structural_RNA': LUMP_TESMALL,
     'ncRNA': 'other', 'other': 'other', 'spike-in': 'other', 'contaminant': 'other', 'artifact': 'other', 'misc_rna': 'other',
 }
@@ -97,7 +97,7 @@ ALL = set(CLASSES)
 STATES = {
     # UNITAS's ncRNA references have no Ensembl miRNA genes, so no hairpin class (its miRBase hairpins are miRNA)
     'unitas': {c: 'reported' for c in ('miRNA', 'tRNA', 'rRNA', 'snoRNA', 'snRNA', 'misc ncRNA', 'piRNA', 'lncRNA', 'mRNA',
-                                        'pseudogene', 'low complexity', 'other')},
+                                        'pseudogene', 'other')},
     'mirge3': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'tRNA', 'rRNA', 'snoRNA', 'mRNA', LUMP_MIRGE3, 'other')},
                **{c: 'lumped in ' + LUMP_MIRGE3 for c in ('snRNA', 'misc ncRNA', 'lncRNA', 'pseudogene')}},
     'tesmall': {**{c: 'reported' for c in ('miRNA', 'hairpin', 'rRNA', 'piRNA', 'intron', 'TE', LUMP_TESMALL, LUMP_EXONS)},
@@ -272,7 +272,7 @@ def unitas(quant, samples, skip=frozenset()):
             elif kind == 'added':
                 for row in units:
                     out.add(sample, row, len(read), count / len(units))
-            else:  # miRNA, low_complexity or the piRNA-cluster part
+            else:  # miRNA or the piRNA-cluster part
                 out.add(sample, 'piRNA cluster' if kind == unitas_ncrna.PIRNA_PART else kind, len(read), count)
     if not skip:
         # With the bowtie spike-in filter (filter.spikein.quantifier: bowtie, the default) the spike-in reads were
@@ -972,7 +972,7 @@ def report_lines(rows, states, base, methods, samples, notes, plot_name=None):
     lines += ['', 'Notes: ' + '; '.join(notes) + '.']
     if plot_name:
         lines += ['', 'Plots, pooled over samples as % of the filtered reads, with the classes grouped as in MultiQC\'s UNITAS section '
-                  '(`other`: miRNA of other species, hairpin, piRNA, intron, pseudogene, TE, low complexity, other, unmapped): '
+                  '(`other`: miRNA of other species, hairpin, piRNA, intron, pseudogene, TE, other, unmapped): '
                   '`{}`, one bar per route by class; `{}`, reads by length per class, one line per route that reports '
                   'it.'.format(*plot_name)]
     return lines
@@ -981,7 +981,7 @@ def report_lines(rows, states, base, methods, samples, notes, plot_name=None):
 # The plots' classes, as MultiQC's UNITAS section shows them: few groups, the rest in `other`; the detail is in the tables.
 PLOT_GROUPS = (('miRNA', ('miRNA',)), ('tRNA', ('tRNA',)), ('rRNA', ('rRNA',)), ('snoRNA', ('snoRNA',)),
                ('misc ncRNA (snRNA, Y RNA, 7SK, …)', ('snRNA', 'misc ncRNA')), ('lncRNA', ('lncRNA',)), ('mRNA', ('mRNA',)),
-               ('other', ('miRNA (other species)', 'hairpin', 'piRNA', 'intron', 'pseudogene', 'TE', 'low complexity', 'other',
+               ('other', ('miRNA (other species)', 'hairpin', 'piRNA', 'intron', 'pseudogene', 'TE', 'other',
                           'unmapped')),
                ('lumped (route-specific)', (LUMP_MIRGE3, LUMP_TESMALL, LUMP_EXONS)), ('unassigned', ('unassigned',)))
 GROUP_OF = {cls: group for group, members in PLOT_GROUPS for cls in members}

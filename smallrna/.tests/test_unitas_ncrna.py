@@ -36,11 +36,10 @@ READS = [
     ('K5', {'S1': 1}, ['rRNA|n-R5s1-{}08.1 (1-20)'.format(G)]),  # 5S keeps its gene
     ('L', {'S1': 6, 'S2': 2}, ['5p-tR-half from tRNA-Gly-GCC-1-1 (1-33)', '5p-tR-half from tRNA-Gly-GCC-1-2 (1-33)']),
     ('M', {'S1': 5, 'S2': 1}, ['let-7z-5p']),
-    ('LC', {'S1': 2}, ['low_complexity']),
     ('P', {'S1': 3}, ['piR-cluster:Mmus_0001_1:100..9000']),
     ('N', {'S1': 4, 'S2': 1}, []),
 ]
-SUMMARIES = {'S1': ([('miRNA', 5), ('low_complexity', 2), ('lncRNA', 33), ('no annotation', 7)], 3),
+SUMMARIES = {'S1': ([('miRNA', 5), ('lncRNA', 33), ('no annotation', 7)], 3),
              'S2': ([('miRNA', 1), ('snoRNA', 11), ('no annotation', 1)], 0)}
 EXPECTED = {
     'S1': {'snoRNA|{}05'.format(G): 4 + 2 * 6 / 9, 'snRNA|{}06'.format(G): 2 * 3 / 9, 'lncRNA|{}04'.format(G): 3,
@@ -132,7 +131,7 @@ def test_totals(project):
     rows = table(project / 'totals.tsv')
     layout = [('miRNA', ''), ('tRNA', 'nuclear'), ('tRNA', 'mitochondrial'), ('rRNA', 'nuclear'), ('rRNA', 'mitochondrial'),
               ('misc ncRNA', 'nuclear'), ('snRNA', 'nuclear'), ('snoRNA', 'nuclear'), ('mRNA', 'nuclear'), ('lncRNA', 'nuclear'),
-              ('no annotation', 'piRNA cluster'), ('no annotation', 'unannotated'), ('low_complexity', '')]
+              ('no annotation', 'piRNA cluster'), ('no annotation', 'unannotated')]
     for sample in ('S1', 'S2'):
         assert [(r['class'], r['part']) for r in rows if r['sample'] == sample] == layout
     totals = {(r['sample'], r['class'], r['part']): float(r['count']) for r in rows}
@@ -164,18 +163,17 @@ def assert_lengths_add_up(lengths, totals):
 
 
 def test_lengths_add_up_to_the_totals(project):
-    """The fixture's shared reads, mitochondrial flanks, rDNA, tRNA fragments, piRNA-cluster, unannotated and
-    low-complexity reads: by length, every class row adds up to totals.tsv (#666)."""
+    """The fixture's shared reads, mitochondrial flanks, rDNA, tRNA fragments, piRNA-cluster and unannotated reads: by length, every class row adds up to totals.tsv (#666)."""
     lengths = lengths_of(project / 'lengths.tsv')
     assert_lengths_add_up(lengths, table(project / 'totals.tsv'))
-    assert lengths[('S1', 'class', 'low_complexity')] == {2: 2} and lengths[('S1', 'class', 'rRNA|nuclear')] == {1: 4, 2: 1}
+    assert lengths[('S1', 'class', 'rRNA|nuclear')] == {1: 4, 2: 1}
     assert lengths[('S1', 'family', 'Y_RNA')] == {1: 1}  # Rny1, filed under lncRNA in Ensembl: Y RNA by its gene ID
     assert not any(k[0] == 'S2' and k[1] == 'family' for k in lengths)
 
 
 def test_lengths_by_class_and_family(tmp_path):
     """Reads of real lengths: a shared read adds its shares at its length (evidence over both samples: snoRNA 7 reads
-    alone, snRNA 3), each part of no annotation and low_complexity by length, and the misc ncRNA features by family
+    alone, snRNA 3), each part of no annotation by length, and the misc ncRNA features by family
     (rna_families.family: Y RNA by gene ID, 7SK and 7SL by name, the rest other), adding up to the class at each length."""
     seq = lambda n, base: (base * n)[:n]  # noqa: E731
     reads = [(seq(21, 'ACGT'), {'S1': 6, 'S2': 1}, ['snoRNA|ENSMUST00000090010.1-{}05.1 (1-20)'.format(G)]),
@@ -187,9 +185,8 @@ def test_lengths_by_class_and_family(tmp_path):
              (seq(33, 'ACGT'), {'S1': 1}, ['vault_RNA|Vaultrc5-{}13.1 (1-20)'.format(G)]),
              (seq(23, 'ACGT'), {'S1': 7}, ['let-7z-5p']),
              (seq(25, 'ACGT'), {'S1': 2}, []),
-             (seq(26, 'ACGT'), {'S1': 1}, ['piR-cluster:Mmus_0001_1:100..9000']),
-             (seq(18, 'ACGT'), {'S1': 1}, ['low_complexity'])]
-    write_project(tmp_path, reads=reads, summaries={'S1': ([('miRNA', 7), ('low_complexity', 1), ('ncRNA', 24), ('no annotation', 3)], 1),
+             (seq(26, 'ACGT'), {'S1': 1}, ['piR-cluster:Mmus_0001_1:100..9000'])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('miRNA', 7), ('ncRNA', 24), ('no annotation', 3)], 1),
                                                     'S2': ([('snoRNA', 4)], 0)})
     unitas_ncrna.main(args(tmp_path))
     out = tmp_path / 'out'
@@ -198,7 +195,6 @@ def test_lengths_by_class_and_family(tmp_path):
     expected = {('S1', 'class', 'miRNA'): {23: 7}, ('S1', 'class', 'snoRNA|nuclear'): {20: 2.1, 21: 6},
                 ('S1', 'class', 'snRNA|nuclear'): {20: 0.9, 22: 3}, ('S1', 'class', 'misc ncRNA|nuclear'): {30: 2, 31: 4, 32: 5, 33: 1},
                 ('S1', 'class', 'no annotation|piRNA cluster'): {26: 1}, ('S1', 'class', 'no annotation|unannotated'): {25: 2},
-                ('S1', 'class', 'low_complexity'): {18: 1},
                 ('S1', 'family', 'Y_RNA'): {30: 2}, ('S1', 'family', '7SK'): {31: 4}, ('S1', 'family', '7SL'): {32: 5},
                 ('S1', 'family', 'other'): {33: 1},
                 ('S2', 'class', 'snoRNA|nuclear'): {20: 2.1, 21: 1}, ('S2', 'class', 'snRNA|nuclear'): {20: 0.9}}
@@ -250,7 +246,7 @@ def run(base, *extra, **kw):
 @pytest.mark.parametrize('labels, message', [
     (['phasiRNA'], "label 'phasiRNA' is none of the forms"),
     (['let-7z-5p', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)], 'labels of more than one kind'),
-    (['low_complexity', 'snRNA|Rnu1-{}06.1 (1-20)'.format(G)], 'labels of more than one kind'),
+    (['low_complexity'], "label 'low_complexity' is none of the forms"),
     (['lncRNA|two words (1-20)'], "reference name 'two words' does not parse"),
     (['novel_biotype|Gene3 (1-20)'], "'novel_biotype' has no row"),
     (['tRF-1 from  (1-20)'], 'no tRNA name'),
@@ -289,10 +285,10 @@ def test_empty_rows_under_a_row_without_reads_are_none(tmp_path, reads, types):
 
 
 def test_a_sample_without_unannotated_reads_has_no_pirna_row(tmp_path):
-    """As UNITAS writes it for a sample of only miRNA and low-complexity reads (#644)."""
+    """As UNITAS writes it for a sample of only miRNA reads (#644)."""
     path = tmp_path / 'unitas.annotation_summary.txt'
-    path.write_text('low_complexity\t2\nmiRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(0, '') + 'no annotation\t0\n')
-    assert unitas_ncrna.summary(path) == ({'low_complexity': 2, 'miRNA': 5, 'tRNA': 0, 'no annotation': 0}, 0)
+    path.write_text('miRNA\t5\n   miRNA:mus_musculus\t5\n' + TRNA_ROWS.format(0, '') + 'no annotation\t0\n')
+    assert unitas_ncrna.summary(path) == ({'miRNA': 5, 'tRNA': 0, 'no annotation': 0}, 0)
 
 
 @pytest.mark.parametrize('text, line', [
@@ -355,7 +351,7 @@ def test_spikein_and_contaminant(tmp_path):
     rows = table(out / 'totals.tsv')
     assert [(r['class'], r['part'], float(r['count'])) for r in rows] == [
         ('miRNA', '', 0), ('snRNA', 'nuclear', 1), ('spike-in', '', 16), ('contaminant', '', 1),
-        ('no annotation', 'piRNA cluster', 0), ('no annotation', 'unannotated', 0), ('low_complexity', '', 0)]
+        ('no annotation', 'piRNA cluster', 0), ('no annotation', 'unannotated', 0)]
     assert [r['feature_id'] for r in table(out / 'counts.tsv')] == ['snRNA|{}06'.format(G)]
     assert (out / 'spikeins.tsv').read_text() == ('spikein\tS1\nERCC-00002\t6.0\nERCC-00003\t1.0\nspikeIn|Cal01\t5.0\n'
                                                   'my_cal_2\t0.0\n__ambiguous\t4.0\n')

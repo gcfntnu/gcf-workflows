@@ -350,17 +350,6 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert '--totals data/tmp/smallrna/quant/unitas/ncrna/totals.tsv' in ncrna
     assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
     assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
-    # the matures UNITAS's low-complexity filter removes and the removed reads that fit them (#559): UNITAS on the dump's
-    # matures alone, with the route's options but no reference sequences, then the table from every sample's matrix
-    run = rule_block(output, 'unitas_low_complexity_matures')
-    assert '--input data/tmp/smallrna/quant/unitas/low_complexity/matures.fastq' in run and '-- -species_miR_only' in run
-    assert '-refseq' not in run and '--outdir data/tmp/smallrna/quant/unitas/low_complexity/unitas ' in run
-    assert 'unitas_low_complexity.py fastq --dump data/ext/unitas/' in rule_block(output, 'unitas_low_complexity_fastq')
-    table = rule_block(output, 'unitas_low_complexity')
-    assert '--filtered data/tmp/smallrna/quant/unitas/low_complexity/unitas/unitas.full_annotation_matrix.txt' in table
-    assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in table
-    assert ('--low-complexity-matures data/tmp/smallrna/quant/unitas/low_complexity/matures.tsv '
-            '--low-complexity-reads data/tmp/smallrna/quant/unitas/low_complexity/reads.tsv') in build
     returncode, output = dry_run(tmp_path, 'unitas', printshell=True, target='multiqc_report')
     assert returncode == 0, output
     exported = rule_block(output, 'unitas_export')
@@ -369,8 +358,6 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     for name in ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv'):
         assert 'data/tmp/smallrna/quant/unitas/export/' + name in delivered[0] and 'data/tmp/smallrna/bfq/exprs/' + name in delivered[1]
     assert H5MU in delivered[0] and 'data/tmp/smallrna/bfq/exprs/unitas.h5mu' in delivered[1]
-    assert '--mirna-low-complexity data/tmp/smallrna/quant/unitas/export/mirna_low_complexity.tsv' in exported
-    assert 'data/tmp/smallrna/bfq/exprs/mirna_low_complexity.tsv' in delivered[1]
     assert 'data/tmp/smallrna/quant/unitas/mir_counts.tsv' not in delivered[0]
     for figure in ('bfq_level2_pca', 'bfq_level2_mirna_high'):
         assert H5MU in rule_block(output, figure).split('output:', 1)[0]

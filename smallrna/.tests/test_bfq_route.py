@@ -12,7 +12,7 @@ from test_quant_methods import configure, dry_run, rule_block, snakemake
 # mirna_loci.tsv: both routes with a miRBase reference (#556), as the fixture's UNITAS dump is
 COMMON = ('mir_counts.tsv', 'mir_features.tsv', 'isomir_counts.tsv', 'isomir_counts_anno.tsv', 'class_counts.tsv',
           'ncrna_counts.tsv', 'ncrna_features.tsv', 'misc_rna_families.tsv', 'mirna_loci.tsv')
-OWN = {'unitas': ('trf_counts.tsv', 'trf_fragment_counts.tsv', 'trf_fragment_absolute.tsv', 'mirna_low_complexity.tsv'), 'biocore': ('isomir_loci.tsv',)}
+OWN = {'unitas': ('trf_counts.tsv', 'trf_fragment_counts.tsv', 'trf_fragment_absolute.tsv'), 'biocore': ('isomir_loci.tsv',)}
 OTHER = {'unitas': 'biocore', 'biocore': 'unitas'}
 QUANT = 'data/tmp/smallrna/quant/'
 EXPRS = 'data/tmp/smallrna/bfq/exprs/'

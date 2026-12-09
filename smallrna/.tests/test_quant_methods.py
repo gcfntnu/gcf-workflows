@@ -246,6 +246,7 @@ def test_unitas_records_the_settings_its_commands_use(tmp_path):
     assert sorted(settings) == ['unitas']
     fields = {f: (v, s) for f, v, s in settings['unitas'][0]}
     assert fields['refseq'][0] == 'none'
+    assert '-skip_dust (no DUST filter)' in fields['options'][0] and fields['options'][1] == 'fixed'
     assert '--recorded' not in settings['unitas'][1]
 
 
