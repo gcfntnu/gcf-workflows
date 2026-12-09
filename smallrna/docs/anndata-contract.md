@@ -260,7 +260,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | --- | --- | --- |
   | `read` | str | the read sequence (DNA), with its non-templated bases |
   | `mirna` | str | the parent: a `var_name` of `mod['mirna']` |
-  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it, its non-templated 3' bases included (they can run past the hairpin's last base). A read without placement: its exact or best ungapped position; one that runs past the hairpin (biocore counts a read that overlaps an arm) spans only its bases on the hairpin, so `end` − `start` + 1 is less than the read's length: at `start` 1 its first bases lie before the hairpin, at the hairpin's last base its last ones after it, and a read longer than the hairpin spans all of it; the mirGFF3's `Cigar` soft-clips them (#700) |
+  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it, its non-templated 3' bases included (they can run past the hairpin's last base). A read without placement: its best ungapped position; one that runs past the hairpin (biocore counts a read that overlaps an arm; its genome locus shows it) spans only its bases on the hairpin, so `end` − `start` + 1 is less than the read's length: at `start` 1 its first bases lie before the hairpin, at the hairpin's last base its last ones after it, and a read longer than the hairpin spans all of it; the mirGFF3's `Cigar` soft-clips them (#700) |
   | `placement` | str | `placed`; `beyond_limits` (outside the window); `no_mature` (counted on an `arm` feature) |
   | `iso_5p` | int | read start against the mature start: -1 one base upstream, +1 one downstream |
   | `iso_3p` | int | end of the templated part against the mature end: +1 one templated base longer, -1 shorter |
@@ -312,8 +312,10 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
 file, and missing variant fields in the object. A read without placement that runs past its hairpin has start/end of
 its bases on the hairpin and a soft-clipped `Cigar` (`12M10S`: its last 10 bases lie after the hairpin's last base;
-`mirgff3.locate()`, #700). It is taken to run past an end when at least 12 of its first or last bases are the
-hairpin's last or first bases exactly and it matches the hairpin nowhere exactly.
+#700). biocore 2.0 clips a read whose genome locus runs past the end of its hairpin's genome span (the arm's span in
+the route's features, widened by the mature's place on the hairpin), unless it lies within a hairpin at another of its
+loci; the clipped bases come from the alignment, so they may mismatch the hairpin. UNITAS reads lie within their
+hairpins; a read longer than every hairpin of its miRNA spans one in either route.
 This file names reads by the route's features and hairpins, gives each line the read's share (`weight`) and writes no
 `UID`, so mirtop's database-dependent commands find none of its lines. For mirtop and isomiRs, a copy is made from it
 (`quant/unitas/unitas.mirtop.gff`, delivered as `exprs/isomirs.mirtop.gff`; a miRBase dump only;

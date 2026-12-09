@@ -755,7 +755,7 @@ def change_span(mdata, placement, change):
     ('no_mature', lambda s, e, n, h: (0, n - 1), 'not within their hairpin'),
     ('no_mature', lambda s, e, n, h: (s, e + 1), 'span more than the read'),
     ('placed', lambda s, e, n, h: (s, e - 1), 'placed rows whose start and end do not span the whole read'),
-    ('no_mature', lambda s, e, n, h: (s + 1, e), 'neither match their hairpin'),  # the fixture's arm read is inside its hairpin
+    ('no_mature', lambda s, e, n, h: (s + 1, e), 'reaches neither end of their hairpin'),  # the fixture's arm read is inside its hairpin
 ])
 def test_each_span_rule_fails(fresh, placement, change, message):
     """#700: a row's start and end lie within its hairpin and span its read; a read without placement spans less only
@@ -763,12 +763,16 @@ def test_each_span_rule_fails(fresh, placement, change, message):
     assert message in change_span(fresh, placement, change)
 
 
-def test_a_clipped_row_matches_its_hairpin_end():
+def test_a_clipped_row_reaches_a_hairpin_end_and_a_bad_tail_count_on_an_unplaced_row_is_left_to_the_variant_checks():
+    """The clipped bases may mismatch the hairpin (the route clips by the read's genome locus); the span must reach an
+    end. A placed read's added bases may run past the last base."""
     sequence = {'hp': 'ACGT' * 15}
-    var = pd.DataFrame({'read': ['TTTT' + 'ACGT' * 3, 'ACGT' * 3 + 'TTTT', 'ACGT' * 3 + 'TTTT'], 'hairpin': 'hp', 'placement': 'beyond_limits',
-                        'start': [1, 49, 45], 'end': [12, 60, 56], 'iso_add3p': 0}, index=['before', 'after', 'inside'])
+    var = pd.DataFrame({'read': ['TTTTACGTACGTACCT', 'ACGTACGTACGTTTTT', 'ACGTACGTACGTTTTT', 'A' * 64, 'ACGTAA', 'ACGTACGTACGTTTTT'],
+                        'hairpin': 'hp', 'placement': ['beyond_limits'] * 4 + ['placed', 'no_mature'],
+                        'start': [1, 49, 45, 1, 57, 2], 'end': [12, 60, 56, 60, 62, 13], 'iso_add3p': [0, 0, 0, 0, 2, 'x']},
+                       index=['before', 'after', 'inside', 'spans', 'tail', 'bad'])
     assert smallrna_mudata.span_errors(var, sequence) == [
-        "isomir: rows clipped to part of the read that neither match their hairpin's first or last bases nor span the whole hairpin: ['inside']"]
+        "isomir: rows clipped to part of the read whose span reaches neither end of their hairpin: ['inside', 'bad']"]
 
 
 def test_a_substitution_must_be_the_hairpin_base_at_its_position(fresh):

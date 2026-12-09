@@ -778,10 +778,77 @@ def run_mirgff3(tmp_path):
     if not (tmp_path / 'loci.tsv.gz').exists():
         write_project_loci(tmp_path)
     return run('biocore_mirgff3.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
-               '--features', tmp_path / 'features.tsv', '--mature', tmp_path / 'mature.fa', '--hairpins', tmp_path / 'hairpin.fa',
+               '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--mature', tmp_path / 'mature.fa',
+               '--hairpins', tmp_path / 'hairpin.fa',
                '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--loci', tmp_path / 'loci.tsv.gz',
                '--gff', tmp_path / 'out.gff', '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv',
                '--isomir-loci', tmp_path / 'isomir_loci.tsv', '--hairpin-table', tmp_path / 'hairpins.tsv')
+
+
+def test_hairpin_spans_widen_each_arm_by_the_matures_place_on_its_hairpin(tmp_path):
+    import biocore_mirgff3
+    hairpin = 'GGCA' + MATURE_5P + 'GGGTCACACCCACCACTGGGAGA' + MATURE_3P + 'TTGCC'  # 76 nt; 5p at 5, 3p at 50
+    twice = 'AA' + MATURE_5P + 'CC' + MATURE_5P + 'GG'
+    rows = [('5p', '9', 101, 122, '+'), ('3p', '9', 146, 167, '+'), ('m5p', '7', 1001, 1022, '-'), ('short', '9', 101, 121, '+'),
+            ('twice', '3', 11, 32, '+'), ('other', '3', 11, 32, '+')]
+    (tmp_path / 'f.saf').write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + ''.join('{}\t{}\t{}\t{}\t{}\n'.format(*r) for r in rows))
+    arms = {'5p': (MATURE_5P, 'hp'), '3p': (MATURE_3P, 'hp'), 'm5p': (MATURE_5P, 'hp'), 'short': (MATURE_5P, 'hp'),
+            'twice': (MATURE_5P, 'tw'), 'other': (MATURE_3P, 'tw')}
+    spans = biocore_mirgff3.hairpin_spans(tmp_path / 'f.saf', arms, {'hp': hairpin, 'tw': twice})
+    # both arms give one span; on the minus strand the hairpin's first base is the span's last; an arm of another
+    # length than its mature, a mature twice on its hairpin and one not on it give none
+    assert dict(spans) == {'hp': {('9', 97, 172, '+'), ('7', 1026 - 76 + 1, 1022 + 4, '-')}}
+
+
+@pytest.mark.parametrize('locus, expected', [
+    ((95, 116, '+'), (1, 18, '4S18M')),    # starts 4 nt before the hairpin's first base
+    ((160, 181, '+'), (62, 71, '10M12S')),  # ends 12 nt after its last base
+    ((95, 116, '-'), (54, 71, '18M4S')),   # minus strand: the genome start is past the hairpin's last base
+    ((160, 181, '-'), (1, 10, '12S10M')),
+    ((90, 180, '+'), (1, 71, '9S71M11S')),  # longer than the hairpin
+    ((100, 121, '+'), None), ((10, 31, '+'), None), ((95, 117, '+'), None),  # inside, missing it, gapped (23 bases for 22)
+])
+def test_a_read_whose_locus_crosses_a_hairpin_end_spans_its_bases_on_it(locus, expected):
+    import biocore_mirgff3
+    length = 91 if expected and expected[2].endswith('11S') else 22
+    assert biocore_mirgff3.crossing(length, locus, (99, 169), 71) == expected
+
+
+def test_crossings_replace_only_reads_without_placement_that_cross_at_every_locus_on_their_hairpins():
+    """#700: by the read's genome loci, not its sequence: a read whose end merely repeats a hairpin end is not clipped,
+    and the clipped bases may mismatch; a read inside a hairpin at another locus keeps mirgff3.locate()'s position."""
+    import biocore_mirgff3
+    read = 'A' * 22
+    row = lambda name, placement='beyond_limits': dict(read=read, mirna=name, placement=placement, hairpin='h1', start=3, end=24, cigar='')
+    rows = [row('crosses'), row('also_inside'), row('placed', 'placed'), row('nowhere'), row('two'), row('short')]
+    loci = [(read, 'crosses', '9', '95', '116', '+'),
+            (read, 'also_inside', '9', '95', '116', '+'), (read, 'also_inside', '9', '200', '221', '+'),
+            (read, 'placed', '9', '95', '116', '+'), (read, 'nowhere', '8', '95', '116', '+'),
+            (read, 'two', '9', '95', '116', '+'), (read, 'two', '9', '290', '311', '+'),
+            (read, 'short', '9', '78', '99', '+')]  # one base on the hairpin
+    features = {k: {'hairpins': ['h1', 'h2']} for k in ('crosses', 'also_inside', 'placed', 'nowhere', 'two', 'short')}
+    spans = {'h1': {('9', 99, 169, '+'), ('9', 190, 260, '+')}, 'h2': {('9', 300, 360, '+')}}
+    assert biocore_mirgff3.crossings(rows, loci, features, spans, {'h1': 'C' * 71, 'h2': 'C' * 61}) == 3
+    got = {r['mirna']: (r['hairpin'], r['start'], r['end'], r['cigar']) for r in rows}
+    assert got == {'crosses': ('h1', 1, 18, '4S18M'), 'also_inside': ('h1', 3, 24, ''), 'placed': ('h1', 3, 24, ''),
+                   'nowhere': ('h1', 3, 24, ''), 'two': ('h1', 1, 18, '4S18M'),  # 18 bases on h1 beat 12 on h2
+                   'short': ('h1', 1, 1, '21S1M')}
+
+
+def test_mirgff3_clips_a_read_whose_locus_runs_past_its_hairpin(tmp_path):
+    write_features(tmp_path)  # MIMAT1@MI2 on 11:501-522, 2 nt into xx-let-7a-2: the hairpin is 11:499-569
+    write_mirbase(tmp_path)
+    read = 'ACGT' + HAIRPINS['xx-let-7a-2'][1][:18]  # 4 nt before the hairpin's first base
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'), (read, 3, 'assigned', 'MIMAT1', 'miRNA')])
+    write_assigned(tmp_path / 'b.tsv.gz', [(MATURE_5P, 5, 'assigned', 'MIMAT1', 'miRNA')])
+    write_project_loci(tmp_path, [(read, 'miRNA', 'MIMAT1', '11', '495', '516', '+')])
+    result = run_mirgff3(tmp_path)
+    assert result.returncode == 0, result.stderr
+    _, _, rows = mirgff3.read(tmp_path / 'out.gff')
+    clipped, = [r for r in rows if r['read'] == read]
+    assert (clipped['placement'], clipped['hairpin'], clipped['start'], clipped['end'], clipped['cigar']) == \
+        ('beyond_limits', 'xx-let-7a-2', 1, 18, '4S18M')
+    assert all(r['cigar'] == '22M' for r in rows if r['read'] == MATURE_5P)
 
 
 def test_mirgff3_places_the_mirna_reads_with_the_tables_shares_and_lists_every_mature(tmp_path):

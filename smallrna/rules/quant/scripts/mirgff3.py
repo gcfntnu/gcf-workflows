@@ -26,7 +26,8 @@ mirGFF3 (Desvignes et al. 2019): one line per (read, miRNA), seqid the hairpin, 
 (end = start + read length - 1, the added bases included), attributes Read, Name (the miRNA feature), Parent (hairpin),
 Variant, Cigar, Hits, Expression (one count per sample, in COLDATA order) and Filter. Cigar is `M` runs over the
 templated part, the hairpin base at a substitution, then `<n>I` for the added bases. A read without variant fields
-has no Cigar (`.`), unless it runs past its hairpin (locate(), #700): then start/end span only its bases on the
+has no Cigar (`.`), unless it runs past its hairpin (a read longer than every hairpin, locate(); biocore's reads
+whose genome locus crosses the hairpin's end, biocore_mirgff3.py; #700): then start/end span only its bases on the
 hairpin, and the Cigar soft-clips the others (`12M10S`: its last 10 bases lie after the hairpin's last base). Filter
 PASS; PASS:ignore for a read without variant fields. No UID: mirtop's copy of the file (unitas_mirtop.py) adds them.
 Attributes of this workflow, lower case: `placement`, `weight`, the route's own names for the read on this miRNA
@@ -139,9 +140,6 @@ def place(read, mature, hairpins):
     return best[1] if best else None
 
 
-MIN_OVERLAP = 12  # nt of a read that must match a hairpin end exactly for the rest to be taken as running past it (#700)
-
-
 def clipped(clip_5p, on, clip_3p):
     """The Cigar of a read without variant fields that runs past its hairpin: soft-clipped (`S`) bases before and
     after the `on` bases on the hairpin (#700)."""
@@ -149,16 +147,11 @@ def clipped(clip_5p, on, clip_3p):
 
 
 def locate(read, hairpins):
-    """(hairpin, start, end, cigar) of a read without variant fields on `hairpins` (first hairpin by name on a tie);
-    None without hairpins. `start` and `end` are the 1-based span of the read's bases that lie on the hairpin; `cigar`
-    is empty when that is the whole read, else clipped():
-    - a read that matches a hairpin exactly somewhere lies there (the leftmost such place);
-    - else, a read whose first or last MIN_OVERLAP or more bases are a hairpin's last or first bases exactly runs past
-      that end (a route can count a read that only overlaps an arm, #700): the longest such overlap, its other bases
-      soft-clipped;
-    - else, the ungapped position with the fewest mismatches (leftmost on a tie);
-    - a read longer than every hairpin spans a whole hairpin: the one it holds with the fewest mismatches, its other
-      bases soft-clipped."""
+    """(hairpin, start, end, cigar) of a read without variant fields on `hairpins` (first hairpin by name, then
+    leftmost, on a tie); None without hairpins. The read's ungapped position with the fewest mismatches, `cigar` empty;
+    a read longer than every hairpin (a route can count a read that only overlaps an arm) spans a whole hairpin, the one
+    it holds with the fewest mismatches, its other bases soft-clipped (clipped()). Where a route knows that a read runs
+    past a hairpin's end, it replaces this with the read's bases on the hairpin (biocore_mirgff3.py, #700)."""
     best = None
     for name in sorted(hairpins):
         hairpin = hairpins[name]
@@ -166,28 +159,13 @@ def locate(read, hairpins):
             mismatches = sum(a != b for a, b in zip(read, hairpin[begin:begin + len(read)]))
             if best is None or mismatches < best[0]:
                 best = mismatches, (name, begin + 1, begin + len(read), '')
-    if best is not None and best[0] == 0:
-        return best[1]
-    overhang = None
-    for name in sorted(hairpins):
-        hairpin = hairpins[name]
-        for k in range(min(len(read) - 1, len(hairpin)), MIN_OVERLAP - 1, -1):
-            if overhang is not None and k <= overhang[0]:
-                break
-            if read[:k] == hairpin[-k:]:  # runs past the hairpin's last base
-                overhang = k, (name, len(hairpin) - k + 1, len(hairpin), clipped(0, k, len(read) - k))
-            elif read[-k:] == hairpin[:k]:  # starts before its first base
-                overhang = k, (name, 1, k, clipped(len(read) - k, k, 0))
-    if overhang is not None:
-        return overhang[1]
-    if best is not None:
-        return best[1]
-    for name in sorted(hairpins):
-        hairpin = hairpins[name]
-        for offset in range(len(read) - len(hairpin) + 1):
-            mismatches = sum(a != b for a, b in zip(hairpin, read[offset:offset + len(hairpin)]))
-            if best is None or mismatches < best[0]:
-                best = mismatches, (name, 1, len(hairpin), clipped(offset, len(hairpin), len(read) - offset - len(hairpin)))
+    if best is None:
+        for name in sorted(hairpins):
+            hairpin = hairpins[name]
+            for offset in range(len(read) - len(hairpin) + 1):
+                mismatches = sum(a != b for a, b in zip(hairpin, read[offset:offset + len(hairpin)]))
+                if best is None or mismatches < best[0]:
+                    best = mismatches, (name, 1, len(hairpin), clipped(offset, len(hairpin), len(read) - offset - len(hairpin)))
     return best[1] if best else None
 
 
