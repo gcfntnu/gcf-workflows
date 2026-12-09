@@ -1,6 +1,8 @@
 #-*- mode:snakemake -*-
 from os.path import abspath
 
+include: 'bracken_read_lengths.smk'
+
 PROTOCOL = 'https://'
 
 
@@ -12,7 +14,7 @@ LM_CHECKSUMS = (abspath(join(GCFDB_DIR, 'checksums', '{}_{}.md5'.format(LM_ASSEM
                 if LM_RELEASE == '20260626' and LM_ASSEMBLY in ('k2_pluspf', 'k2_pluspf_16_GB') else '')
 
 
-LM_BRACKEN_N_MERS = [50, 75, 100, 150, 200, 250, 300] if LM_ASSEMBLY.startswith("k2") else [100, 150, 200, 250]
+LM_BRACKEN_N_MERS = bracken_read_lengths('langmead', LM_ASSEMBLY)
 
 
 if LM_ASSEMBLY.startswith("k2"):

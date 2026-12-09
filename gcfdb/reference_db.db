@@ -10,112 +10,46 @@ The main files from a reference db is the genome in fasta format
 Supported databases are ensembl/ensemblgenomes, refseq and
 10xgenomics.
 
-A custom reference dir may be setup by building a directory with the
-following conventions:
-
-[name_of_reference_db]/
-  [release_number]/
-    [organism_name]/
-      [assembly_name]/
-        fasta/
-          genome.fa
-        anno/
-          genes.gtf
-
-for example:
-ensembl/
-  release-104/
-    mus_musculus/
-      GRCm39/
-        fasta/
-          genome.fa
-        anno/
-          genes.gtf
-
-* Custom reference dir is activated by adding 'ref_dir':[path_to_custom_ref_dir] in config.yaml or using the GCF_REFDIR env variable
-* Multiorganism genomes are represented by double underscores in organism name (e.g homo_sapiens__mus_musculus)
-* Multiassembly genomes (within one organism) are represented by assembly=='merged_assemblies'
-* A specific strain is specified by using three underscores (genus_species_strain)
-
-
-The variable REF_DIR is the path to the reference db and is used
-extensively in downstream code. This path is on the form:
-/any_path/[name_of reference_db]/[release_number]/[assembly_name]
-
-
-Custom reference II: config file key-val insertion
---------------------------------------------------
-
-use db config:
-
-ex:
-organism: [organism name]
-'db':
-  [name of reference db]:
-    release: [release number] (optional)
-    assembly: [assembly name] (optional)
-    dna: 
-      file: [local path to fasta dna]
-      url: [url to fasta dna]
-    gtf: '[path to gtf annotations] (optional)'
-
-
-
+A project ref_dir supplies these files directly. Managed references are selected
+by provider, release, organism and assembly under EXT_DIR.
 """
-import tempfile
+REF_DIR = config.get('ref_dir')
+requested_provider = ref = config['db']['reference_db']
+TENX_ASSEMBLIES = {'homo_sapiens': 'GRCh38', 'mus_musculus': 'GRCm38', 'homo_sapiens__mus_musculus': 'GRCh38_GRCm38'}
+USE_TENX_PREBUILT = not REF_DIR and ref == '10xgenomics' and ORG in TENX_ASSEMBLIES
 
-
-def is_url(x):
-    from urllib.parse import urlparse
-    try:
-        result = urlparse(x)
-        return all([result.scheme, result.netloc])
-    except:
-        return False
-
-def is_local_path(x):
-    return os.path.exists(x)
-
-def validate_ref_dir(x):
-    pass
-
-
-REF_DIR = config.get('ref_dir') or environ.get('GCF_REFDIR') or None
-# 1) custom reference config
-if 'reference_db' in config['db']:
-    ref = config['db']['reference_db']
-    if config['db'].get(ref,{}).get('dna') is not None:
-        pass
-elif REF_DIR is not None:
-    # 2) custom reference dir
-    if not is_local_path(REF_DIR):
-        raise OSError("`REF_DIR` is not a valid directory {}".format(REF_DIR))
-    ref = os.path.dirname(REF_DIR)
-    config['db']['reference_db'] = ref
-elif 'reference_db' in config['db']:
-    # 3) supported reference db
-    ref = config['db']['reference_db']
+if REF_DIR:
+    if not os.path.isdir(REF_DIR):
+        raise ValueError(f"ref_dir is not a directory: {REF_DIR}")
 else:
-    logger.error('Reference dir missing. Check config or other ways for ref dir setup')
-    raise ValueError
+    if ref == '10xgenomics' and not USE_TENX_PREBUILT:
+        if not ENS_ASSEMBLY:
+            raise ValueError(f"{ORG} has no supported 10xgenomics prebuilt or matching Ensembl assembly; "
+                             "configure db.reference_db and its assembly, or supply ref_dir")
+        ref = config['db']['reference_db'] = 'ensembl'
 
+    if ref in ['refseq', 'custom_reference', '10xgenomics', 'gencode']:
+        include: '{}.db'.format(ref)
 
-# supported references
-if ref in ['refseq', 'custom_reference', '10xgenomics', 'gencode']:
-    include: '{}.db'.format(ref)
-
-if (ref == '10xgenomics') and (ORG not in ['homo_sapiens', 'mus_musculus', 'homo_sapiens__mus_musculus']):
-    #Case: use ensembl reference as input reference, but store under 10x reference
-    config['db'][ref] = DB_CONF = config['db'].get('ensembl', {})
+DB_CONF = config['db'].get(ref, {})
+if not REF_DIR:
+    if ref == 'ensembl':
+        REF_DIR = ENS_REF_DIR
+        source = 'ensemblgenomes' if ENS_DIVISION and ENS_DIVISION != 'vertebrates' else 'ensembl'
+        release = ENS_ARCHIVE_RELEASE
+    else:
+        source = ref
+        release = DB_CONF.get('release')
+        release_dir = f'release-{release}' if release is not None else ''
+        REF_DIR = join(EXT_DIR, ref, release_dir, ORG, DB_CONF.get('assembly') or '')
+    selection = f"source={source} release={release} assembly={DB_CONF.get('assembly')} dir={REF_DIR}"
+    if requested_provider == '10xgenomics' and not USE_TENX_PREBUILT:
+        logger.warning(f"No 10xgenomics prebuilt for {ORG}; using {selection}")
+    else:
+        logger.info(f"Reference for {ORG}: {selection}")
 else:
-    config['db'][ref] = DB_CONF = config['db'].get(ref, {})
+    logger.info(f"Reference for {ORG}: ref_dir={REF_DIR} configured provider={ref}")
 
-if REF_DIR is None:
-    assembly = DB_CONF.get('assembly')
-    release = DB_CONF.get('release')
-    release_str = 'release-{}'.format(release) if release is not None else ''
-    assembly_str = str(assembly) if assembly is not None else ''
-    REF_DIR = join(EXT_DIR, ref, release_str, ORG, assembly_str)
 config['base_ref_dir'] = REF_DIR
 
 
@@ -129,6 +63,3 @@ def get_gtf(*args, **kw):
     """
     """
     return join(REF_DIR, 'anno', 'genes.gtf')
-
-        
-
