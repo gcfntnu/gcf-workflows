@@ -37,16 +37,13 @@ The workflow also uses the selected annotation to build `anno/genes.tsv` for the
 ### 10x gene-expression reference bundles
 
 When `ref_dir` is absent, empty or null, standard 10x kits select a vendor bundle by organism and release.
-To opt a project into `2024-A`, set the release in its `config.yaml`.
+Projects that omit the release inherit `2024-A`. To reproduce an analysis that used `2020-A`, pin the earlier release in the project’s `config.yaml`.
 
 ```yaml
 db:
   10xgenomics:
-    release: '2024-A'
+    release: '2020-A'
 ```
-
-Omitting the release inherits the configured default, currently `2020-A`. Set `release: '2020-A'` explicitly for a historical comparison.
-Changing the default for new projects requires integration testing of the new bundles with Cell Ranger 10.0.0.
 
 | Project organism | `2020-A` | `2024-A` |
 | --- | --- | --- |

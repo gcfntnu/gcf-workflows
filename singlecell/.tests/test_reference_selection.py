@@ -89,10 +89,9 @@ def test_ensembl_fallback_through_reporting(tmp_path, organism, assembly, provid
 
 @pytest.mark.parametrize('settings', [{}, {'ref_dir': ''}, {'ref_dir': None}])
 def test_vendor_inherits_default_release(tmp_path, settings):
-    log = plan(tmp_path, 'homo_sapiens', **settings)
-    release = '2020-A'
-    ref = f'data/ext/10xgenomics/release-{release}/homo_sapiens/GRCh38'
-    assert f'refdata-gex-GRCh38-{release}.tar.gz' in log
+    log = plan(tmp_path, 'mus_musculus', **settings)
+    ref = 'data/ext/10xgenomics/release-2024-A/mus_musculus/GRCm39'
+    assert 'refdata-gex-GRCm39-2024-A.tar.gz' in log
     assert arguments(log, 'cellranger count ', '--transcriptome') == {ref}
     assert_gene_metadata(log, ref)
     assert 'cellranger mkref ' not in log
