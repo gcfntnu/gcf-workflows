@@ -223,7 +223,8 @@ def test_converter_cli_preserves_two_level_metadata(tmp_path, input_format):
     assert data.shape == (4, 3) and data.X.sum() == 14
 
 
-def write_10x_library(directory, barcodes):
+def write_10x_library(directory, barcodes, gene_ids=('g1', 'g2', 'g3'),
+                      feature_types=('Gene Expression', 'Gene Expression', 'Gene Expression')):
     """A Cell Ranger filtered matrix directory (genes by cells) for one library."""
     import gzip
     from scipy.io import mmwrite
@@ -231,7 +232,8 @@ def write_10x_library(directory, barcodes):
 
     directory.mkdir(parents=True)
     with gzip.open(directory / 'features.tsv.gz', 'wt') as handle:
-        handle.write('g1\tGeneA\tGene Expression\ng2\tGeneB\tGene Expression\ng3\tGeneC\tGene Expression\n')
+        handle.writelines(f'{gene_id}\t{symbol}\t{feature_type}\n'
+                          for gene_id, symbol, feature_type in zip(gene_ids, ('GeneA', 'GeneB', 'GeneC'), feature_types))
     with gzip.open(directory / 'barcodes.tsv.gz', 'wt') as handle:
         handle.write('\n'.join(barcodes) + '\n')
     mmwrite(directory / 'matrix.mtx', csr_matrix([[1, 0], [2, 3], [0, 1]]))
@@ -239,6 +241,58 @@ def write_10x_library(directory, barcodes):
         target.write(source.read())
     (directory / 'matrix.mtx').unlink()
     return directory / 'matrix.mtx.gz'
+
+
+@pytest.mark.parametrize('gene_ids', [('HOST', 'NA', 'GENE'), ('1', '001', 'GENE'), ('001', '002', 'GENE')])
+@pytest.mark.parametrize('input_format', ['cellranger', 'h5ad'])
+def test_converter_preserves_literal_gene_ids_and_joins_metadata(tmp_path, gene_ids, input_format):
+    feature_info = tmp_path / 'genes.tsv'
+    feature_info.write_text('gene_id\tchromosome\n' + ''.join(
+        f'{gene_id}\tchr{index}\n' for index, gene_id in enumerate(gene_ids, start=1)))
+    expected = np.array([[1, 2, 0], [0, 3, 1]])
+    if input_format == 'cellranger':
+        source = write_10x_library(tmp_path / 'library' / 'outs' / 'filtered_feature_bc_matrix',
+                                   ['CELL1-1', 'CELL2-1'], gene_ids)
+    else:
+        source = tmp_path / 'source.h5ad'
+        anndata.AnnData(X=expected, obs=pd.DataFrame(index=['CELL1-1', 'CELL2-1']),
+                        var=pd.DataFrame(index=pd.Index(gene_ids, name='gene_id'))).write_h5ad(source)
+
+    output = tmp_path / 'filtered.h5ad'
+    result = subprocess.run([sys.executable, str(SCRIPTS / 'convert_scanpy.py'), str(source),
+        '-f', input_format, '-o', str(output), '--barcode-rename', 'skip', '--canonical-filtered',
+        '--feature-info', str(feature_info)], capture_output=True, text=True)
+    assert result.returncode == 0, result.stdout + result.stderr
+    data = anndata.read_h5ad(output)
+    assert data.var_names.tolist() == list(gene_ids)
+    assert data.var.chromosome.astype(str).tolist() == ['chr1', 'chr2', 'chr3']
+    np.testing.assert_array_equal(data.X.toarray() if hasattr(data.X, 'toarray') else data.X, expected)
+
+
+@pytest.mark.parametrize('gene_ids,error', [(('g1', '', 'g3'), 'empty'), (('g1', 'g1', 'g3'), 'duplicate')])
+def test_cellranger_rejects_invalid_gene_ids(tmp_path, gene_ids, error):
+    source = write_10x_library(tmp_path / 'library' / 'outs' / 'filtered_feature_bc_matrix', ['CELL1-1', 'CELL2-1'], gene_ids)
+    args = convert.create_parser().parse_args(['-f', 'cellranger', '-o', str(tmp_path / 'out.h5ad'), '--barcode-rename', 'skip'])
+    with pytest.raises(ValueError, match=error):
+        convert.read_cellranger(str(source), args)
+
+
+def test_cellranger_keeps_gex_filter_with_literal_ids(tmp_path):
+    source = write_10x_library(tmp_path / 'library' / 'outs' / 'filtered_feature_bc_matrix',
+                               ['CELL1-1', 'CELL2-1'], ('NA', 'ANTIBODY', '001'),
+                               ('Gene Expression', 'Antibody Capture', 'Gene Expression'))
+    args = convert.create_parser().parse_args(['-f', 'cellranger', '-o', str(tmp_path / 'out.h5ad'), '--barcode-rename', 'skip'])
+    assert convert.read_cellranger(str(source), args).var_names.tolist() == ['NA', '001']
+    args.no_gex_only = True
+    assert convert.read_cellranger(str(source), args).var_names.tolist() == ['NA', 'ANTIBODY', '001']
+
+
+@pytest.mark.parametrize('ids,error', [(('g1', '', 'g3'), 'missing|empty'), (('g1', 'g1', 'g3'), 'duplicate')])
+def test_feature_info_rejects_invalid_gene_ids(tmp_path, ids, error):
+    feature_info = tmp_path / 'genes.tsv'
+    feature_info.write_text('gene_id\tchromosome\n' + ''.join(f'{gene_id}\tchr1\n' for gene_id in ids))
+    with pytest.raises(ValueError, match=error):
+        convert._feature_info_reader(feature_info)
 
 
 def test_non_parse_converter_keeps_sheet_values_as_written(tmp_path):
