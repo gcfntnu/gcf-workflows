@@ -268,39 +268,3 @@ def run(base, tables, hairpin_table=None):
                            '--annotation-matrices', *[str(t.parent / 'unitas.full_annotation_matrix.txt') for t in tables],
                            '--mirbase-hairpins', *([str(base / 'hairpin.fa')] if (base / 'hairpin.fa').exists() else [])],
                           capture_output=True, text=True)
-
-
-# UNITAS's low-complexity filter (#559): the matures it removes, as UNITAS's run on one read per mature sequence labels
-# them (SAME, two matures' sequence, and miR-9001-5p's), and the reads it removed in each sample: SAME's own reads, SAME
-# with one more hairpin base, miR-9001-5p's in S2 only, let-7z-5p one base shorter (an isomiR of a mature it keeps) in
-# S2, and a repeat that fits no mature.
-LOW_COMPLEXITY_MATURES = (SAME, H9001[12:34])
-LOW_COMPLEXITY_READS = {SAME: {'S1': 3, 'S2': 1}, SAME + H9003B[76]: {'S1': 2}, H9001[12:34]: {'S2': 2}, LET7[:-1]: {'S2': 1},
-                        'TG' * 11: {'S1': 4, 'S2': 4}}
-
-
-def write_low_complexity(base, flagged=LOW_COMPLEXITY_MATURES, reads=None, samples=SAMPLES):
-    """The UNITAS matrices unitas_low_complexity.py reads, under `base`/lc: the run on the dump's matures (every mature
-    sequence once, `flagged` labelled low_complexity) and each sample's (`reads` {read: {sample: count}}, all labelled
-    low_complexity, and a miRNA read). Returns (filtered matrix, [sample matrices])."""
-    reads = LOW_COMPLEXITY_READS if reads is None else reads
-    lc = base / 'lc'
-    lc.mkdir(parents=True, exist_ok=True)
-    seqs = list(dict.fromkeys(seq for _, _, seq in MATURES))
-    (lc / 'filtered.txt').write_text('\n'.join(['sequence\treads\tannotation(s)'] + [
-        '{}\t1\t{}\t'.format(s, 'low_complexity' if s in flagged else 'miR') for s in seqs]) + '\n')
-    matrices = []
-    for sample in samples:
-        (lc / sample).mkdir(exist_ok=True)
-        rows = ['{}\t{}\tlow_complexity\t'.format(r, c[sample]) for r, c in reads.items() if sample in c]
-        matrices.append(lc / sample / 'unitas.full_annotation_matrix.txt')
-        matrices[-1].write_text('\n'.join(['sequence\treads\tannotation(s)'] + rows + [LET7 + '\t5\tlet-7z-5p\t']) + '\n')
-    return lc / 'filtered.txt', matrices
-
-
-def run_low_complexity(base, filtered, matrices):
-    """unitas_low_complexity.py table on the dump under `base`; its tables in `base`/lc."""
-    return subprocess.run([sys.executable, str(SCRIPTS / 'unitas_low_complexity.py'), 'table', '--dump', str(base / 'dump'),
-                           '--organism', 'mus_musculus', '--filtered', str(filtered), '--annotation-matrices', *map(str, matrices),
-                           '--matures', str(base / 'lc/matures.tsv'), '--reads', str(base / 'lc/reads.tsv')],
-                          capture_output=True, text=True)

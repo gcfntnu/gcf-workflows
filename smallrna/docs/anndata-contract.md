@@ -45,7 +45,7 @@ Later levels (e.g. `isotrf`) are added after them.
 | Part | Content |
 | --- | --- |
 | `obs` (shared, and the same in every modality) | one row per sample: the sample sheet's design columns |
-| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences; `uns['mirna_loci']` (from miRBase): the matures' genome loci and genes; `uns['low_complexity']` (UNITAS): the reads its low-complexity filter removed that fit a mature |
+| `mod['mirna']` | `X`: the route's raw miRNA counts under the default rule; `layers`: the counts under each rule; `var`: the reference's miRNA features; `uns['hairpins']`: the hairpins' sequences; `uns['mirna_loci']` (from miRBase): the matures' genome loci and genes |
 | `mod['isomir']` | `X`: raw counts per isomiR, sparse; `var`: the read, its miRNA and its variant fields; `uns['loci']` (a route that records it): where the reads lie |
 | `mod['classes']` | `X`: every read of each sample in one class row (and part); `var`: the class and part |
 | `mod['ncrna']` | `X`: raw counts per ncRNA feature (a gene of a class), sparse; `var`: its class, compartment, gene and name |
@@ -79,7 +79,7 @@ Later levels (e.g. `isotrf`) are added after them.
   x, cls = classes.X, classes.var['class']
   total = x.sum(axis=1)                                       # every read the route classified
   mirna = x[:, (cls == 'miRNA').to_numpy()].sum(axis=1)       # = mod['isomir'].X summed
-  annotated = x[:, ~cls.isin(['no annotation', 'low_complexity', 'contaminant']).to_numpy()].sum(axis=1)
+  annotated = x[:, ~cls.isin(['no annotation', 'contaminant']).to_numpy()].sum(axis=1)
   ```
 
   In R, with `read_h5mu_modality`:
@@ -89,7 +89,7 @@ Later levels (e.g. `isotrf`) are added after them.
   x <- classes$X; cls <- classes$var$class
   total <- rowSums(x)
   mirna <- rowSums(x[, cls == 'miRNA', drop = FALSE])
-  annotated <- rowSums(x[, !cls %in% c('no annotation', 'low_complexity', 'contaminant'), drop = FALSE])
+  annotated <- rowSums(x[, !cls %in% c('no annotation', 'contaminant'), drop = FALSE])
   ```
 
 - Descriptors from the sample sheet (`uns['descriptors']`) have room here once configmaker provides them; not part of v0.
@@ -163,37 +163,6 @@ Later levels (e.g. `isotrf`) are added after them.
   annotated loci, not a unique genomic origin. How the representations use these, and the same filters and sums in
   Python and R: [analytical representations](analytical-representations.md#without-the-builders-filters-and-sums).
 
-  A route whose low-complexity filter removes reads before its miRNA search (UNITAS, #559) adds one column, after these:
-
-  | Column | Type | Content |
-  | --- | --- | --- |
-  | `low_complexity` | bool | the filter removes the mature's own sequence, so its exact reads are counted in the `low_complexity` class, not here; `False` for an arm |
-
-  UNITAS's filter (DUST, on by default) runs on every read before any annotation. Which matures it removes is UNITAS's
-  own decision on the mature sequences, run with the route's options; it removes a few matures of each reference, e.g.
-  miR-574-5p and miR-483-5p. The filter judges each read by its own sequence, so it also removes some isomiRs of
-  repeat-rich matures it keeps; the common forms among them are trimmed ones (e.g. miR-214-3p one base shorter at each
-  end). It keeps many isomiRs of the matures it removes, which are counted as usual. The counts are UNITAS's, unchanged;
-  `uns['low_complexity']` holds the reads it removed that fit a mature.
-- **`uns['low_complexity']`** (#559, with `var['low_complexity']`): the reads the route's low-complexity filter removed
-  that fit a mature, removed or not, one row per read, feature and sample with reads.
-
-  | Column | Type | Content |
-  | --- | --- | --- |
-  | `read` | str | the read (DNA) |
-  | `mirna` | str | the feature it fits: a mature, the member of its sequence whose `counted_in` is `all` (UNITAS's name for the sequence) |
-  | `hairpin`, `start`, `end` | str, int64, int64 | its placement on the feature's hairpins, as an isomiR's (section 3); one per read and feature, the same in every sample |
-  | `iso_5p` ... `variant` | as in section 3 | its variant fields (never missing: every row is placed) |
-  | `hits` | int64 | the features the read fits; a read that fits several has a row on each, in every sample with its reads, with the same count |
-  | `sample`, `count` | str, float64 | its reads in that sample |
-
-  "Fits" is the object's placement window (`uns['placement_window']`), not UNITAS's miRNA search, which never saw these
-  reads: a repeat read can fit a repeat-rich mature without coming from it. The rows are candidates, not counts to add
-  to X: a read that fits several matures (`hits` above 1) has a row on each, with all its reads. A sample's reads (each
-  read once) add up to at most its `low_complexity` class row.
-  `rules/quant/scripts/unitas_low_complexity.py` writes the matures and the reads (rules `unitas_low_complexity*`), and
-  `smallrna_mudata.py build --low-complexity-matures --low-complexity-reads` reads them. Delivered as
-  `exprs/mirna_low_complexity.tsv`, a column per sample ([implementation](#unitas-implementation-and-status)).
 - **`uns['hairpins']`** (#556): the hairpins the route places its reads on, one row for each hairpin that
   `var['hairpins']` names and no other, so the template beyond a mature's ends is in the object (which 5' and 3'
   offsets a hairpin allows, the seed of an offset without reads). All columns are text; an empty value is an empty
@@ -340,7 +309,6 @@ every line, and `mirtop export --format isomir` (with the release's `hairpin.fa`
     filter removed before the route (section 7).
   - `no annotation` has the route's parts: UNITAS `piRNA cluster` (unannotated reads inside a piRNA cluster) and
     `unannotated`; biocore 2.0 `no feature`, `unusable` and `unaligned`.
-  - `low_complexity` (UNITAS) is one row.
 
   The classes and their precedence come from `rules/quant/rna_classes.tsv`, shared by the routes (#555, #526).
 - **`X`:** reads, float64 (fractional where a read is shared within a class level), unnormalized.
@@ -446,7 +414,7 @@ The classes, for every sample:
 - with `mod['lengths']`, each class row's lengths add up to it, each misc ncRNA family's to the family in
   `misc_rna_families.tsv`, and at each length the families to the misc ncRNA class rows.
 
-UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA, low-complexity and unannotated reads and
+UNITAS: the class step (`unitas_ncrna`) stops unless each sample's reads, miRNA and unannotated reads and
 its piRNA-cluster part equal UNITAS's own summary; precedence moves reads only between the other classes.
 
 ## 10. Integrity
@@ -462,8 +430,7 @@ These stop the rule; nothing becomes zero or empty silently:
   and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
   the placed isomiRs, the loci table against the features and hairpins, the matures' reference geometry against both
   (the anchors recomputed, `identity` from the loci and `shares_with`; which hairpins hold a core is the writer's
-  search, checked by the tests), the low-complexity flag and reads against the
-  features, the samples and the `low_complexity` class row, no sparse `obsm`, the
+  search, checked by the tests), no sparse `obsm`, the
   classes, ncRNA features and tRNA fragments against each other and the isomiRs (section 9), and the spike-ins:
   at least one spike-in, `__ambiguous` last and only there (zero with one spike-in), every spike-in with its set and
   sequence, `uns['counted_by']`, and the lengths: features named and ordered as section 8 gives them;
@@ -516,7 +483,8 @@ modalities sharing `obs`.
 - `unitas_export` (`smallrna_mudata.py export`): the tables for delivery, from a valid object (#560, #555), a row per
   feature and a column per sample:
   - `mir_counts.tsv` (`mod['mirna'].X` of every feature whose `counted_in` is not `none`), `mir_features.tsv`
-    (`mod['mirna'].var`), `isomir_counts.tsv` and `isomir_counts_anno.tsv` (`mod['isomir']`);
+    (`mod['mirna'].var`, ending with `counted_in` and the reference geometry columns), `isomir_counts.tsv` and
+    `isomir_counts_anno.tsv` (`mod['isomir']`);
   - `class_counts.tsv` (`mod['classes']`), `ncrna_counts.tsv` and `ncrna_features.tsv` (`mod['ncrna']`);
   - `misc_rna_families.tsv`: the misc ncRNA features by family (Y RNA, 7SK, 7SL, other, by gene name), Y RNA genes
     without a Y RNA name by gene ID; the families add up to the misc ncRNA class;
@@ -525,8 +493,6 @@ modalities sharing `obs`.
 
   - `mirna_loci.tsv` (`mod['mirna'].uns['mirna_loci']` as stored, #556), from a miRBase dump only.
   - `spikein_counts.tsv` (`mod['spikein']`, #574), with spike-in sets only, for both routes.
-  - `mirna_low_complexity.tsv` (`mod['mirna'].uns['low_complexity']`, #559): a row per read and feature, its placement,
-    then a column per sample; `mir_features.tsv` then ends with `low_complexity`.
   - The report logs (#664), `export/multiqc/<sample>.smallrna.json`, for gcf-multiqc's `gcf_smallrna` module (log
     version 1, gcfntnu/gcf-multiqc#13): the sample's `classes` (as `class_counts.tsv`), `misc_rna_families`,
     `mirna_table_reads`, `mirna_detected` (miRNAs with at least 3 and 10 reads) and `mirna_top10_reads` (from
