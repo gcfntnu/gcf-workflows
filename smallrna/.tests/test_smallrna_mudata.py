@@ -261,7 +261,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
                                             'gene_annotation': GENE_ANNOTATION}
     # the shared obsm holds only mudata's own masks of which samples each modality has
     assert set(mdata.obsm) == set(mdata.mod) and all(len(m.obsm) == 0 for m in mdata.mod.values())
-    assert list(mdata.mod['mirna'].var.columns) == list(smallrna_mudata.MIRNA_COLUMNS)
+    assert list(mdata.mod['mirna'].var.columns) == list(smallrna_mudata.MIRNA_COLUMNS) + list(smallrna_mudata.GEOMETRY_COLUMNS)
     assert set(mdata.mod['mirna'].uns) == {'hairpins', 'mirna_loci'}
     assert 'accession' in mdata.mod['mirna'].var.columns and 'route_reads' not in mdata.mod['mirna'].var.columns
     assert not {'route_name', 'route_hits', 'cigar'} & set(mdata.mod['isomir'].var.columns)

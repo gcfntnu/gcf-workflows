@@ -146,32 +146,34 @@ def test_delivery_removes_the_links_of_retired_tables(tmp_path):
     configure(tmp_path, 'unitas')
     exprs_inputs(tmp_path, 'unitas')
     bfq = tmp_path / 'data/tmp/smallrna/bfq'
-    retired = [bfq / 'exprs/annotations.tsv', bfq / 'figs/unitas_misc_rna_mqc.yaml']
+    retired = [bfq / 'exprs/annotations.tsv', bfq / 'exprs/mirna_low_complexity.tsv', bfq / 'figs/unitas_misc_rna_mqc.yaml']
     for link in retired:
         link.parent.mkdir(parents=True, exist_ok=True)
         link.symlink_to('../../quant/unitas/' + link.name)
     returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
     assert returncode == 0, output
     assert not any(os.path.lexists(link) for link in retired)
-    assert 'removed data/tmp/smallrna/bfq/exprs/annotations.tsv, which is no longer delivered (#555)' in output
+    assert 'removed data/tmp/smallrna/bfq/exprs/annotations.tsv, which is no longer delivered (#555, #667, #696)' in output
+    assert 'removed data/tmp/smallrna/bfq/exprs/mirna_low_complexity.tsv, which is no longer delivered (#555, #667, #696)' in output
     for name in COMMON + OWN['unitas'] + ('unitas.h5mu', 'settings.tsv'):
         link = bfq / 'exprs' / name
         assert link.is_symlink() and not os.path.isabs(os.readlink(link)) and link.read_text().endswith(name + '\n'), name
 
 
-def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_removed(tmp_path):
+@pytest.mark.parametrize('retired_name', ['isotrf_counts.tsv', 'mirna_low_complexity.tsv'])
+def test_a_retired_table_that_is_not_a_link_stops_delivery_before_anything_is_removed(tmp_path, retired_name):
     """#641 review: the check runs when the job is planned, so a retired link beside it stays, and quant_all still plans."""
     configure(tmp_path, 'unitas')
     exprs_inputs(tmp_path, 'unitas')
     exprs = tmp_path / 'data/tmp/smallrna/bfq/exprs'
     exprs.mkdir(parents=True)
-    (exprs / 'isotrf_counts.tsv').write_text('edited by hand\n')
+    (exprs / retired_name).write_text('edited by hand\n')
     (exprs / 'annotations.tsv').symlink_to('../../quant/unitas/annotations.tsv')
     returncode, output = snakemake(tmp_path, 'bfq_level2_exprs')
     assert returncode != 0
-    assert ('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can remove: '
-            'data/tmp/smallrna/bfq/exprs/isotrf_counts.tsv; move them out of bfq/') in output
-    assert (exprs / 'isotrf_counts.tsv').read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
+    assert ('bfq/ holds retired files that delivery no longer writes (#555, #667, #696), which are not links it can remove: '
+            f'data/tmp/smallrna/bfq/exprs/{retired_name}; move them out of bfq/') in output
+    assert (exprs / retired_name).read_text() == 'edited by hand\n' and (exprs / 'annotations.tsv').is_symlink()
     returncode, output = dry_run(tmp_path, 'unitas')
     assert returncode == 0, output
 

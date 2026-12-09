@@ -163,7 +163,8 @@ def assert_lengths_add_up(lengths, totals):
 
 
 def test_lengths_add_up_to_the_totals(project):
-    """The fixture's shared reads, mitochondrial flanks, rDNA, tRNA fragments, piRNA-cluster and unannotated reads: by length, every class row adds up to totals.tsv (#666)."""
+    """The fixture's shared reads, mitochondrial flanks, rDNA, tRNA fragments, piRNA-cluster and unannotated reads:
+    by length, every class row adds up to totals.tsv (#666)."""
     lengths = lengths_of(project / 'lengths.tsv')
     assert_lengths_add_up(lengths, table(project / 'totals.tsv'))
     assert lengths[('S1', 'class', 'rRNA|nuclear')] == {1: 4, 2: 1}
