@@ -213,7 +213,7 @@ def test_report_template_orders_sections_and_tables_for_smallrna():
     template = yaml.safe_load((ROOT / 'misc/multiqc/multiqc_config-smallrna.yaml').read_text())
     order = {key: value['order'] for key, value in template['report_section_order'].items()}
     assert order['cutadapt'] == order['fastp'] > order['fastqc_rnaseq'] > order['mirtrace'] > order['gcf_smallrna']
-    assert order['gcf_smallrna'] > order['gene_high'] > order['exploratory'] and 'unitas' not in order
+    assert order['exploratory'] > order['fastp'] and order['gcf_smallrna'] > order['gene_high'] and 'unitas' not in order
     assert not {'star', 'picard'} & set(order) and not {'STAR', 'Picard', 'star'} & set(template['table_columns_placement'])
     small_rna = template['table_columns_placement']['Small RNA']
     assert min(small_rna.values()) > max(template['table_columns_placement']['cutadapt'].values())

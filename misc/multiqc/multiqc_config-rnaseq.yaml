@@ -11,7 +11,9 @@ custom_logo:    '/opt/images/logo_ntnu.png'
 custom_logo_url: 'https://www.ntnu.edu/mh/gcf'
 custom_logo_title:      'Genomics Core Facility'
 
-intro_text: "This report is generated for projects run at Genomics Core Facility, NTNU, Trondheim. The results are reported per sample."
+show_analysis_paths: false
+no_ai: true
+intro_text: "This report summarizes sequencing quality control."
 
 fastqscreen_simpleplot: true
 

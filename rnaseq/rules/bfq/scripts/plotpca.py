@@ -1,6 +1,7 @@
 #!/usr/bin env python
 
 import sys
+from pathlib import Path
 import argparse
 import warnings
 warnings.filterwarnings("ignore", message="numpy.dtype size changed")
@@ -10,15 +11,10 @@ import pandas as pd
 import numpy as np
 
 import seaborn as sns
-import matplotlib.colors
 import matplotlib.pyplot as plt
 
-### colors from scanpy:
-### https://raw.githubusercontent.com/scverse/scanpy/master/scanpy/plotting/palettes.py
-from matplotlib import cm, colors
-gcf_10 = list(map(colors.to_hex, cm.tab10.colors))
-gcf_20 = list(map(colors.to_hex, cm.tab20.colors))
-
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'common' / 'scripts'))
+from multiqc_pca import scatter_datasets
 
 
 def var_filter(E, f=0.5, axis=1):
@@ -69,75 +65,14 @@ def multiqc_fig(T, S=None, n_comp=4):
     p.savefig(args.output)
     
 def multiqc_yaml(T, S=None, n_comp=2):
-    max_comp = T.shape[1]
-    
-    T1 = T.iloc[:, :2]
-    T1.columns = ['x', 'y']
-    df1 = pd.concat([T1, S], axis="columns")   
-
-    if max_comp > 3:
-        T2 = T.iloc[:, 2:4]
-        T2.columns = ['x', 'y']
-        df2 = pd.concat([T2, S], axis="columns")   
-        
-    section =  {}
-    section['id'] = 'pca'
-    section['section_name'] = 'PCA'
-    section['description'] = 'Principal Component Analysis of variance transformed gene counts.'
-    section['plot_type'] = 'scatter'
-    
-    pconfig = {}
-    pconfig['id'] = 'pca_scatter'
-    pconfig['title'] = 'PCA'
-    pconfig['xlab'] = 'PC1'
-    pconfig['ylab'] = 'PC2'
-    pconfig['tt_label'] =  'PC1 {point.x:.2f}: PC2 {point.y:.2f}'
-    #pconfig['xmax'] = float(T['x'].max() + 0.1*T['x'].max())
-    #pconfig['xmin'] = float(T['x'].min() + 0.1*T['x'].min())
-    #pconfig['ymax'] = float(T['y'].max() + 0.1*T['y'].max())
-    #pconfig['ymin'] = float(T['y'].min() + 0.1*T['y'].min())
-
-    data_labels = [{'name': 'PC1 vs PC2', 'xlab': 'PC1', 'ylab': 'PC2'}]
-    if max_comp > 3:
-        data_labels.append({'name': 'PC3 vs PC4', 'xlab': 'PC3', 'ylab': 'PC4'})
-    pconfig['data_labels'] = data_labels
-
-    data = []
-    data1 = {}
-    if 'Sample_Group' in df1.columns:
-        groups = df1['Sample_Group'].astype('category').cat.categories
-        g_df = df1.groupby('Sample_Group')
-        colors = gcf_20 if len(groups) > len(gcf_10) else gcf_10
-        for i, g in enumerate(groups):
-            sub = g_df.get_group(g)[['x', 'y']]
-            sub['color'] = colors[i]
-            sub['name'] = g
-            this_series = sub.to_dict(orient='index')
-            data1.update(this_series)
-    else:
-        data1.update(T1.to_dict(orient='index'))
-    data.append(data1)
-    
-    if max_comp > 3:
-        data2 = {}
-        if 'Sample_Group' in df2.columns:
-            groups = set(df2['Sample_Group'])
-            g_df = df2.groupby('Sample_Group')
-            colors = gcf_20 if len(groups) > len(gcf_10) else gcf_10
-            for i, g in enumerate(groups):
-                sub = g_df.get_group(g)[['x', 'y']]
-                sub['color'] = matplotlib.colors.to_hex(colors[i])
-                sub['name'] = g
-                this_series = sub.to_dict(orient='index')
-                data2.update(this_series)
-        else:
-            data2.update(T1.to_dict(orient='index'))    
-        data.append(data2)
-        
+    groups = S.get('Sample_Group') if S is not None else None
+    axes = ['PC1', 'PC2', 'PC3', 'PC4']
+    section = {'id': 'pca', 'section_name': 'PCA', 'plot_type': 'scatter',
+               'description': 'Principal Component Analysis of variance transformed gene counts.'}
+    pconfig = {'id': 'pca_scatter', 'title': 'PCA', 'xlab': axes[0], 'ylab': axes[1]}
+    pconfig['data_labels'], datasets = scatter_datasets(T, groups, axes)
     section['pconfig'] = pconfig
-    section['data'] = data
-    
-    
+    section['data'] = datasets
     with open(args.output, 'w') as fh:
         yaml.dump(section, fh, default_flow_style=False, sort_keys=False)
 
@@ -171,9 +106,10 @@ if __name__ == "__main__":
 
     E = pd.read_csv(args.exprs, sep="\t", index_col=0)
     E.columns = E.columns.astype(str)
+    S = None
     if args.samples is not None:
-        S = pd.read_csv(args.samples, sep="\t", index_col=0)
-        S.index = S.index.astype(str)
+        metadata = pd.read_csv(args.samples, sep="\t", dtype=str, keep_default_na=False)
+        S = metadata.set_index(metadata.columns[0]).replace("", np.nan)
         if not E.columns.isin(S.index).all():
             raise ValueError("missing samples in sample info!")
         S = S.loc[E.columns, :]

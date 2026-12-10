@@ -2,6 +2,7 @@
 counting settings. quant.method may list both routes for quant_all, but then delivery stops, as it does when bfq/ holds an
 earlier delivery of the other route."""
 import os
+import shlex
 from pathlib import Path
 
 import pytest
@@ -37,8 +38,19 @@ def test_an_unknown_route_stops_delivery_as_it_stops_quantification(tmp_path):
 
 @pytest.mark.parametrize('route', ['unitas', 'biocore'])
 def test_delivery_takes_the_selected_routes_tables_object_and_settings(tmp_path, route):
-    returncode, output = dry_run(tmp_path, route, printshell=True, target='multiqc_report')
+    returncode, output = dry_run(tmp_path, route, printshell=True, target='multiqc_report',
+                                 update=lambda cfg: cfg.setdefault('docker', {}).update(mirtrace='example.invalid/mirtrace:fixture-revision'))
     assert returncode == 0, output
+    version_rule = rule_block(output, 'bfq_level2_report_versions')
+    command = shlex.split(version_rule.split('Shell command: ', 1)[1].split('\n\n', 1)[0])
+    assert command[:2] == ['printf', '%s']
+    assert command[3:] == ['>', 'data/tmp/smallrna/bfq/logs/smallrna_mqc_versions.yml']
+    versions = yaml.safe_load(command[2])
+    images = yaml.safe_load((Path(__file__).resolve().parents[2] / 'docker.config').read_text())['docker']
+    expected = ({'UNITAS': images['unitas']} if route == 'unitas' else
+                {'Bowtie 2': images['smallrna_bowtie2'], 'featureCounts': images['smallrna_subread']})
+    expected['miRTrace'] = 'example.invalid/mirtrace:fixture-revision'
+    assert versions == {('UNITAS' if route == 'unitas' else 'biocore 2.0') + ' (configured images)': expected}
     inputs, outputs = rule_block(output, 'bfq_level2_exprs').split('output:', 1)
     outputs = outputs.split('\n', 1)[0]
     for name in COMMON + OWN[route]:
