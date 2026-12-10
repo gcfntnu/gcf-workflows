@@ -36,6 +36,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 **Inactive source.** Files present in the source tree are not necessarily loaded. The entry point does not load these, so configuration cannot select them:
 
 - `rules/analysis/` (`preprocess`, `diff_expr`, `co-exprs`): `rules/analysis.smk` includes nothing.
+  The SARTools differential-expression rules (`rules/analysis/diff_expr/sartools.smk`) read `config['models']` and run only through an include added by hand ([models](../docs/models.md)).
 - `rules/quant/` alternative splicing, CNVkit, HLA typing, T-cell repertoire and variant calling.
 
 ## Outputs in `bfq/`
@@ -64,17 +65,14 @@ logs/<sample>/aux_info/meta_info.json
 | `align.star.args`, `align.star.guided_index` | STAR options | `rnaseq.config` |
 | `db.reference_db`, `db.ensembl.release` | `ensembl`, release in `main.config` | Kit entry, `main.config` |
 | `read_orientation`, `adapter`, `filter.trim` | Per kit | Kit entry |
-| `assembly.*` | `skip`; `merge.type: fastq` | `rnaseq.config` (preserves the previously effective `fastq` default) |
+| `assembly.*` | `skip`; `merge.type: fastq` | `rnaseq.config` |
 | `qc.bam_subset` | `housekeeping_genes` | `rnaseq.config` |
 
 Precedence between these sources is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
 
 ## Tests
 
-- `rnaseq/.tests`: synthetic dry-run fixture, single-end, kit `Lexogen SENSE Total RNA-Seq …`, `homo_sapiens`. CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-rna-seq.yaml`).
-- The [standalone recipe](../README.md#running-standalone) dry-runs rnaseq with a paired-end synthetic project.
-
-A dry run shows only that the job graph can be built. See [what the checks prove](../docs/development.md#what-the-checks-prove).
+`rnaseq/.tests` is the synthetic dry-run fixture (single-end, kit `Lexogen SENSE Total RNA-Seq …`, `homo_sapiens`) that CI dry-runs. Commands are in the [development guide](../docs/development.md#run-the-checks); a dry run shows only that the job graph can be built ([what the checks prove](../docs/development.md#what-the-checks-prove)).
 
 ## More documentation
 

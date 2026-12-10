@@ -98,6 +98,40 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 - **`multiqc_config`** renders `BFQ_INTERIM/.multiqc_config.yaml`. It uses `misc/multiqc/multiqc_config-<workflow>.yaml`, the PEP and `sample_info.tsv`, and records the workflow's Git branch and commit ([misc/multiqc/README.md](../misc/multiqc/README.md)).
 - **`multiqc_report`** takes `BFQ_ALL` and that configuration. It runs MultiQC with the modules from `multiqc.<workflow>.modules` over `BFQ_INTERIM` (its `logs/` and `figs/` subdirectories when present), and writes `BFQ_INTERIM/multiqc_<project>.html`.
 
+### Shared Kraken2 screening
+
+`common/kraken2.smk` screens each sample the requested target requires. The deliveries of rnaseq, wgs, default and singlecell's whole-transcriptome route
+require every sample (`krona_all_samples_kraken.html`, per-sample `.kraken.kreport` and `.kraken.out`); singlecell's TCR route does not load the shared rules.
+metagenome loads them but delivers its own Kraken2 and Bracken classification instead.
+It samples 40% of the filtered reads (R1; R2 for 10x kits) with seed 1234 and keeps at most one million.
+It reads the entire input, including after the cap, so a damaged gzip trailer or sampling failure fails the job.
+Only a successful subsample is published.
+
+`k2_screen` validates the decompressed, four-line FASTQ records before screening.
+For a valid gzip FASTQ containing no records, it skips Kraken2, emits a warning naming the input,
+and writes an empty `.kraken.out` plus a standard six-column `.kraken.kreport`:
+
+```text
+0.00	0	0	U	0	unclassified
+```
+
+This represents zero input reads, not evidence that a nonempty sample is entirely unclassified.
+The sample stays in the workflow; the KrakenTools converter passes its zero-count unclassified row to Krona,
+including in mixed or all-empty screening sets. No reads or positive counts are invented.
+Nonempty inputs are classified by Kraken2 (`--gzip-compressed --memory-mapping`, the screening database). Missing input, corrupt gzip data,
+malformed FASTQ records and classifier failures remain errors.
+Validation reads the compressed input through EOF before classification, adding one streaming read/decompression pass.
+The helper (`common/scripts/k2_screen.sh`) uses Bash, gzip and awk from the Kraken2 image.
+
+A resumed BFQ workdir runs its own workflow copy ([README](../README.md#how-a-workflow-runs-under-bfq)).
+To bring a change to these rules into a retained analysis, apply it to the workflow copy in that analysis's workdir, inspect the Snakemake dry run,
+and use BFQ's analysis resume mode. A changed rule can rerun completed screening jobs under Snakemake's rerun triggers, so inspect the planned work before continuing.
+An ordinary analysis rerun rebuilds the workdir from the installed checkout instead of reusing it
+(gcf-bfq [analysis resume](https://github.com/gcfntnu/gcf-bfq/blob/bfq-dev/docs/analysis-resume.md)).
+
+`.tests/test_kraken_screen.py` checks empty, nonempty and corrupt inputs, the classifier's arguments, failure propagation and the rule wiring, with the classifier mocked;
+`.tests/test_kraken_subsample.py` stands in for seqkit. Neither runs Kraken2, seqkit or Krona, or renders the report.
+
 ## Rules and containers
 
 - **Containers.** Rules run in containers selected by key: `container: 'docker://' + config['docker']['<key>']`. `docker.config` supplies an image only when no earlier source sets the key: the project, the selected kit entry, `GCF_SECRET` or `main.config` ([configuration.md](configuration.md#effective-precedence)). BFQ runs Snakemake with `--use-singularity`. Rules that download with `wget` or `curl` are the exception: they have no `container:` and run in the BFQ image, which provides both tools (`.tests/test_download_rules.py`). There is no workflow-level `container:`: it would apply to every later rule without its own container, across includes, so each rule sets its image explicitly (`.tests/test_workflow_containers.py`).
