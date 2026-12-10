@@ -144,8 +144,8 @@ Dependencies between requirements:
 
 ## Quantification and representations
 
-- **Two ways to a measurement matrix.** Feature-based quantification counts reads on predefined features (genes,
-  transcripts, miRNAs, isomiRs, taxa). Coordinate-based quantification measures reference positions (genomic windows,
+- **Two ways to a measurement matrix.** Feature-based quantification counts reads on named features, defined by a
+  reference (genes, transcripts, miRNAs, taxa) or observed in the project (isomiRs). Coordinate-based quantification measures reference positions (genomic windows,
   regional coverage, reference-associated processing positions). For coordinate-based measurements, the reference
   and the interval definitions are part of the feature identity (requirement 2). Coordinate-based quantification
   does not mean that every workflow must produce or keep a BAM file.

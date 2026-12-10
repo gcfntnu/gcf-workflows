@@ -46,11 +46,12 @@ Not every workflow needs every capability to the same extent.
 measurements, and the preferred direction for new matrix-oriented measurements in metagenome and WGS, subject to
 domain-specific requirements. They complement FASTQ, BAM, CRAM and other appropriate formats; they do not replace
 them. The canonical measurements are to carry enough information for flexible downstream analysis, so that downstream
-users need not reconstruct the production quantification. Metadata, feature and observation identity, measurement
-semantics and provenance are fundamental parts of them.
+users need not reconstruct the production quantification. Metadata, feature and observation identity and measurement
+semantics are fundamental parts of them; their provenance is recorded with them, in the object or beside it as each
+workflow's contract defines.
 
-**Two ways to a measurement matrix.** Feature-based quantification counts predefined features: genes, transcripts,
-miRNAs, isomiRs, taxa. Coordinate-based quantification measures reference positions: genomic windows, regional
+**Two ways to a measurement matrix.** Feature-based quantification counts named features, defined by a reference
+(genes, transcripts, miRNAs, taxa) or observed in the project (isomiRs). Coordinate-based quantification measures reference positions: genomic windows, regional
 coverage, reference-associated processing positions. Most of our workflows have reference-associated evidence, so
 their measurements need not be limited to predefined features. WGS is the clearest first application of
 coordinate-based quantification; related capabilities may be useful in the RNA workflows. This does not mean that
@@ -69,7 +70,7 @@ capability's place on this page.
 | --- | --- |
 | **Delivered by default** | Runs in a project's production run and is part of its standard delivery. |
 | **Maintained on request** | Maintained, documented and validated code that runs when a project asks for it, as an independent analysis or a production option. |
-| **Enabled** | The canonical measurements make the analysis possible for project-specific work. We do not maintain it: an object that lets a researcher do an analysis is not a capability of ours. |
+| **Enabled** | The delivered measurements and evidence (canonical objects, alignments, other delivered files) make the analysis possible for project-specific work. We do not maintain it: an object that lets a researcher do an analysis is not a capability of ours. |
 
 Two further labels appear in the tables. **Internal** marks our own assurance, such as a scientific benchmark,
 which is maintained but is not a service to projects. **Not maintained** marks what is outside a workflow's maturity
@@ -83,8 +84,9 @@ project, which group delivered products ([terms](analysis-architecture.md#servic
 
 ## What maturity means
 
-A workflow is mature when it provides its intended capabilities at their target levels, and each of them is
-reliable, documented and validated. Documented contracts, tests and validation evidence are how this is established,
+A workflow is mature when it provides its intended capabilities at their target levels, and each capability that is
+delivered, maintained or internal is reliable, documented and validated. For an enabled analysis, that applies to the
+measurements that enable it, not to the analysis. Documented contracts, tests and validation evidence are how this is established,
 not objectives in themselves; what counts as validation is in the
 [architecture page](analysis-architecture.md#validation).
 
@@ -125,8 +127,8 @@ benchmark, not offered by the workflow), and small-RNA methods beyond these rows
 ### Bulk RNA-seq
 
 Bulk RNA-seq is the next major consumer of the architecture and the capabilities established in small RNA, reusing
-the statistical and exploratory capabilities where their semantics and implementation genuinely fit. Its downstream
-analyses run independently of production, as the architecture page requires.
+the statistical and exploratory capabilities where their semantics and implementation genuinely fit. Its recurring
+downstream analyses are to run independently of production, as the architecture page requires.
 
 | Intended capability | Target |
 | --- | --- |
@@ -138,7 +140,7 @@ analyses run independently of production, as the architecture page requires.
 | Gene-level differential expression | Maintained on request |
 | Transcript-level differential expression and usage | Maintained on request |
 | Functional enrichment and biological activity | Maintained on request |
-| Coordinate-based measurements beyond QC | Enabled |
+| Coordinate-based measurements beyond QC, from the delivered alignments | Enabled |
 
 ### Single-cell
 
@@ -149,7 +151,7 @@ distinct from the analytical representations used for integration, clustering an
 | --- | --- |
 | Quantification, cell identification and canonical AnnData | Delivered by default |
 | Explicit biological sample, library and cell identities | Delivered by default |
-| QC, including doublet detection and automatic QC | Delivered by default; where automatic QC belongs is decided in [#600](https://github.com/gcfntnu/gcf-workflows/issues/600) |
+| QC, including doublet detection | Delivered by default; whether automatic QC is production QC or an independent analysis is still to be decided in [#600](https://github.com/gcfntnu/gcf-workflows/issues/600) |
 | Exploratory analysis: a sample overview in the QC report | Delivered by default |
 | Preprocessing and cell-level exploratory analysis | Maintained on request; the preprocessed AnnData is to leave the default delivery ([#600](https://github.com/gcfntnu/gcf-workflows/issues/600)) |
 | Optional integration and batch correction | Maintained on request |
