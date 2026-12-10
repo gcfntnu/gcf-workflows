@@ -26,8 +26,9 @@ feature table (#620) and the miRBase release's mature and hairpin sequences of t
 
 A read without placement gets its hairpin coordinates from mirgff3.locate(), unless its genome locus runs past the end
 of a hairpin of its mature there (#700): such a read, which the route counts because it overlaps the arm, spans its
-bases on the hairpin, and its Cigar soft-clips the others (crossings()). A hairpin's genome span is its arm's in the
-feature SAF (--saf) widened by the mature's place on the hairpin's sequence (hairpin_spans()).
+bases on the hairpin, and its Cigar soft-clips the others (crossings()). The hairpin is that of an arm the read was
+assigned by at that locus (the assignment's arms column), at its annotated locus in the miRBase GFF3 the feature
+table's arms come from (--mirbase-gff, arm_loci()).
 
 A miRNA read is one with a usable alignment that overlaps an arm (biocore_assign.py, step 2), wherever on the arm. A
 read outside mirgff3's window is counted on the mature without variant fields (placement `beyond_limits`), in the
@@ -38,10 +39,11 @@ a templated extension past the end is an addition, and a read starting before th
 
 Stops: an empty sequence in --mature or --hairpins, a mature without a sequence in --mature or with another name
 there, a hairpin missing from --hairpins or with another accession there, a mature on none of its hairpins, a read's
-accession the feature table lacks, a sample whose mirGFF3 reads differ from its miRNA reads in the assignment, and a
-mirGFF3 read and mature without a locus in --loci.
+accession the feature table lacks, a sample whose mirGFF3 reads differ from its miRNA reads in the assignment, a
+mirGFF3 read and mature without a locus in --loci, an assignment without an arms column, and a hairpin or mature row of
+--mirbase-gff without ID or Alias.
 
-Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv --saf features.saf
+Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv --mirbase-gff mirbase.gff3
                           --mature mature.fa --hairpins hairpin.fa --release 23.1 --tool LABEL [--tool LABEL ...]
                           --loci loci.tsv.gz --gff biocore.mirgff3.gff --mirna-features biocore_mirna_features.tsv
                           --reference reference.tsv --isomir-loci isomir_loci.tsv --hairpin-table hairpins.tsv
@@ -100,13 +102,11 @@ def matures(path):
     return out
 
 
-def arm_features(path, mature):
-    """{arm feature: (mature sequence, miRBase hairpin)} of the feature table's mature arms; `mature` is
-    records(mature.fa, 1). An arm of a mature not in `mature` is left out (mirna_features() stops on it)."""
+def arm_hairpins(path):
+    """{arm feature: (mature accession, miRBase hairpin)} of the feature table's mature arms."""
     with open(path, newline='') as fh:
-        return {row['feature']: (mature[row['mirbase_accession']][2], row['mirbase_hairpin'])
-                for row in csv.DictReader(fh, delimiter='\t')
-                if row['biotype'] == ARM_BIOTYPE and row['mirbase_accession'] in mature}
+        return {row['feature']: (row['mirbase_accession'], row['mirbase_hairpin'])
+                for row in csv.DictReader(fh, delimiter='\t') if row['biotype'] == ARM_BIOTYPE}
 
 
 def mirna_features(ids, arms, mature, hairpin):
@@ -178,27 +178,57 @@ def isomir_loci(path, ids, pairs):
     return out
 
 
-def hairpin_spans(saf, arms, sequences):
-    """{hairpin: {(reference, start, end, strand)}}: the genome spans of the hairpins in `sequences` ({hairpin: DNA}),
-    from the feature table's arms (`arms`, {arm feature: (mature sequence, hairpin)}) in the SAF: the arm's span
-    widened by where the mature lies on the hairpin's sequence. An arm whose mature is not on its hairpin's sequence
-    once (none, or twice: hsa-miR-3142-3p), or whose span is not the mature's length, gives none."""
-    out = collections.defaultdict(set)
-    with open(saf, newline='') as fh:
-        for row in csv.DictReader(fh, delimiter='\t'):
-            if row['GeneID'] not in arms:
+def arm_loci(path):
+    """{arm feature: [(seqid, start, end, strand, hairpin start, hairpin end)]}: each locus of a mature arm in the
+    miRBase GFF3 the feature table's arms come from (--mirbase-gff; extended_features.py names an arm `<mature
+    accession>@<hairpin accession>`, the hairpin as its Derives_from names it), with its hairpin's annotated locus there:
+    the hairpin's miRNA_primary_transcript rows (by accession) on the arm's sequence and strand that hold the arm.
+    Containment, not Derives_from, links an arm to its locus: the rat placement names every locus of a hairpin by its
+    bare accession. An arm in no row of its hairpin gets no hairpin locus there; in two (a repeat's overlapping loci),
+    both."""
+    accession_of, hairpins, arms = {}, collections.defaultdict(list), []
+    with open(path) as fh:
+        for number, line in enumerate(fh, 1):
+            if line.startswith('#') or not line.strip():
                 continue
-            mature, hairpin = arms[row['GeneID']]
-            sequence = sequences.get(hairpin, '')
-            offset, start, end = sequence.find(mature), int(row['Start']), int(row['End'])
-            if offset < 0 or sequence.find(mature, offset + 1) >= 0 or end - start + 1 != len(mature):
-                continue
-            if row['Strand'] == '-':
-                last = end + offset
-                out[hairpin].add((row['Chr'], last - len(sequence) + 1, last, '-'))
-            else:
-                out[hairpin].add((row['Chr'], start - offset, start - offset + len(sequence) - 1, '+'))
+            fields = line.rstrip('\n').split('\t')
+            if len(fields) < 9:
+                fail('{} line {}: not a GFF3 row'.format(path, number))
+            attributes = dict(part.split('=', 1) for part in fields[8].strip().rstrip(';').split(';') if '=' in part)
+            if fields[2] in ('miRNA_primary_transcript', 'miRNA') and not all(attributes.get(k) for k in ('ID', 'Alias')):
+                fail('{} line {}: no ID or Alias'.format(path, number))
+            if fields[2] == 'miRNA_primary_transcript':
+                accession_of[attributes['ID']] = accession_of[attributes['Alias']] = attributes['Alias']
+                hairpins[attributes['Alias']].append((fields[0], int(fields[3]), int(fields[4]), fields[6]))
+            elif fields[2] == 'miRNA':
+                arms.append((attributes['Alias'], attributes.get('Derives_from', ''), fields[0], int(fields[3]), int(fields[4]), fields[6]))
+    out = collections.defaultdict(list)
+    for mature, parent, seqid, start, end, strand in arms:
+        hairpin = accession_of.get(parent, parent)
+        out['{}@{}'.format(mature, hairpin)] += [(seqid, start, end, strand, first, last) for ref, first, last, on in hairpins[hairpin]
+                                                 if (ref, on) == (seqid, strand) and first <= start and end <= last]
     return out
+
+
+def read_arms(paths, reads):
+    """{read: {arm feature}} of `reads` from the assignments' arms column: a miRNA read's arms that remain after
+    biocore_assign.py's narrowing (step 2), the arms its loci (--loci) are on."""
+    out = collections.defaultdict(set)
+    for path in paths:
+        with gzip.open(path, 'rt', newline='') as fh:
+            reader = csv.DictReader(fh, delimiter='\t', quoting=csv.QUOTE_NONE)
+            if 'arms' not in (reader.fieldnames or ()):
+                fail('{}: no arms column'.format(path))
+            for row in reader:
+                if row['sequence'] in reads and row['arms']:
+                    out[row['sequence']].update(row['arms'].split(','))
+    return out
+
+
+def same_sequence(reference, seqid):
+    """Whether a GFF3 sequence is the genome's `reference`, as extended_features.py names the arms' sequences: its own
+    name, with `chr`, or `chrM` for MT."""
+    return seqid in (reference, 'chr' + reference) or (reference == 'MT' and seqid == 'chrM')
 
 
 def crossing(length, locus, span, hairpin_length):
@@ -213,11 +243,15 @@ def crossing(length, locus, span, hairpin_length):
     return on_start, on_end, mirgff3.clipped(on_start - a, on_end - on_start + 1, b - on_end)
 
 
-def crossings(rows, loci, features, spans, sequences):
+def crossings(rows, loci, arms_of, arms, at_arms, features, sequences):
     """Replaces the hairpin coordinates of the rows without placement whose read runs past the end of a hairpin of its
-    mature (#700): at a locus of the read (`loci`, isomir_loci()'s rows) on that hairpin's genome span (`spans`,
-    hairpin_spans()). A read that lies within a hairpin at any of its loci keeps mirgff3.locate()'s position; of several
-    crossings, the one with the most bases on the hairpin, then by hairpin and start. Returns the rows replaced."""
+    mature (#700), by the read's genome loci (`loci`, isomir_loci()'s rows) against the annotated hairpin loci of the
+    arms it was assigned by there: the read's arms (`arms_of`, read_arms()) of the row's mature (`arms`, arm_hairpins())
+    whose locus (`at_arms`, arm_loci()) the read's locus overlaps on its strand, on a hairpin of the feature (`features`,
+    mirna_features(): the hairpins that hold its sequence). A hairpin locus of another length than the hairpin's
+    sequence (`sequences`) takes no part. A read that lies within such a hairpin locus at any of its loci keeps
+    mirgff3.locate()'s position; of several crossings, the one with the most bases on the hairpin, then by hairpin and
+    start. Returns the rows replaced."""
     at = collections.defaultdict(list)
     for read, mirna, reference, start, end, strand in loci:
         at[(read, mirna)].append((reference, int(start), int(end), strand))
@@ -225,11 +259,15 @@ def crossings(rows, loci, features, spans, sequences):
     for row in rows:
         if row['placement'] == mirgff3.PLACED:
             continue
+        feature = features[row['mirna']]
+        on = [(hairpin, at_arms.get(arm, ())) for arm in sorted(arms_of.get(row['read'], ()))
+              for accession, hairpin in [arms[arm]] if accession == feature['accession'] and hairpin in feature['hairpins']]
         found, inside = [], False
         for reference, start, end, strand in at[(row['read'], row['mirna'])]:
-            for hairpin in features[row['mirna']]['hairpins']:
-                for ref, first, last, hairpin_strand in spans.get(hairpin, ()):
-                    if (ref, hairpin_strand) != (reference, strand) or end < first or start > last:
+            for hairpin, places in on:
+                for seqid, arm_start, arm_end, arm_strand, first, last in places:
+                    if arm_strand != strand or not same_sequence(reference, seqid) or end < arm_start or start > arm_end or \
+                            last - first + 1 != len(sequences[hairpin]):
                         continue
                     if first <= start and end <= last:
                         inside = True
@@ -256,15 +294,15 @@ def main(argv=None):
     parser.add_argument('--assigned', nargs='+', required=True)
     parser.add_argument('--samples', nargs='+', required=True)
     parser.add_argument('--tool', action='append', required=True)
-    for option in ('--features', '--saf', '--mature', '--hairpins', '--release', '--loci', '--gff', '--mirna-features',
+    for option in ('--features', '--mirbase-gff', '--mature', '--hairpins', '--release', '--loci', '--gff', '--mirna-features',
                    '--reference', '--isomir-loci', '--hairpin-table'):
         parser.add_argument(option, required=True)
     args = parser.parse_args(argv)
     if len(args.samples) != len(args.assigned) or len(set(args.samples)) != len(args.samples):
         fail('give one distinct sample name per assignment file ({} names, {} files)'.format(len(args.samples), len(args.assigned)))
     ids = biocore_tables.mirna_ids(args.features)
-    hairpin_records, mature_records, arms = records(args.hairpins, 0), records(args.mature, 1), matures(args.features)
-    features, hairpins = mirna_features(ids, arms, mature_records, hairpin_records)
+    hairpin_records = records(args.hairpins, 0)
+    features, hairpins = mirna_features(ids, matures(args.features), records(args.mature, 1), hairpin_records)
     placing = {k: {'kind': f['kind'], 'sequence': f['sequence'], 'hairpins': f['hairpins']} for k, f in features.items()}
     totals = [0.0] * len(args.samples)
     try:
@@ -279,7 +317,8 @@ def main(argv=None):
         if not math.isclose(a, b, rel_tol=1e-9, abs_tol=1e-6):
             fail('sample {}: {!r} miRNA reads in the assignment, {!r} in the mirGFF3'.format(sample, a, b))
     loci = isomir_loci(args.loci, ids, {(row['read'], row['mirna']) for row in rows})
-    crossings(rows, loci, features, hairpin_spans(args.saf, arm_features(args.features, mature_records), hairpins), hairpins)
+    unplaced = {row['read'] for row in rows if row['placement'] != mirgff3.PLACED}
+    crossings(rows, loci, read_arms(args.assigned, unplaced), arm_hairpins(args.features), arm_loci(args.mirbase_gff), features, hairpins)
     header = ['REFERENCE: {} sha256 {}; {} sha256 {}'.format(os.path.basename(args.mature), sha256(args.mature),
                                                             os.path.basename(args.hairpins), sha256(args.hairpins)),
               mirgff3.window_header()]

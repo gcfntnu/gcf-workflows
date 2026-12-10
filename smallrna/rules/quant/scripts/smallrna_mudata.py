@@ -912,6 +912,8 @@ def hairpin_errors(mirna, isomir, database):
     unknown = sorted(set(isomir.var['hairpin'].astype(str)) - set(sequence))
     if unknown:
         errors.append("isomir: var['hairpin'] names hairpins without a row in mirna.uns['hairpins']: {}".format(unknown[:5]))
+    if not all(pd.api.types.is_signed_integer_dtype(isomir.var[c]) for c in ('start', 'end')):  # before any cast of them
+        return errors + ['isomir: start and end must be signed integers']
     placed = isomir.var[isomir.var['placement'] == mirgff3.PLACED]
     fields = placed[['iso_add3p', 'iso_snv_pos', 'iso_snv_ref', 'iso_snv_alt']]
     if not fields.isna().any().any():  # else reported as missing variant fields
@@ -944,11 +946,9 @@ def span_errors(var, sequence):
     non-templated 3' bases, which can run past the hairpin's last base; a placed read's span is the whole read, its
     added bases included; a read without placement spans at most the read, and less only where it runs past its hairpin,
     clipped to its bases on it: then the span reaches the hairpin's first or last base. Which bases are clipped, and
-    whether the read matches the hairpin there, is the route's (its genome locus, biocore_mirgff3.crossings())."""
-    try:
-        start, end = var['start'].astype('int64').to_numpy(), var['end'].astype('int64').to_numpy()
-    except (TypeError, ValueError):
-        return []  # reported by the type checks
+    whether the read matches the hairpin there, is the route's (its genome locus, biocore_mirgff3.crossings()).
+    `start` and `end` are signed integers: hairpin_errors() checks that before it calls this."""
+    start, end = var['start'].to_numpy(dtype='int64'), var['end'].to_numpy(dtype='int64')
     names, reads = var['hairpin'].astype(str).to_numpy(), var['read'].astype(str).to_numpy()
     placed = (var['placement'].astype(str) == mirgff3.PLACED).to_numpy()
     added = np.zeros(len(var), dtype='int64')

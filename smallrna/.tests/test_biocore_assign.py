@@ -554,9 +554,9 @@ def test_collapse_names_each_sequence_by_itself_most_reads_first(tmp_path):
 def write_assigned(path, rows):
     with gzip.open(path, 'wt') as fh:
         fh.write('\t'.join(biocore_assign.COLUMNS) + '\n')
-        for sequence, reads, status, candidates, classes in rows:
+        for sequence, reads, status, candidates, classes, *arms in rows:  # arms: a miRNA read's arm features, optional
             form = 'templated' if status in ('assigned', 'no feature') else ''
-            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, '', '0']) + '\n')  # every column
+            fh.write('\t'.join([sequence, str(reads), status, form, '1', candidates, classes, ','.join(arms), '0']) + '\n')  # every column
 
 
 def v1_outputs(path):
@@ -774,30 +774,49 @@ def write_project_loci(tmp_path, extra=()):
         out.write(''.join('\t'.join(row) + '\n' for row in [biocore_tables.LOCI_COLUMNS] + list(dict.fromkeys(rows)) + list(extra)))
 
 
+# miRBase's GFF3 of FEATURES' arms: xx-let-7a-1 at 9:97-172 holds MIMAT1@MI1 and MIMAT2@MI1, xx-let-7a-2 at 11:499-569
+# MIMAT1@MI2 (2 nt into it, as in HAIRPINS)
+MIRBASE_GFF = [('9', 'miRNA_primary_transcript', 97, 172, 'ID=MI1;Alias=MI1;Name=xx-let-7a-1'),
+               ('9', 'miRNA', 101, 122, 'ID=MIMAT1;Alias=MIMAT1;Name=xx-let-7a-5p;Derives_from=MI1'),
+               ('9', 'miRNA', 140, 161, 'ID=MIMAT2;Alias=MIMAT2;Name=xx-let-7a-3p;Derives_from=MI1'),
+               ('11', 'miRNA_primary_transcript', 499, 569, 'ID=MI2;Alias=MI2;Name=xx-let-7a-2'),
+               ('11', 'miRNA', 501, 522, 'ID=MIMAT1_1;Alias=MIMAT1;Name=xx-let-7a-5p;Derives_from=MI2')]
+
+
+def write_gff(path, rows, strand='+'):
+    path.write_text('# genome-build-id: XX1\n' + ''.join('{}\t.\t{}\t{}\t{}\t.\t{}\t.\t{}\n'.format(ref, kind, start, end, strand, attributes)
+                                                      for ref, kind, start, end, attributes in rows))
+
+
 def run_mirgff3(tmp_path):
     if not (tmp_path / 'loci.tsv.gz').exists():
         write_project_loci(tmp_path)
+    write_gff(tmp_path / 'mirbase.gff3', MIRBASE_GFF)
     return run('biocore_mirgff3.py', '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz', '--samples', 'S1', 'S2',
-               '--features', tmp_path / 'features.tsv', '--saf', tmp_path / 'features.saf', '--mature', tmp_path / 'mature.fa',
+               '--features', tmp_path / 'features.tsv', '--mirbase-gff', tmp_path / 'mirbase.gff3', '--mature', tmp_path / 'mature.fa',
                '--hairpins', tmp_path / 'hairpin.fa',
                '--release', '23.1', '--tool', 'bowtie2 image:1', '--tool', 'featureCounts image:2', '--loci', tmp_path / 'loci.tsv.gz',
                '--gff', tmp_path / 'out.gff', '--mirna-features', tmp_path / 'mirna_features.tsv', '--reference', tmp_path / 'reference.tsv',
                '--isomir-loci', tmp_path / 'isomir_loci.tsv', '--hairpin-table', tmp_path / 'hairpins.tsv')
 
 
-def test_hairpin_spans_widen_each_arm_by_the_matures_place_on_its_hairpin(tmp_path):
+def test_arm_loci_link_each_arm_locus_to_the_annotated_hairpin_locus_that_holds_it(tmp_path):
+    """#700: the hairpin's annotated locus, not one inferred from the mature's place in the hairpin's sequence; linked
+    by containment, as the rat placement names every locus of a hairpin by its bare accession."""
     import biocore_mirgff3
-    hairpin = 'GGCA' + MATURE_5P + 'GGGTCACACCCACCACTGGGAGA' + MATURE_3P + 'TTGCC'  # 76 nt; 5p at 5, 3p at 50
-    twice = 'AA' + MATURE_5P + 'CC' + MATURE_5P + 'GG'
-    rows = [('5p', '9', 101, 122, '+'), ('3p', '9', 146, 167, '+'), ('m5p', '7', 1001, 1022, '-'), ('short', '9', 101, 121, '+'),
-            ('twice', '3', 11, 32, '+'), ('other', '3', 11, 32, '+')]
-    (tmp_path / 'f.saf').write_text('GeneID\tChr\tStart\tEnd\tStrand\n' + ''.join('{}\t{}\t{}\t{}\t{}\n'.format(*r) for r in rows))
-    arms = {'5p': (MATURE_5P, 'hp'), '3p': (MATURE_3P, 'hp'), 'm5p': (MATURE_5P, 'hp'), 'short': (MATURE_5P, 'hp'),
-            'twice': (MATURE_5P, 'tw'), 'other': (MATURE_3P, 'tw')}
-    spans = biocore_mirgff3.hairpin_spans(tmp_path / 'f.saf', arms, {'hp': hairpin, 'tw': twice})
-    # both arms give one span; on the minus strand the hairpin's first base is the span's last; an arm of another
-    # length than its mature, a mature twice on its hairpin and one not on it give none
-    assert dict(spans) == {'hp': {('9', 97, 172, '+'), ('7', 1026 - 76 + 1, 1022 + 4, '-')}}
+    write_gff(tmp_path / 'm.gff3', [
+        ('chr9', 'miRNA_primary_transcript', 100, 159, 'ID=MI1;Alias=MI1;Name=h1'),
+        ('chr9', 'miRNA', 106, 125, 'ID=MIMAT1;Alias=MIMAT1;Name=m1;Derives_from=MI1'),
+        ('chr9', 'miRNA_primary_transcript', 1100, 1159, 'ID=MI1_2;Alias=MI1;Name=h1'),  # a second locus by its own ID
+        ('chr9', 'miRNA', 1106, 1125, 'ID=MIMAT1_1;Alias=MIMAT1;Name=m1;Derives_from=MI1_2'),
+        ('7', 'miRNA_primary_transcript', 500, 559, 'ID=MI2;Alias=MI2;Name=h2'),  # rat placement: Derives_from the accession
+        ('7', 'miRNA_primary_transcript', 900, 959, 'ID=MI2_1;Alias=MI2;Name=h2'),
+        ('7', 'miRNA', 510, 531, 'ID=MIMAT2;Alias=MIMAT2;Name=m2;Derives_from=MI2'),
+        ('7', 'miRNA', 910, 931, 'ID=MIMAT2_1;Alias=MIMAT2;Name=m2;Derives_from=MI2'),
+        ('7', 'miRNA', 2000, 2021, 'ID=MIMAT3;Alias=MIMAT3;Name=m3;Derives_from=MI2')])  # in no locus of its hairpin
+    assert dict(biocore_mirgff3.arm_loci(tmp_path / 'm.gff3')) == {
+        'MIMAT1@MI1': [('chr9', 106, 125, '+', 100, 159), ('chr9', 1106, 1125, '+', 1100, 1159)],
+        'MIMAT2@MI2': [('7', 510, 531, '+', 500, 559), ('7', 910, 931, '+', 900, 959)], 'MIMAT3@MI2': []}
 
 
 @pytest.mark.parametrize('locus, expected', [
@@ -814,32 +833,69 @@ def test_a_read_whose_locus_crosses_a_hairpin_end_spans_its_bases_on_it(locus, e
     assert biocore_mirgff3.crossing(length, locus, (99, 169), 71) == expected
 
 
-def test_crossings_replace_only_reads_without_placement_that_cross_at_every_locus_on_their_hairpins():
-    """#700: by the read's genome loci, not its sequence: a read whose end merely repeats a hairpin end is not clipped,
-    and the clipped bases may mismatch; a read inside a hairpin at another locus keeps mirgff3.locate()'s position."""
+def crossings_case(read, loci, arms_of, places, hairpins=None):
+    """biocore_mirgff3.crossings() on one row without placement of mature M (feature 'm', hairpins h1 and h2, 60 nt);
+    `places` {arm feature: arm_loci() rows}, each arm `M@<hairpin>`; returns the row's (hairpin, start, end, cigar)."""
     import biocore_mirgff3
-    read = 'A' * 22
-    row = lambda name, placement='beyond_limits': dict(read=read, mirna=name, placement=placement, hairpin='h1', start=3, end=24, cigar='')
-    rows = [row('crosses'), row('also_inside'), row('placed', 'placed'), row('nowhere'), row('two'), row('short')]
-    loci = [(read, 'crosses', '9', '95', '116', '+'),
-            (read, 'also_inside', '9', '95', '116', '+'), (read, 'also_inside', '9', '200', '221', '+'),
-            (read, 'placed', '9', '95', '116', '+'), (read, 'nowhere', '8', '95', '116', '+'),
-            (read, 'two', '9', '95', '116', '+'), (read, 'two', '9', '290', '311', '+'),
-            (read, 'short', '9', '78', '99', '+')]  # one base on the hairpin
-    features = {k: {'hairpins': ['h1', 'h2']} for k in ('crosses', 'also_inside', 'placed', 'nowhere', 'two', 'short')}
-    spans = {'h1': {('9', 99, 169, '+'), ('9', 190, 260, '+')}, 'h2': {('9', 300, 360, '+')}}
-    assert biocore_mirgff3.crossings(rows, loci, features, spans, {'h1': 'C' * 71, 'h2': 'C' * 61}) == 3
-    got = {r['mirna']: (r['hairpin'], r['start'], r['end'], r['cigar']) for r in rows}
-    assert got == {'crosses': ('h1', 1, 18, '4S18M'), 'also_inside': ('h1', 3, 24, ''), 'placed': ('h1', 3, 24, ''),
-                   'nowhere': ('h1', 3, 24, ''), 'two': ('h1', 1, 18, '4S18M'),  # 18 bases on h1 beat 12 on h2
-                   'short': ('h1', 1, 1, '21S1M')}
+    row = dict(read=read, mirna='m', placement='beyond_limits', hairpin='h1', start=3, end=2 + len(read), cigar='')
+    features = {'m': {'accession': 'M', 'hairpins': hairpins or ['h1', 'h2']}}
+    arms = {arm: ('M', arm.partition('@')[2]) for arm in places}
+    arms['N@h1'] = ('N', 'h1')  # another mature's arm on the same hairpin
+    loci = [(read, 'm', reference, str(start), str(end), strand) for reference, start, end, strand in loci]
+    biocore_mirgff3.crossings([row], loci, {read: set(arms_of)}, arms, places, features,
+                              {'h1': 'C' * 60, 'h2': 'C' * 60, 'h3': 'C' * 60})
+    return row['hairpin'], row['start'], row['end'], row['cigar']
+
+
+READ_22 = 'A' * 22
+UNCHANGED = ('h1', 3, 24, '')
+
+
+@pytest.mark.parametrize('loci, arms_of, places, expected', [
+    # crosses the hairpin's last base: 12 bases on it (chr-named GFF3 sequence against the genome's 9)
+    ([('9', 148, 169, '+')], ['M@h1'], {'M@h1': [('chr9', 138, 157, '+', 100, 159)]}, ('h1', 49, 60, '12M10S')),
+    # Codex's case: two hairpins of the mature at 100-159 and 155-214; the read overlaps only the first one's arm, so the
+    # second (which holds more of the read) takes no part
+    ([('9', 148, 169, '+')], ['M@h1'], {'M@h1': [('9', 138, 157, '+', 100, 159)], 'M@h2': [('9', 188, 207, '+', 155, 214)]},
+     ('h1', 49, 60, '12M10S')),
+    # an arm the read was not assigned by, another strand, another sequence: no part
+    ([('9', 148, 169, '+')], [], {'M@h1': [('9', 138, 157, '+', 100, 159)]}, UNCHANGED),
+    ([('9', 148, 169, '+')], ['M@h1'], {'M@h1': [('9', 138, 157, '-', 100, 159)]}, UNCHANGED),
+    ([('9', 148, 169, '+')], ['M@h1'], {'M@h1': [('8', 138, 157, '+', 100, 159)]}, UNCHANGED),
+    # Codex's case: the annotated arm at 106-125 of the hairpin at 100-159 (a copy of the mature at 138-157 does not
+    # move it); a read at 116-137 lies inside
+    ([('9', 116, 137, '+')], ['M@h1'], {'M@h1': [('9', 106, 125, '+', 100, 159)]}, UNCHANGED),
+    # inside the hairpin at another locus: keeps locate()'s position
+    ([('9', 148, 169, '+'), ('9', 1110, 1131, '+')], ['M@h1'],
+     {'M@h1': [('9', 138, 157, '+', 100, 159), ('9', 1106, 1125, '+', 1100, 1159)]}, UNCHANGED),
+    # of two crossings, the one with more bases on its hairpin; minus strand: the genome start is the hairpin's end
+    ([('9', 148, 169, '+'), ('9', 95, 116, '-')], ['M@h1', 'M@h2'],
+     {'M@h1': [('9', 138, 157, '+', 100, 159)], 'M@h2': [('9', 100, 121, '-', 100, 159)]}, ('h2', 44, 60, '17M5S')),
+    # a hairpin locus of another length than the hairpin's sequence takes no part
+    ([('9', 148, 169, '+')], ['M@h1'], {'M@h1': [('9', 138, 157, '+', 99, 159)]}, UNCHANGED),
+])
+def test_crossings_clip_by_the_annotated_hairpin_of_the_arms_the_read_was_assigned_by(loci, arms_of, places, expected):
+    assert crossings_case(READ_22, loci, arms_of, places) == expected
+
+
+def test_crossings_leave_placed_rows_and_hairpins_that_do_not_hold_the_mature():
+    """A placed row keeps its span; an arm on a paralogous hairpin that does not hold the mature's sequence (not one of
+    the feature's hairpins) takes no part, as the read is not placed on it."""
+    import biocore_mirgff3
+    places = {'M@h3': [('9', 138, 157, '+', 100, 159)]}
+    assert crossings_case(READ_22, [('9', 148, 169, '+')], ['M@h3'], places) == UNCHANGED
+    row = dict(read=READ_22, mirna='m', placement='placed', hairpin='h1', start=3, end=24, cigar='22M')
+    assert biocore_mirgff3.crossings([row], [(READ_22, 'm', '9', '148', '169', '+')], {READ_22: {'M@h1'}}, {'M@h1': ('M', 'h1')},
+                                     {'M@h1': [('9', 138, 157, '+', 100, 159)]}, {'m': {'accession': 'M', 'hairpins': ['h1']}},
+                                     {'h1': 'C' * 60}) == 0
+    assert (row['start'], row['end'], row['cigar']) == (3, 24, '22M')
 
 
 def test_mirgff3_clips_a_read_whose_locus_runs_past_its_hairpin(tmp_path):
-    write_features(tmp_path)  # MIMAT1@MI2 on 11:501-522, 2 nt into xx-let-7a-2: the hairpin is 11:499-569
+    write_features(tmp_path)  # MIMAT1@MI2 on 11:501-522, 2 nt into xx-let-7a-2 at 11:499-569 (MIRBASE_GFF)
     write_mirbase(tmp_path)
     read = 'ACGT' + HAIRPINS['xx-let-7a-2'][1][:18]  # 4 nt before the hairpin's first base
-    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'), (read, 3, 'assigned', 'MIMAT1', 'miRNA')])
+    write_assigned(tmp_path / 'a.tsv.gz', [(MATURE_5P, 10, 'assigned', 'MIMAT1', 'miRNA'), (read, 3, 'assigned', 'MIMAT1', 'miRNA', 'MIMAT1@MI2')])
     write_assigned(tmp_path / 'b.tsv.gz', [(MATURE_5P, 5, 'assigned', 'MIMAT1', 'miRNA')])
     write_project_loci(tmp_path, [(read, 'miRNA', 'MIMAT1', '11', '495', '516', '+')])
     result = run_mirgff3(tmp_path)

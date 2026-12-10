@@ -626,6 +626,17 @@ def test_each_span_rule_fails(fresh, placement, change, message):
     assert message in change_span(fresh, placement, change)
 
 
+@pytest.mark.parametrize('placement, column', [('no_mature', 'end'), ('placed', 'start')])
+def test_a_nonnumeric_coordinate_is_reported_before_the_span_checks(fresh, placement, column):
+    """#714 review: a text coordinate on one row is a type error, not a reason to skip the span checks silently or to
+    stop the validator with an exception (the placed rows' template check casts start too)."""
+    var = fresh.mod['isomir'].var.copy()
+    var[column] = var[column].astype(object)
+    var.loc[var.index[var['placement'] == placement][0], column] = 'x'
+    fresh.mod['isomir'].var = var
+    assert 'isomir: start and end must be signed integers' in smallrna_mudata.check(fresh)
+
+
 def test_a_clipped_row_reaches_a_hairpin_end_and_a_bad_tail_count_on_an_unplaced_row_is_left_to_the_variant_checks():
     """The clipped bases may mismatch the hairpin (the route clips by the read's genome locus); the span must reach an
     end. A placed read's added bases may run past the last base."""

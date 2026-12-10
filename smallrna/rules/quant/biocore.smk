@@ -353,7 +353,8 @@ rule biocore_mirgff3:
     input:
         assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
-        saf = lambda wildcards: biocore_references()['saf'],
+        # the miRBase GFF3 the features' arms come from: the hairpins' loci for reads that run past them (#700)
+        mirbase_gff = extended_features_arms,
         mature = rules.mirbase_mature_fasta.output.fasta,
         hairpins = rules.mirbase_hairpin_fasta.output.fasta,
         loci = rules.biocore_tables.output.loci
@@ -379,7 +380,7 @@ rule biocore_mirgff3:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
-        '--saf {input.saf:q} --mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
+        '--mirbase-gff {input.mirbase_gff:q} --mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
         '--loci {input.loci:q} --gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q} '
         '--isomir-loci {output.isomir_loci:q} --hairpin-table {output.hairpins:q}'
 
