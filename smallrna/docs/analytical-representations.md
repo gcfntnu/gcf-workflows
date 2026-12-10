@@ -173,8 +173,12 @@ tail categories describe observed bases, not which enzyme or error made them.
 **Precision is conditional on eligibility.** Endpoint and tail measurements on `templated_tails` describe the reads
 the placement window accepts, without substitutions. The reads outside it are a complementary measurement, not a
 part of precision: `form_usage`'s `beyond_limits` and `substituted` against the parent's `all_forms` count. Under
-`all_forms` a read outside the window has no offsets, and the hairpin coordinates of such rows are not reliable yet
-(#700); no representation here reads them.
+`all_forms` a read outside the window has no offsets. Its hairpin coordinates are an estimate, its best ungapped
+position on the hairpin, except where biocore 2.0's genome locus shows that it runs past a hairpin end: then they are
+its span on the hairpin from the genome, clipped to the hairpin (#700, [contract](anndata-contract.md)). UNITAS reads
+keep the estimate. (A hairpin locus whose annotated length differs from the hairpin's sequence keeps it too, but only in
+the intermediate mirGFF3: the object needs consistent lengths and is not built from such a reference.) `isomir_usage`
+carries either as it is.
 
 ### Precursors (#695)
 

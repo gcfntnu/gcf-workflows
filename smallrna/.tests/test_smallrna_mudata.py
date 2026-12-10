@@ -602,6 +602,53 @@ def test_a_hairpin_base_under_a_placed_read_but_outside_the_matures_must_be_the_
     assert 'matures whose sequence is not in each' not in message
 
 
+def change_span(mdata, placement, change):
+    """`change`(start, end, read length, hairpin length) -> (start, end) for the first row of `placement`; the errors."""
+    var = mdata.mod['isomir'].var.copy()
+    sequence = dict(zip(mdata.mod['mirna'].uns['hairpins']['hairpin'], mdata.mod['mirna'].uns['hairpins']['sequence']))
+    name = var.index[var['placement'] == placement][0]
+    row = var.loc[name]
+    var.loc[name, ['start', 'end']] = change(int(row['start']), int(row['end']), len(row['read']), len(sequence[row['hairpin']]))
+    mdata.mod['isomir'].var = var
+    return ' | '.join(smallrna_mudata.check(mdata))
+
+
+@pytest.mark.parametrize('placement, change, message', [
+    ('no_mature', lambda s, e, n, h: (h - n + 2, h + 1), 'not within their hairpin'),
+    ('no_mature', lambda s, e, n, h: (0, n - 1), 'not within their hairpin'),
+    ('no_mature', lambda s, e, n, h: (s, e + 1), 'span more than the read'),
+    ('placed', lambda s, e, n, h: (s, e - 1), 'placed rows whose start and end do not span the whole read'),
+    ('no_mature', lambda s, e, n, h: (s + 1, e), 'reaches neither end of their hairpin'),  # the fixture's arm read is inside its hairpin
+])
+def test_each_span_rule_fails(fresh, placement, change, message):
+    """#700: a row's start and end lie within its hairpin and span its read; a read without placement spans less only
+    where it runs past the hairpin, clipped to its bases on it."""
+    assert message in change_span(fresh, placement, change)
+
+
+@pytest.mark.parametrize('placement, column', [('no_mature', 'end'), ('placed', 'start')])
+def test_a_nonnumeric_coordinate_is_reported_before_the_span_checks(fresh, placement, column):
+    """#714 review: a text coordinate on one row is a type error, not a reason to skip the span checks silently or to
+    stop the validator with an exception (the placed rows' template check casts start too)."""
+    var = fresh.mod['isomir'].var.copy()
+    var[column] = var[column].astype(object)
+    var.loc[var.index[var['placement'] == placement][0], column] = 'x'
+    fresh.mod['isomir'].var = var
+    assert 'isomir: start and end must be signed integers' in smallrna_mudata.check(fresh)
+
+
+def test_a_clipped_row_reaches_a_hairpin_end_and_a_bad_tail_count_on_an_unplaced_row_is_left_to_the_variant_checks():
+    """The clipped bases may mismatch the hairpin (the route clips by the read's genome locus); the span must reach an
+    end. A placed read's added bases may run past the last base."""
+    sequence = {'hp': 'ACGT' * 15}
+    var = pd.DataFrame({'read': ['TTTTACGTACGTACCT', 'ACGTACGTACGTTTTT', 'ACGTACGTACGTTTTT', 'A' * 64, 'ACGTAA', 'ACGTACGTACGTTTTT'],
+                        'hairpin': 'hp', 'placement': ['beyond_limits'] * 4 + ['placed', 'no_mature'],
+                        'start': [1, 49, 45, 1, 57, 2], 'end': [12, 60, 56, 60, 62, 13], 'iso_add3p': [0, 0, 0, 0, 2, 'x']},
+                       index=['before', 'after', 'inside', 'spans', 'tail', 'bad'])
+    assert smallrna_mudata.span_errors(var, sequence) == [
+        "isomir: rows clipped to part of the read whose span reaches neither end of their hairpin: ['inside', 'bad']"]
+
+
 def test_a_substitution_must_be_the_hairpin_base_at_its_position(fresh):
     var = fresh.mod['isomir'].var
     name = var.index[(var['placement'] == 'placed').to_numpy() & (var['iso_snv'].fillna(0).astype('int64') > 0).to_numpy()][0]

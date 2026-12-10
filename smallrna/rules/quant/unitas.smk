@@ -76,7 +76,9 @@ rule unitas:
         modifications = join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'unitas.miR-modifications_{}.txt'.format(UNITAS_ORG)),
         trftable_ext = join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'unitas.tRF-table.txt'),
         mirtable = join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'miR-table_{}.simplified.txt'.format(UNITAS_ORG)),
-        mirtable_ext= join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'unitas.miR-table_{}.txt'.format(UNITAS_ORG))
+        mirtable_ext= join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'unitas.miR-table_{}.txt'.format(UNITAS_ORG)),
+        # the reads without annotation: under -skip_dust the annotation matrix has no row for them (#724)
+        no_annotation = join(QUANT_INTERIM, 'unitas', 'unitas', '{sample}', 'fasta', 'unitas.no-annotation.fas')
     params:
         script = src_gcf('scripts/run_unitas.sh'),
         workdir = join(QUANT_INTERIM, 'unitas', 'work', '{sample}'),
@@ -290,6 +292,7 @@ rule unitas_ncrna:
     input:
         matrices = expand(rules.unitas.output.full_annotation, sample=SAMPLES),
         summaries = expand(rules.unitas.output.annotation, sample=SAMPLES),
+        no_annotation = expand(rules.unitas.output.no_annotation, sample=SAMPLES),
         db = rules.unitas_db.output.db,
         classes = ancient(src_gcf('rna_classes.tsv')),
         reader = ancient(src_gcf('scripts/rna_classes.py')),
@@ -318,7 +321,7 @@ rule unitas_ncrna:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script:q} --dump {input.db:q} --organism {params.organism} --classes {input.classes:q} '
-        '--annotation-matrices {input.matrices:q} --summaries {input.summaries:q} '
+        '--annotation-matrices {input.matrices:q} --summaries {input.summaries:q} --no-annotation {input.no_annotation:q} '
         '--features {output.features:q} --counts {output.counts:q} --trf {output.trf:q} --totals {output.totals:q} '
         '--lengths {output.lengths:q}' + \
         (' --spikein-sets {input.spikein_sets:q} --spikeins {output.spikeins:q}' if SPIKEIN_NATIVE else '')

@@ -186,11 +186,12 @@ def test_a_read_longer_than_every_hairpin_spans_the_one_it_holds_best():
     # biocore counts a read that only overlaps an arm (#628): one longer than the hairpin is beyond the window
     read = 'AC' + HAIRPIN[:40] + other(HAIRPIN[40]) + HAIRPIN[41:] + 'GT'
     worse = HAIRPIN[:30] + ''.join(other(b) for b in HAIRPIN[30:50]) + HAIRPIN[50:]
-    assert mirgff3.locate(read, {'hp': HAIRPIN, 'hq': worse}) == ('hp', 1, 90)
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'hq': worse}) == ('hp', 1, 90, '2S90M2S')
     # a hairpin the read fits comes first, as before
-    assert mirgff3.locate(read, {'hp': HAIRPIN, 'long': 'TTTT' + HAIRPIN + 'TTTT'}) == ('long', 3, 96)
+    assert mirgff3.locate(read, {'hp': HAIRPIN, 'long': 'TTTT' + HAIRPIN + 'TTTT'}) == ('long', 3, 96, '')
     row, = mirgff3.isomir_rows([(read, 'm5', [2], 'm5', 1)], features(), {'hp': HAIRPIN})
-    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['variant']) == (mirgff3.BEYOND, 'hp', 1, 90, 'NA')
+    assert (row['placement'], row['hairpin'], row['start'], row['end'], row['variant'], row['cigar']) == \
+        (mirgff3.BEYOND, 'hp', 1, 90, 'NA', '2S90M2S')
 
 
 def test_isomir_rows_reject_a_read_given_two_hit_counts():
@@ -220,7 +221,9 @@ def test_mirgff3_round_trip(tmp_path):
     reads = [mature('5p'), substitute(window('5p', -1, 2), 9) + tail('5p', 2, 1), window('5p', -5, 0), mature('3p') + tail('3p', 0, 2)]
     counted = [(r, 'm5' if i < 3 else 'm3', [i + 1, 0.25 * i], 'name {};x'.format(i), i + 1) for i, r in enumerate(reads)]
     counted.append((window('3p', 1, 0), 'hp-arm', [0, 7], 'hp-arm', 1))
+    counted.append((HAIRPIN[-12:] + 'TTTTTTTTTT', 'm3', [0, 2], 'past', 1))
     rows = mirgff3.isomir_rows(counted, features(), {'hp': HAIRPIN})
+    next(r for r in rows if r['route_name'] == 'past').update(start=79, end=90, cigar=mirgff3.clipped(0, 12, 10))  # as a route clips a read past the hairpin (#700)
     path = tmp_path / 'route.gff'
     mirgff3.write(path, rows, ['S1', 'S 2'], 'mirbase', '22', ['unitas image:1'], ['REFERENCE: x'])
     text = path.read_text().splitlines()
@@ -231,6 +234,8 @@ def test_mirgff3_round_trip(tmp_path):
     assert 'Variant=NA;Cigar=22M;Hits=1;Expression=1,0;Filter=PASS;placement=placed' in canonical[8]
     assert 'route_name=name%200%3Bx' in canonical[8] and 'UID=' not in canonical[8]
     assert any('Filter=PASS:ignore;placement=beyond_limits' in line for line in text)
+    past = next(line for line in text if 'route_name=past' in line).split('\t')
+    assert past[3:5] == ['79', '90'] and 'Variant=NA;Cigar=12M10S;Hits=1;Expression=0,2;Filter=PASS:ignore;placement=beyond_limits' in past[8]
     header, samples, back = mirgff3.read(path)
     assert samples == ['S1', 'S 2'] and header['mirGFF3'] == '1.2' and header['REFERENCE'] == 'x'
     keys = ['read', 'mirna', 'hairpin', 'start', 'end', 'counts', 'hits', 'weight', 'placement', 'route_name', 'route_hits',

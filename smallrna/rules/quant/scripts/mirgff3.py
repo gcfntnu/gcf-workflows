@@ -23,11 +23,13 @@ Variant fields (mirGFF3 1.2 conventions: `+` is a shift to the right, towards th
 A read without any of them is the mature sequence (mirGFF3 type ref_miRNA, Variant NA).
 
 mirGFF3 (Desvignes et al. 2019): one line per (read, miRNA), seqid the hairpin, start/end the read's 1-based span on it
-(end = start + read length - 1, the added bases included; a read without variant fields that is longer than every
-hairpin of its miRNA spans a whole hairpin), attributes Read, Name (the miRNA feature), Parent (hairpin),
+(end = start + read length - 1, the added bases included), attributes Read, Name (the miRNA feature), Parent (hairpin),
 Variant, Cigar, Hits, Expression (one count per sample, in COLDATA order) and Filter. Cigar is `M` runs over the
-templated part, the hairpin base at a substitution, then `<n>I` for the added bases. Filter PASS; PASS:ignore for a
-read without variant fields. No UID: mirtop's copy of the file (unitas_mirtop.py) adds them.
+templated part, the hairpin base at a substitution, then `<n>I` for the added bases. A read without variant fields
+has no Cigar (`.`), unless it runs past its hairpin (a read longer than every hairpin, locate(); biocore's reads
+whose genome locus crosses the hairpin's end, biocore_mirgff3.py; #700): then start/end span only its bases on the
+hairpin, and the Cigar soft-clips the others (`12M10S`: its last 10 bases lie after the hairpin's last base). Filter
+PASS; PASS:ignore for a read without variant fields. No UID: mirtop's copy of the file (unitas_mirtop.py) adds them.
 Attributes of this workflow, lower case: `placement`, `weight`, the route's own names for the read on this miRNA
 (`route_name`) and its number of hits in the route (`route_hits`).
 """
@@ -138,25 +140,32 @@ def place(read, mature, hairpins):
     return best[1] if best else None
 
 
+def clipped(clip_5p, on, clip_3p):
+    """The Cigar of a read without variant fields that runs past its hairpin: soft-clipped (`S`) bases before and
+    after the `on` bases on the hairpin (#700)."""
+    return ''.join('{}{}'.format(n, op) for n, op in ((clip_5p, 'S'), (on, 'M'), (clip_3p, 'S')) if n)
+
+
 def locate(read, hairpins):
-    """(hairpin, start, end) of the read's ungapped placement with the fewest mismatches anywhere on `hairpins`
-    (first hairpin by name, then leftmost, on a tie), for a read without variant fields. A read longer than every
-    hairpin (a route can count a read that only overlaps an arm) spans a whole hairpin: the one the read holds with the
-    fewest mismatches. None without hairpins."""
+    """(hairpin, start, end, cigar) of a read without variant fields on `hairpins` (first hairpin by name, then
+    leftmost, on a tie); None without hairpins. The read's ungapped position with the fewest mismatches, `cigar` empty;
+    a read longer than every hairpin (a route can count a read that only overlaps an arm) spans a whole hairpin, the one
+    it holds with the fewest mismatches, its other bases soft-clipped (clipped()). Where a route knows that a read runs
+    past a hairpin's end, it replaces this with the read's bases on the hairpin (biocore_mirgff3.py, #700)."""
     best = None
     for name in sorted(hairpins):
         hairpin = hairpins[name]
         for begin in range(len(hairpin) - len(read) + 1):
             mismatches = sum(a != b for a, b in zip(read, hairpin[begin:begin + len(read)]))
             if best is None or mismatches < best[0]:
-                best = mismatches, (name, begin + 1, begin + len(read))
+                best = mismatches, (name, begin + 1, begin + len(read), '')
     if best is None:
         for name in sorted(hairpins):
             hairpin = hairpins[name]
             for offset in range(len(read) - len(hairpin) + 1):
                 mismatches = sum(a != b for a, b in zip(hairpin, read[offset:offset + len(hairpin)]))
                 if best is None or mismatches < best[0]:
-                    best = mismatches, (name, 1, len(hairpin))
+                    best = mismatches, (name, 1, len(hairpin), clipped(offset, len(hairpin), len(read) - offset - len(hairpin)))
     return best[1] if best else None
 
 
@@ -272,10 +281,10 @@ def isomir_rows(counted, features, hairpins):
         else:
             placement, status = None, NO_MATURE
         row.update(fields(read, placement, status))
-        where = (placement.hairpin, placement.start, placement.end) if placement else locate(read, own)
+        where = (placement.hairpin, placement.start, placement.end, row['cigar']) if placement else locate(read, own)
         if where is None:
             raise ValueError('{}|{}: the miRNA has no hairpin'.format(read, mirna))
-        row['hairpin'], row['start'], row['end'] = where
+        row['hairpin'], row['start'], row['end'], row['cigar'] = where
         row['hits'] = hits[read]
         row['weight'] = sum(row['counts'].values()) / per_read[read] if per_read[read] else 1.0 / hits[read]
         row['route_name'] = ','.join(row['route_name'])

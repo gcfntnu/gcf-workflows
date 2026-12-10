@@ -229,7 +229,7 @@ Later levels (e.g. `isotrf`) are added after them.
   | --- | --- | --- |
   | `read` | str | the read sequence (DNA), with its non-templated bases |
   | `mirna` | str | the parent: a `var_name` of `mod['mirna']` |
-  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it (for a read without placement: its best ungapped position) |
+  | `hairpin`, `start`, `end` | str, int, int | the hairpin and the read's 1-based span on it, its non-templated 3' bases included (they can run past the hairpin's last base). A read without placement: its best ungapped position, an estimate; one that runs past the hairpin (a read longer than every hairpin of its miRNA; biocore counts a read that overlaps an arm, and its genome locus shows where it lies) spans only its bases on the hairpin, so `end` − `start` + 1 is less than the read's length, and the mirGFF3's `Cigar` soft-clips the others (#700). Such a span that reaches exactly one end of the hairpin names the clipped end: at `start` 1 the read's first bases lie before the hairpin, at the hairpin's last base its last ones after it. A span over the whole hairpin does not say which ends are clipped (`71M1S` and `1S71M` give the same span); the `Cigar` does |
   | `placement` | str | `placed`; `beyond_limits` (outside the window); `no_mature` (counted on an `arm` feature) |
   | `iso_5p` | int | read start against the mature start: -1 one base upstream, +1 one downstream |
   | `iso_3p` | int | end of the templated part against the mature end: +1 one templated base longer, -1 shorter |
@@ -279,7 +279,16 @@ Reads are not realigned to hairpins and `mirtop gff` is not run: an aligner's li
 | `placement`, `weight` (this workflow's attributes) | the same columns; `route_name` and `route_hits` (the route's own names and hits for the read) stay in the file |
 
 `Filter` is `PASS`, or `PASS:ignore` for a read without placement; such a line has `Variant=NA` and `Cigar=.` in the
-file, and missing variant fields in the object.
+file, and missing variant fields in the object. A read without placement that runs past its hairpin has start/end of
+its bases on the hairpin and a soft-clipped `Cigar` (`12M10S`: its last 10 bases lie after the hairpin's last base;
+#700). biocore 2.0 clips a read whose genome locus runs past the end of a hairpin of an arm it was assigned by there,
+at the hairpin's annotated locus in the miRBase GFF3 the route's arms come from (linked to the arm as `uns['mirna_loci']`
+links a mature to its loci), unless it lies within such a hairpin at another of its loci; the clipped bases come from
+the alignment, so they may mismatch the hairpin. Its other reads without placement keep the best ungapped position, an
+estimate. A hairpin locus whose annotated length differs from the hairpin's sequence takes no part either, but only in
+the intermediate mirGFF3: the object needs every hairpin locus of `uns['mirna_loci']` to have its sequence's length, so
+it is not built from such a reference. UNITAS reads lie within their hairpins. A read longer than every hairpin of its miRNA spans a whole one, clipped on both sides as it
+fits best (`2S90M2S`), unless biocore finds from its genome locus that it covers only part of a hairpin.
 This file names reads by the route's features and hairpins, gives each line the read's share (`weight`) and writes no
 `UID`, so mirtop's database-dependent commands find none of its lines. For mirtop and isomiRs, a copy is made from it
 (`quant/unitas/unitas.mirtop.gff`, delivered as `exprs/isomirs.mirtop.gff`; a miRBase dump only;
@@ -427,7 +436,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - a route table that does not add up (UNITAS: a row's tails against its total, rows against its simplified table);
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 9, `hits`
-  and `weight`, the `uns` keys, placed rows inside the placement window, the hairpin table against the features and
+  and `weight`, the `uns` keys, placed rows inside the placement window, every row's start and end within its hairpin
+  and over its read (section 3), the hairpin table against the features and
   the placed isomiRs, the loci table against the features and hairpins, the matures' reference geometry against both
   (the anchors recomputed, `identity` from the loci and `shares_with`; which hairpins hold a core is the writer's
   search, checked by the tests), no sparse `obsm`, the

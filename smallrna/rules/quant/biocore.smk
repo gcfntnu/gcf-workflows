@@ -241,7 +241,10 @@ rule biocore_assign:
     params:
         script = src_gcf('scripts/biocore_assign.py'),
         classes_id = BIOCORE_CLASSES_ID,
-        mt = BIOCORE_MT_SEQUENCE
+        mt = BIOCORE_MT_SEQUENCE,
+        # the loci table's format: a new value reruns the rule (and the route after it) when its columns change, as
+        # Snakemake does not rerun a step whose script alone changed; 2 added the arms column (#700 review)
+        loci_format = 2
     resources:
         mem_mb = 2000
     benchmark:
@@ -353,6 +356,8 @@ rule biocore_mirgff3:
     input:
         assigned = expand(rules.biocore_assign.output.assigned, sample=SAMPLES),
         features = lambda wildcards: biocore_references()['features'],
+        # the miRBase GFF3 the features' arms come from: the hairpins' loci for reads that run past them (#700)
+        mirbase_gff = extended_features_arms,
         mature = rules.mirbase_mature_fasta.output.fasta,
         hairpins = rules.mirbase_hairpin_fasta.output.fasta,
         loci = rules.biocore_tables.output.loci
@@ -367,6 +372,8 @@ rule biocore_mirgff3:
     params:
         script = src_gcf('scripts/biocore_mirgff3.py'),
         samples = SAMPLES,
+        # the assembly the GFF3 must name, as mirna_loci's (its rules link the arms to their hairpin loci, #700 review)
+        assembly = ENS_ASSEMBLY,
         release = MIRBASE_RELEASE,
         tools = '--tool {} --tool {}'.format(shlex.quote('bowtie2 ' + config['docker']['smallrna_bowtie2']),
                                              shlex.quote('featureCounts ' + config['docker']['smallrna_subread']))
@@ -378,7 +385,7 @@ rule biocore_mirgff3:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
-        '--mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
+        '--mirbase-gff {input.mirbase_gff:q} --assembly {params.assembly:q} --mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
         '--loci {input.loci:q} --gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q} '
         '--isomir-loci {output.isomir_loci:q} --hairpin-table {output.hairpins:q}'
 

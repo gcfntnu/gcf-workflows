@@ -912,6 +912,8 @@ def hairpin_errors(mirna, isomir, database):
     unknown = sorted(set(isomir.var['hairpin'].astype(str)) - set(sequence))
     if unknown:
         errors.append("isomir: var['hairpin'] names hairpins without a row in mirna.uns['hairpins']: {}".format(unknown[:5]))
+    if not all(pd.api.types.is_signed_integer_dtype(isomir.var[c]) for c in ('start', 'end')):  # before any cast of them
+        return errors + ['isomir: start and end must be signed integers']
     placed = isomir.var[isomir.var['placement'] == mirgff3.PLACED]
     fields = placed[['iso_add3p', 'iso_snv_pos', 'iso_snv_ref', 'iso_snv_alt']]
     if not fields.isna().any().any():  # else reported as missing variant fields
@@ -935,6 +937,42 @@ def hairpin_errors(mirna, isomir, database):
         if wrong:
             errors.append("isomir: placed reads whose templated part is not their hairpin's sequence in mirna.uns['hairpins'] "
                           "at their span: {}".format(wrong[:5]))
+    errors += span_errors(isomir.var, sequence)
+    return errors
+
+
+def span_errors(var, sequence):
+    """An isomiR's `start` and `end` (#700): within its hairpin (`sequence`, {hairpin: DNA}), but for a placed read's
+    non-templated 3' bases, which can run past the hairpin's last base; a placed read's span is the whole read, its
+    added bases included; a read without placement spans at most the read, and less only where it runs past its hairpin,
+    clipped to its bases on it: then the span reaches the hairpin's first or last base. Which bases are clipped, and
+    whether the read matches the hairpin there, is the route's (its genome locus, biocore_mirgff3.crossings()).
+    `start` and `end` are signed integers: hairpin_errors() checks that before it calls this."""
+    start, end = var['start'].to_numpy(dtype='int64'), var['end'].to_numpy(dtype='int64')
+    names, reads = var['hairpin'].astype(str).to_numpy(), var['read'].astype(str).to_numpy()
+    placed = (var['placement'].astype(str) == mirgff3.PLACED).to_numpy()
+    added = np.zeros(len(var), dtype='int64')
+    if 'iso_add3p' in var.columns:  # the placed rows' only: an unplaced row's value is reported by the variant checks
+        added[placed] = pd.to_numeric(var['iso_add3p'][placed], errors='coerce').fillna(0).astype('int64').to_numpy()
+    outside, partial, clipped = [], [], []
+    for i, (h, read) in enumerate(zip(names, reads)):
+        if h not in sequence:
+            continue  # reported by hairpin_errors()
+        hairpin, on = sequence[h], end[i] - start[i] + 1
+        if start[i] < 1 or end[i] - (added[i] if placed[i] else 0) > len(hairpin) or on < 1 or on > len(read):
+            outside.append(var.index[i])
+        elif placed[i] and on != len(read):
+            partial.append(var.index[i])
+        elif on < len(read) and start[i] != 1 and end[i] != len(hairpin):
+            clipped.append(var.index[i])
+    errors = []
+    if outside:
+        errors.append("isomir: rows whose start and end are not within their hairpin (a placed read's added bases aside), or span "
+                      "more than the read: {}".format(outside[:5]))
+    if partial:
+        errors.append("isomir: placed rows whose start and end do not span the whole read: {}".format(partial[:5]))
+    if clipped:
+        errors.append("isomir: rows clipped to part of the read whose span reaches neither end of their hairpin: {}".format(clipped[:5]))
     return errors
 
 
