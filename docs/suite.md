@@ -92,9 +92,10 @@ Each recipe lists:
 - the checks to run
 - what is deliberately not part of the change
 
-Start issue branches from each repository's base branch and link the PRs to each other:
+Link companion PRs and identify the upstream branch for each repository.
+For coupled work in gcf-workflows or gcf-bfq, base component PRs on the delivery branch.
 
-| Repository | Base branch for issue branches |
+| Repository | Upstream branch |
 | --- | --- |
 | gcf-workflows, gcf-tools, gcf-bfq | `bfq-dev` |
 | gcf-docker | `master` |

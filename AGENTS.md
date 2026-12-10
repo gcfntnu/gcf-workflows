@@ -6,7 +6,15 @@
 - Configuration merging and paths are in [docs/configuration.md](docs/configuration.md).
 - Companion repositories and shared interfaces are in [docs/suite.md](docs/suite.md).
 - For a new or updated `gcfntnu` image, select its published version tag in `docker.config`. Follow the [tool image update procedure](docs/suite.md#add-or-update-a-tool-image).
-- Work in an issue branch from current `bfq-dev`, in your own worktree, and keep generated files under `.dev/` or an invocation-owned temporary directory.
+- Before branching, ask whether `bfq-dev` could support the result if every follow-up
+  were postponed. Independent fixes and complete, compatible changes target `bfq-dev`.
+  When several issues must land together, branch from and target their shared
+  `delivery/<outcome>` branch. Clarify an unclear outcome in the issue first.
+- Verify the assembled delivery against current `bfq-dev`, including the affected
+  server fixture for operational changes, before its PR merges upstream.
+  Production promotion to `main` is a separate decision.
+  See [Choosing a PR target](CONTRIBUTING.md#choosing-a-pr-target).
+- Work in your own worktree and keep generated files under `.dev/` or an invocation-owned temporary directory.
 - Local checks are dry runs and unit tests on synthetic data. Do not run scientific workflows, containers, reference downloads or anything against production data as a local check.
 
 ## General code formatting
