@@ -150,8 +150,9 @@ Dependencies between requirements:
   and the interval definitions are part of the feature identity (requirement 2). Coordinate-based quantification
   does not mean that every workflow must produce or keep a BAM file.
 - **Exploratory analysis depends on the representation.** The normalization, transformation, feature selection and
-  distance of a PCA, MDS, sample similarity or clustering depend on the measurement representation. Exploratory analysis is a capability that any execution context can call; a sample overview in a QC
-  report is production calling it, with its choices fixed by the workflow.
+  distance of a PCA, MDS, sample similarity or clustering depend on the measurement representation.
+  Exploratory analysis is a capability that any execution context can call; a sample overview in a QC report is
+  production calling it, with its choices fixed by the workflow.
 
 ## Scientific constraints
 
