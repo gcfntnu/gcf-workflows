@@ -45,9 +45,9 @@ Not every workflow needs every capability to the same extent.
 **Canonical measurements.** AnnData and MuData are the canonical representations of matrix-oriented RNA
 measurements, and the preferred direction for new matrix-oriented measurements in metagenome and WGS, subject to
 domain-specific requirements. They complement FASTQ, BAM, CRAM and other appropriate formats; they do not replace
-them. The canonical measurements carry enough information for flexible downstream analysis, so that downstream users
-do not need to reconstruct the production quantification. Metadata, feature and observation identity, measurement
-semantics and provenance are part of them.
+them. The canonical measurements are to carry enough information for flexible downstream analysis, so that downstream
+users need not reconstruct the production quantification. Metadata, feature and observation identity, measurement
+semantics and provenance are fundamental parts of them.
 
 **Two ways to a measurement matrix.** Feature-based quantification counts predefined features: genes, transcripts,
 miRNAs, isomiRs, taxa. Coordinate-based quantification measures reference positions: genomic windows, regional
@@ -151,7 +151,7 @@ distinct from the analytical representations used for integration, clustering an
 | Explicit biological sample, library and cell identities | Delivered by default |
 | QC, including doublet detection and automatic QC | Delivered by default; where automatic QC belongs is decided in [#600](https://github.com/gcfntnu/gcf-workflows/issues/600) |
 | Exploratory analysis: a sample overview in the QC report | Delivered by default |
-| Preprocessing and cell-level exploratory analysis | Maintained on request; the preprocessed AnnData is not part of the default delivery ([#600](https://github.com/gcfntnu/gcf-workflows/issues/600)) |
+| Preprocessing and cell-level exploratory analysis | Maintained on request; the preprocessed AnnData is to leave the default delivery ([#600](https://github.com/gcfntnu/gcf-workflows/issues/600)) |
 | Optional integration and batch correction | Maintained on request |
 | Cell population identification and annotation | Maintained on request |
 | Pseudobulk measurements and replicate-aware differential analysis | Maintained on request |
@@ -164,8 +164,8 @@ possible without becoming mandatory parts of the maintained workflow.
 
 ### Metagenome
 
-Metagenome is to become a coherent consumer of the matrix-oriented abundance and composition architecture. Amplicon
-ambitions belong here as well.
+Metagenome is to become a coherent consumer of the matrix-oriented abundance and composition architecture,
+amplicon sequencing included.
 
 | Intended capability | Target |
 | --- | --- |
@@ -184,7 +184,8 @@ is evaluated.
 ### WGS
 
 WGS projects have had very heterogeneous downstream objectives, so their downstream analyses are not standardized into
-a generic workflow. That flexibility stays, while WGS joins the common quantitative and exploratory architecture.
+a generic workflow. That flexibility is to stay, while WGS is brought into the common quantitative and exploratory
+architecture.
 
 | Intended capability | Target |
 | --- | --- |
@@ -200,27 +201,27 @@ The coverage capability is to be evaluated for reuse in the other reference-alig
 ## Other workflows
 
 - `default` has a deliberately limited operational scope, by design.
-- `microbiome` and `sars-cov2` are outside the active scientific development programme.
-- Amplicon ambitions sit under metagenome.
+- `microbiome` and `sars-cov2` are outside the active scientific development programme; amplicon ambitions sit under
+  metagenome.
 
 ## Cross-workflow capabilities
 
-We look for common computational capabilities in:
-
-- canonical measurement and metadata handling;
-- construction of analytical representations;
-- reference-coordinate quantification;
-- exploratory analysis and visualization;
-- feature selection, filtering, normalization and transformation;
-- statistical modelling and inference;
-- biological interpretation;
-- reporting;
-- scientific and computational validation.
+We look for common computational capabilities in canonical measurement and metadata handling, construction of
+analytical representations, reference-coordinate quantification, exploratory analysis and visualization, feature
+selection, filtering, normalization and transformation, statistical modelling and inference, biological
+interpretation, reporting, and scientific and computational validation.
 
 A shared capability does not mean identical scientific methods or presets. Common code is extracted when there is a
 concrete scientific and technical basis for reuse; similar semantics in two workflows are not by themselves such a
 basis. Speculative abstractions and frameworks are avoided. The rules are in the
 [architecture page](analysis-architecture.md#requirements) (requirements 9 to 11).
+
+Recurring statistical questions are to get maintained capabilities rather than a collection of unrelated scripts:
+differential expression and abundance, differential molecular usage, population and molecular composition,
+replicate-aware analysis, functional enrichment, and biological signatures and activity, where scientifically
+appropriate. The semantics of the measurements, the experimental design, the replicate units and the hypotheses decide
+which methods apply; different problems are not forced through one method for software uniformity. Biological
+interpretation uses well-defined, versioned knowledge resources.
 
 ## Exploratory analysis
 
@@ -232,19 +233,9 @@ structure: PCA, MDS, sample similarity, clustering, explained variance, feature 
 experimental metadata. The right normalization, transformation, feature selection and distance depend on the
 measurement representation.
 
-Exploratory analysis is a capability that any execution context can call: production QC (the sample overview,
-delivered by default), a maintained analysis run on request (the common capability), or a project-specific
-investigation (enabled).
-
-## Statistical analysis and interpretation
-
-Recurring statistical questions get maintained capabilities rather than a collection of unrelated scripts:
-differential expression and abundance, differential molecular usage, population and molecular composition,
-replicate-aware analysis, functional enrichment, and biological signatures and activity, where scientifically
-appropriate. The semantics of the measurements, the experimental design, the replicate units and the hypotheses decide
-which methods apply. Implementations are reused when those semantics are genuinely shared; different problems are not
-forced through one method for software uniformity. Biological interpretation uses well-defined, versioned knowledge
-resources.
+Exploratory analysis is a capability that any execution context can call. Its targets are a sample overview in each
+workflow's QC report, delivered by default; a common capability, maintained on request; and project-specific
+investigations, which the measurements enable.
 
 ## Priorities
 

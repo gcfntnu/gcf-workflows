@@ -146,12 +146,11 @@ Dependencies between requirements:
 
 - **Two ways to a measurement matrix.** Feature-based quantification counts reads on predefined features (genes,
   transcripts, miRNAs, isomiRs, taxa). Coordinate-based quantification measures reference positions (genomic windows,
-  regional coverage, reference-associated processing positions). For coordinate-based measurements, the feature
-  identity is the reference and the interval definition, recorded with the object. Coordinate-based quantification
+  regional coverage, reference-associated processing positions). For coordinate-based measurements, the reference
+  and the interval definitions are part of the feature identity (requirement 2). Coordinate-based quantification
   does not mean that every workflow must produce or keep a BAM file.
 - **Exploratory analysis depends on the representation.** The normalization, transformation, feature selection and
-  distance of a PCA, MDS, sample similarity or clustering are chosen for the measurement representation, and recorded
-  with the result. Exploratory analysis is a capability that any execution context can call; a sample overview in a QC
+  distance of a PCA, MDS, sample similarity or clustering depend on the measurement representation. Exploratory analysis is a capability that any execution context can call; a sample overview in a QC
   report is production calling it, with its choices fixed by the workflow.
 
 ## Scientific constraints
