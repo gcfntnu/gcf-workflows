@@ -97,7 +97,7 @@ No chromosome conversion is applied implicitly. Supporting a different naming sc
 
 Developer-facing contracts and implementation notes in [`docs/`](docs):
 
-- [Parent-linked Parse TCR](docs/tcr.md): required WT inputs, configmaker setup, overlay, execution and outputs
+- [Parent-linked Parse TCR](docs/tcr.md): required WT inputs, configmaker setup, overlay, execution and outputs; kept for convenience, not actively maintained
 - [Multiome gene expression](docs/multiome-gex.md): GEX-only Cell Ranger preset, read structure and validation scope
 - [Velocity settings](docs/velocity.md): Split-Pipe default, STARsolo support, mixed-method configuration and old settings
 - [AnnData contract](docs/anndata-contract.md): durable semantics of canonical filtered and preprocessed AnnData

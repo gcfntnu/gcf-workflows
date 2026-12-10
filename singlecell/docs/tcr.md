@@ -5,6 +5,8 @@ It runs Split-Pipe per sublibrary, combines in the original WT order, and links 
 It does not rerun WT expression analysis or modify WT results.
 Mini, Mega, other chemistries and standalone TCR are outside this implementation's supported configuration.
 
+The TCR modules are kept for convenience and are not actively maintained, because each run needs manual or specialised work.
+
 ## Required inputs
 
 - A demultiplexed TCR run with paired FASTQs and the usual configmaker run metadata, sample submission and checksum manifest.

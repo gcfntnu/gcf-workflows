@@ -164,7 +164,8 @@ Filtered lightweight conversion declares the biological sample's primary
 doublet detection. Only primary metadata is required at this stage; adding downstream
 doublet or Auto-QC sidecars would introduce a dependency cycle. The same wiring applies
 to both Parse STARsolo variants, whose filtered readers require the same primary mapping.
-Synthetic DAG checks cover those variants; WT v4 Split-pipe has the operational integration gate.
+Synthetic DAG checks cover the two Parse STARsolo variants. A WT v4 Split-pipe server run can check that the filtered
+matrix barcodes agree with the biological sample's primary barcode metadata before doublet detection.
 
 CellBender support for Parse paths is currently not implemented.
 The raw lightweight helper is used by CellBender and is not a supported Parse route;
