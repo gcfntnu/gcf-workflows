@@ -19,7 +19,9 @@ leaves on `bfq-dev`?** A self-contained fix or compatible
 improvement can branch from and target current `bfq-dev`. Give a known upstream
 regression priority for a verified fix or revert.
 
-Plan the delivery together when multiple issues are necessary for one usable outcome.
+When planning the board, look for issues that depend on each other. Issues in
+the same workflow can have independent PRs. For a shared delivery, agree on
+the outcome and PR targets before implementation.
 
 1. Use one tracking issue (an existing issue is fine). Name the outcome, who will
    verify it, the contributing issues and companion PRs, and what an operator
@@ -35,9 +37,9 @@ Plan the delivery together when multiple issues are necessary for one usable out
 
 For example, a report reader that accepts both the old and new input formats
 can land on its own. If switching the workflow writer would break the installed
-report reader, stage the switch with the reader and its acceptance check.
-Before upstream merge, run the affected server fixture with the intended
-companion revisions and inspect the delivered report for the expected contents.
+report reader, track the writer, reader and expected report contents as one
+delivery. Review them together so an unrelated fix can still branch from a
+working `bfq-dev` while the format change is in progress.
 
 ## Start a bounded task
 
@@ -96,7 +98,13 @@ CI dry-runs the workflows on every PR commit (small RNA's when the change can re
 Record exact commands, environments and results. An aggregate "all green" is not enough.
 
 Local checks are dry runs and unit tests on synthetic data. They do not show that tools run, containers start, reports render or results are scientifically correct.
-For changes to operational behaviour, maintainers run the affected server fixture and inspect the expected outputs before the independent or assembled PR merges into `bfq-dev`. Record the result on that PR.
+
+If a claim needs real execution, say what the available checks leave open.
+Authors, reviewers and coordinating agents may recommend a server run in the issue
+or PR. Identify the question and the result that would answer it. A human maintainer
+decides whether and when to authorize the run and whether the merge should wait.
+Use the [server integration instructions](AGENTS.md#server-integration-operations)
+and relevant fixture guides to carry out an authorized run.
 
 ## PR and handoff
 
@@ -107,7 +115,7 @@ Describe the problem and the resulting behaviour first, then include:
 - the changed behaviour and the affected files, interfaces and contracts
 - for cross-repository work, the companion issues or PRs and the merge order
 - the environments, exact check commands and their results, separating failures that were observed from checks that were not run
-- the remaining limits: what the evidence does not show and which checks are left to integration
+- the limits of the evidence and any server checks recommended or requested
 - confirmation that the complete diff was reviewed for public-content suitability
 
 Reference the tracking issue and component issue in PRs to a delivery branch.
