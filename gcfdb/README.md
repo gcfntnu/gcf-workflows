@@ -4,24 +4,25 @@ Snakemake rules that download, check and build reference data under `EXT_DIR`.
 
 ## Getters
 
-The getters this page or a linked page describes. Defaults are in [main.config](../main.config); a kit, the workflow's
-configuration or the project can set other values ([precedence](../docs/configuration.md#effective-precedence)).
+The getters this page or a linked page describes. Defaults are in [main.config](../main.config); a kit entry or the
+project can set other values, and a workflow's configuration file fills only keys still missing
+([precedence](../docs/configuration.md#effective-precedence)).
 The other getters in this folder are described, where at all, in their file's docstring.
 
 | Getter | Resource and identity | Default | Read by | Documented in |
 |---|---|---|---|---|
-| [`ensembl.db`](ensembl.db) | Genome FASTA and GTF, `EXT_DIR/ensembl/release-<release>/<organism>/<assembly>/` | `db.ensembl.release` (`116`) | Reference selection ([`reference_db.db`](reference_db.db)) with `db.reference_db: ensembl` | [Paths](../docs/configuration.md#paths) |
+| [`ensembl.db`](ensembl.db) | Genome FASTA and GTF, `EXT_DIR/ensembl/release-<release>/<organism>/<assembly>/` | `db.ensembl.release` (`116`): the release for vertebrates and the assembly lookup; other Ensembl divisions download and store under `db.ensemblgenomes.release` (`56`) | Reference selection ([`reference_db.db`](reference_db.db)) with `db.reference_db: ensembl` | [Paths](../docs/configuration.md#paths) |
 | [`10xgenomics.db`](10xgenomics.db) | 10x bundles, `EXT_DIR/10xgenomics/release-<release>/<organism>/<assembly>/` | `db.10xgenomics.release` (`2024-A`) | Reference selection with `db.reference_db: 10xgenomics`, for the organisms in the table below | [Below](#10x-gene-expression-reference-bundles) |
 | [`custom_reference.db`](custom_reference.db) | `EXT_DIR/custom_reference/<organism>/<assembly>/`, from the release store | `db.custom_reference.assembly`, set by the project | Reference selection with `db.reference_db: custom_reference` | [Below](#resource-identity-and-test-overrides) |
 | [`langmead.db`](langmead.db) | Kraken2 and Bracken database, `EXT_DIR/langmead/release-<release>/metagenome/<assembly>/`, and its RAM copy | `db.langmead.release` (`20260626`), `db.langmead.assembly` (`k2_pluspf`) | Shared Kraken2 screening, metagenome classification | [Below](#langmead-prebuilt-kraken-databases) |
-| [`mirbase.db`](mirbase.db) | Hairpin and mature FASTA and the corrected GFF3 `anno/genes.<id>.gff3`, `EXT_DIR/mirbase/<organism>/release-<release>/` | `db.mirbase.release` (`23.1`) | smallrna: UNITAS with a miRBase dump, biocore 2.0, the matures' genome loci, the getters below; the benchmark | [miRBase GFF3 correction](#mirbase-gff3-correction) |
+| [`mirbase.db`](mirbase.db) | Hairpin and mature FASTA and the corrected GFF3 `anno/genes.<id>.gff3`, `EXT_DIR/mirbase/<organism>/release-<release>/` | `db.mirbase.release` (`23.1`) | smallrna: UNITAS with a miRBase dump (annotation, feature info, mirtop output), biocore 2.0, the matures' genome loci, the getters below; the benchmark | [miRBase GFF3 correction](#mirbase-gff3-correction) |
 | [`mirbase_genome.db`](mirbase_genome.db) | Rat: miRBase placed on the genome by sequence, `anno/mirbase-<release>/genes.placed.<id>.gff3` under the genome's reference directory | `db.mirbase.release` (23.1 only) | Rat: the matures' genome loci, the extended features | [Rat placement](../smallrna/docs/mirbase-rat-placement.md) |
 | [`gtrnadb.db`](gtrnadb.db) | GtRNAdb's high-confidence tRNA genes on the genome, `anno/gtrnadb-<set>/`, the set taken from the assembly | None; download SHA-256 and time recorded | The extended genome | The getter's docstring |
 | [`rdna_genome.db`](rdna_genome.db) | One annotated 45S rDNA unit per organism and the genome's copies of it as a mask, `anno/rdna-<id>/` | None; units pinned by SHA-256 | The extended genome | The getter's docstring |
 | [`extended_genome.db`](extended_genome.db) | Genome, GTF and Bowtie 2 index extended with the 45S unit and mature tRNAs, rDNA copies masked, `genome.extended-trna-rrna.<id>` beside the Ensembl genome | None | biocore 2.0 (alignment) | The getter's docstring, [biocore 2.0](../smallrna/docs/biocore-route.md) |
 | [`extended_features.db`](extended_features.db) | featureCounts' annotation of the extended genome with miRBase's arms, `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` and tables | `db.mirbase.release` | biocore 2.0 (counting) | The getter's docstring, [biocore 2.0](../smallrna/docs/biocore-route.md) |
 | [`unitas.db`](unitas.db) | `UNITAS_refdump_<organism>` under `EXT_DIR/unitas/<release>/`, from the release store | `db.unitas.release` (`05-12-2026`) | smallrna: UNITAS | [Below](#small-rna-quantifier-references), [UNITAS route](../smallrna/docs/unitas-route.md) |
-| [`mirbase_names.db`](mirbase_names.db), [`mirbase_collections.db`](mirbase_collections.db), [`transmir.db`](transmir.db), [`mirpathdb.db`](mirpathdb.db) | miRNA knowledge resources, named by digests | [Below](#mirna-knowledge-resources) | No workflow rule; joined to a route's object with `smallrna_knowledge.py` | [Knowledge resources](../smallrna/docs/knowledge-resources.md) |
+| [`mirbase_names.db`](mirbase_names.db), [`mirbase_collections.db`](mirbase_collections.db), [`transmir.db`](transmir.db), [`mirpathdb.db`](mirpathdb.db) | miRNA knowledge resources, named by digests | [Below](#mirna-knowledge-resources) | The name table: the other three getters, which resolve names with it. The prepared tables: no workflow rule; joined to a route's object with `smallrna_knowledge.py` | [Knowledge resources](../smallrna/docs/knowledge-resources.md) |
 
 ## Resource identity and test overrides
 
@@ -208,7 +209,10 @@ from the database directory.
 
 The RAM copy is `/dev/shm/langmead/release-<release>/metagenome/<assembly>/`. Both shared Kraken
 screening and metagenome classification obtain that location from the producer,
-so neither can silently use another release's RAM copy. RAM capacity must accommodate the selected
+so neither can silently use another release's RAM copy. The getter does not remove other releases' disk or RAM copies;
+keep them while an active or retained workdir needs them. A resumed workdir runs its own workflow copy and
+configuration, with the release and paths it was configured with ([README](../README.md#how-a-workflow-runs-under-bfq)),
+and explicit overrides keep their release. RAM capacity must accommodate the selected
 database (the full June 2026 index is about 110 GiB); the limited variant's size
 cap changes classification sensitivity independently of the release.
 
@@ -217,7 +221,8 @@ read length, the lower length on a tie. The
 available lengths are 50, 75, 100, 150, 200, 250 and 300. The metagenome dry-run tests
 exercise both consumers, both PlusPF variants, an older release, every supported
 distribution and regeneration when a required distribution is missing; they do not download references or
-classify reads ([development guide](../docs/development.md#run-the-checks)).
+classify reads ([development guide](../docs/development.md#run-the-checks)). Scientific integration results on real
+classification and abundance outputs must be recorded separately.
 
 A kit entry or the project can override `main.config`'s database selection; check the effective
 configuration ([precedence](../docs/configuration.md#effective-precedence)) and preserve database choices other routes need.

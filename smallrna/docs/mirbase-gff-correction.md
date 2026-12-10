@@ -8,7 +8,9 @@ corrections, below), is miRBase's file
 [`mirbase_gff_correct.py`](../../gcfdb/scripts/mirbase_gff_correct.py) ([#429](https://github.com/gcfntnu/gcf-workflows/issues/429)).
 Its consumers:
 
-- UNITAS's annotation and its feature info `genes.<id>.tsv` (`smallrna/rules/quant/unitas.smk`);
+- with a miRBase dump, UNITAS's annotation, its feature info `genes.<id>.tsv` and the mirGFF3 for mirtop (`unitas_mirtop`),
+  so a coordinate correction can change isomiR output too (`smallrna/rules/quant/unitas.smk`); with a MirGeneDB dump,
+  UNITAS uses the dump's own annotation;
 - for human and mouse, the matures' genome loci (`smallrna/rules/quant/mirna_loci.smk`) and the miRBase arms of
   biocore 2.0's extended features (`gcfdb/extended_features.db`); rat uses the [placement](mirbase-rat-placement.md)
   instead, which is checked against this GFF3 and named after its identity;
