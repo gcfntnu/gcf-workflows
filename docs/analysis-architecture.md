@@ -65,6 +65,13 @@ The small-RNA benchmark's own design is in [its README](../smallrna/benchmark/RE
 
    Standalone QC reports and workflow logs stay outside the object; observation-level QC decisions and the provenance
    of a representation can be part of it.
+
+   **Columns first** for new fields (#705). Facts about observations and features are `obs` and `var` columns,
+   partly filled where they apply to some rows only. A one-to-many link is a separated text column, with one
+   separator per workflow contract.
+   `uns` holds what has no observation or feature axis: small records about the whole object, and tables of a relation
+   or entity of their own. Each such table is read by the object type's tested readers, and exported as a table where
+   users need it. The small-RNA rule: [contract, section 12](../smallrna/docs/anndata-contract.md#12-new-fields).
 3. **One metadata model with explicit relationships.**
    - Biological sample, technical library, observation and feature are entities.
    - Their relationships are explicit, with their cardinality stated.

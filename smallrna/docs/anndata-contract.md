@@ -470,6 +470,39 @@ These stop the rule; nothing becomes zero or empty silently:
 "Canonical" depends on the reference: a miRNA's dominant 5' form can be an `iso_5p` against miRBase and the mature in
 MirGeneDB, so the reference is part of every object.
 
+## 12. New fields
+
+Where a field added to the object goes (#705). The existing `uns` tables and records stay where they are.
+
+- **Columns first.** A fact about a sample is an `obs` column; a fact about a feature is a `var` column of its
+  modality. Counts and other per-sample values are matrices (`X`, layers, a modality), never `var` or `uns`.
+- **Partial fill is allowed.** A column can be filled for some rows only; this contract states what an empty value
+  means for that column.
+- **One separator.** A one-to-many link is a text column of items separated by `,`. A set is sorted. A positional
+  list names the column it follows and has one item per item there, or is empty as a whole where the column does not
+  apply to the row. An empty string is the empty list. Items are never empty and never contain `,`: R's `strsplit`
+  drops a trailing empty item. `|` stays reserved for composite identifiers (`<read>|<miRNA>`, `<class>|<part>`), which
+  a list can hold.
+- **No nesting.** A relation that needs a second list level, carries several typed attributes per link, or describes
+  another entity (precursors, genome loci) is a table: a data frame in the modality's `uns`, read by the tested R
+  reader and added to its test (`test_smallrna_mudata_r.py`), and exported as a table where users need it. `uns` also
+  holds small records about the whole object or modality: contract, route, reference, rules (section 11).
+- **Not in the object.** QC reports and the provenance of the run stay outside, as the scope says.
+
+The lists in the object today:
+
+| Column | Kind |
+| --- | --- |
+| `mod['mirna'].var`: `hairpins`, `mirbase_hairpins`, `arm`, `shares_with` | sets, sorted |
+| `mod['mirna'].var['same_sequence']` | a set in the reference's order, not sorted |
+| `mod['mirna'].var['hairpin_accessions']` | positional, follows `mirbase_hairpins` |
+| `mod['mirna'].var`: `hairpin_offsets`, `hairpin_after` | positional, follow `hairpins`; empty for an arm feature |
+| `mod['mirna'].uns['hairpins']`: `mirbase_hairpins`; `hairpin_accessions` | a sorted set; positional, follows it |
+| `mod['mirna'].uns['mirna_loci']`: `mirna_genes`, `host_genes`; `host_gene_names` | sorted sets; positional, follows `host_genes` |
+
+Two values keep their own form: `mod['mirna'].var['identity']` joins its reasons with `; ` in a fixed order (section 2),
+and `mod['isomir'].var['variant']` is mirGFF3's `Variant`, whose tags mirGFF3 separates with `,`.
+
 ## Relation to the single-cell contract
 
 Kept: `X` holds the original, unnormalized counts; the miRNA axis is the complete universe, zero-count features
