@@ -10,7 +10,7 @@ Local checks use synthetic fixtures only. They do not need facility data, contai
 
 The suite's supported runtime is **Snakemake 9.7.1**.
 Every CI job that uses Snakemake pins this exact version, including the focused reference tests.
-The existing PyYAML 6.0 and PuLP 2.7.0 pins and unpinned peppy requirement are compatible with 9.7.1.
+The PyYAML 6.0 and PuLP 2.7.0 pins and the unpinned peppy requirement work with 9.7.1.
 
 ## Prepare local environments
 
@@ -51,7 +51,7 @@ unset GCF_EXT GCF_INTERIM GCF_FASTQ GCF_SECRET
 **Parallel pytest.** Add `-n auto` (`pytest-xdist`) to any `.dev/ci/bin/python -m pytest` command below to run its tests in parallel.
 Only `.dev/ci` installs `pytest-xdist`; in other environments (`.dev/anndata`, the scanpy figure tests) `-n` is an unrecognized argument unless `pytest-xdist` is installed there too.
 Each test works in its own pytest temporary directory, so the results are the same as a serial run; most of the time goes into the Snakemake dry runs the tests start, so the dry-run-heavy selections take about a quarter of the time (`smallrna/.tests`: about 4 minutes serially, 1 minute in parallel).
-The `unittest discover` commands are unaffected. CI runs the small-RNA selections with `-n auto` (#657); the other workflows' tests run serially.
+The `unittest discover` commands are unaffected. CI runs the small-RNA selections with `-n auto`; the other workflows' tests run serially.
 
 | Check | Command | Environment |
 | --- | --- | --- |
@@ -68,18 +68,18 @@ The `unittest discover` commands are unaffected. CI runs the small-RNA selection
 | WGS QC delivery (not in CI) | `.dev/ci/bin/python -m unittest discover -s wgs/.tests -p 'test_bfq_qc.py' -v` | `.dev/ci` |
 | Small-RNA fastp stages | `FASTP_0201="$PWD/.dev/bin/fastp" .dev/ci/bin/python -m pytest -q smallrna/.tests/test_fastp.py` | `.dev/ci`, pinned fastp below |
 | Small-RNA cutadapt route | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_cutadapt.py` (read outcomes need cutadapt 5.2 on `PATH`, e.g. `.dev/ci/bin/pip install cutadapt==5.2`; they skip otherwise) | `.dev/ci` |
-| Small-RNA `quant.method` selection, route guards, the delivered route, biocore 2.0, UNITAS execution, UNITAS reference checks, UNITAS modification tables | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_biocore_assign.py smallrna/.tests/test_biocore_route.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_bfq_route.py smallrna/.tests/test_unitas_tables.py smallrna/.tests/test_unitas_reference.py smallrna/.tests/test_unitas_modifications.py` | `.dev/ci` |
+| Small-RNA `quant.method` selection, route guards, the delivered route, biocore 2.0 and its competing-origin evidence, UNITAS execution, UNITAS feature counts and reads per RNA class, the shared RNA class map, UNITAS reference checks, UNITAS modification tables, bowtie spike-in counts, kit metadata in the report header | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_quant_methods.py smallrna/.tests/test_route_guards.py smallrna/.tests/test_biocore_assign.py smallrna/.tests/test_biocore_route.py smallrna/.tests/test_biocore_competitors.py smallrna/.tests/test_run_unitas.py smallrna/.tests/test_bfq_unitas_links.py smallrna/.tests/test_bfq_route.py smallrna/.tests/test_unitas_tables.py smallrna/.tests/test_unitas_feature_counts.py smallrna/.tests/test_unitas_ncrna.py smallrna/.tests/test_rna_classes.py smallrna/.tests/test_unitas_reference.py smallrna/.tests/test_unitas_modifications.py smallrna/.tests/test_spikein_bowtie.py smallrna/.tests/test_kit_metadata.py` (the spike-in read outcomes need bowtie 1.x on `PATH`; they skip otherwise) | `.dev/ci` |
 | Small-RNA benchmark: its routes (miRge3, mirflowz, TEsmall, tiny-count, nf-core/smrnaseq, biocore_htseq, biocore_miraligner), their references and records, what it reads from a project, its evaluation, datasets, DE and usage steps, and where its code must agree with production's | `.dev/ci/bin/python -m pytest -q -n auto smallrna/benchmark/.tests` (read outcomes need cutadapt 5.2 on `PATH`) | `.dev/ci` |
 | Small-RNA benchmark workflow, dry run on the test project | `.dev/ci/bin/python smallrna/benchmark/.tests/bench_fixture.py <dir>`, then `.dev/ci/bin/snakemake -n -p --cores 1 -s smallrna/benchmark/benchmark.smk -d <dir> benchmark_all` | `.dev/ci` |
 | Small-RNA AnnData | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_create_anndata.py` | `.dev/anndata` |
-| Small-RNA isomiR placement, mirGFF3, the UNITAS mirGFF3 step (with its dry run) and the matures' genome loci | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py smallrna/.tests/test_mirna_loci.py` | `.dev/ci` |
+| Small-RNA isomiR placement, mirGFF3, the UNITAS mirGFF3 step (with its dry run), the route's mirGFF3 as mirtop reads it, and the matures' genome loci | `.dev/ci/bin/python -m pytest -q smallrna/.tests/test_mirgff3.py smallrna/.tests/test_unitas_mirgff3.py smallrna/.tests/test_unitas_mirtop.py smallrna/.tests/test_mirna_loci.py` (one mirtop test needs mirtop installed; it skips otherwise) | `.dev/ci` |
 | Small-RNA MuData object and its validator; its analytical representations and the DE analysis's step that writes them; joining knowledge-resource sets to it | `.dev/anndata/bin/python -m pytest -q smallrna/.tests/test_smallrna_mudata.py smallrna/.tests/test_smallrna_representations.py smallrna/analysis/.tests/test_representation.py smallrna/.tests/test_smallrna_knowledge.py` (skipped without `mudata`) | `.dev/anndata` with `mudata==0.4.1` |
 | R readers against Python's, with the comparison of `common/.tests/anndata_r.py`: the small-RNA MuData object (`common/scripts/read_h5mu.R`), single-cell's filtered AnnData (`anndataR::read_h5ad`) | `ANNDATA_RSCRIPT=<Rscript> .dev/anndata/bin/python -m pytest -q smallrna/.tests/test_smallrna_mudata_r.py` and `ANNDATA_RSCRIPT=<Rscript> .dev/ci/bin/python -m pytest -q singlecell/.tests/test_anndata_r.py`, where `<Rscript>` runs `Rscript` in the `r-analysis` image of `docker.config` with the test's temporary directory and the checkout mounted, as `.github/scripts/Rscript-r-analysis` does in CI (skipped without it) | `.dev/anndata` with `mudata==0.4.1`; `.dev/ci` (scanpy) |
 | Small-RNA DE analysis entry (dry runs in a bare workspace) | `.dev/ci/bin/python -m pytest -q smallrna/analysis/.tests/test_de.py` | `.dev/ci` |
 | Small-RNA DE engine on simulated objects, its `isomir` and `usage` types on simulated compositions | `DE_RSCRIPT=<Rscript> .dev/anndata/bin/python -m pytest -q --basetemp=<dir> smallrna/analysis/.tests/test_de_engine.py smallrna/analysis/.tests/test_de_usage.py`; `<Rscript>` needs edgeR, limma, jsonlite, anndataR and rhdf5 (the `r-analysis` image), and must see `<dir>` (skipped without `mudata` or `DE_RSCRIPT`) | `.dev/anndata` |
 | Small-RNA report figures (PCA, top miRNAs) | `python -m pytest -q smallrna/.tests/test_report_figures.py`; the figure tests need scanpy 1.12.3 and anndata 0.13.3.post0 (the `scanpy` image), the dry runs need `.dev/ci` | scanpy image versions |
 
-Run the checks for the areas you changed; the [area map](architecture.md#area-map) lists them.
+Pick the rows for the areas you changed; the [area map](architecture.md#area-map) shows where each area's source and tests live.
 Before handoff, run every check whose area the change touches and dry-run the workflows the change can affect:
 
 - a change inside `<workflow>/`: that workflow;
@@ -90,7 +90,7 @@ CI runs every workflow's dry run on each PR commit (small RNA's for the changes 
 
 ### Small-RNA fastp regression
 
-The issue #215 regression executes only fastp 0.20.1 on tiny synthetic FASTQs in pytest-owned temporary directories.
+The small-RNA fastp regression test runs only fastp 0.20.1 on tiny synthetic FASTQs in pytest-owned temporary directories.
 It does not run alignment/quantification, containers, real fixtures or SMTP.
 Prepare the binary once (the same checksum is enforced in CI):
 
@@ -156,7 +156,7 @@ To try a real project layout instead of the fixture, use the [standalone recipe]
 
 ## CI
 
-Each file in [.github/workflows](../.github/workflows) runs once per pull-request commit (`pull_request`) and on pushes to `bfq-dev` and `main`; a branch without a pull request gets no CI run (#657).
+Each file in [.github/workflows](../.github/workflows) runs once per pull-request commit (`pull_request`) and on pushes to `bfq-dev` and `main`; a branch without a pull request gets no CI run.
 The two small-RNA files run only for the changes they cover, by `paths:`:
 
 - `test-small-rna.yml` (production) runs for any change except one that touches only other workflows' folders, `docs/`, Markdown, other CI files, or the benchmark (`smallrna/benchmark/`) apart from its two contract test files. A new shared file therefore runs it.

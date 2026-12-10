@@ -94,8 +94,8 @@ The same order applies to container images. A `docker:` key set by the project, 
 Consequences:
 
 - **`GCF_SECRET` is not a highest-priority override.** A key set by the project or by the kit entry wins over the secrets file. A secrets value only takes effect for keys the project and kit entry do not set.
-- **Workflow defaults fill missing keys.** This precedence is retained deliberately. Shared and workflow defaults must have disjoint leaf keys; `.tests/test_configuration.py` enforces that rule. Workflow-specific values belong in their workflow file. RNA-seq owns `assembly.transcriptome.merge.type: fastq`, preserving the previously effective value; both assemblers remain `skip`. Project and secret overrides still take precedence.
-- **`delta_readlen` changes `read_geometry` in `utils.py`.** The existing shared `postprocess.smk` subsequently restores the original reporting lengths in place. A dump after the complete entry point therefore shows the original geometry; a dump immediately after `utils.py` shows the adjusted lengths. This cleanup does not change that behaviour.
+- **Workflow defaults fill missing keys.** This precedence is deliberate. Shared and workflow defaults must have disjoint leaf keys; `.tests/test_configuration.py` enforces that rule. Workflow-specific values belong in their workflow file: RNA-seq sets `assembly.transcriptome.merge.type: fastq` in `rnaseq.config`, and both its assemblers are `skip`. Project and secret overrides still take precedence.
+- **`delta_readlen` changes `read_geometry` in `utils.py`.** The shared `postprocess.smk` then restores the original reporting lengths in place. A dump after the complete entry point therefore shows the original geometry; a dump immediately after `utils.py` shows the adjusted lengths.
 - **The merged configuration is not written out.** The `onsuccess` handlers contain a commented-out dump; no effective-configuration file is produced.
 
 ### Synthetic example
@@ -185,14 +185,13 @@ Reference-database (`gcfdb`) configuration and common defaults shared across wor
 
 #### Current exceptions
 
-- `sample_id: Sample_ID` is retained in `main.config`: singlecell's `_qc_prepare_sample_str` reads it when `qc.qc_sample` is unset. It is a live default, despite the original no-reader inventory in #246.
+- `main.config` sets `sample_id: Sample_ID`: singlecell's `_qc_prepare_sample_str` reads it when `qc.qc_sample` is unset.
 - `libprep.config` entries intentionally carry `db:` blocks that override shared reference defaults per kit.
 - The QIAseq preset intentionally retains dormant QIIME2/DADA2 and classifier settings for an explicit switch back to microbiome; metagenome uses Langmead plusPF ([metagenome guide](../metagenome/README.md)).
 
-RNA-seq now owns assembly defaults, `qc.bam_subset` and its genome aligner; smallRNA owns the spike-in/ribosomal/contaminant defaults; it no longer aligns to the genome, and its `align` defaults were removed (#670).
-The unused `sample_group_id`, `batch_id`, `block_id`, `quant.batch.method`, `assembly.base_ref_dir`, `assembly.base_reference_db`, `align.transcriptome.aligner` and RNA-seq `align.method` defaults were removed.
-Existing projects may retain unused keys; loading does not strip project configuration. In particular, the synthetic fixtures retain their explicit `quant.batch.method` values.
-The unused smallRNA Kraken default was already removed by #247.
+Workflow-specific defaults are in the workflow files: RNA-seq's assembly defaults, `qc.bam_subset` and its genome aligner are in `rnaseq.config`; small RNA's spike-in, ribosomal and contaminant defaults are in `smallrna.config` (small RNA does not align to the genome).
+No workflow reads `sample_group_id`, `batch_id`, `block_id`, `quant.batch.method`, `assembly.base_ref_dir`, `assembly.base_reference_db`, `align.transcriptome.aligner`, RNA-seq's `align.method` (its alignment stage reads `align.genome.aligner`) or small RNA's `align` settings, so setting them in a project has no effect.
+A project may keep such keys; loading does not strip project configuration. The synthetic fixtures, for example, keep explicit `quant.batch.method` values.
 
 ### `libprep.config`
 
@@ -255,36 +254,26 @@ There is no complete schema validation of the configuration.
 
 ## Statistical models
 
-`models:` and `models_file:` configure the statistical models of independent analyses ([models.md](models.md)).
-Analysis entry files (`<workflow>/analysis/<name>.smk`) read them, and a model name in both `models:` and the models
-file is an error when an analysis call is planned.
-Production does not include entry files; microbiome's older analysis rules, part of its production, still read
-`models:` in a format of their own.
-An analysis's defaults are in a file next to its entry file, not in the workflow configuration, so production never
-merges them.
-rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models, until rnaseq
-moves onto `models_file`.
+`models:` and `models_file:` configure the statistical models of independent analyses; [models.md](models.md) specifies them.
+Analysis entry files (`<workflow>/analysis/<name>.smk`) read them.
+An analysis's defaults are in a file next to its entry file, not in the workflow configuration, so production never merges them.
+Two readers work differently: microbiome's analysis rules, part of its production, read `models:` in a format of their own,
+and rnaseq's hand-written `load_model()` call (`utils.py`) replaces `config['models']` with a file's models.
 
 ## Project YAML attachments
 
-ConfigMaker applies the SampleSheet’s YAML mapping to each project on that sheet when it initializes
-the project workdir. Projects submitted on separate sheets can use different mappings. Explicit scientific settings win over kit defaults. Mappings merge
-recursively, lists replace the previous list, and new keys appear at the root
-paths chosen by the author. For instance, an upload can set `quant.method`,
-`db.reference_db`, or a new `assembly.transcriptome` parameter. Add a rule
-that reads the new parameter and, where appropriate, a workflow default.
-The cleaner accepts the parameter before the rule is released.
+A SampleSheet can carry one YAML mapping of project settings
+(gcf-tools [project configuration](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/input-validation.md#project-configuration-and-notes)).
+configmaker applies it to each project on that sheet when it initializes the project workdir; projects that need different mappings are submitted on separate sheets.
 
-[The intake policy](../project-config-policy.json) lists the workflow-owned
-protected leaves and whole branches, with the reason for each. An upload cannot
-set `docker.fastqc`, change `interim_dir`, or replace a mapping containing a
-protected descendant. ConfigMaker packages an exact copy of the reviewed policy
-for offline intake and adds its generated metadata protections. Changes to this
-file require a coordinated gcf-tools policy refresh. Existing operator-authored
-configs continue through the normal workflow loader.
-
-A project may select another analysis workflow for the same kit. For example,
-`workflow: metagenome` selects the metagenome Snakefile for a WGS Custom
-project. The protected `libprep_selection.workflow` still identifies the kit's
-default (`wgs`). The project owner chooses any different reference database
-explicitly. Workflow selection does not change the kit or its database defaults.
+- **Merge.** The mapping merges recursively over the kit defaults: mappings merge, a list replaces the previous list, and a supplied setting wins over the kit default.
+- **Paths.** Settings go at the paths the author chooses, for example `quant.method`, `db.reference_db` or a new `assembly.transcriptome` parameter.
+  The shared gcf-tools validator (`configmaker.project_config`) accepts a new parameter before any rule reads it; the sample-sheet cleaner, when it exports the sheet, and configmaker both run it, so adding a parameter needs no cleaner release.
+  For the parameter to take effect, add a rule that reads it and, where appropriate, a workflow default.
+- **Protected paths.** [project-config-policy.json](../project-config-policy.json) lists the workflow-owned protected leaves and whole branches, with the reason for each.
+  A mapping cannot set `docker.fastqc`, change `interim_dir`, or replace a mapping that contains a protected path.
+  configmaker packages an exact copy of the reviewed policy for offline intake and adds its own protections for generated metadata, so a change to this file needs a coordinated gcf-tools policy refresh.
+  The policy applies at intake; a `config.yaml` written by an operator goes through the normal workflow loader.
+- **Workflow.** A project may select another analysis workflow for its kit: `workflow: metagenome` selects the metagenome Snakefile for a WGS Custom project.
+  The protected `libprep_selection.workflow` still records the kit's default (`wgs`).
+  Workflow selection does not change the kit or its database defaults, so the project sets any different reference database explicitly.

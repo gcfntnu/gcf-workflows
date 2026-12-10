@@ -100,7 +100,7 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 
 ## Rules and containers
 
-- **Containers.** Rules run in containers selected by key: `container: 'docker://' + config['docker']['<key>']`. `docker.config` supplies an image only when no earlier source sets the key: the project, the selected kit entry, `GCF_SECRET` or `main.config` ([configuration.md](configuration.md#effective-precedence)). BFQ runs Snakemake with `--use-singularity`. Rules that download with `wget` or `curl` are the exception: they have no `container:` and run in the BFQ image, which provides both tools. There is no workflow-level `container:`: it would apply to every later rule without its own container, across includes, so each rule sets its image explicitly (`.tests/test_workflow_containers.py`).
+- **Containers.** Rules run in containers selected by key: `container: 'docker://' + config['docker']['<key>']`. `docker.config` supplies an image only when no earlier source sets the key: the project, the selected kit entry, `GCF_SECRET` or `main.config` ([configuration.md](configuration.md#effective-precedence)). BFQ runs Snakemake with `--use-singularity`. Rules that download with `wget` or `curl` are the exception: they have no `container:` and run in the BFQ image, which provides both tools (`.tests/test_download_rules.py`). There is no workflow-level `container:`: it would apply to every later rule without its own container, across includes, so each rule sets its image explicitly (`.tests/test_workflow_containers.py`).
 - **Scripts.** Substantial processing belongs in standalone command-line scripts. Rules call them through `shell:`, with the script path in `params.script` and inputs, outputs, parameters and threads passed as arguments. Directive order and formatting conventions are in [AGENTS.md](../AGENTS.md#snakemake-conventions). Older rules may still use `script:` or `run:`.
 - **Notebooks.** Some analysis and quant steps use Snakemake `notebook:` templates. Committed notebooks must not contain saved outputs.
 
@@ -117,21 +117,22 @@ BFQ's own variables (for example `GCF_WORKFLOWS_DOCKER_CONFIG` and `BFQ_GPU`) ar
 
 ## Area map
 
-Where to look first for a change, and which tests cover it.
+Where to look first for a change, and where its tests are.
+The commands, environments and test selections are in the [development guide](development.md#run-the-checks).
 
 | Area | Source | Tests and checks |
 | --- | --- | --- |
 | Configuration loading, paths | `utils.py`, `<workflow>/<workflow>.smk` | Workflow dry runs; `gcfdb/.tests/test_reference_roots.py` (reference root) |
 | Shared FASTQ rules | `common.smk`, `common/*.smk` | Workflow dry runs; `.tests/test_kraken_screen.py` (empty/nonempty screening and failures) |
 | QIAseq region demultiplexing | `common/scripts/demultiplex_16s_its.py` and its rules | `common/.tests/test_qiaseq_demultiplex.py` ([qiaseq-demultiplexing.md](qiaseq-demultiplexing.md)) |
-| Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/test_langmead_release.py`, `metagenome/.tests/test_bracken_database.py` ([gcfdb/README.md](../gcfdb/README.md)) |
+| Reference getters | `gcfdb/*.db`, `gcfdb/indexes.smk`, `gcfdb/convert.smk` | `gcfdb/.tests/`, `metagenome/.tests/` ([gcfdb/README.md](../gcfdb/README.md)) |
 | Reporting and provenance | `postprocess.smk`, `misc/multiqc/` | `misc/multiqc/.tests/` ([misc/multiqc/README.md](../misc/multiqc/README.md)) |
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
-| Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/analysis/.tests/test_de.py`, `test_de_engine.py`, `test_de_usage.py`, `test_representation.py` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
+| Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/analysis/.tests/` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
 | rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
-| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/test_*.py` (the R reader in `test_anndata_r.py`), dry run |
-| smallrna | `smallrna/` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md), [analytical representations](../smallrna/docs/analytical-representations.md)) | `smallrna/.tests/test_create_anndata.py`, `test_mirgff3.py`, `test_unitas_mirgff3.py`, `test_smallrna_mudata.py`, `test_smallrna_mudata_r.py` (R reader `common/scripts/read_h5mu.R`), `test_smallrna_representations.py`, `test_smallrna_knowledge.py`, dry run |
+| singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/`, dry run |
+| smallrna | `smallrna/`, the R reader `common/scripts/read_h5mu.R` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md), [analytical representations](../smallrna/docs/analytical-representations.md)) | `smallrna/.tests/`, dry run |
 | metagenome | `metagenome/` | `metagenome/.tests/test_*.py`, dry run |
 | wgs | `wgs/` | `wgs/.tests/test_bfq_qc.py`, dry run |
 | default | `default/` | `default/.tests` dry run |
@@ -139,5 +140,4 @@ Where to look first for a change, and which tests cover it.
 | CI | `.github/workflows/` | One workflow file per workflow family; [development guide](development.md#ci) |
 
 Each workflow's README (`<workflow>/README.md`) lists its kits, stages, `bfq/` outputs, key configuration and tests.
-
-`<workflow>/.tests/` holds the synthetic dry-run fixture for each workflow: `Snakefile`, `config.yaml`, `pep/`, and empty FASTQ placeholders under `data/raw/fastq/`.
+Its synthetic dry-run fixture is in `<workflow>/.tests/` ([test fixtures](development.md#test-fixtures-and-data)).

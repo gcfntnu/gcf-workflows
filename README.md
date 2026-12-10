@@ -61,16 +61,18 @@ flowchart LR
 
 ## Workflows
 
-| Workflow | Status | Entry point | Main rule groups (`rules/*.smk`) | More documentation |
-| --- | --- | --- | --- | --- |
-| `rnaseq` | Active | `rnaseq/rnaseq.smk` | filter, assembly, align, quant, analysis (empty), qc, bfq | [rnaseq/README.md](rnaseq/README.md) |
-| `singlecell` | Active | `singlecell/singlecell.smk` | immune, gcfdb, filter, quant, qc, bfq, analysis | [singlecell/README.md](singlecell/README.md), [singlecell/docs](singlecell/docs) |
-| `smallrna` | Active | `smallrna/smallrna.smk` | gcfdb, filter, quant, qc, bfq | [smallrna/README.md](smallrna/README.md) |
-| `metagenome` | Active | `metagenome/metagenome.smk` | reference_db, filter, quant, bfq | [metagenome/README.md](metagenome/README.md) |
-| `wgs` | Active | `wgs/wgs.smk` | gcfdb, filter, align, qc, bfq | [wgs/README.md](wgs/README.md) |
-| `default` | Active | `default/default.smk` | bfq (shared FASTQ QC) | [default/README.md](default/README.md) |
-| `microbiome` | Unmaintained | `microbiome/microbiome.smk` | reference_db, filter, qc, quant, analysis, bfq | [microbiome/README.md](microbiome/README.md) |
-| `sars-cov2` | Unmaintained | `sars-cov2/sars-cov2.sm` | Vendored external pipelines | [sars-cov2/README.md](sars-cov2/README.md) |
+| Workflow | Status | Entry point | More documentation |
+| --- | --- | --- | --- |
+| `rnaseq` | Active | `rnaseq/rnaseq.smk` | [rnaseq/README.md](rnaseq/README.md) |
+| `singlecell` | Active | `singlecell/singlecell.smk` | [singlecell/README.md](singlecell/README.md), [singlecell/docs](singlecell/docs) |
+| `smallrna` | Active | `smallrna/smallrna.smk` | [smallrna/README.md](smallrna/README.md) |
+| `metagenome` | Active | `metagenome/metagenome.smk` | [metagenome/README.md](metagenome/README.md) |
+| `wgs` | Active | `wgs/wgs.smk` | [wgs/README.md](wgs/README.md) |
+| `default` | Active | `default/default.smk` | [default/README.md](default/README.md) |
+| `microbiome` | Unmaintained | `microbiome/microbiome.smk` | [microbiome/README.md](microbiome/README.md) |
+| `sars-cov2` | Unmaintained | `sars-cov2/sars-cov2.sm` | [sars-cov2/README.md](sars-cov2/README.md) |
+
+The rule groups each workflow includes, and in which order, are in [architecture.md](docs/architecture.md#actual-order-per-workflow).
 
 **Status.** *Active* workflows are maintained and covered by CI dry runs. *Unmaintained* workflows are kept but may not run.
 Maintenance status does not mean every kit, route or output of a workflow has been scientifically validated.
@@ -164,15 +166,13 @@ Dry-run the reporting target:
 ../.venv/bin/snakemake -n -p --cores 1 multiqc_report
 ```
 
-**Tested:** Python 3.11.6, Snakemake 9.7.1, gcf-tools 0.4.0 at `26888cc`, gcf-workflows `6175d6e`.
-The dry run planned 90 jobs, ending with `data/tmp/rnaseq/bfq/multiqc_GCF-2099-001.html`.
+**Tested** with Python 3.11.6, Snakemake 9.7.1 and gcf-tools 0.8.0: the dry run ends with `data/tmp/rnaseq/bfq/multiqc_GCF-2099-001.html`.
 
 A dry run only shows that Snakemake can build the workflow's job graph (DAG).
 It does not download references, run tools or render the report, and it says nothing about scientific correctness.
 An actual run additionally needs reference data under the [reference root](#reference-data) (getters download it on demand) and container execution (`--use-singularity`).
 
-To change where files go, use the project settings `ext_dir`, `interim_dir` and `fastq_dir`, or the `GCF_EXT`, `GCF_INTERIM` and `GCF_FASTQ` environment variables.
-A nonempty project setting wins over the environment variable.
+To change where files go, set `ext_dir`, `interim_dir` or `fastq_dir` in the project, or the matching `GCF_*` environment variable ([Paths](docs/configuration.md#paths)).
 
 ## Outputs
 
@@ -206,23 +206,15 @@ A project run combines:
   - [docker.config](docker.config): container images
 - **Optional site secrets:** a YAML file named by the `GCF_SECRET` environment variable, read by [utils.py](utils.py). Its contents never belong in this repository.
 
-These sources are not combined by simple overriding: some merges fill only missing keys, others overwrite.
-Project values win; a workflow's own `<workflow>.config` has the lowest priority; and `GCF_SECRET` is not an unconditional override.
-[docs/configuration.md](docs/configuration.md) documents the exact order, with a synthetic example, and how paths are resolved.
+These sources are not combined by simple overriding.
+[docs/configuration.md](docs/configuration.md#effective-precedence) documents the exact order, with a synthetic example, and how paths are resolved.
 [demultiplexing.config](demultiplexing.config) is read by BFQ for 10x conversion profiles, not by the workflows ([docs/tenx-demultiplexing.md](docs/tenx-demultiplexing.md)).
 
 ## Reference data
 
-Reference getters in [gcfdb/](gcfdb/) download and build databases, genomes and annotations under one reference root, `EXT_DIR`:
-
-1. a nonempty project `ext_dir`, otherwise
-2. the `GCF_EXT` environment variable, otherwise
-3. `data/ext` in the working directory.
-
-Getters and rules must not hardcode another root. `gcfdb/.tests/test_reference_roots.py` checks this.
-Releases and assemblies are selected in `main.config` and the project configuration.
+Reference getters in [gcfdb/](gcfdb/) download and build databases, genomes and annotations under one reference root, `EXT_DIR`.
+How `EXT_DIR` is chosen, and how a project selects a prepared reference with `ref_dir`, is in [configuration.md](docs/configuration.md#paths).
 [gcfdb/README.md](gcfdb/README.md) describes resource identity and how to override reduced test resources.
-A project can select a prepared reference with the top-level `ref_dir` setting. See the [augmented-genome example](gcfdb/README.md#project-reference-for-cell-ranger).
 
 ## Branches, versions and production
 
@@ -233,12 +225,7 @@ A project can select a prepared reference with the top-level `ref_dir` setting. 
 
 ## Development and testing
 
-Local checks need no facility data, containers or reference downloads. They are Snakemake dry runs and unit tests on synthetic fixtures:
-
-- `bash test-all.sh` dry-runs `multiqc_report` in the seven CI workflow fixtures, and exits nonzero and names the failures if any fails.
-- Focused `unittest` and `pytest` suites cover the reporting configuration, reference roots, metagenome references, WGS delivery, single-cell, small-RNA AnnData and QIAseq demultiplexing.
-- CI (`.github/workflows/`) runs them once per pull-request commit and on pushes to `bfq-dev` and `main`; the small-RNA files run only for the changes they cover ([development guide](docs/development.md#ci)). Every job that uses Snakemake pins 9.7.1.
-
+Local checks need no facility data, containers or reference downloads: they are Snakemake dry runs and unit tests on synthetic fixtures, and CI runs them for pull requests.
 The [development guide](docs/development.md) has the environments, the exact commands, the CI job matrix and what the checks do and do not prove.
 [CONTRIBUTING.md](CONTRIBUTING.md) describes how to take an issue to a PR.
 
