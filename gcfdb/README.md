@@ -14,6 +14,50 @@ private fixtures, provenance and storage locations belong in the operator's
 private configuration/runbook. Changing a test override does not change the
 suite's scientific defaults.
 
+### Project reference for Cell Ranger
+
+For a genome augmented with a reporter contig, set the top-level path in the project's `config.yaml`.
+
+```yaml
+ref_dir: refs/panel-v1
+```
+
+Relative paths start at the Snakemake working directory. The directory can have any name.
+Prepare both files before starting the workflow.
+
+| File | Contents |
+| --- | --- |
+| `refs/panel-v1/fasta/genome.fa` | The genome FASTA with the reporter contig added |
+| `refs/panel-v1/anno/genes.gtf` | Matching annotation, including gene and exon records for the reporter on that contig |
+
+Cell Ranger 11's `buildref gex` takes this FASTA as `--fasta` and this GTF as `--genes`.
+The subsequent `count` takes `refs/panel-v1/cellranger` as `--transcriptome`.
+The workflow also uses the selected annotation to build `anno/genes.tsv` for the report.
+
+### 10x gene-expression reference bundles
+
+When `ref_dir` is absent, empty or null, standard 10x kits select a vendor bundle by organism and release.
+Projects that omit the release inherit `2024-A`. To reproduce an analysis that used `2020-A`, pin the earlier release in the project’s `config.yaml`.
+
+```yaml
+db:
+  10xgenomics:
+    release: '2020-A'
+```
+
+| Project organism | `2020-A` | `2024-A` |
+| --- | --- | --- |
+| `homo_sapiens` | GRCh38, GENCODE v32 | GRCh38, GENCODE v44 |
+| `mus_musculus` | GRCm38 (mm10), GENCODE vM23 | GRCm39, GENCODE vM33 |
+| `homo_sapiens__mus_musculus` | GRCh38 + GRCm38 | GRCh38 + GRCm39 |
+
+The combined bundle uses the human and mouse annotations from its release. Each release has its own directory under
+`EXT_DIR/10xgenomics/release-<release>/<organism>/<assembly>/`. Human gene counts can change even though both releases use GRCh38.
+See the [10x reference release notes](https://www.10xgenomics.com/support/software/cell-ranger/latest/release-notes/cr-reference-release-notes).
+
+For organisms outside this table, a matching Ensembl reference supplies the FASTA and GTF for the build and reporting.
+With Ensembl release 116, `salmo_salar` uses `Ssal_v3.1` and `rattus_norvegicus` uses `GRCr8`.
+
 ### Download dates in logs
 
 Reference rules write their source and download date to the rule's log (e.g.

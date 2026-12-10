@@ -64,7 +64,7 @@ A change in one repository that alters what another repository reads needs linke
 | **`multiqc_report` target** | **gcf-bfq:** `afterFastq.snakemake_command` runs `snakemake --use-singularity … multiqc_report` in the project workdir, then copies the [delivered outputs](../README.md#outputs). | `postprocess.smk`; `BFQ_ALL` per workflow | Seven CI dry runs; `test-all.sh` |
 | **Project workdir layout** (`config.yaml`, `Snakefile`, `pep/`, `src/gcf-workflows/`, `data/raw/fastq/`, `data/tmp/`) | Created by configmaker. The generated `Snakefile` includes `src/gcf-workflows/<workflow>/<workflow>.smk`. gcf-bfq uses it in two separate ways. After finalization it archives the workdir without top-level `data/` as a provenance snapshot, which is not restored or executed. `fm rerun --from analysis --resume` reuses the existing recorded, owned workdir, including `data/` and Snakemake state. | gcf-tools [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md); gcf-bfq [snapshots](https://github.com/gcfntnu/gcf-bfq#retained-analysis-workdir-snapshots), [analysis resume](https://github.com/gcfntnu/gcf-bfq/blob/bfq-dev/docs/analysis-resume.md) | gcf-tools CLI checks; gcf-bfq snapshot and resume tests |
 | **Report provenance** | `misc/multiqc/create_mqc_config.py` reads the branch and commit from the Git metadata of `src/gcf-workflows` and writes them into the report. | [misc/multiqc/README.md](../misc/multiqc/README.md) | `misc/multiqc/.tests` |
-| **Reference root** | Every getter and rule resolves reference data under `EXT_DIR`: project `ext_dir`, then `GCF_EXT`, then `data/ext`. | `utils.py`, [gcfdb/README.md](../gcfdb/README.md) | `gcfdb/.tests/test_reference_roots.py` |
+| **Reference root** | Managed resources use `EXT_DIR` (project `ext_dir`, then `GCF_EXT`, then `data/ext`). Project `ref_dir` selects a prepared reference. | `utils.py`, [gcfdb/README.md](../gcfdb/README.md) | `gcfdb/.tests/test_reference_roots.py` |
 
 ## Distinctions that matter
 
@@ -123,7 +123,7 @@ The kit reaches production when gcf-workflows `main` is promoted and a BFQ image
 1. **gcf-docker.** Add or change the recipe and publish the image, following gcf-docker. This recipe stops at the published image reference.
 2. **gcf-workflows.**
    - Set the image in `docker.config` under the key the rules use: `container: 'docker://' + config['docker']['<key>']`.
-   - Pin by digest where that is established practice, as for `multiqc`. Otherwise use an explicit version tag.
+   - For `gcfntnu` images, select the published tag containing the tool version, including any numbered build revision. Keep hashes out of tags. Record the registry digest separately in the release PR so reviewers can verify the image tested.
 3. **gcf-bfq.** Needed only for tools BFQ itself runs (the `containers.py` tool set). It reads the new mapping from the installed checkout; check the gcf-bfq install verification.
 4. **Check:**
    - dry runs of the workflows that use the key
@@ -136,7 +136,8 @@ Running the tool in the container is an integration step outside these checks.
 1. **gcf-multiqc.** Implement or change the module or hook. Modules register through the `multiqc.modules.v1` entry points, hooks through `multiqc.hooks.v1`.
 2. **gcf-docker.** Rebuild and publish the `gcf-multiqc` image, following gcf-docker.
 3. **gcf-workflows.**
-   - Pin the new image digest under `multiqc` in `docker.config`.
+   - Set `docker.multiqc` to the published version tag, for example `gcfntnu/gcf-multiqc:1.35-gcf0.1.0-rc4-issue13`.
+     When migrating the existing digest selection, update [the report contract test](../misc/multiqc/.tests/test_report_contract.py) to assert the chosen tag. It also checks the image passed to each profile's report rule.
    - Add the module to `multiqc.<workflow>.modules` in `main.config`. `postprocess.smk` passes that list to MultiQC as `-m` options.
    - Adjust the report settings in `misc/multiqc/multiqc_config-<workflow>.yaml` if needed.
    - Make sure the workflow places the module's input files under `data/tmp/<workflow>/bfq/`.

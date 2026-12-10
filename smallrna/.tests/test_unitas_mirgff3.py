@@ -2,15 +2,13 @@
 UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
 import os
 import shutil
-import subprocess
 import sys
 import time
-from pathlib import Path
 
 import pytest
 
 from test_biocore_route import CLASS_FILES, classes_id, made_before, planned_files
-from test_quant_methods import ROOT, configure, dry_run, rule_block, snakemake
+from test_quant_methods import ROOT, dry_run, rule_block, snakemake
 from unitas_fixture import (EVIDENCE_9001, H1, H9001, H9002, H9003A, H9004, HAIRPINS, LET7, MATURES, RELEASE_HAIRPINS, SAME, SAMPLES, SCRIPTS, SWITCH_LABELS,
                             SWITCH_READ, run, substitute, switch_rows, tail_for, unitas_rows, write_release_hairpins, write_route,
                             write_simplified)
@@ -311,19 +309,14 @@ def test_a_custom_reference_folder_records_its_gtf_not_the_configured_release(tm
     assert '--gtf {}'.format(custom / 'anno/genes.gtf') in rule_block(output, 'mirna_loci')
 
 
-@pytest.mark.parametrize('how', ['ref_dir', 'GCF_REFDIR'])
-def test_a_reference_folder_named_by_override_records_its_gtf_also_at_the_release_path(tmp_path, how):
-    """#642 review: a folder that ref_dir or GCF_REFDIR names is the user's, even at the configured release's own path."""
+def test_a_reference_folder_named_by_override_records_its_gtf_also_at_the_release_path(tmp_path):
+    """An explicit ref_dir can contain a different GTF even at the configured release's path."""
     folder = 'data/ext/ensembl/release-116/mus_musculus/GRCm39'
     (tmp_path / folder / 'anno').mkdir(parents=True)
     (tmp_path / folder / 'anno/genes.gtf').write_text('#!genome-version GRCm39\n')
-    configure(tmp_path, 'unitas', (lambda s: s.update(ref_dir=folder)) if how == 'ref_dir' else None)
-    env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    env.update(TMPDIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / '.cache'), **({'GCF_REFDIR': folder} if how == 'GCF_REFDIR' else {}))
-    result = subprocess.run([str(Path(sys.executable).with_name('snakemake')), '--cores', '1', '-n', '-p', H5MU],
-                            cwd=tmp_path, env=env, capture_output=True, text=True, timeout=120)
-    assert result.returncode == 0, result.stdout + result.stderr
-    assert "--genome-assembly GRCm39 --gene-annotation {}/anno/genes.gtf".format(folder) in rule_block(result.stdout + result.stderr, 'unitas_mudata')
+    returncode, output = dry_run(tmp_path, 'unitas', update=lambda s: s.update(ref_dir=folder), printshell=True, target=H5MU)
+    assert returncode == 0, output
+    assert f'--genome-assembly GRCm39 --gene-annotation {folder}/anno/genes.gtf' in rule_block(output, 'unitas_mudata')
 
 
 def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp_path):

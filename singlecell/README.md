@@ -63,6 +63,8 @@ logs/krona_all_samples_kraken.html
 logs/<sample>/<sample>.fastp.html, .fastp.json, _fastqc.html, _fastqc.zip, .kraken.kreport, .kraken.out
 ```
 
+The Cell Ranger MultiQC report shows General Statistics, UMAP, fastp, FastQC, Cell Ranger Count, Kraken and Software Versions in that order when their data are present.
+
 BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([README outputs](../README.md#outputs)).
 
 ## Key configuration
@@ -74,6 +76,8 @@ BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([READ
 | `quant.aggregate`, `quant.cellbender`, `quant.doublet_detection`, `quant.demultiplex` | See file | `singlecell.config`; [rules/quant/multiplex.config](rules/quant/multiplex.config) when demultiplexing |
 | `preprocessing.*`, `celltype_annotation.*`, `qc.*`, `pseudobulk.*` | See file | `singlecell.config` |
 | `db.reference_db` | Per kit | Kit entry, releases in [main.config](../main.config) |
+| `db.10xgenomics.release` | `2024-A` | Project configuration ([10x bundles and release selection](../gcfdb/README.md#10x-gene-expression-reference-bundles)) |
+| `ref_dir` | Unset uses the configured provider | Top-level project configuration ([augmented reference example](../gcfdb/README.md#project-reference-for-cell-ranger)) |
 | `docker.*` | Pinned images, for example `splitpipe_immune` | [docker.config](../docker.config) |
 
 Precedence between these sources is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
@@ -88,7 +92,7 @@ No chromosome conversion is applied implicitly. Supporting a different naming sc
 ## Tests
 
 - `singlecell/.tests`: synthetic dry-run fixture (10x 3' v3, `mus_musculus`, two samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-single-cell.yaml`).
-- In CI: `test_metadata.py`, `test_bfq_delivery.py`, `test_velocity.py`, `test_demultiplexing_profiles.py`, `test_tenx_reference.py`, `test_containers.py`, `test_doublet_seeds.py`, `test_lightweight_encoding.py`, `test_cellbender_presence.py`.
+- In CI: `test_metadata.py`, `test_bfq_delivery.py`, `test_velocity.py`, `test_demultiplexing_profiles.py`, `test_tenx_reference.py`, `test_reference_selection.py`, `test_cellranger_count_outputs.py`, `test_cellranger_count_metrics.py`, `test_containers.py`, `test_doublet_seeds.py`, `test_lightweight_encoding.py`, `test_cellbender_presence.py`.
 - Not in CI: `test_tcr_workflow.py`, `test_immune_config.py`.
 - Commands and environments: [development guide](../docs/development.md#run-the-checks). These checks do not run quantifiers or containers.
 

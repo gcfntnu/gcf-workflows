@@ -85,6 +85,17 @@ class ReportContractTests(unittest.TestCase):
                 self.assertEqual(contract["sample_info"], "data/tmp/sample_info.tsv")
         self.assertIn("parse", main_config["multiqc"]["singlecell"]["modules"].split(","))
 
+    def test_singlecell_section_order(self):
+        template = ROOT / "misc/multiqc/multiqc_config-singlecell.yaml"
+        order = yaml.safe_load(template.read_text())["report_section_order"]
+        # MultiQC assigns positive priorities to UMAPs using the delivered PNG filename as their anchor.
+        self.assertLess(order["fastp"]["order"], 0)
+        for fastqc in ("fastqc_rnaseq", "fastqc"):
+            sections = ("fastp", fastqc, "cellranger_count", "kraken", "multiqc_software_versions")
+            for earlier, later in zip(sections, sections[1:]):
+                with self.subTest(earlier=earlier, later=later):
+                    self.assertGreater(order[earlier]["order"], order[later]["order"])
+
     def test_search_path_uses_available_directories_or_bfq_fallback(self):
         report_dir = "data/tmp/singlecell/bfq"
         for directories in ((), ("logs",), ("figs",)):

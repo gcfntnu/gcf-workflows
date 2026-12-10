@@ -163,10 +163,10 @@ The directories are created when the workflow loads. Relative paths are relative
 among others. The key is in no shared configuration file; the site sets it, for example in the `GCF_SECRET` file. Without
 it the URLs are relative and those downloads fail.
 
-**Custom reference directory (`ref_dir` / `GCF_REFDIR`).** All reader families use a nonempty project `ref_dir`, then a nonempty `GCF_REFDIR`, then their configured getter-managed database.
-Empty strings and YAML null values do not suppress an environment default.
-This applies to `gcfdb/reference_db.db` (rnaseq, singlecell, smallrna and wgs) and the metagenome/microbiome `rules/reference_db.smk` readers.
-An already resolved `REF_DIR` remains available when reference rules are included by another rule file.
+**Project reference directory (`ref_dir`).** Set this top-level key in the project's `config.yaml` to use a prepared reference.
+Relative paths start at the Snakemake working directory. With the key omitted, empty or YAML null, the workflow resolves the configured provider under `EXT_DIR`.
+The workflow stores the selected reference path in `REF_DIR`. Other shared resources still use `EXT_DIR`.
+See the [augmented Cell Ranger genome](../gcfdb/README.md#project-reference-for-cell-ranger) and [metagenome classification database](../metagenome/README.md#key-configuration) examples.
 
 ## Shared configuration files
 
@@ -220,6 +220,7 @@ Any other key in an entry is merged into the configuration like these.
 ### `docker.config`
 
 A single `docker:` mapping from image key to image reference (tag or digest).
+When adding or updating a `gcfntnu` image, select its published version tag, for example `gcfntnu/cellranger:11.0.0`.
 
 | Reader | How |
 | --- | --- |

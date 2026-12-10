@@ -5,35 +5,24 @@ support.10xgenomics.com/single-cell-gene-expression/software/downloads
 
 """
 
-_ASSEMBLY = {'homo_sapiens': 'GRCh38',
-             'mus_musculus': 'GRCm38',
-             'homo_sapiens__mus_musculus': 'GRCh38_GRCm38'}
+DB_CONF = config['db']['10xgenomics']
+TX_RELEASE = DB_CONF.get('release')
 
-# config
-ORG = config['organism']
-if ORG not in ['homo_sapiens', 'mus_musculus', 'homo_sapiens__mus_musculus']:
-    logger.warning('No 10x prebuild for org: {}'.format(ORG))
+def tenx_bundle(organism, release):
+    if organism not in TENX_BUNDLES:
+        raise ValueError(f"No 10xgenomics prebuilt for {organism}")
+    releases = TENX_BUNDLES[organism]
+    if not isinstance(release, str) or release not in releases:
+        raise ValueError(f"{organism}: unsupported db.10xgenomics.release {release!r}; expected one of {', '.join(releases)}")
+    return releases[release]
 
-DB_CONF = config['db'].get('10xgenomics', {})
-TX_RELEASE = DB_CONF.get('release', '2020-A')
-TX_ASSEMBLY = config['db']['assembly'] = DB_CONF['assembly'] = _ASSEMBLY.get(ORG, '')
+config['db']['assembly'] = DB_CONF['assembly'] = tenx_bundle(ORG, TX_RELEASE)[0]
 
 def get_10x_url(wildcards):
-    base = 'https://cf.10xgenomics.com/supp/cell-exp'
-    if wildcards.organism == 'homo_sapiens':
-        if not wildcards.assembly == 'GRCh38':
-            raise KeyError('10x homo sapiens genome is only GRCh38 assembly')
-        fn = 'refdata-gex-{}-{}.tar.gz'.format(wildcards.assembly, wildcards.release)
-    elif wildcards.organism == 'mus_musculus':
-        if not wildcards.assembly == 'GRCm38':
-            raise KeyError('10x mus musculus genome is only GRCm38 assembly')
-        assembly = 'mm10'
-        fn = 'refdata-gex-{}-{}.tar.gz'.format(assembly, wildcards.release)
-    elif wildcards.organism == 'homo_sapiens__mus_musculus':
-        fn = 'refdata-gex-GRCh38-and-mm10-2020-A.tar.gz'
-    else:
-        raise ValueError('`{}` is not a supported organism for 10x prebuilds'.format(wildcards.organism))
-    return join(base, fn)
+    assembly, archive = tenx_bundle(wildcards.organism, wildcards.release)
+    if wildcards.assembly != assembly:
+        raise ValueError(f"10xgenomics {wildcards.release} for {wildcards.organism} requires {assembly}, got {wildcards.assembly}")
+    return f'https://cf.10xgenomics.com/supp/cell-exp/refdata-gex-{archive}-{wildcards.release}.tar.gz'
 
 def get_10x_prefix(wildcards):
     base = join(EXT_DIR, '10xgenomics', 'release-{}', '{}', '{}')
@@ -57,7 +46,7 @@ rule txgenomics_org_prebuild:
         gtf = join(EXT_DIR, '10xgenomics', 'release-{release}', '{organism}', '{assembly}', 'logs', 'gtf.log')
     shell:
         """
-        curl {params.proxy} {params.url} | tar xvz --strip-components=1 -C {params.out}
+        curl -fL {params.proxy} {params.url} | tar xvz --strip-components=1 -C {params.out}
         python {params.script:q} {params.out:q}/genes {output.gtf:q}
         echo "10xGenomics Genome,release-{wildcards.release},{params.url},`date -I`" > {log.genome}
         echo "10xGenomics GTF ,release-{wildcards.release},{params.url},`date -I`" > {log.gtf}

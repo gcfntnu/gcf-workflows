@@ -34,7 +34,6 @@ The `QIAseq 16S ITS Region Panels` kit is routed to [metagenome](../metagenome/R
 
 - The `phyloseq_filter` notebook sources `microfiltR` code that is not in the repository ([#231](https://github.com/gcfntnu/gcf-workflows/issues/231)).
 - QIIME2 report support is deprecated for the MultiQC migration ([gcf-multiqc](https://github.com/gcfntnu/gcf-multiqc)).
-- `ref_dir`/`GCF_REFDIR` resolve in a different order here than in most workflows ([#240](https://github.com/gcfntnu/gcf-workflows/issues/240)).
 
 ## Outputs in `bfq/`
 

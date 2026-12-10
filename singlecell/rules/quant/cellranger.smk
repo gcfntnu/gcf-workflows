@@ -9,20 +9,11 @@ ORG = config.get('organism', 'homo_sapiens')
 CR_CONF = config['quant']['cellranger']
 
 
-if 'txgenomics_org_prebuild' in workflow._rules:
-    ruleorder: txgenomics_org_prebuild > cellranger_symlink_gtf
-    ruleorder: txgenomics_org_prebuild > cellranger_mkref
-
-if not '10xgenomics' in REF_DIR:
-    CR_REF_DIR = join(REF_DIR, 'cellranger')
-else:
-    if ORG not in ['homo_sapiens', 'mus_musculus', 'homo_sapiens__mus_musculus']:
-        if 'txgenomics_org_prebuild' in workflow._rules:
-            ruleorder: cellranger_symlink_gtf > txgenomics_org_prebuild
-            ruleorder: cellranger_mkref > txgenomics_org_prebuild
-        CR_REF_DIR = join(REF_DIR, 'cellranger')
-    else:
-        CR_REF_DIR = REF_DIR
+CR_REF_DIR = REF_DIR if USE_TENX_PREBUILT else join(REF_DIR, 'cellranger')
+if config.get('ref_dir'):
+    for required in (get_genome(), get_gtf()):
+        if not os.path.isfile(required):
+            raise ValueError(f"Missing Cell Ranger input in ref_dir: {required}")
 
 
 def input_fastq_path(wildcards, input):
@@ -42,53 +33,55 @@ rule cellranger_gtf:
     output:
         gtf = join(REF_DIR, 'anno', 'genes.gtf.filtered')
     params:
-        ' '.join('--attribute=gene_biotype:{}'.format(bt) for bt in CR_CONF['mkgtf']['gene_biotype'])
+        script = src_gcf('scripts/cellranger_buildref.sh'),
+        attributes = ['--attribute=gene_biotype:{}'.format(bt) for bt in CR_CONF['mkgtf']['gene_biotype']]
     container:
         'docker://' + config['docker']['cellranger']
     shell:
-        'cellranger mkgtf {input} {output} {params}'
+        'bash {params.script:q} gtf {input.gtf:q} {output.gtf:q} {params.attributes:q}'
 
-rule cellranger_mkref:
-    input:
-         fasta = rules.ensembl_genome.output,
-         gtf = rules.ensembl_gtf.output,
-    params:
-        out_name = ENS_ASSEMBLY,
-        out_dir = CR_REF_DIR,
-    output:
-        join(CR_REF_DIR, 'reference.json'),
-        join(CR_REF_DIR, 'fasta', 'genome.fa'),
-        join(CR_REF_DIR, 'genes', 'genes.gtf.gz')
-    threads:
-        48
-    container:
-        'docker://' + config['docker']['cellranger']
-    shell:
-        'cellranger mkref '
-        '--fasta {input.fasta} '
-        '--genes {input.gtf} '
-        '--nthreads {threads} '
-        '--genome {params.out_name} '
-        '&& cp -r {params.out_name}/* {params.out_dir}/ '
-        '&& rm -rf {params.out_name} '
+if not USE_TENX_PREBUILT:
+    rule cellranger_mkref:
+        input:
+            fasta = get_genome(),
+            gtf = get_gtf(),
+        output:
+            join(CR_REF_DIR, 'reference.json'),
+            join(CR_REF_DIR, 'fasta', 'genome.fa'),
+            join(CR_REF_DIR, 'genes', 'genes.gtf.gz')
+        params:
+            script = src_gcf('scripts/cellranger_buildref.sh'),
+            out_name = re.sub(r'[^A-Za-z0-9_-]', '_', DB_CONF.get('assembly') or ORG),
+            out_dir = CR_REF_DIR
+        threads:
+            48
+        container:
+            'docker://' + config['docker']['cellranger']
+        shell:
+            """
+            build=$(mktemp -d "$PWD/.cellranger-mkref.XXXXXXXX")
+            trap 'rm -rf -- "$build"' EXIT
+            bash {params.script:q} gex --output-dir "$build/reference" --fasta {input.fasta:q} --genes {input.gtf:q} --nthreads {threads} --genome {params.out_name:q}
+            cp -r -- "$build/reference/." {params.out_dir:q}/
+            """
 
-rule cellranger_symlink_gtf:
-    input:
-        join(CR_REF_DIR, 'genes', 'genes.gtf.gz')
-    output:
-        join(CR_REF_DIR, 'anno', 'genes.gtf')
-    params:
-        gtf = join(CR_REF_DIR, 'genes', 'genes.gtf')
-    shell:
-        'gunzip -k {input} && mv {params.gtf} {output}'
+    rule cellranger_symlink_gtf:
+        input:
+            join(CR_REF_DIR, 'genes', 'genes.gtf.gz')
+        output:
+            join(CR_REF_DIR, 'anno', 'genes.gtf')
+        shell:
+            'gzip -dc {input:q} > {output:q}'
 
 rule cellranger_quant_:
     input:
         unpack(get_raw_fastq),
+        reference = join(CR_REF_DIR, 'reference.json'),
         genome = join(CR_REF_DIR, 'fasta', 'genome.fa'),
         gtf = join(CR_REF_DIR, 'anno', 'genes.gtf')
     params:
         input = input_fastq_path,
+        layout_script = src_gcf('scripts/cellranger_count_outputs.py'),
         id = '_tmp_{sample}',
         sample = '{sample}',
         genome_dir = CR_REF_DIR,
@@ -116,15 +109,16 @@ rule cellranger_quant_:
     benchmark:
         'benchmark/cellranger/{sample}-cellranger-count.txt'
     shell:
-        'rm -rf {params.id} && '
+        'rm -rf {params.id:q} && '
         'cellranger count '
         '--localcores {threads} '
-        '--fastqs {params.input} '
-        '--id {params.id} '
-        '--sample {params.sample} '
-        '--transcriptome {params.genome_dir} '
+        '--fastqs {params.input:q} '
+        '--id {params.id:q} '
+        '--sample {params.sample:q} '
+        '--transcriptome {params.genome_dir:q} '
         '--chemistry {params.chemistry} '
-        '{params.extra_args} '
+        '{params.extra_args} && '
+        'python3 {params.layout_script:q} {params.id:q}/outs --threads {threads}'
 
 rule cellranger_quant:
     input:
@@ -157,12 +151,14 @@ rule cellranger_quant:
         filt_features = join(CR_INTERIM, '{sample}', 'outs', 'filtered_feature_bc_matrix', 'features.tsv.gz')
     params:
         outdir = join(CR_INTERIM, '{sample}'),
-        id = '_tmp_{sample}'
+        id = '_tmp_{sample}',
+        metrics_script = src_gcf('scripts/cellranger_count_metrics.py')
     threads:
         1
     shell:
-        'cp -r {params.id}/* {params.outdir} && '
-        'rm -rf {params.id} '
+        'cp -r {params.id:q}/* {params.outdir:q} && '
+        'python3 {params.metrics_script:q} {input.metrics:q} {output.metrics:q} && '
+        'rm -rf {params.id:q}'
 
 rule cellranger_bam:
     input:

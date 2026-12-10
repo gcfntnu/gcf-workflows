@@ -464,7 +464,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | --- | --- |
 | `contract` | name, version (`1`), this document |
 | `route` | e.g. `unitas` |
-| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a reference folder of its own, `ref_dir` or `GCF_REFDIR`, which may hold another release) |
+| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a project `ref_dir` that may hold another release) |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
 | `placement_window` | `max_offset` (nt from either end of the mature), `max_added` (non-templated 3' bases) and `max_substitutions`: the window the reads were placed in, from the mirGFF3 header's `PLACEMENT` line |
 | `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |

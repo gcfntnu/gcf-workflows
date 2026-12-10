@@ -41,8 +41,12 @@ that project; updating only `/opt/gcf-workflows` does not update a retained `src
 
 ## Upstream MultiQC with the GCF extension
 
-The `docker.multiqc` default in the root `docker.config` selects the reporting candidate
-`gcfntnu/gcf-multiqc:1.35-gcf0.1.0-rc4-issue7` by its immutable digest:
+The [root image mapping](../../docker.config) gives the reporting default for this checkout. For a new release,
+select the published version tag using the [MultiQC update procedure](../../docs/suite.md#add-or-change-a-multiqc-module).
+
+### Issue 318 adoption record
+
+Issue 318 selected the candidate `gcfntnu/gcf-multiqc:1.35-gcf0.1.0-rc4-issue7` by its registry digest:
 
 ```text
 gcfntnu/gcf-multiqc@sha256:d6acc3ebe9eb23323cfd37ef730c988f0ae2c0d51d7629b04ebe7bbd614778ab
