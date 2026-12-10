@@ -1,8 +1,11 @@
 # What R reads from an AnnData (.h5ad) or MuData (.h5mu) file, as JSON, for common/.tests/anndata_r.py (#604).
 # Per object (the file itself for .h5ad, keyed "h5ad", each modality in the file's order for .h5mu): the identities, each
 # obs and var column with its R class, and X and the layers (whether R holds each as a sparse matrix, its element type,
-# and its values as a dense row-major matrix), and the tables in uns with their columns. An .h5ad is read with anndataR::read_h5ad, a modality with
-# read_h5mu_modality of common/scripts/read_h5mu.R.
+# and its values as a dense row-major matrix), the tables in uns with their columns, and the other entries of uns, the
+# records. An .h5ad is read with anndataR::read_h5ad, a modality with read_h5mu_modality of common/scripts/read_h5mu.R.
+# For an .h5mu the output is {mod: the modalities, uns: the file-level records, read with anndataR::read_h5ad's HDF5
+# backend on the file's root}. A record is a named list ({class: list, items}) or a value with its R class and all its
+# values, never unboxed: R has no scalars, and the comparison sees a Python scalar's length-one vector as R holds it.
 # Usage: Rscript dump_anndata.R <read_h5mu.R> <object.h5ad|object.h5mu> <output.json>
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 3)
@@ -14,11 +17,19 @@ matrix_read <- function(m) {
 }
 # the tables (data frames) in uns, each as its columns
 uns_tables <- function(uns) lapply(Filter(is.data.frame, if (is.null(uns)) list() else uns), columns)
+# the other entries of uns, each as a record
+record <- function(x) if (is.list(x)) list(class = jsonlite::unbox('list'), items = lapply(x, record)) else list(class = jsonlite::unbox(class(x)[1]), values = x)
+uns_records <- function(uns) lapply(Filter(Negate(is.data.frame), if (is.null(uns)) list() else uns), record)
 object_read <- function(a) list(obs_names = a$obs_names, var_names = a$var_names, obs = columns(a$obs), var = columns(a$var),
-                                 X = matrix_read(a$X), layers = lapply(a$layers, matrix_read), uns_tables = uns_tables(a$uns))
+                                 X = matrix_read(a$X), layers = lapply(a$layers, matrix_read), uns_tables = uns_tables(a$uns),
+                                 uns_records = uns_records(a$uns))
 if (grepl('\\.h5mu$', args[2])) {
   modalities <- rhdf5::h5readAttributes(args[2], 'mod')[['mod-order']]
-  read <- lapply(setNames(modalities, modalities), function(modality) object_read(read_h5mu_modality(args[2], modality)))
+  root <- anndataR::read_h5ad(args[2], as = 'HDF5AnnData', mode = 'r')
+  uns <- root$uns
+  root$close()
+  read <- list(mod = lapply(setNames(modalities, modalities), function(modality) object_read(read_h5mu_modality(args[2], modality))),
+               uns = uns_records(uns))
 } else {
   read <- list(h5ad = object_read(anndataR::read_h5ad(args[2], as = 'InMemoryAnnData')))
 }

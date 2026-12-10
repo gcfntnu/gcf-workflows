@@ -21,8 +21,8 @@ de_object <- function(path) {
   # the shared obs is the object's sample table and each modality's obs a copy of it: a column changed or joined in one
   # of them only would fit another design than the object states
   root <- anndataR::read_h5ad(path, as = 'HDF5AnnData', mode = 'r')
-  shared <- list(obs = root$obs, obs_names = root$obs_names)
-  root$close()  # rhdf5 warns when it reads uns below with the file still open
+  shared <- list(obs = root$obs, obs_names = root$obs_names, uns = root$uns)
+  root$close()
   if (!identical(as.character(shared$obs_names), ids)) stop("the shared obs and mod['mirna'].obs name other samples", call. = FALSE)
   columns <- union(names(shared$obs), names(obs))
   differ <- columns[!vapply(columns, function(c) identical(as.character(shared$obs[[c]]), as.character(obs[[c]])), TRUE)]
@@ -43,9 +43,17 @@ de_object <- function(path) {
   x <- t(as.matrix(mirna$X))
   dimnames(x) <- list(features, ids)
   countable <- counted_in != 'none'
-  uns <- function(name) as.character(rhdf5::h5read(path, paste0('/uns/', name)))
+  # a record of the file-level uns (smallrna_mudata.build writes it as a string, which anndataR reads as a character
+  # vector of length one); [[ ]] matches the name exactly
+  record <- function(name) {
+    value <- shared$uns[[name]]
+    if (is.null(value)) stop("no uns['", name, "']", call. = FALSE)
+    if (!is.character(value) || length(value) != 1 || is.na(value)) stop("uns['", name, "'] must be one text value", call. = FALSE)
+    value
+  }
+  layer <- record('mirna_default_layer')
   list(counts = x[countable, , drop = FALSE], features = data.frame(mirna_id = features[countable], counted_in = counted_in[countable]),
-       sheet = sheet, layer = uns('mirna_default_layer'), route = uns('route'))
+       sheet = sheet, layer = layer, route = record('route'))
 }
 
 # The representation an isomir or usage model reads (#566), written by representation.py from the same object
