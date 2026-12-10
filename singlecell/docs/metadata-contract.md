@@ -220,9 +220,8 @@ Missing source rows are errors unless a particular metadata input is explicitly 
 
 If an incoming table contains a column already present on the destination axis:
 
-- identical values are allowed;
-- compatible null-only additions may be allowed;
-- conflicting non-null values are errors.
+- identical values are allowed (the incoming column is dropped);
+- any other same-name column is an error, a null-only addition included.
 
 Metadata must never be silently overwritten.
 

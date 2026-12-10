@@ -5,8 +5,8 @@
 miRBase 23.1 annotates rat on Rnor_6.0, while smallrna runs rat on Ensembl 113, mRatBN7.2
 ([#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). gcfdb places the rat hairpins on that genome by sequence
 ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)) and writes a GFF3 in miRBase's layout with a record per
-hairpin. Nothing in the workflow reads it yet. Human and mouse, whose miRBase GFF3 is on the genome's assembly, get
-their interface with [#526](https://github.com/gcfntnu/gcf-workflows/issues/526).
+hairpin. For rat, the matures' genome loci (`mirna_loci`) and biocore 2.0's extended features read it; human and mouse,
+whose miRBase GFF3 is on the genome's assembly, use miRBase's corrected GFF3 there.
 
 | Part | Code | Tests |
 |---|---|---|

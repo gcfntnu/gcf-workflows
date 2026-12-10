@@ -115,9 +115,7 @@ lane L003 was filtered to the first 600 lexicographic vendor-called GEX barcodes
 until two million pairs were retained. Biological bases and qualities were unchanged;
 the selected records were re-encoded as controlled BCL with TT indexes. This is a
 functional consumer fixture, not a representative estimate of full-dataset performance.
-Source URL, archive ETag, selected members/ranges, matrix hash and selection are
-retained privately with the fixture; no whole-archive checksum is claimed for a
-partial HTTP-range download.
+No whole-archive checksum is claimed for a partial HTTP-range download.
 
 Orientation coverage includes a copied raw four-read run using reverse-complement
 i5 and controlled three/four-read MiSeq-format fixtures with forward indexes.

@@ -27,11 +27,8 @@ Sample_ID
 library_id
 ```
 
-Where required for source mapping/provenance, the observation metadata may also include:
-
-```text
-source_barcode
-```
+`source_barcode`, the intermediate identity used to build and align canonical barcodes, stays in the barcode-info
+sidecars and is dropped from the observation metadata: the canonical obs index holds the local barcode.
 
 Additional technology-specific barcode metadata may be present.
 

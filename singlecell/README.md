@@ -39,7 +39,7 @@ Neither the Drop-Seq and Smart-Seq entries nor `singlecell.config` set `quant.me
 | bfq | `rules/bfq/` (levels 1–3, per quantifier) | Collect delivery products into `bfq/` |
 | analysis | `rules/analysis/auto_qc.smk` | Included after `postprocess.smk`; does not add to `BFQ_ALL` |
 
-Velocity is produced through the Split-Pipe and STARsolo routes ([docs/velocity.md](docs/velocity.md)).
+Velocity layers come from the STARsolo routes; Split-Pipe velocity is not supported ([docs/velocity.md](docs/velocity.md)).
 
 Souporcell reference-based and reference-free demultiplexing use the configured `docker.souporcell` image (default `gcfntnu/souporcell:2.5`). Freemuxlet and the Vireo donor subset use `docker.popscle` and `docker.bcftools`, respectively.
 If a project or site override still sets `docker.souporcell` to `wheaton5/souporcell:latest` or a Singularity Hub or Sylabs Library reference, remove the override to use the default, or set it to a published Docker image such as `gcfntnu/souporcell:2.5`. Specify the image without a URI scheme because both rules prepend `docker://`.

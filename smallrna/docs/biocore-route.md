@@ -13,10 +13,9 @@ assignment which rows are flanks).
 Mitochondrial tRNA genes have no flanks: the mitochondrial genes abut.
 The design and its evaluation are in #526.
 
-Today the route writes count tables, its isomiRs as mirGFF3, the classes in the MuData writer's input format and the
-loci behind every count in `quant/biocore/`.
-The MuData object, delivery (#628) and the benchmark adapters follow in later parts of #526; until then a project's
-delivery still comes from UNITAS.
+The route writes count tables, its isomiRs as mirGFF3, the classes in the MuData writer's input format and the loci
+behind every count in `quant/biocore/`, builds its MuData object (`biocore.h5mu`, [contract](anndata-contract.md))
+and exports the delivered tables from it. With `quant.method: biocore` the delivery takes this route.
 
 ## Steps
 
@@ -33,6 +32,8 @@ delivery still comes from UNITAS.
 | `biocore_tables` | project | [biocore_tables.py](../rules/quant/scripts/biocore_tables.py) (`default`) | Shares reads with several candidates; writes the tables, the classes in the writer's format and the loci table |
 | `biocore_lengths` | project | [biocore_lengths.py](../rules/quant/scripts/biocore_lengths.py) (`default`) | The reads of each class row and misc ncRNA family by read length, with the same shares, for the object's `lengths` modality (#666) |
 | `biocore_mirgff3` | project | [biocore_mirgff3.py](../rules/quant/scripts/biocore_mirgff3.py) (`default`) | The miRNA reads, with the same shares, placed on their matures' miRBase hairpins ([mirgff3.py](../rules/quant/scripts/mirgff3.py), as for UNITAS); the miRNA features |
+| `biocore_mudata` | project | [smallrna_mudata.py](../rules/quant/scripts/smallrna_mudata.py) `build` (`scanpy`) | The route's MuData object from the mirGFF3, the features, the classes, the loci, the lengths and the sample sheet (with spike-in sets, the filter's spike-in counts) |
+| `biocore_export` | project | [smallrna_mudata.py](../rules/quant/scripts/smallrna_mudata.py) `export` (`scanpy`) | The delivered tables and a report log per sample, exported from the object |
 | `biocore_competitor_summary` | project | [biocore_competitors.py](../rules/quant/scripts/biocore_competitors.py) (`default`) | Opt-in: those reads per mature, sample and layer, with the mirGFF3's shares |
 
 The reads are the filtered reads every step reads.
@@ -172,6 +173,10 @@ and rewrites the tables and the mirGFF3, so the project's next full run remakes 
 | `biocore.mirgff3.gff` | The miRNA reads as mirGFF3: one line per read and mature, with its shares (`weight`), placement and variant fields; `route_name` is the mature accession |
 | `biocore_mirna_features.tsv` | Every mature of the route's features, with the miRBase hairpins that hold its sequence and their accessions, arm and matures of the same sequence (the `mirna` modality's features) |
 | `reference.tsv` | The miRNA reference: database, release, checksums of the release's mature and hairpin files |
+| `isomir_loci.tsv`, `biocore_hairpins.tsv` | Where the mirGFF3's reads lie, and the hairpins they are placed on: inputs of the object |
+| `ncrna/lengths.tsv` | The reads of each class row and misc ncRNA family by read length (the object's `lengths` modality) |
+| `biocore.h5mu` | The route's MuData object ([contract](anndata-contract.md)) |
+| `export/` | The tables exported from the object (`mir_counts.tsv`, `mir_features.tsv`, the isomiR, loci, class, ncRNA and misc ncRNA family tables, `spikein_counts.tsv` with spike-in sets) and `multiqc/<sample>.smallrna.json`, the report logs; delivery copies them |
 | `ncrna/features.tsv`, `ncrna/counts.tsv`, `ncrna/totals.tsv` | The classes in the MuData writer's input format (#555): features `<class>\|<gene ID or name>` with their compartment, reads per feature and sample, and per sample the reads per class and compartment, with `no feature`, `unusable` and `unaligned` as parts of `no annotation` |
 | `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates), once per sequence |
 | `competitors.tsv` | The competing-origin evidence per mature, sample and layer ([above](#competing-origin-evidence); opt-in, `biocore_competitors_all`) |
