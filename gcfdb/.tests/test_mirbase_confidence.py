@@ -74,6 +74,8 @@ class BuildTests(unittest.TestCase):
         cases = {
             'another release': ({'release': '22'}, 'the CURRENT page states release 23.1, not 22'),
             'a CURRENT page without a release': ({'current': '<h3>/CURRENT</h3>'}, 'states 0 releases'),
+            'the release only in a comment or a script': ({'current': '<!-- THIS IS RELEASE 23.1 --><script>"THIS IS RELEASE 23.1"</script><h3>/CURRENT</h3>'},
+                                                          'states 0 releases'),
             'an accession twice': ({'page_text': page(HAIRPINS + [('hsa-mir-9004', 'MI9000004', 'High')])}, 'the page lists accessions twice: [\'MI9000004\']'),
             'an accession absent from the page': ({'page_text': page(HAIRPINS[:3])}, '1 only in the FASTA [\'MI9000004\']'),
             'an accession absent from the FASTA': ({'fasta_text': fasta(HAIRPINS[:3])}, '1 only on the page [\'MI9000004\']'),
@@ -175,6 +177,20 @@ class GetterTests(unittest.TestCase):
             self.assertRegex(output, r"browse_hsa_2026-12-10\.html'?: FAILED")
             self.assertNotRegex(output, r'mirbase_confidence_download|mirbase_hairpin_fasta\s')
             self.assertEqual(list((work / 'ext root/mirbase/homo_sapiens/release-23.1/anno').glob('confidence.*.tsv')), [])
+
+    def test_a_download_without_the_release_store_stops(self):
+        """A real run without winecellar.url: the download job stops before fetching anything."""
+        with tempfile.TemporaryDirectory() as directory:
+            work = Path(directory)
+            returncode, output = snakemake_run(work, store='')
+            self.assertEqual(returncode, 0, output)
+            hairpins = Path(next(line for line in output.splitlines() if line.startswith('INPUTS\t')).split('\t')[3])
+            hairpins.parent.mkdir(parents=True)
+            hairpins.write_text(fasta())
+            returncode, output = snakemake_run(work, dry_run=False, store='', allowed_rules=('mirbase_confidence_download', 'mirbase_confidence', 'confidence_all'))
+            self.assertNotEqual(returncode, 0, output)
+            self.assertIn('mirbase_confidence_download: winecellar.url is not a URL: the pages come from the release store', output)
+            self.assertEqual(list((work / 'ext/mirbase_confidence/23.1').glob('*.html*')), [])
 
 
 if __name__ == '__main__':

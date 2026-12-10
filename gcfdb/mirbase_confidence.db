@@ -80,6 +80,7 @@ if MIRBASE_RELEASE in MIRBASE_CONFIDENCE_CAPTURES:
             name = '|'.join(re.escape(name) for name in MIRBASE_CONFIDENCE_SHA256)
         shell:
             """
+            [[ {params.url:q} == *://* ]] || {{ echo 'mirbase_confidence_download: winecellar.url is not a URL: the pages come from the release store' >&2; exit 1; }}
             wget {params.proxy} -q -O {output:q}.download {params.url:q}
             printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ printf '%s: not the SHA-256 of gcfdb/checksums/mirbase_confidence.sha256\\n' {params.url:q} >&2; rm -f {output:q}.download; exit 1; }}
             mv {output:q}.download {output:q}

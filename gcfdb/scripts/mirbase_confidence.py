@@ -8,7 +8,7 @@ release's hairpin FASTA.
 miRBase publishes the class of a hairpin locus (High, Medium, Low, or "-", which its hairpin pages call "Not enough
 data") on its website only: the browse page of a species (mirbase.org/browse/results/?organism=<species>), a table with
 the columns Name, Accession, ..., Confidence, shows the current release. The page names no release, so the release is
-the one the download area's CURRENT page states ("THIS IS RELEASE 23.1") on the same day, and the page must list exactly
+the one the download area's CURRENT page states in its visible text ("THIS IS RELEASE 23.1") on the same day, and the page must list exactly
 the hairpins of that release's FASTA (`--hairpins`, the species' records as mirbase_species_fasta.py writes them): the
 same accessions, each with the FASTA's name. Anything else stops the script before it writes: another release on the
 CURRENT page, a page without that table or with a row of more or fewer cells, a name of another species, an accession
@@ -34,7 +34,7 @@ CLASSES = tuple(LABELS)
 TABLE_ID = 'results-table'
 HEADER = ('Name', 'Accession', 'Confidence')  # the columns read; the page has more
 ACCESSION = re.compile(r'MI\d{7}')
-RELEASE = re.compile(r'THIS IS RELEASE\s+([^\s<]+)')
+RELEASE = re.compile(r'THIS IS RELEASE\s+(\S+)')
 DATE = re.compile(r'\d{4}-\d{2}-\d{2}')
 
 
@@ -106,9 +106,30 @@ def read_page(text):
     return [tuple(row[i] for i in index) for row in parser.rows]
 
 
+class TextParser(html.parser.HTMLParser):
+    """The text a page shows: not its comments, scripts or styles."""
+
+    def __init__(self):
+        super().__init__(convert_charrefs=True)
+        self.text, self.hidden = [], 0
+
+    def handle_starttag(self, tag, attrs):
+        self.hidden += tag in ('script', 'style')
+
+    def handle_endtag(self, tag):
+        self.hidden -= tag in ('script', 'style') and self.hidden > 0
+
+    def handle_data(self, data):
+        if not self.hidden:
+            self.text.append(data)
+
+
 def read_release(text):
-    """The release a CURRENT page states."""
-    found = set(RELEASE.findall(text))
+    """The release a CURRENT page states in the text it shows."""
+    parser = TextParser()
+    parser.feed(text)
+    parser.close()
+    found = set(RELEASE.findall(' '.join(parser.text)))
     if len(found) != 1:
         raise ConfidenceError('the CURRENT page states {} releases ("THIS IS RELEASE ..."), not one: {}'.format(len(found), sorted(found)))
     return found.pop()

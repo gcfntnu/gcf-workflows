@@ -186,12 +186,14 @@ def read_hairpins(path):
 CONFIDENCE_COLUMNS = ('accession', 'name', 'confidence', 'release', 'retrieved')
 CONFIDENCE_LABELS = ('High', 'Medium', 'Low', 'Not enough data')
 CONFIDENCE_COLUMN = 'mirbase_confidence'
+CONFIDENCE_SOURCE = 'miRBase {} browse table, retrieved {}'  # uns['reference']['mirbase_confidence']: release, date
+CONFIDENCE_SOURCE_PATTERN = re.compile(r'miRBase (\S+) browse table, retrieved (\d{4}-\d{2}-\d{2})')
 HAIRPIN_TABLE_COLUMNS = mirgff3.HAIRPIN_COLUMNS + (CONFIDENCE_COLUMN,)
 
 
 def read_confidence(path):
-    """({MI accession: class}, release, retrieved) of gcfdb's confidence table, read as format v1: each accession once,
-    a class of CONFIDENCE_LABELS, one release and one retrieval date."""
+    """({MI accession: (name, class)}, release, retrieved) of gcfdb's confidence table, read as format v1: each accession
+    once, a class of CONFIDENCE_LABELS, one release and one retrieval date."""
     table = read_v1(path, CONFIDENCE_COLUMNS)
     if table.empty:
         fail('{}: no hairpins'.format(path))
@@ -204,17 +206,22 @@ def read_confidence(path):
     for column in ('release', 'retrieved'):
         if table[column].nunique() != 1 or table[column].iloc[0] == '':
             fail('{}: one {} on every row, got {}'.format(path, column, sorted(set(table[column]))))
-    return dict(zip(table['accession'], table['confidence'])), table['release'].iloc[0], table['retrieved'].iloc[0]
+    return dict(zip(table['accession'], zip(table['name'], table['confidence']))), table['release'].iloc[0], table['retrieved'].iloc[0]
 
 
 def confidence_column(hairpins, classes):
     """uns['hairpins'][CONFIDENCE_COLUMN]: for each row, the class of each MI accession of hairpin_accessions, in that
-    order, comma-separated. ValueError for an accession `classes` lacks."""
+    order, comma-separated, from `classes` ({accession: (name, class)}). ValueError for an accession `classes` lacks, or
+    one it names differently from the row's mirbase_hairpins (the pairs come from the route's release FASTA)."""
     accessions = [a.split(',') if a else [] for a in hairpins['hairpin_accessions']]
+    names = [n.split(',') if n else [] for n in hairpins['mirbase_hairpins']]
     missing = sorted({a for row in accessions for a in row if a not in classes})
     if missing:
         raise ValueError('{} miRBase hairpins without a confidence class in the source: {}'.format(len(missing), missing[:5]))
-    return [','.join(classes[a] for a in row) for row in accessions]
+    renamed = sorted({(a, n, classes[a][0]) for row_a, row_n in zip(accessions, names) for a, n in zip(row_a, row_n) if classes[a][0] != n})
+    if renamed or any(len(a) != len(n) for a, n in zip(accessions, names)):
+        raise ValueError('miRBase hairpins whose name in the source differs (accession, name, name in the source): {}'.format(renamed[:5]))
+    return [','.join(classes[a][1] for a in row) for row in accessions]
 
 
 def read_mirna_loci(path):
@@ -701,7 +708,7 @@ def build(gff, features, sample_info, totals, ncrna_features, ncrna_counts, trf,
             column = confidence_column(hairpin_table, classes)
         except ValueError as error:
             fail('{}: {}'.format(hairpin_confidence, error))
-        mdata.uns['reference']['mirbase_confidence'] = 'miRBase {} browse table, retrieved {}'.format(release, retrieved)
+        mdata.uns['reference']['mirbase_confidence'] = CONFIDENCE_SOURCE.format(release, retrieved)
     mdata.mod['mirna'].uns['hairpins'] = hairpin_table.assign(**{CONFIDENCE_COLUMN: column})
     mdata.uns['mirna_layers'] = dict(mirgff3.LAYER_RULES)
     mdata.uns['mirna_default_layer'] = mirgff3.DEFAULT_LAYER
@@ -1302,8 +1309,12 @@ def check(mdata):
     reference = mdata.uns.get('reference', {})
     if not reference.get('mirna_database') or not reference.get('mirna_release'):
         errors.append("uns['reference'] must record mirna_database and mirna_release")
-    if 'mirbase_confidence' in reference and not (isinstance(reference['mirbase_confidence'], str) and reference['mirbase_confidence'].strip()):
-        errors.append("uns['reference']['mirbase_confidence'] must name the source of the confidence classes, or be absent")
+    if 'mirbase_confidence' in reference:
+        source = reference['mirbase_confidence']
+        match = CONFIDENCE_SOURCE_PATTERN.fullmatch(source) if isinstance(source, str) else None
+        if not match or match.group(1) != reference.get('mirna_release'):
+            errors.append("uns['reference']['mirbase_confidence'] must name the source of the confidence classes of the reference's "
+                          "release ({!r}), or be absent; got {!r}".format(CONFIDENCE_SOURCE.format(reference.get('mirna_release'), 'YYYY-MM-DD'), source))
     for name, mod in mdata.mod.items():  # Bioconductor's MuData cannot read a sparse obsm (#549 readers)
         for key, value in mod.obsm.items():
             if sp.issparse(value):

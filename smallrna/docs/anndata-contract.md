@@ -184,7 +184,8 @@ Later levels (e.g. `isotrf`) are added after them.
   `uns['loci']` does (section 3). The writer computes `var`'s reference geometry from it (above).
   `mirbase_confidence` comes from gcfdb's table of miRBase's classes for the reference's release
   (`--hairpin-confidence`, [`gcfdb/mirbase_confidence.db`](../../gcfdb/mirbase_confidence.db)), joined by MI accession;
-  an accession the table lacks stops the writer. miRBase classifies a hairpin locus from the reads of all its collected
+  an accession the table lacks or names differently from the row stops the writer, and the validator requires the source
+  record to name the reference's release. miRBase classifies a hairpin locus from the reads of all its collected
   datasets (Doran et al. 2026, doi:10.1093/nar/gkag1249): `Not enough data` is not in itself evidence that the
   annotation is wrong. A mature's classes are those of its hairpins' rows, one per miRBase hairpin, never combined into
   one. The classes are reference metadata: no count, layer or other field depends on them.

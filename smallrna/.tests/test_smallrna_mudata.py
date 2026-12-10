@@ -570,13 +570,17 @@ def change_hairpins(mdata, change):
 CONFIDENCE = {'MI9000001': 'High', 'MI9000002': 'Not enough data', 'MI9000003': 'Medium', 'MI9000004': 'Low', 'MI9000005': 'High',
               'MI9000006': 'High', 'MI9000007': 'Not enough data', 'MI9000008': 'Medium'}
 CONFIDENCE_SOURCE = 'miRBase 22 browse table, retrieved 2026-12-10'
+# the fixture's miRBase hairpins, as its hairpin table pairs them
+HAIRPIN_NAMES = {'MI9000001': 'mmu-let-7z-1', 'MI9000002': 'mmu-let-7z-2', 'MI9000003': 'mmu-mir-9001', 'MI9000004': 'mmu-mir-9002-1',
+                 'MI9000005': 'mmu-mir-9002-2', 'MI9000006': 'mmu-mir-9003a', 'MI9000007': 'mmu-mir-9003b', 'MI9000008': 'mmu-mir-9004c'}
 
 
-def write_confidence(path, classes=CONFIDENCE, release='22', retrieved='2026-12-10', extra=()):
+def write_confidence(path, classes=CONFIDENCE, release='22', retrieved='2026-12-10', extra=(), names=HAIRPIN_NAMES):
     """gcfdb's confidence table (gcfdb/scripts/mirbase_confidence.py) for the fixture's release."""
     with open(path, 'w') as fh:
         fh.write('accession\tname\tconfidence\trelease\tretrieved\n')
-        fh.writelines('{}\tmmu-mir-x{}\t{}\t{}\t{}\n'.format(a, i, c, release, retrieved) for i, (a, c) in enumerate(list(classes.items()) + list(extra)))
+        fh.writelines('{}\t{}\t{}\t{}\t{}\n'.format(a, names.get(a, 'mmu-mir-y{}'.format(i)), c, release, retrieved)
+                      for i, (a, c) in enumerate(list(classes.items()) + list(extra)))
     return path
 
 
@@ -650,6 +654,9 @@ def test_a_confidence_source_that_does_not_fit_stops_the_build(tmp_path):
         'another release': (dict(release='23.1'), 'the classes of miRBase 23.1, but the reference is miRBase 22'),
         'an accession twice': (dict(extra=[('MI9000001', 'Low')]), "accessions twice: ['MI9000001']"),
         "the browse page's '-'": (dict(extra=[('MI9000099', '-')]), "classes other than High, Medium, Low, Not enough data: ['-']"),
+        'two names swapped': (dict(names=dict(HAIRPIN_NAMES, MI9000004='mmu-mir-9002-2', MI9000005='mmu-mir-9002-1')),
+                              "miRBase hairpins whose name in the source differs (accession, name, name in the source): "
+                              "[('MI9000004', 'mmu-mir-9002-1', 'mmu-mir-9002-2'), ('MI9000005', 'mmu-mir-9002-2', 'mmu-mir-9002-1')]"),
     }
     for case, (arguments, message) in cases.items():
         path = write_confidence(tmp_path / 'confidence.tsv', **arguments)
@@ -687,8 +694,10 @@ def test_the_validator_keeps_the_three_confidence_states_apart(with_confidence):
                    lambda t: t.assign(mirbase_confidence=[c.replace('Not enough data', '-') for c in t['mirbase_confidence']])):
         assert rule in change_hairpins(mudata.read_h5mu(base / 'with.h5mu'), change)
     mdata = mudata.read_h5mu(base / 'with.h5mu')
-    mdata.uns['reference'] = dict(mdata.uns['reference'], mirbase_confidence=' ')
-    assert "uns['reference']['mirbase_confidence'] must name the source" in ' | '.join(smallrna_mudata.check(mdata))
+    for source in (' ', 'miRBase 23.1 browse table, retrieved 2026-12-10', 'miRBase 22 browse table'):  # blank, another release, no date
+        mdata.uns['reference'] = dict(mdata.uns['reference'], mirbase_confidence=source)
+        assert "uns['reference']['mirbase_confidence'] must name the source of the confidence classes of the reference's release" in \
+            ' | '.join(smallrna_mudata.check(mdata)), source
     without.mod['mirna'].uns['hairpins'] = without.mod['mirna'].uns['hairpins'].drop(columns='mirbase_confidence')
     assert 'must be a table with the columns hairpin, sequence, mirbase_hairpins, hairpin_accessions, mirbase_confidence' in ' | '.join(smallrna_mudata.check(without))
 
