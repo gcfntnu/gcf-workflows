@@ -475,7 +475,8 @@ MirGeneDB, so the reference is part of every object.
 Where a field added to the object goes (#705). The existing `uns` tables and records stay where they are.
 
 - **Columns first.** A fact about a sample is an `obs` column; a fact about a feature is a `var` column of its
-  modality. Counts and other per-sample values are matrices (`X`, layers, a modality), never `var` or `uns`.
+  modality. Counts and other values per sample and feature are matrices (`X`, layers, a modality), never `obs`, `var` or
+  `uns`.
 - **Partial fill is allowed.** A column can be filled for some rows only; this contract states what an empty value
   means for that column.
 - **One separator.** A one-to-many link is a text column of items separated by `,`. A set is sorted. A positional
@@ -494,11 +495,11 @@ The lists in the object today:
 | Column | Kind |
 | --- | --- |
 | `mod['mirna'].var`: `hairpins`, `mirbase_hairpins`, `arm`, `shares_with` | sets, sorted |
-| `mod['mirna'].var['same_sequence']` | a set in the reference's order, not sorted |
+| `mod['mirna'].var['same_sequence']` | a set in the route's order, not sorted: UNITAS keeps the dump's order, biocore sorts by feature ID |
 | `mod['mirna'].var['hairpin_accessions']` | positional, follows `mirbase_hairpins` |
 | `mod['mirna'].var`: `hairpin_offsets`, `hairpin_after` | positional, follow `hairpins`; empty for an arm feature |
 | `mod['mirna'].uns['hairpins']`: `mirbase_hairpins`; `hairpin_accessions` | a sorted set; positional, follows it |
-| `mod['mirna'].uns['mirna_loci']`: `mirna_genes`, `host_genes`; `host_gene_names` | sorted sets; positional, follows `host_genes` |
+| `mod['mirna'].uns['mirna_loci']`: `mirna_genes`, `host_genes`; `host_gene_names` | sorted lists, an ID repeated where the GTF repeats its gene row; positional, follows `host_genes` |
 
 Two values keep their own form: `mod['mirna'].var['identity']` joins its reasons with `; ` in a fixed order (section 2),
 and `mod['isomir'].var['variant']` is mirGFF3's `Variant`, whose tags mirGFF3 separates with `,`.
