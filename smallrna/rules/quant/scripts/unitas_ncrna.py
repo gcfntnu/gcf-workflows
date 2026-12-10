@@ -3,10 +3,11 @@
 
     unitas_ncrna.py --dump UNITAS_refdump_<organism> --organism <genus_species> --classes rna_classes.tsv
         --annotation-matrices S1/unitas.full_annotation_matrix.txt [...] --summaries S1/unitas.annotation_summary.txt [...]
-        --features features.tsv --counts counts.tsv --trf trf.tsv --totals totals.tsv
+        --no-annotation S1/fasta/unitas.no-annotation.fas [...] --features features.tsv --counts counts.tsv --trf trf.tsv --totals totals.tsv
         [--spikein-sets SET.fa [...] --spikeins spikeins.tsv] [--lengths lengths.tsv]
 
-A sample is the folder of its files; the summaries must be of the same samples, in the same order.
+A sample is the folder of its files; the summaries and no-annotation files must be of the same samples, in the same
+order.
 
 Labels: unitas.pl lists each read's annotations in the matrix, a label per column:
 - a miRNA of the organism, as unitas_mirgff3.py recognizes it: the read counts for miRNA, and must have no other label;
@@ -19,7 +20,9 @@ Labels: unitas.pl lists each read's annotations in the matrix, a label per colum
   sequences are added to catch exactly these reads. A read with both is split evenly between the two. A spike-in
   label names its record as spikein_unitas.py wrote it from the spike-in sets (--spikein-sets);
 - `piR-cluster:<locus>`: a read without other annotation inside a piRNA cluster (no annotation, part `piRNA cluster`);
-- none: no annotation (part `unannotated`).
+- none: no annotation (part `unannotated`). Under -skip_dust (#696) UNITAS writes no matrix row for a read without
+  any hit, so such reads come from UNITAS's list of the sample's reads without annotation (--no-annotation, #724): each
+  read there without a matrix row is a row without labels (sample_rows()).
 Any other label, a name that does not parse and a tRNA label without a tRNA name stop the script.
 
 Features: one per class and gene, `<class>|<key>`. The key is the unversioned Ensembl gene ID where the reference
@@ -298,6 +301,47 @@ def matrix_rows(path):
             yield line, row[0], number(row[1], '{}:{}'.format(path, line)), list(dict.fromkeys(a for a in row[2:] if a))
 
 
+def no_annotation_reads(path):
+    """{read: count} of UNITAS's fasta/unitas.no-annotation.fas (a `>count` header before each read): the sample's reads
+    without any annotation, before its piRNA-cluster search. Stops on a missing file, a header that is not a count, a
+    read without its header and a read twice."""
+    out, count = {}, None
+    try:
+        with open(path) as fh:
+            for line, text in enumerate(fh, 1):
+                text = text.strip()
+                if not text:
+                    continue
+                if text.startswith('>'):
+                    count = number(text[1:], '{}:{}'.format(path, line))
+                elif count is None or text in out:
+                    fail('{}:{}: a read without its count, or listed twice: {}'.format(path, line, text))
+                else:
+                    out[text], count = count, None
+    except OSError as error:
+        fail('{}: {}'.format(path, error))
+    return out
+
+
+def sample_rows(matrix, no_annotation, labels):
+    """(where, read, count, labels) of a sample's reads: matrix_rows() of its annotation matrix, then a row without labels
+    (part unannotated) for each read of its no-annotation file (no_annotation_reads()) that has no matrix row. UNITAS
+    1.8.0 gives a read its matrix row only in its DUST step, which -skip_dust skips (#696), so a read without any hit has
+    none (#724). Stops when a read of the no-annotation file has a matrix row with another count or with a label that is
+    not a piRNA cluster's; the summary check (check_summary()) guards the total."""
+    unlisted = no_annotation_reads(no_annotation)
+    for line, read, count, names in matrix_rows(matrix):
+        where = '{}:{}'.format(matrix, line)
+        if read in unlisted:
+            listed = unlisted.pop(read)
+            if listed != count or labels.read(names, where)[0] not in (PIRNA_PART, UNANNOTATED_PART):
+                fail('{}: {} is without annotation in {} ({!r} reads), but has {!r} reads and the labels {} here'.format(
+                    where, read, no_annotation, listed, count, names))
+        yield where, read, count, names
+    for read, count in unlisted.items():
+        yield no_annotation, read, count, []
+
+
 def summary(path):
     """({top-level class: reads}, reads mapped to piRNA producing loci) of a unitas.annotation_summary.txt. UNITAS
     leaves the rows under a row of 0 reads empty (the tRF types of a sample without tRNA reads, #644): read as 0."""
@@ -348,6 +392,8 @@ def main(argv=None):
     parser.add_argument('--classes', required=True, type=Path, help='rna_classes.tsv')
     parser.add_argument('--annotation-matrices', nargs='+', required=True, type=Path)
     parser.add_argument('--summaries', nargs='+', required=True, type=Path, help='in the order of --annotation-matrices')
+    parser.add_argument('--no-annotation', nargs='+', required=True, type=Path,
+                        help='fasta/unitas.no-annotation.fas of each sample, in the order of --annotation-matrices (#724)')
     parser.add_argument('--features', required=True)
     parser.add_argument('--counts', required=True)
     parser.add_argument('--trf', required=True)
@@ -364,6 +410,8 @@ def main(argv=None):
         fail('sample folders are not unique: {}'.format(samples))
     if [s.parent.name for s in args.summaries] != samples:
         fail('the summaries are not the samples of the annotation matrices, in their order')
+    if [s.parent.parent.name for s in args.no_annotation] != samples:
+        fail('the no-annotation files are not the samples of the annotation matrices, in their order')
     try:
         rna_classes.load(args.classes)
     except (OSError, ValueError) as error:
@@ -472,7 +520,7 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
         trf_writer = csv.writer(trf_out, delimiter='\t', lineterminator='\n')
         counts_writer.writerow(['sample', 'feature_id', 'count'])
         trf_writer.writerow(['sample', 'feature_id', 'fragment_type', 'count', 'absolute'])
-        for sample, path, summary_path in zip(samples, args.annotation_matrices, args.summaries):
+        for sample, path, summary_path, no_annotation_path in zip(samples, args.annotation_matrices, args.summaries, args.no_annotation):
             per_feature, per_unit, absolute = collections.defaultdict(float), collections.defaultdict(float), collections.defaultdict(float)
             sample_totals = collections.defaultdict(float, {(MIRNA, ''): 0.0,
                                                             (NO_ANNOTATION, PIRNA_PART): 0.0, (NO_ANNOTATION, UNANNOTATED_PART): 0.0})
@@ -481,10 +529,9 @@ def write(args, labels, samples, alone, order, listed, totals, partial, spikeins
             if args.lengths:
                 by_length = lengths[sample] = collections.defaultdict(lambda: collections.defaultdict(float))
                 on_features = collections.defaultdict(float)  # this sample's (feature, length): share
-            for line, read, count, names in matrix_rows(path):
+            for where, read, count, names in sample_rows(path, no_annotation_path, labels):
                 reads += count
                 length = len(read)  # the read as UNITAS counted it
-                where = '{}:{}'.format(path, line)
                 kind, units = labels.read(names, where)
                 if kind == 'added':
                     for row in units:

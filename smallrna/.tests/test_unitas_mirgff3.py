@@ -347,6 +347,8 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert 'unitas_ncrna.py --dump data/ext/unitas/' in ncrna and '--organism mus_musculus' in ncrna and 'rna_classes.tsv' in ncrna
     assert '--annotation-matrices data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.full_annotation_matrix.txt' in ncrna
     assert '--summaries data/tmp/smallrna/quant/unitas/unitas/SR01/unitas.annotation_summary.txt' in ncrna
+    # and UNITAS's reads without annotation, which have no matrix row under -skip_dust (#724)
+    assert '--no-annotation data/tmp/smallrna/quant/unitas/unitas/SR01/fasta/unitas.no-annotation.fas' in ncrna
     assert '--totals data/tmp/smallrna/quant/unitas/ncrna/totals.tsv' in ncrna
     assert '--sample-info data/tmp/sample_info.tsv' in build and '--reference data/tmp/smallrna/quant/unitas/reference.tsv' in build
     assert '--workflow-commit' not in build and '--filter' not in build and '.json' not in build  # provenance and QC stay out of the object
