@@ -62,7 +62,12 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     loci = {words[i]: words[i + 1] for i in range(2, len(words) - 1, 2)}
     annotation = (r'data/ext/ensembl/{}/anno/mirbase-23\.1/genes\.placed\.\w+\.gff3'.format(genome) if genome.endswith('mRatBN7.2')
                   else r'data/ext/mirbase/{}/release-23\.1/anno/genes\.\w+\.gff3'.format(genome.split('/')[1]))
-    assert re.fullmatch(annotation, loci.pop('--gff')) and words[1].endswith('smallrna/rules/quant/scripts/mirna_loci.py')
+    gff = loci.pop('--gff')
+    assert re.fullmatch(annotation, gff) and words[1].endswith('smallrna/rules/quant/scripts/mirna_loci.py')
+    # the hairpins' annotated loci for reads that run past them (#700): the GFF3 the features' arms come from, read with
+    # mirna_loci's rules and assembly (#700 review)
+    words = shell_words(output, 'biocore_mirgff3')
+    assert words[words.index('--mirbase-gff') + 1] == gff and words[words.index('--assembly') + 1] == loci['--assembly']
     assert loci == {'--features': 'data/tmp/smallrna/quant/biocore/biocore_mirna_features.tsv',
                     '--hairpin-table': 'data/tmp/smallrna/quant/biocore/biocore_hairpins.tsv',
                     '--gtf': 'data/ext/ensembl/{}/anno/genes.gtf'.format(genome), '--assembly': genome.split('/')[2],

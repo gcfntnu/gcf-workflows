@@ -65,7 +65,9 @@ project step shares a read with several candidates (biocore_tables.py).
 
 Loci (--loci, gzipped TSV): the records behind an assigned read's candidates (a miRNA read's: those of its remaining arms),
 one row per candidate and record:
-sequence, class, candidate, reference, start, end (1-based, inclusive; the read's span, its tail included) and strand.
+sequence, class, candidate, reference, start, end (1-based, inclusive; the read's span, its tail included), strand and
+arms (a miRNA candidate's arm features that remain at that record, comma-separated; empty for other classes): which arm
+won at which alignment, since a read's arms column joins them over all its alignments (#700 review).
 A record on an added sequence has that sequence's coordinates, not the genome's.
 
 Stops: a SAM record of a read that is not next in the counts, a priority SAM out of step with it, a read whose records are not together, a count without
@@ -90,7 +92,7 @@ TAIL, TAIL_MAX = 3, 2
 TRNA_MAX = 1
 ARM_BIOTYPE = 'mature_miRNA'
 COLUMNS = ('sequence', 'reads', 'status', 'form', 'records', 'candidates', 'candidate_classes', 'arms', 'priority_records')
-LOCI_COLUMNS = ('sequence', 'class', 'candidate', 'reference', 'start', 'end', 'strand')
+LOCI_COLUMNS = ('sequence', 'class', 'candidate', 'reference', 'start', 'end', 'strand', 'arms')
 MD_PART = re.compile(r'(\d+)|([A-Z])|(\^[A-Z]+)')
 ALL_MATCH = re.compile(r'\d+M')
 Feature = collections.namedtuple('Feature', 'biotype cls level accession added')
@@ -250,7 +252,8 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
     """(status, form, candidates, candidate classes, arms, loci) of one read (module text, steps 1-4): features is
     {feature: Feature}, structured the level of the first host class (mRNA), arm_spans {arm feature: [(reference,
     start, end, strand)]} and trna_parts {nuclear tRNA feature: (reference, [body (start, end)], [every row])}
-    (read_saf); loci are (candidate, Record) for the records behind each candidate. A record that overlaps a tRNA gene
+    (read_saf); loci are (candidate, Record, arms) for the records behind each candidate, arms the candidate's arm
+    features that remain at that record (comma-separated; empty for other classes). A record that overlaps a tRNA gene
     only in its flanks loses that feature unless the gene's rows hold the whole read (module text)."""
     def on_body(record, feature):
         reference, body, _ = trna_parts[feature]
@@ -289,8 +292,11 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
             on_arms = [(f, r) for d, f, r in fits if d == closest]
         arms = sorted({f for f, _ in on_arms})
         accessions = sorted({features[f].accession for f in arms})
-        loci = {(features[f].accession, id(r)): r for f, r in on_arms}
-        return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms, [(a, r) for (a, _), r in loci.items()]
+        loci, at = {}, collections.defaultdict(set)
+        for f, r in on_arms:
+            loci.setdefault((features[f].accession, id(r)), r)
+            at[(features[f].accession, id(r))].add(f)
+        return 'assigned', form, accessions, ['miRNA'] * len(accessions), arms, [(a, r, ','.join(sorted(at[(a, i)]))) for (a, i), r in loci.items()]
     if any(r.reference in added_references for r in kept):
         kept = [r for r in kept if r.reference in added_references]
     votes, voters, level_of, at = {}, {}, {}, []
@@ -314,7 +320,7 @@ def assign(records, features, structured, mt_sequence, mt_spans, added_reference
     winners = sorted(c for c in tied if level_of[c] == lowest)
     candidates = sorted((f, c) for c in winners for f in voters[c])
     return ('assigned', form, [f for f, _ in candidates], [c for _, c in candidates], [],
-            [(f, r) for c, f, r in at if c in winners])
+            [(f, r, '') for c, f, r in at if c in winners])
 
 
 def read_features(path, classes):
@@ -400,9 +406,9 @@ def main():
             out.write('\t'.join((read, row[1], status, form, str(mapped), ','.join(candidates), ','.join(classes),
                                  ','.join(arms), str(joined))) + '\n')
             class_of = dict(zip(candidates, classes))
-            for candidate, r in sorted(loci, key=lambda item: (item[0], item[1].reference, item[1].position, item[1].flag & 16)):
+            for candidate, r, at_arms in sorted(loci, key=lambda item: (item[0], item[1].reference, item[1].position, item[1].flag & 16)):
                 loci_out.write('\t'.join((read, class_of[candidate], candidate, r.reference, str(r.position),
-                                           str(r.position + len(read) - 1), '-' if r.flag & 16 else '+')) + '\n')
+                                           str(r.position + len(read) - 1), '-' if r.flag & 16 else '+', at_arms)) + '\n')
         rest = next(counts, None)
         if rest is not None:
             fail('{}: sequence {} has no records in {}'.format(args.counts, rest[0], args.sam))
