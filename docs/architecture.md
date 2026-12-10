@@ -100,8 +100,9 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 
 ### Shared Kraken2 screening
 
-`common/kraken2.smk` screens every sample when the requested target depends on its outputs: the deliveries of rnaseq, singlecell, wgs and default
-(`krona_all_samples_kraken.html`, per-sample `.kraken.kreport` and `.kraken.out`). metagenome loads the rules but delivers its own Kraken2 and Bracken classification instead.
+`common/kraken2.smk` screens each sample the requested target requires. The deliveries of rnaseq, wgs, default and singlecell's whole-transcriptome route
+require every sample (`krona_all_samples_kraken.html`, per-sample `.kraken.kreport` and `.kraken.out`); singlecell's TCR route does not load the shared rules.
+metagenome loads them but delivers its own Kraken2 and Bracken classification instead.
 It samples 40% of the filtered reads (R1; R2 for 10x kits) with seed 1234 and keeps at most one million.
 It reads the entire input, including after the cap, so a damaged gzip trailer or sampling failure fails the job.
 Only a successful subsample is published.

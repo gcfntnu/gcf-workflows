@@ -61,11 +61,13 @@ Two optional server checks would answer different questions; maintainers decide
 whether to run them:
 
 - a QIAseq project run with the default Cutadapt 3.3 image (no `docker.cutadapt`
-  override) would establish the demultiplexing in its container: inspect the
-  QIAseq logs, region annotations and paired FASTQs;
+  override) would establish the route in its container, from demultiplexing to
+  delivery: inspect the QIAseq logs, region annotations and paired FASTQs, the
+  rendered region summary in its MultiQC report (`figs/qiaseq_regions_mqc.yaml`),
+  and its delivery archive, checksums, snapshot and notification;
 - an all-workflow integration run would establish that the other workflows are
   unaffected: inspect MultiQC reports, delivery archives, checksums, snapshots
-  and notifications.
+  and notifications. It shows this only for the fixtures and outputs inspected.
 
 Synthetic tests do not establish
 scientific accuracy or server/container compatibility.
