@@ -19,6 +19,7 @@ This repository owns:
 | See which workflows exist and their status | [Workflows](#workflows) |
 | Find your way around the source: include order, stages, interim directories, tests | [Architecture](docs/architecture.md) |
 | Understand how configuration is merged and paths are resolved | [Configuration](docs/configuration.md) |
+| Know where the workflows are going and what maturity means for each | [Master plan](docs/masterplan.md) |
 | Plan analysis of the delivered AnnData/MuData objects | [Downstream analysis architecture](docs/analysis-architecture.md) |
 | Know what BFQ does with this repository | [How a workflow runs under BFQ](#how-a-workflow-runs-under-bfq) |
 | Run a workflow without BFQ | [Running standalone](#running-standalone) |
