@@ -12,15 +12,43 @@ Review, merging, production promotion and deployment are separate, deliberate st
 | Formatting, Snakemake conventions and public-content rules | [AGENTS.md](AGENTS.md) |
 | Overview, outputs, standalone runs, production branches | [README](README.md) |
 
+## Choosing a PR target
+
+**If every follow-up were postponed, could we support the state this change
+leaves on `bfq-dev`?** A self-contained fix or compatible
+improvement can branch from and target current `bfq-dev`. Give a known upstream
+regression priority for a verified fix or revert.
+
+Plan the delivery together when multiple issues are necessary for one usable outcome.
+
+1. Use one tracking issue (an existing issue is fine). Name the outcome, who will
+   verify it, the contributing issues and companion PRs, and what an operator
+   should be able to observe. If the outcome is unclear, agree on it before implementation.
+2. Create a short-lived `delivery/<outcome>` branch from current `bfq-dev`. Base
+   each component branch on it and target it with the component PR. Keep reviews small,
+   bring in upstream changes regularly, and exercise the first complete path early.
+3. Open one PR from the delivery branch to `bfq-dev`. Bring the candidate up to
+   date with upstream, review the combined diff, and run the applicable checks.
+   Record the revisions tested, any companion merge order, and acceptance results.
+   A known regression in a supported path blocks upstream merge. Production
+   promotion is a later decision.
+
+For example, a report reader that accepts both the old and new input formats
+can land on its own. If switching the workflow writer would break the installed
+report reader, stage the switch with the reader and its acceptance check.
+Before upstream merge, run the affected server fixture with the intended
+companion revisions and inspect the delivered report for the expected contents.
+
 ## Start a bounded task
 
 1. **Read the issue.** Identify the intended behaviour, the affected workflows and interfaces, and the relevant source and tests ([area map](docs/architecture.md#area-map)).
 2. **Check for overlapping work.** Look at open PRs and issues that touch the same files or interfaces. Record dependencies on other tasks in the issue or PR; a branch name alone is not a coordination record.
-3. **Branch from current `bfq-dev`**, in a separate worktree or clone. Use a unique branch name that references the issue:
+3. **Branch from the chosen PR target** in a separate worktree or clone. Use a unique branch name that references the issue.
 
    ```bash
    git fetch origin
-   git worktree add -b issues/NUMBER-short-description ../gcf-workflows-NUMBER origin/bfq-dev
+   pr_target=bfq-dev  # For a component, use delivery/<outcome> here.
+   git worktree add -b issues/NUMBER-short-description ../gcf-workflows-NUMBER "origin/$pr_target"
    cd ../gcf-workflows-NUMBER
    ```
 
@@ -58,7 +86,7 @@ A change that alters what another repository reads, or that needs a change there
 | `demultiplexing.config` | gcf-bfq |
 | The `multiqc_report` target, `BFQ_INTERIM` layout or workdir layout | gcf-bfq and gcf-tools |
 
-- Open linked issues or PRs in each repository, branching from that repository's base: `bfq-dev` for gcf-workflows, gcf-tools and gcf-bfq; `master` for gcf-docker; `main` for gcf-multiqc.
+- Link the issues or PRs in each participating repository. Choose its PR target using its own contribution guidance and the [suite branch map](docs/suite.md).
 - State the merge order when one change depends on another.
 - Do not extend a gcf-workflows issue into a companion repository's implementation without that scope being agreed.
 
@@ -69,11 +97,11 @@ CI dry-runs the workflows on every PR commit (small RNA's when the change can re
 Record exact commands, environments and results. An aggregate "all green" is not enough.
 
 Local checks are dry runs and unit tests on synthetic data. They do not show that tools run, containers start, reports render or results are scientifically correct.
-If the change needs that kind of evidence, say so in the PR. Real execution is a separate integration step, run by the maintainers.
+For changes to operational behaviour, maintainers run the affected server fixture and inspect the expected outputs before the independent or assembled PR merges into `bfq-dev`. Record the result on that PR.
 
 ## PR and handoff
 
-Commit at logical checkpoints and push the issue branch. Open the PR against **`bfq-dev`**.
+Commit at logical checkpoints and push the issue branch. Open the PR against its chosen target.
 Describe the problem and the resulting behaviour first, then include:
 
 - the issue(s), the base commit and the head commit
@@ -83,8 +111,9 @@ Describe the problem and the resulting behaviour first, then include:
 - the remaining limits: what the evidence does not show and which checks are left to integration
 - confirmation that the complete diff was reviewed for public-content suitability
 
-Use `Closes #NUMBER` for issues the PR completes and `Refs #NUMBER` for related or partial work.
-After a merge, check that the linked issues closed; if one did not, close it deliberately with a link to the merged PR.
+Reference the tracking issue and component issue in PRs to a delivery branch.
+Use `Closes #NUMBER` in the PR to `bfq-dev` for each issue it actually completes.
+After the upstream merge, verify closure and link the merged PR when closing a completed issue manually.
 
 Address review findings in new commits, reply to each review thread with what changed, and update the PR description so it matches the final change.
 Merge only an approved head with passing CI.

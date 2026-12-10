@@ -226,7 +226,7 @@ A project can select a prepared reference with the top-level `ref_dir` setting. 
 
 ## Branches, versions and production
 
-- **`bfq-dev`** is the development and integration branch. Start issue branches from it and target it with PRs.
+- **`bfq-dev`** is the upstream branch for independent changes and verified deliveries. Issues needed for one delivery target its shared branch. See [Choosing a PR target](CONTRIBUTING.md#choosing-a-pr-target).
 - **`main`** is the production branch. BFQ production images are built with gcf-workflows from `main`, together with gcf-bfq and gcf-tools from `master`.
 - **Promotion is a separate step.** Merging to `bfq-dev` does not update production. Promoting to `main`, building an image and deploying it are separate, deliberate steps owned by the BFQ release process.
 - **Reports record the workflow version.** Each project report records the workflow branch and full commit ID under *Analysis pipeline*. That commit is the analysis version of the deliverable.
