@@ -109,7 +109,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
-| `method` | the vocabulary: `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2`; smallrna's engine fits `limma-voom` only |
+| `method` | the vocabulary: `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2`; smallrna's engine accepts `limma-voom` only: `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit` |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |

@@ -871,7 +871,7 @@ Both the flag and `read_in_other_class` are lower bounds: they cover five classe
 With knockouts, `knockout.tsv` names each tested miRNA's other class, and `knockout_surviving_flagged` counts the
 surviving miRNAs that are flagged. Two of the human biological declarations have `other_rna`: `gse317995_nextflex_v4` and `gse77989_hct116_knockouts`.
 
-GSE317995 and GSE271895 are the NEXTflex v4 datasets declared here. GSE317995's lanes are one library each, so they replicate sequencing
+GSE317995 and GSE271895 are the NEXTflex v4 datasets declared here. GSE317995's four lanes per sample sequence the same library, so they replicate sequencing
 only; library-preparation reproducibility needs separate libraries of one sample (e.g. the Giraldez 2018 plasma pool
 made in several labs). `blockers: [blood miRNA]` is inferred, not recorded: miR-486-5p and miR-451a are nearly absent.
 

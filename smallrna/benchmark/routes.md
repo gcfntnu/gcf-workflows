@@ -97,7 +97,8 @@ Every route reads the same filtered reads and removes no adapters itself (mirflo
 
 Unsupported values of these keys stop the benchmark workflow at load, except the tiny-count counting rules
 (`five_prime_offsets`, `three_prime_extension`, `strand`, `length`), which the `tinyrna_features` job checks when it
-writes the Features Sheet. A dataset's `variant` sets one of them for its project (`benchmark/config.yaml`).
+writes the Features Sheet. The mode-specific keys are checked only in their mode: `local_min_aligned` and
+`local_max_5p_clip` with `alignment: local`, `seed_length` and `seed_total` with `alignment: seed`. A dataset's `variant` sets one of them for its project (`benchmark/config.yaml`).
 
 ## References
 

@@ -218,10 +218,14 @@ Missing source rows are errors unless a particular metadata input is explicitly 
 
 ### 3.4 Conflicting columns
 
-If an incoming table contains a column already present on the destination axis:
+If an incoming observation sidecar or entity broadcast contains a column already present on the destination axis
+(compared after namespacing):
 
 - identical values are allowed (the incoming column is dropped);
 - any other same-name column is an error, a null-only addition included.
+
+Feature-info joins on `.var` drop identical columns too, but keep the existing column of a differing one and add the
+incoming column with a `_feature_info<i>` suffix.
 
 Metadata must never be silently overwritten.
 

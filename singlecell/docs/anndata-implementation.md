@@ -168,12 +168,12 @@ The flow is:
 filtered AnnData
       |
       v
-QC / doublet selection
+QC / doublet selection (retained cells)
+      |
+      +--> biological MapMyCells (filtered AnnData, retained cells)
       |
       v
-preprocessing and canonical representation
-      |
-      +--> biological MapMyCells
+preprocessing and canonical representation and graph
       |
       +--> CellTypist
       |
@@ -181,9 +181,9 @@ preprocessing and canonical representation
 preprocessed / final AnnData
 ```
 
-Biological MapMyCells could operate on raw, filtered, or preprocessed expression, because its
-reference mapping does not require a query-derived biological clustering; the late placement
-makes the annotation describe the same retained population as the canonical preprocessed
+Biological MapMyCells needs no query-derived biological clustering, so it reads the filtered
+AnnData restricted to the retained cells and does not wait for the representation or graph;
+its annotation still describes the same retained population as the canonical preprocessed
 analysis.
 
 ### 4.3 CellTypist placement

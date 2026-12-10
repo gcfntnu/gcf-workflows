@@ -28,7 +28,8 @@ library_id
 ```
 
 `source_barcode`, the intermediate identity used to build and align canonical barcodes, stays in the barcode-info
-sidecars and is dropped from the observation metadata: the canonical obs index holds the local barcode.
+sidecars and is dropped from the observation metadata. `obs_names` holds the canonical identifier, which may replace the
+source suffix (aggregated STARsolo libraries get their aggregation index); the sidecar keeps the exact source identifier.
 
 Additional technology-specific barcode metadata may be present.
 
