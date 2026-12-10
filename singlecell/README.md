@@ -42,7 +42,7 @@ Neither the Drop-Seq and Smart-Seq entries nor `singlecell.config` set `quant.me
 Velocity layers come from the STARsolo routes; Split-Pipe velocity is not supported ([docs/velocity.md](docs/velocity.md)).
 
 Souporcell reference-based and reference-free demultiplexing use the configured `docker.souporcell` image (default `gcfntnu/souporcell:2.5`). Freemuxlet and the Vireo donor subset use `docker.popscle` and `docker.bcftools`, respectively.
-If a project or site override still sets `docker.souporcell` to `wheaton5/souporcell:latest` or a Singularity Hub or Sylabs Library reference, remove the override to use the default, or set it to a published Docker image such as `gcfntnu/souporcell:2.5`. Specify the image without a URI scheme because both rules prepend `docker://`.
+An override of `docker.souporcell` must name a published Docker image such as `gcfntnu/souporcell:2.5`, without a URI scheme, because both rules prepend `docker://`.
 
 **Inactive source.** Files present in the source tree are not necessarily loaded. Which quant files load depends on the kit and configuration (see the quant row above). The following are never loaded under any configuration: `rules/quant/` `alevin.smk`, `expression_presence.smk`, `souporcell.smk`, `star.smk` and `velocyto.smk`; `rules/qc/bam.smk`; and the `rules/analysis/` files other than `auto_qc.smk` (for example cellxgene, scmatch, clustering, diffexp). Several of them duplicate capabilities that loaded files provide: souporcell demultiplexing is in `multiplex.smk`, expression presence is in `cellbender.smk`, and velocity comes from the STARsolo routes (Split-Pipe velocity is rejected). The Alevin quantifier is not available.
 
@@ -86,15 +86,12 @@ Precedence between these sources is described in [docs/configuration.md](../docs
 
 Demultiplexing consumes the BAM produced by the selected quantifier directly.
 Donor VCFs and common-variant references must use chromosome names compatible with that BAM.
-The unused `bam_rename_chromosomes` rule was removed: its output had no consumer, its input required a missing quantifier wildcard, and its fixed mapping file had no producer.
 No chromosome conversion is applied implicitly. Supporting a different naming scheme requires an explicit reference-compatible mapping and a connected processing step.
 
 ## Tests
 
 - `singlecell/.tests`: synthetic dry-run fixture (10x 3' v3, `mus_musculus`, two samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-single-cell.yaml`).
-- In CI: `test_metadata.py`, `test_bfq_delivery.py`, `test_velocity.py`, `test_demultiplexing_profiles.py`, `test_tenx_reference.py`, `test_reference_selection.py`, `test_cellranger_count_outputs.py`, `test_cellranger_count_metrics.py`, `test_containers.py`, `test_doublet_seeds.py`, `test_lightweight_encoding.py`, `test_cellbender_presence.py`.
-- Not in CI: `test_tcr_workflow.py`, `test_immune_config.py`.
-- Commands and environments: [development guide](../docs/development.md#run-the-checks). These checks do not run quantifiers or containers.
+- Regression tests: the [development guide](../docs/development.md#run-the-checks) lists the selection CI runs and the TCR tests it does not. These checks do not run quantifiers or containers.
 
 ## More documentation
 
@@ -102,7 +99,7 @@ Developer-facing contracts and implementation notes in [`docs/`](docs):
 
 - [Parent-linked Parse TCR](docs/tcr.md): required WT inputs, configmaker setup, overlay, execution and outputs
 - [Multiome gene expression](docs/multiome-gex.md): GEX-only Cell Ranger preset, read structure and validation scope
-- [Velocity settings](docs/velocity.md): Split-Pipe default, STARsolo support, mixed-method configuration and migration
+- [Velocity settings](docs/velocity.md): Split-Pipe default, STARsolo support, mixed-method configuration and old settings
 - [AnnData contract](docs/anndata-contract.md): durable semantics of canonical filtered and preprocessed AnnData
 - [Metadata contract](docs/metadata-contract.md): sample, library, observation and feature identity and join semantics
 - [AnnData schema](docs/anndata-schema.md): current concrete AnnData keys and layout

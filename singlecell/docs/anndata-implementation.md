@@ -316,12 +316,8 @@ algorithms while remaining compliant with the same canonical AnnData contract.
 
 ## Metadata regression checks
 
-With Python 3.11, install the single-cell CI dependencies (`snakemake==9.7.1`,
-`pulp==2.7.0`, `pyyaml`, `peppy`, `rich`) plus `pytest` and `scanpy`, then run:
-
-```bash
-python -m pytest -q singlecell/.tests/test_metadata.py
-```
+`singlecell/.tests/test_metadata.py` holds these checks; environments and commands are in the
+[development guide](../../docs/development.md#run-the-checks).
 
 Synthetic fixtures cover table ownership, custom/falsy values, invalid identities,
 reserved fields, exact TSV/H5AD identifiers, collision handling and real converter CLI
@@ -334,7 +330,7 @@ the real Split-pipe barcode metadata producer and lightweight conversion rule on
 matrices, then verifies both H5AD and Matrix Market counts and axis identities.
 The workflow check loads the actual single-cell rules, dry-runs and executes
 only metadata generation/copying, and verifies BFQ target membership and copied bytes.
-It runs no scientific tools. Numeric sample-name rewriting by the existing Split-pipe
-quantifier adapter remains upstream of this boundary and is unchanged; exact-ID tests
-exercise supplied metadata and canonical cell relationships. Facility integration and scientific Parse datasets remain
-separate validation requirements.
+It runs no scientific tools. Numeric sample-name rewriting by the Split-pipe
+quantifier adapter is upstream of this boundary; exact-ID tests
+exercise supplied metadata and canonical cell relationships.
+Facility integration and real Parse datasets are outside these checks.

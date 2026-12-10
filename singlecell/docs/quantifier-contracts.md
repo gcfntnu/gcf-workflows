@@ -79,14 +79,14 @@ preprocessing is enabled.
 
 Cell Ranger 11 partitions alignments between the sample BAM and `outs/unassigned_alignments.bam` even for a singleplex run.
 Reads lacking an assigned cell barcode can go to the unassigned BAM. The workflow merges both coordinate-sorted partitions
-into its existing `outs/possorted_genome_bam.bam` and writes a matching BAI or CSI index. The native BAMs stay available.
+into `outs/possorted_genome_bam.bam` and writes a matching BAI or CSI index. The native BAMs stay available.
 [10x BAM outputs](https://www.10xgenomics.com/support/software/cell-ranger/latest/analysis/cr-outputs-bam)
 
 ### Cell Ranger count metrics in BFQ reports
 
 BFQ delivers one wide `logs/<sample>.metrics_summary.csv` per GEX library. The native Cell Ranger 11 CSV remains in the count
 pipestance under `outs/per_sample_outs/<sample>/metrics_summary.csv`. The workflow selects the following GEX metrics from its rows
-for the existing MultiQC Cell Ranger Count module. A cached wide summary from Cell Ranger 10 is copied verbatim.
+for the MultiQC Cell Ranger Count module. A cached wide summary from Cell Ranger 10 is copied verbatim.
 
 | Native scope | Report columns |
 | --- | --- |
@@ -104,7 +104,7 @@ and [10x metric definitions for the multi pipeline adopted by v11 count](https:/
 `python -m pytest -q singlecell/.tests/test_bfq_delivery.py` constructs synthetic
 reporting DAGs for all four methods with preprocessing enabled and disabled. It
 checks delivery dependencies without executing quantifiers or downloading inputs.
-Real quantifier output compatibility and delivery archives require server integration.
+These checks do not cover real quantifier outputs or delivery archives.
 
 ## 3. 10x Genomics + STARsolo
 
@@ -159,7 +159,7 @@ Canonical per-cell metadata still comes from `barcode_info.tsv`.
 
 Filtered lightweight conversion declares the biological sample's primary
 `barcode_info.tsv` as a DAG input and passes it to the converter with
-`--barcode-info`. This supplies the existing strict canonical barcode check before
+`--barcode-info`. This applies the strict canonical barcode check before
 doublet detection. Only primary metadata is required at this stage; adding downstream
 doublet or Auto-QC sidecars would introduce a dependency cycle. The same wiring applies
 to both Parse STARsolo variants, whose filtered readers require the same primary mapping.
@@ -273,8 +273,7 @@ counts drive preprocessing. With `counts_source: cellbender`, the denoised CellB
 layer drives gene filtering, representation construction, and normalized analysis
 expression while original counts remain preserved as count provenance.
 
-The STARsolo path is the first validation target after the AnnData contract audit;
-Cell Ranger will be validated separately against the same semantics.
+Synthetic tests cover these semantics; real-data validation of either CellBender path is not recorded here.
 
 ## 7. Demultiplexing sidecars
 
@@ -299,12 +298,12 @@ independent of merge order.
 
 ## 8. Velocity-like count components
 
-Current preferred support includes STARsolo-based 10x and Parse paths.
+Velocity is supported on the STARsolo 10x and Parse paths.
 
 Split-Pipe defaults to velocity disabled and rejects explicit velocity requests.
-STARsolo retains its existing enabled default. Resolve these choices per quantifier
+STARsolo defaults to enabled. Resolve these choices per quantifier
 for mixed-method runs; see [velocity settings](velocity.md) for boolean/mapping
-configuration and migration of old explicit settings.
+configuration and old explicit settings.
 
 When enabled, aligned count components are carried into canonical AnnData layers.
 Current conventional layer names are:

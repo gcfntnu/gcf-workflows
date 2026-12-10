@@ -1,6 +1,6 @@
 # Parent-linked Parse TCR: reproducible execution
 
-This branch processes human Evercode v4 TCR-enriched paired-end libraries with an existing WT-size whole-transcriptome analysis.
+This route processes human Evercode v4 TCR-enriched paired-end libraries with an existing WT-size whole-transcriptome analysis.
 It runs Split-Pipe per sublibrary, combines in the original WT order, and links receptor calls to the existing WT cells.
 It does not rerun WT expression analysis or modify WT results.
 Mini, Mega, other chemistries and standalone TCR are outside this implementation's supported configuration.
@@ -34,7 +34,7 @@ This is the tested `1.8.2-gcf1` image with Split-Pipe 1.8.2 and IgBlast 1.22.0 a
 Use `immune.reference: default` for the tested human TCR database selection.
 `imgt` explicitly adds `--use_imgt_db`; that alternative was not used in the completed run.
 No separate WT genome argument is needed: `--parent_dir` supplies the WT experiment settings.
-The original WT image entry is unchanged.
+The WT Split-Pipe image is a separate `docker.splitpipe` entry.
 
 The tested orchestration environment contains configmaker 0.3.0, Snakemake 9.7.1 and Apptainer:
 
@@ -109,7 +109,7 @@ The overlay is intentionally separate from generated configuration and is not lo
 The explicit settings above agree with the libprep preset and make the effective assay unambiguous.
 `quant.kit: WT` plus Split-Pipe's `--tcr_analysis` is correct; do not set the kit to `TCR`.
 `quant.aggregate.skip: true` skips generic WT aggregation, **not** TCR combine.
-Velocity and CellBender remain disabled. The default `quant.assay: wt` preserves existing expression workflows.
+Velocity and CellBender remain disabled. The default `quant.assay: wt` keeps expression workflows on the WT route.
 
 ## 3. Configure the runtime and inspect the DAG
 
@@ -138,7 +138,7 @@ smk=(snakemake --cores 24 --resources mem_mb=192000 io_jobs=4
 ```
 
 The `--` terminates Snakemake's variable-length configuration arguments before the target.
-`GCF_SECRET` may be empty for this TCR-only branch but must exist for shared configuration loading.
+`GCF_SECRET` may be empty for this TCR-only route but must exist for shared configuration loading.
 Use an absolute interim path; if configuration explicitly sets `interim_dir`, it takes precedence over `GCF_INTERIM`.
 Keep image caches outside analysis output directories.
 When running the BFQ image as the outer Docker runtime, make the same mounts in Docker **and** Apptainer,
@@ -166,11 +166,11 @@ status=${PIPESTATUS[0]}
 printf '%s\n' "$status" > logs/tcr-production.exit-status
 ```
 
-`tcr_all` and `bfq_all` are equivalent in this branch. Production includes setup-only dependencies automatically;
+`tcr_all` and `bfq_all` are equivalent on this route. Production includes setup-only dependencies automatically;
 running `tcr_preflight_all` separately is optional.
 Setup-only checks retain Split-Pipe's own chemistry sampling and can take several minutes.
 There are no workflow FASTQ checksum, full-record integrity or read-pair verification rules.
-Input errors are left to the analysis software to report; no additional preflight checks are introduced.
+Input errors are left to the analysis software to report; the workflow adds no preflight checks of its own.
 Existing checks validate configuration, WT metadata, successful completion and expected output contracts.
 
 Each Split-Pipe job requests 12 threads, 96,000 MB and one `io_jobs` slot.
@@ -222,5 +222,5 @@ Run configuration, parent-linkage and runner regression tests from the repositor
 .dev/ci/bin/python -m pytest -q singlecell/.tests/test_tcr_workflow.py singlecell/.tests/test_immune_config.py
 ```
 
-The legacy WT DAG check remains `snakemake -n -p --cores 1 multiqc_report` from `singlecell/.tests`
-with the normal GCF environment configured. Inspect a TCR DAG with both config files before launching a new project.
+The WT DAG check and the environments are in the [development guide](../../docs/development.md#run-the-checks).
+Inspect a TCR DAG with both config files before launching a new project.
