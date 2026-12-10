@@ -2,8 +2,9 @@
 Validation): the shared R reader common/scripts/read_h5mu.R on an object from the real writer, against mudata's
 reader, with the comparison of common/.tests/anndata_r.py. Per modality: identities and order, every obs and var
 value with its type and missing values, X and the layers with their storage, fractional values included, and the
-isomiR loci table in the isomir modality's uns and the hairpin table in the mirna modality's. The file-level obs and
-uns are outside a modality and not compared.
+isomiR loci table in the isomir modality's uns and the hairpin and genome loci tables in the mirna modality's, and every
+other entry of a modality's uns (the spike-in modality's counted_by). The file-level uns, read with anndataR's root read
+(as de_object.R reads it), record by record, nested ones included. The file-level obs is not compared.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
 import json
@@ -28,8 +29,8 @@ from test_smallrna_representations import EDGE, recipe, recipe_matches  # noqa: 
 
 
 @pytest.fixture(scope='module')
-def read(tmp_path_factory):
-    """The object as mudata reads it and as the R reader reads it."""
+def dumped(tmp_path_factory):
+    """The object as mudata reads it and what R reads from it: its modalities and its file-level records."""
     base = tmp_path_factory.mktemp('route')
     files = write_lengths(inputs(base, features=FEATURES + MISC))  # with the reads by length (#666)
     add_written_columns(files['sample_info'])
@@ -40,6 +41,13 @@ def read(tmp_path_factory):
     mdata.mod['isomir'].uns['loci'] = loci_of(mdata)
     mdata.write(base / 'unitas.h5mu')
     return mudata.read_h5mu(base / 'unitas.h5mu'), anndata_r.read_in_r(base / 'unitas.h5mu', base / 'r.json')
+
+
+@pytest.fixture(scope='module')
+def read(dumped):
+    """The object as mudata reads it and each modality as the R reader reads it."""
+    mdata, r = dumped
+    return mdata, r['mod']
 
 
 def test_r_reads_each_modality_in_order_with_its_identities(read):
@@ -72,6 +80,20 @@ def test_r_reads_x_and_the_layers(read):
     for name in mdata.mod:
         x = anndata_r.dense(mdata.mod[name].X)
         assert not np.all(x == np.round(x)), name
+    # a modality's uns record: who counted the spike-ins
+    assert mdata.mod['spikein'].uns['counted_by'] == r['spikein']['uns_records']['counted_by']['values'][0] == 'route'
+
+
+def test_r_reads_the_file_level_uns(dumped):
+    """The file-level records as anndataR's root read gives them, compared with mudata's record by record."""
+    mdata, r = dumped
+    anndata_r.assert_same_uns(mdata.uns, r, 'uns')
+    # the comparison covers every record the writer adds, nested ones, integers and an escaped column name
+    assert sorted(mdata.uns) == sorted(['contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window',
+                                        'obs_column_names'])
+    assert r['uns_records']['placement_window']['items']['max_offset']['class'] == 'integer'
+    assert r['uns_records']['obs_column_names']['items']['Ratio 260%2F280']['values'] == ['Ratio 260/280']
+    assert r['uns_records']['contract']['items']['version']['values'] == [mdata.uns['contract']['version']]
 
 
 # the R code of the representations doc (#704), then its results as JSON, with an 'edge' mature at EDGE's anchors

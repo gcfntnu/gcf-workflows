@@ -1,8 +1,10 @@
 """R reads an AnnData or MuData object as Python does (#604; docs/analysis-architecture.md, Validation): what
 dump_anndata.R reports from R, compared with the Python reader's object. Identities and order, every obs and var
-column with its type and missing values, X and the layers with their storage and values. Used by
+column with its type and missing values, X and the layers with their storage and values, the tables and records in uns
+(and an .h5mu's file-level records). Used by
 smallrna/.tests/test_smallrna_mudata_r.py and singlecell/.tests/test_anndata_r.py, which run with ANNDATA_RSCRIPT, an
 Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config, as CI runs them)."""
+from collections.abc import Mapping
 import json
 import os
 from pathlib import Path
@@ -20,6 +22,9 @@ RSCRIPT = os.environ.get('ANNDATA_RSCRIPT')  # the test modules skip without it,
 
 # R's classes for the values of a pandas column: text (str, categorical) is character or factor, numbers are numbers
 R_CLASSES = {'text': {'character', 'factor'}, 'number': {'integer', 'numeric'}, 'logical': {'logical'}}
+# R's class for a value in a record of uns, which anndataR reads with its type: R has no scalars, so a scalar is a vector
+# of length one there, the one difference the record comparison accepts
+R_RECORD_CLASSES = {str: 'character', int: 'integer', float: 'numeric', bool: 'logical'}
 
 
 def read_in_r(path, output):
@@ -70,9 +75,41 @@ def assert_same_matrix(got, matrix, where):
     np.testing.assert_allclose(np.array(got['values'], dtype=float), dense(matrix), rtol=1e-12, atol=0, err_msg=str(where))
 
 
+def assert_same_record(value, got, where):
+    """A record of uns as R reads it: a mapping as a plain list, its names in order and each item the same; a value with
+    its type's R class (R_RECORD_CLASSES), as a vector of length one, equal to it: text exactly, a number to double
+    precision with no absolute tolerance (jsonlite writes 15 significant digits, so 0.1 + 0.2 arrives as 0.3). Any other
+    value has no comparison yet and fails."""
+    if isinstance(value, Mapping):
+        assert got['class'] == 'list', (where, got['class'])
+        items = got['items'] or {}  # jsonlite writes an empty list as []
+        assert list(items) == list(value), (where, list(items))
+        for name in value:
+            assert_same_record(value[name], items[name], (where, name))
+        return
+    value = value.item() if isinstance(value, np.generic) else value
+    assert type(value) in R_RECORD_CLASSES, (where, 'no R comparison for a {}'.format(type(value).__name__))
+    assert got['class'] == R_RECORD_CLASSES[type(value)] and len(got['values']) == 1, (where, got['class'], got['values'])
+    assert got['values'][0] == (pytest.approx(value, rel=1e-12, abs=0) if type(value) is float else value), (where, got['values'])
+
+
+def assert_same_uns(uns, got, where, tables=()):
+    """uns as R reads it (`got`'s uns_tables and uns_records): the same tables on both sides, the named ones, each with
+    its columns (assert_same_columns), and every other entry, on both sides the same, as a record (assert_same_record)."""
+    python_tables = [name for name, value in uns.items() if isinstance(value, pd.DataFrame)]
+    r_tables = list(got.get('uns_tables') or {})  # jsonlite writes an empty list as []
+    assert sorted(python_tables) == sorted(r_tables) == sorted(tables), (where, 'uns tables', python_tables, r_tables)
+    for name in tables:
+        assert_same_columns(uns[name], got['uns_tables'][name], (where, 'uns', name))
+    records = {name: value for name, value in uns.items() if name not in python_tables}
+    assert list(got.get('uns_records') or {}) == list(records), (where, 'uns records', list(got.get('uns_records') or {}))
+    for name, value in records.items():
+        assert_same_record(value, got['uns_records'][name], (where, 'uns', name))
+
+
 def assert_conforms(adata, got, where, uns_tables=()):
-    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's; also the named tables of its
-    uns, which R must read with their columns."""
+    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's; also its uns (assert_same_uns),
+    whose tables must be `uns_tables`."""
     assert_same_identities(adata, got, where)
     assert_same_columns(adata.obs, got['obs'], (where, 'obs'))
     assert_same_columns(adata.var, got['var'], (where, 'var'))
@@ -81,6 +118,4 @@ def assert_conforms(adata, got, where, uns_tables=()):
     assert sorted(got['layers'] or {}) == sorted(layers), where
     for layer in layers:
         assert_same_matrix(got['layers'][layer], adata.layers[layer], (where, layer))
-    for name in uns_tables:
-        assert name in (got.get('uns_tables') or {}), (where, 'uns', name)
-        assert_same_columns(adata.uns[name], got['uns_tables'][name], (where, 'uns', name))
+    assert_same_uns(adata.uns, got, where, uns_tables)

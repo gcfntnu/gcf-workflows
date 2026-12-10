@@ -476,6 +476,30 @@ def test_an_object_the_validator_would_reject_stops(tmp_path, change, message):
     assert code == 1 and f'{data}/unitas.h5mu: {message}' in err, err
 
 
+def drop_uns(name):
+    return lambda mdata: mdata.uns.pop(name)
+
+
+def nest_uns(name):
+    def change(mdata):
+        mdata.uns[name] = {'name': mdata.uns[name]}
+    return change
+
+
+@needs_r
+@pytest.mark.parametrize('change, message', [
+    (drop_uns('route'), "no uns['route']"),
+    (drop_uns('mirna_default_layer'), "no uns['mirna_default_layer']"),
+    (nest_uns('route'), "uns['route'] must be one text value"),
+], ids=['no route', 'no default layer', 'nested route'])
+def test_an_object_without_the_records_the_fit_names_stops(tmp_path, change, message):
+    """The route and the rule in X, which the record names, come from the object's uns (smallrna_mudata.build)."""
+    data = write_data(tmp_path / 'd', paired())
+    rewrite(data, change)
+    code, err = engine(data, write=False, ref_level='control')
+    assert code == 1 and f'{data}/unitas.h5mu: {message}' in err, err
+
+
 @needs_r
 def test_the_object_holds_the_counted_samples_only(tmp_path):
     """A sample the route did not count has no obs row (the MuData contract), so a level without counted samples is no
