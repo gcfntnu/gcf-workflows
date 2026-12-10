@@ -29,8 +29,9 @@ the outcome and PR targets before implementation.
 2. Create a short-lived `delivery/<outcome>` branch from current `bfq-dev`. Base
    each component branch on it and target it with the component PR. Keep reviews small,
    bring in upstream changes regularly, and exercise the first complete path early.
-3. Open one PR from the delivery branch to `bfq-dev`. Bring the candidate up to
-   date with upstream, review the combined diff, and run the applicable checks.
+3. Open one PR in this repository from the delivery branch to `bfq-dev` and
+   link any companion PRs in their own repositories. Bring the candidate up to date
+   with upstream, review the combined diff, and run the applicable checks.
    Record the revisions tested, any companion merge order, and acceptance results.
    A known regression in a supported path blocks upstream merge. Production
    promotion is a later decision.
