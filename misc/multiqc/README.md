@@ -29,8 +29,9 @@ They do not run scientific analysis or download containers. They run in the defa
 the command and environment are in the [development guide](../../docs/development.md#run-the-checks).
 
 A server run of an affected project's `multiqc_config` and `multiqc_report` targets in the normal container
-environment would establish that `.multiqc_config.yaml` and the report show the full checked-out branch and the
-commit returned by `git -C <workflow-checkout> rev-parse HEAD`; the synthetic checks do not.
+environment would establish that both `.multiqc_config.yaml` and the rendered report show the full checked-out branch
+and the commit returned by `git -C <workflow-checkout> rev-parse HEAD`, and, for a detached checkout, use that commit
+in the tree URL. Completed targets alone do not show this, and neither do the synthetic checks.
 A resumed BFQ workdir reports from its own `src/gcf-workflows` copy, not the installed checkout
 ([README](../../README.md#how-a-workflow-runs-under-bfq)).
 

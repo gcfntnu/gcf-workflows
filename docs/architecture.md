@@ -100,7 +100,8 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 
 ### Shared Kraken2 screening
 
-`common/kraken2.smk` screens every sample of the workflows that load the shared FASTQ rules.
+`common/kraken2.smk` screens every sample when the requested target depends on its outputs: the deliveries of rnaseq, singlecell, wgs and default
+(`krona_all_samples_kraken.html`, per-sample `.kraken.kreport` and `.kraken.out`). metagenome loads the rules but delivers its own Kraken2 and Bracken classification instead.
 It samples 40% of the filtered reads (R1; R2 for 10x kits) with seed 1234 and keeps at most one million.
 It reads the entire input, including after the cap, so a damaged gzip trailer or sampling failure fails the job.
 Only a successful subsample is published.
@@ -122,7 +123,10 @@ Validation reads the compressed input through EOF before classification, adding 
 The helper (`common/scripts/k2_screen.sh`) uses Bash, gzip and awk from the Kraken2 image.
 
 A resumed BFQ workdir runs its own workflow copy ([README](../README.md#how-a-workflow-runs-under-bfq)).
-A change to these rules in that copy can rerun completed screening jobs under Snakemake's rerun triggers, so inspect the dry run before resuming.
+To bring a change to these rules into a retained analysis, apply it to the workflow copy in that analysis's workdir, inspect the Snakemake dry run,
+and use BFQ's analysis resume mode. A changed rule can rerun completed screening jobs under Snakemake's rerun triggers, so inspect the planned work before continuing.
+An ordinary analysis rerun rebuilds the workdir from the installed checkout instead of reusing it
+(gcf-bfq [analysis resume](https://github.com/gcfntnu/gcf-bfq/blob/bfq-dev/docs/analysis-resume.md)).
 
 `.tests/test_kraken_screen.py` checks empty, nonempty and corrupt inputs, the classifier's arguments, failure propagation and the rule wiring, with the classifier mocked;
 `.tests/test_kraken_subsample.py` stands in for seqkit. Neither runs Kraken2, seqkit or Krona, or renders the report.

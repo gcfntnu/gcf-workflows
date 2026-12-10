@@ -58,7 +58,7 @@ The configured provider and assembly still determine the supported lengths and o
 
 ## Tests
 
-The synthetic dry-run fixture `metagenome/.tests` (Nextera XT, paired-end, two samples) and the database-path regression tests beside it (`test_*.py`, no downloads) run in CI; commands are in the [development guide](../docs/development.md#run-the-checks).
+The synthetic dry-run fixture `metagenome/.tests` (Nextera XT, paired-end, two samples) and the regression tests beside it run in CI, without downloads: Langmead release paths, release-scoped RAM copies and manifest checksums (acquisition run on a local synthetic archive), Bracken distribution selection by read length, and the entry point's project-database arguments; commands are in the [development guide](../docs/development.md#run-the-checks).
 
 ## More documentation
 
