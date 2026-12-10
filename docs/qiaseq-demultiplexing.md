@@ -53,9 +53,9 @@ python -m pytest -q common/.tests/test_qiaseq_demultiplex.py
 
 Use an isolated environment with the versions in
 `.github/workflows/test-qiaseq.yaml` and pigz on `PATH`. The Python 3.11 tests
-use Cutadapt 4.9; operational integration must also exercise the workflow-owned
-Cutadapt 3.3 image. Keep the normal microbiome/metagenome `multiqc_report`
-dry-runs and the all-workflow server integration gate. Inspect actual QIAseq
-logs, region annotations and paired FASTQs, MultiQC reports, delivery archives,
-checksums, snapshots and notifications. Synthetic tests do not establish
+use Cutadapt 4.9; they do not exercise the workflow's Cutadapt 3.3 image.
+The microbiome and metagenome `multiqc_report` dry runs also cover these rules.
+A server run would establish server and container compatibility, with actual
+QIAseq logs, region annotations and paired FASTQs, MultiQC reports, delivery
+archives, checksums, snapshots and notifications to inspect. Synthetic tests do not establish
 scientific accuracy or server/container compatibility.

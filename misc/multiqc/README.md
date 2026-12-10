@@ -22,22 +22,17 @@ by `multiqc_config`. The workflow checkout's Git metadata must be readable. Link
 need access to their shared Git directory inside the container. Missing Git, invalid repositories,
 and checkouts without a commit fail explicitly rather than producing unknown or incorrect provenance.
 
-Run the focused checks from the repository root with Git, Snakemake 9.7.1, pandas, PyYAML, matplotlib and peppy installed:
-
-```bash
-python -m unittest discover -s misc/multiqc/.tests -p 'test_*.py' -v
-```
-
-These checks create temporary Git repositories and execute the CLI with both PEP and plain-config
+The focused checks create temporary Git repositories and execute the CLI with both PEP and plain-config
 inputs. Synthetic Snakemake dry-runs exercise the shared report command, all seven module selections,
 report/configuration paths, search directories and explicit project overrides.
-They do not run scientific analysis or download containers. They also run in the default CI job.
+They do not run scientific analysis or download containers. They run in the default CI job;
+the command and environment are in the [development guide](../../docs/development.md#run-the-checks).
 
-Before merging, execute the affected project's `multiqc_config` and `multiqc_report` targets in the
-normal server/container environment. Check that `.multiqc_config.yaml` and the report show the full
-checked-out branch and the commit returned by `git -C <workflow-checkout> rev-parse HEAD`.
-For a retained BFQ recovery workdir, apply the reviewed fix to the workflow copy actually used by
-that project; updating only `/opt/gcf-workflows` does not update a retained `src/gcf-workflows` copy.
+A server run of an affected project's `multiqc_config` and `multiqc_report` targets in the normal container
+environment would establish that `.multiqc_config.yaml` and the report show the full checked-out branch and the
+commit returned by `git -C <workflow-checkout> rev-parse HEAD`; the synthetic checks do not.
+A resumed BFQ workdir reports from its own `src/gcf-workflows` copy, not the installed checkout
+([README](../../README.md#how-a-workflow-runs-under-bfq)).
 
 ## Upstream MultiQC with the GCF extension
 

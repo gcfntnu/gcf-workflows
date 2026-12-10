@@ -41,7 +41,10 @@ logs/<sample>/<sample>.fastp.html, .fastp.json, _R1_fastqc.html, _R1_fastqc.zip,
 logs/<sample>/<sample>.kraken.kreport, .kraken.out
 ```
 
-The QC delivery contract (one sample-specific job, copied reports, validation of Qualimap and Picard outputs) is described in [.tests/README.md](.tests/README.md).
+BFQ delivers each sample's Qualimap directory and three Picard metrics files in one sample-specific job (`bfq_level2_bam_qc`).
+It stops unless Qualimap's `genome_results.txt` and `qualimapReport.html` and the three metrics files are nonempty.
+The reports are copied to their delivery paths, so Snakemake can timestamp the delivered directory without changing its source.
+BAM and BAI are delivered by a separate rule.
 
 ## Key configuration
 
@@ -55,9 +58,7 @@ The QC delivery contract (one sample-specific job, copied reports, validation of
 
 ## Tests
 
-- `wgs/.tests`: synthetic dry-run fixture (paired-end, custom reference, two samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-wgs.yaml`).
-- `wgs/.tests/test_bfq_qc.py`: QC delivery regression tests that run the real delivery rule on tiny fixture files with Snakemake 9.7.1. They are not run by CI; see [.tests/README.md](.tests/README.md).
-- Commands and environments: [development guide](../docs/development.md#run-the-checks).
+CI dry-runs the synthetic fixture `wgs/.tests` (paired-end, custom reference, two samples); the QC delivery regression tests `wgs/.tests/test_bfq_qc.py` run locally, not in CI ([what they cover](.tests/README.md)). Commands are in the [development guide](../docs/development.md#run-the-checks).
 
 ## More documentation
 
