@@ -241,7 +241,10 @@ rule biocore_assign:
     params:
         script = src_gcf('scripts/biocore_assign.py'),
         classes_id = BIOCORE_CLASSES_ID,
-        mt = BIOCORE_MT_SEQUENCE
+        mt = BIOCORE_MT_SEQUENCE,
+        # the loci table's format: a new value reruns the rule (and the route after it) when its columns change, as
+        # Snakemake does not rerun a step whose script alone changed; 2 added the arms column (#700 review)
+        loci_format = 2
     resources:
         mem_mb = 2000
     benchmark:

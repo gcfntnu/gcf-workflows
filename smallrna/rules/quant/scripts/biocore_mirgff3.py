@@ -43,7 +43,7 @@ there, a hairpin missing from --hairpins or with another accession there, a matu
 accession the feature table lacks, a sample whose mirGFF3 reads differ from its miRNA reads in the assignment, a
 mirGFF3 read and mature without a locus in --loci, a loci table without its arms column, and --mirbase-gff rows that
 mirna_loci.py stops on (no ID or Alias, another genome assembly, a mature row that two loci of its hairpin would take or
-several rows of a mature in one locus that its rules do not settle).
+several rows of a mature in one locus that its rules do not settle), and an arm at two overlapping loci of its hairpin.
 
 Usage: biocore_mirgff3.py --assigned S1/assigned.tsv.gz ... --samples S1 ... --features features.tsv --mirbase-gff mirbase.gff3
                           --assembly GRCh38
@@ -193,7 +193,9 @@ def arm_loci(path, assembly, arms, matures, sequences):
     the locus's ID or the bare accession (the rat placement names every locus so), inside the locus, where the hairpin's
     sequence (`sequences`) is the mature's (`matures`, records()); several rows in one locus settled by the mature's
     common place; a row that two loci would take, or rows its rules do not settle, stop. A locus without such a row of
-    the arm gives none."""
+    the arm gives none. An arm at two overlapping loci of its hairpin stops too: the loci table names the arm that
+    remained at an alignment, not which of its places, so the other locus could hold the read and veto its clip (no
+    miRBase 23.1 reference has the case; #700 review)."""
     loci, annotated = mirna_loci.read_gff(path, assembly)
     seqids = {locus['seqid'] for places in loci.values() for locus in places}
     out = {}
@@ -204,6 +206,11 @@ def arm_loci(path, assembly, arms, matures, sequences):
         out[arm] = [(locus['seqid'], start, end, locus['strand'], locus['start'], locus['end'])
                     for locus, spans in mirna_loci.resolved_spans(annotated, feature, arm.split('@', 1)[1], loci, sequences[hairpin], seqids)
                     for start, end in spans]
+        for i, a in enumerate(out[arm]):
+            for b in out[arm][i + 1:]:
+                if (a[0], a[3]) == (b[0], b[3]) and a[4] <= b[5] and b[4] <= a[5]:
+                    fail('arm {}: at two overlapping loci of its hairpin, {}:{}-{} and {}-{} ({}); which one an alignment is on '
+                         'cannot be told from the loci table'.format(arm, a[0], a[4], a[5], b[4], b[5], a[3]))
     return out
 
 

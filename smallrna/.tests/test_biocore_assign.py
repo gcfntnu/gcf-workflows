@@ -685,6 +685,14 @@ def test_tables_write_the_classes_in_the_writers_format_v1_and_the_loci_once_per
     assert ('S2', 'no annotation', 'no feature', '1.0') in totals and ('S2', 'miRNA', '', '0.0') in totals
     # each sequence's loci once, from the first sample that has it
     assert read_tsv_gz(out['loci.tsv.gz']) == [tuple(biocore_tables.LOCI_COLUMNS)] + loci['a']
+    # a sample's table from before the arms column (#700 review), as copied by hand: stops, naming the cause
+    with gzip.open(tmp_path / 'b.loci.tsv.gz', 'wt') as fh:
+        fh.write('\t'.join(biocore_tables.LOCI_COLUMNS[:-1]) + '\n')
+    result = run('biocore_tables.py', *v1_outputs(tmp_path), '--assigned', tmp_path / 'a.tsv.gz', tmp_path / 'b.tsv.gz',
+                 '--samples', 'S1', 'S2', '--features', tmp_path / 'features.tsv', '--classes', rna_classes.TSV,
+                 '--mir-counts', out['mir.tsv'], '--isomir-counts', out['iso.tsv'], '--class-counts', out['classes.tsv'],
+                 '--loci', tmp_path / 'a.loci.tsv.gz', tmp_path / 'b.loci.tsv.gz', '--loci-table', out['loci.tsv.gz'])
+    assert result.returncode != 0 and 'a table from before its arms column (#700): rerun biocore_assign' in result.stderr
 
 
 MISC_FEATURES = [('ENSG00000286171', '', 'lncRNA'), ('ENSG00000900011', 'RN7SK', 'misc_RNA'), ('GSRP', 'RN7SL1', 'misc_RNA'),
@@ -862,6 +870,12 @@ def test_arm_loci_link_each_arm_to_its_hairpin_loci_by_mirna_loci_rules(tmp_path
     ([('5', 'miRNA_primary_transcript', 100, 159, 'ID=MI5_1;Alias=MI5;Name=h5'),
       ('5', 'miRNA_primary_transcript', 104, 163, 'ID=MI5_2;Alias=MI5;Name=h5'),
       ('5', 'miRNA', 110, 134, 'ID=MIMAT5;Alias=MIMAT5;Name=m5;Derives_from=MI5')], {'MIMAT5@MI5': ('MIMAT5', 'h5')}, 'XX1', 'lies in two loci'),
+    # Codex's case: one arm at two overlapping loci of its hairpin, each row naming its own locus
+    ([('5', 'miRNA_primary_transcript', 90, 149, 'ID=MI4;Alias=MI4;Name=h4'),
+      ('5', 'miRNA_primary_transcript', 104, 163, 'ID=MI4_2;Alias=MI4;Name=h4'),
+      ('5', 'miRNA', 96, 120, 'ID=MIMAT4;Alias=MIMAT4;Name=m4;Derives_from=MI4'),
+      ('5', 'miRNA', 110, 134, 'ID=MIMAT4_1;Alias=MIMAT4;Name=m4;Derives_from=MI4_2')], {'MIMAT4@MI4': ('MIMAT4', 'h4')}, 'XX1',
+     'arm MIMAT4@MI4: at two overlapping loci of its hairpin, 5:90-149 and 104-163 (+)'),
     ([], {'MIMAT9@MI1': ('MIMAT9', 'h1')}, 'XX1', 'arm MIMAT9@MI1: its mature MIMAT9 or hairpin h1 is not in the miRBase sequences'),
     ([], {}, 'XX2', "genome-build-id 'XX1', not the genome assembly 'XX2'"),
 ])

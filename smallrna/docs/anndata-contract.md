@@ -284,9 +284,10 @@ its bases on the hairpin and a soft-clipped `Cigar` (`12M10S`: its last 10 bases
 #700). biocore 2.0 clips a read whose genome locus runs past the end of a hairpin of an arm it was assigned by there,
 at the hairpin's annotated locus in the miRBase GFF3 the route's arms come from (linked to the arm as `uns['mirna_loci']`
 links a mature to its loci), unless it lies within such a hairpin at another of its loci; the clipped bases come from
-the alignment, so they may mismatch the hairpin. Its other reads without placement, and those at a hairpin locus whose
-annotated length differs from the hairpin's sequence, keep the best ungapped position, an estimate. UNITAS reads lie
-within their hairpins. A read longer than every hairpin of its miRNA spans a whole one, clipped on both sides as it
+the alignment, so they may mismatch the hairpin. Its other reads without placement keep the best ungapped position, an
+estimate. A hairpin locus whose annotated length differs from the hairpin's sequence takes no part either, but only in
+the intermediate mirGFF3: the object needs every hairpin locus of `uns['mirna_loci']` to have its sequence's length, so
+it is not built from such a reference. UNITAS reads lie within their hairpins. A read longer than every hairpin of its miRNA spans a whole one, clipped on both sides as it
 fits best (`2S90M2S`), unless biocore finds from its genome locus that it covers only part of a hairpin.
 This file names reads by the route's features and hairpins, gives each line the read's share (`weight`) and writes no
 `UID`, so mirtop's database-dependent commands find none of its lines. For mirtop and isomiRs, a copy is made from it

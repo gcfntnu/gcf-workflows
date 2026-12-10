@@ -140,8 +140,10 @@ def write_loci(paths, output):
         out.write('\t'.join(LOCI_COLUMNS) + '\n')
         for path in paths:
             with gzip.open(path, 'rt', newline='') as fh:
-                if fh.readline().rstrip('\n').split('\t') != LOCI_COLUMNS:
-                    fail('{}: header must be {}'.format(path, ', '.join(LOCI_COLUMNS)))
+                header = fh.readline().rstrip('\n').split('\t')
+                if header != LOCI_COLUMNS:
+                    fail('{}: header must be {}{}'.format(path, ', '.join(LOCI_COLUMNS),
+                         '; a table from before its arms column (#700): rerun biocore_assign' if header == LOCI_COLUMNS[:-1] else ''))
                 new = None
                 for line in fh:
                     sequence = line.split('\t', 1)[0]
