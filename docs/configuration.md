@@ -268,7 +268,8 @@ configmaker applies it to each project on that sheet when it initializes the pro
 
 - **Merge.** The mapping merges recursively over the kit defaults: mappings merge, a list replaces the previous list, and a supplied setting wins over the kit default.
 - **Paths.** Settings go at the paths the author chooses, for example `quant.method`, `db.reference_db` or a new `assembly.transcriptome` parameter.
-  Intake accepts a new parameter before any rule reads it; for it to take effect, add a rule that reads it and, where appropriate, a workflow default.
+  The shared gcf-tools validator (`configmaker.project_config`) accepts a new parameter before any rule reads it; the sample-sheet cleaner, when it exports the sheet, and configmaker both run it, so adding a parameter needs no cleaner release.
+  For the parameter to take effect, add a rule that reads it and, where appropriate, a workflow default.
 - **Protected paths.** [project-config-policy.json](../project-config-policy.json) lists the workflow-owned protected leaves and whole branches, with the reason for each.
   A mapping cannot set `docker.fastqc`, change `interim_dir`, or replace a mapping that contains a protected path.
   configmaker packages an exact copy of the reviewed policy for offline intake and adds its own protections for generated metadata, so a change to this file needs a coordinated gcf-tools policy refresh.

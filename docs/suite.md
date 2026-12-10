@@ -10,6 +10,7 @@ This page describes how gcf-workflows relates to the other public GCF repositori
 The [README](../README.md) gives the overview and the BFQ runtime sequence.
 
 Each [interface row](#interfaces-provided-by-gcf-workflows) names its compatibility check; recheck that row when the interface changes.
+The page was last checked as a whole on 2026-11-03, against gcf-workflows `bfq-dev` `6175d6e`, gcf-bfq `bfq-dev` `d171c72`, gcf-tools `bfq-dev` `26888cc`, gcf-docker `master` `5c25322` and gcf-multiqc `main` `8953491`; rows changed since are covered by the checks they name.
 
 ```mermaid
 flowchart TB
