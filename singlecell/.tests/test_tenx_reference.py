@@ -1,6 +1,7 @@
 """Reference archive packaging checks use tiny text files, with no workflow or network."""
 import gzip
 import importlib.util
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -17,7 +18,9 @@ spec.loader.exec_module(module)
 def test_reference_annotation_cli_preserves_plain_and_compressed_bytes(tmp_path, compressed):
     genes = tmp_path / 'genes'
     genes.mkdir()
-    expected = b'# reference annotation\nchr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "example";\n'
+    expected = (b'# mixed reference annotation\n'
+                b'GRCh38_chr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "GRCh38_example";\n'
+                b'GRCm39_chr1\tsynthetic\tgene\t1\t9\t.\t+\t.\tgene_id "GRCm39_example";\n')
     source = genes / ('genes.gtf.gz' if compressed else 'genes.gtf')
     source.write_bytes(gzip.compress(expected) if compressed else expected)
     destination = tmp_path / 'anno/genes.gtf'
@@ -50,3 +53,24 @@ def test_corrupt_gzip_preserves_existing_annotation(tmp_path):
         module.copy_gtf(genes, destination)
     assert destination.read_bytes() == b'previous annotation'
     assert {path.name for path in tmp_path.iterdir()} == {'genes', 'retained.gtf'}
+
+
+@pytest.mark.parametrize('has_buildref', [True, False])
+@pytest.mark.parametrize('subcommand,legacy,arguments', [
+    ('gex', 'mkref', ['--fasta', 'panel one/ref.fa', '--genes', 'panel one/anno.gtf', '--genome', 'test']),
+    ('gtf', 'mkgtf', ['input.gtf', 'filtered.gtf', '--attribute=gene_biotype:protein_coding']),
+])
+def test_reference_command_for_the_selected_image(tmp_path, has_buildref, subcommand, legacy, arguments):
+    executable = tmp_path / 'cellranger'
+    executable.write_text(
+        '#!/bin/sh\n'
+        'if [ "$1 $2" = "buildref --help" ]; then exit "$PROBE_STATUS"; fi\n'
+        'printf "%s\\n" "$@" > invocation\nexit 42\n'
+    )
+    executable.chmod(0o755)
+    env = dict(os.environ, PATH=f'{tmp_path}:{os.environ["PATH"]}', PROBE_STATUS='0' if has_buildref else '2')
+    script = Path(__file__).resolve().parents[1] / 'rules/quant/scripts/cellranger_buildref.sh'
+    result = subprocess.run(['bash', str(script), subcommand, *arguments], cwd=tmp_path, env=env)
+    assert result.returncode == 42
+    expected = ['buildref', subcommand] if has_buildref else [legacy]
+    assert (tmp_path / 'invocation').read_text().splitlines() == expected + arguments

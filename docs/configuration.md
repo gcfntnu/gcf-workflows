@@ -220,6 +220,7 @@ Any other key in an entry is merged into the configuration like these.
 ### `docker.config`
 
 A single `docker:` mapping from image key to image reference (tag or digest).
+When adding or updating a `gcfntnu` image, select its published version tag, for example `gcfntnu/cellranger:11.0.0`.
 
 | Reader | How |
 | --- | --- |
@@ -235,7 +236,7 @@ The profile contract is in [tenx-demultiplexing.md](tenx-demultiplexing.md); `si
 
 ### Workflow configuration files
 
-`<workflow>/<workflow>.config` holds the defaults specific to one workflow. It exists for `default`, `metagenome`, `microbiome`, `rnaseq`, `singlecell` and `smallrna`. `default.config` and `metagenome.config` are empty, and `wgs` has none; those workflows take their defaults from `main.config` and the kit entries.
+`<workflow>/<workflow>.config` holds the defaults specific to one workflow. It exists for `default`, `metagenome`, `microbiome`, `rnaseq`, `singlecell`, `smallrna` and `wgs`. `default.config`, `metagenome.config` and `wgs.config` are empty; those workflows take their defaults from `main.config` and the kit entries.
 They are merged last (step 11) and only fill keys still missing.
 singlecell additionally uses `singlecell/rules/quant/multiplex.config` for sample demultiplexing.
 

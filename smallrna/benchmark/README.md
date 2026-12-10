@@ -508,9 +508,9 @@ analysis.
    unevenly from the count tables, binomially as `depth` does, and tests the sets again with de.R:
 
    ```bash
-   python smallrna/benchmark/benchmark.py imbalance --project <project> [--output <dir>] [--ratios 1.5,4] [--arms workflow,fixed,tmm] [--seed 1]
+   python smallrna/benchmark/benchmark.py imbalance --project <project> [--output <dir>] [--ratios 1.5,4] [--arms workflow,fixed,tmmwsp] [--seed 1]
    snakemake -s <repo>/smallrna/benchmark/de.smk -d <output> --config de=de --use-apptainer --cores 16
-   python smallrna/benchmark/benchmark.py imbalance --project <project> [--output <dir>] [--ratios 1.5,4] [--arms workflow,fixed,tmm] [--seed 1] --de
+   python smallrna/benchmark/benchmark.py imbalance --project <project> [--output <dir>] [--ratios 1.5,4] [--arms workflow,fixed,tmmwsp] [--seed 1] --de
    ```
 
    - **Designs** per set (the contrast, each level of `within`, the #449 null splits), at each ratio r:
@@ -524,7 +524,7 @@ analysis.
      - `tmm`: edgeR's TMM factors on the workflow's.
      - `rle` and `tmmwsp` (#527): edgeR's RLE (median of ratios) and TMMwsp factors on the workflow's.
 
-     `--arms` picks them (default `workflow,fixed,tmm`; every arm multiplies the fits). `--ratios none` runs the `none`
+     `--arms` picks them (default `workflow,fixed,tmmwsp`; every arm multiplies the fits). `--ratios none` runs the `none`
      design alone, so `--ratios none --arms workflow,fixed,tmm,rle,tmmwsp` gives each arm's false calls on the real
      null comparisons, unthinned (#527). Inputs go to `de/<design>_<arm>/<set>/`. `none` in the `workflow` arm equals the evaluation's inputs.
    - **Scores** (`imbalance.tsv`, `imbalance.md`), per design, arm, route and test; `imbalance.json` binds `imbalance.tsv`
@@ -762,7 +762,7 @@ variant is recorded as `variant` in `benchmark/dataset.yaml` and named in the re
 (`structural_RNA,miRNA,hairpin,exon,TE,intron,piRNA_cluster`), biocore_miraligner's `ties` `best` (#524). miRge3's `--crThreshold` is no variant: the scored
 table is rebuilt from miRge3's alignments (exact and isomiR reads of miRNAs with 2 exact reads in the project), which
 the threshold does not reach; mirflowz's multimapper handling is not configurable. `evaluate` scores a variant only when
-its route's settings record (`settings.tsv` in the route's folder) has the setting at the variant's value. Every declaration lists the
+its route's settings record (`settings.tsv` in the route's folder) has the setting at the variant's value. Every declaration but `synthetic_hsa_genome_usage` (the two official routes) lists the
 nine routes (#448; biocore 2.0 since [#643](https://github.com/gcfntnu/gcf-workflows/issues/643)); the ones left out at `prepare` are `not run` in the evaluation. Run `quant_all` with
 `--notemp`: the oracle count reads the workflow's filtered reads, those of the project's filter route (`filter/cutadapt/`
 with the kit default; the spike-in prefilter's when the project's `filter.spikein.ref` lists sets removed by Bowtie,
@@ -828,6 +828,9 @@ whole numbers; a lane is checked against the first 1,000 read names when they ca
 | `gse317995_nextflex_v4` | human plasma, NEXTflex v4 (GEO GSE317995): all 30 samples, 10 in each of three groups (#448); `prepare --per-group 2` takes the two lowest-numbered of each, the quick run | 4 per sample: the 4 lanes of one NextSeq 500 run |
 | `gse77989_hct116_knockouts` | HCT116 cells, TruSeq Small RNA (GEO GSE77989, Kim et al. 2016): parental cells (3), DROSHA (2), XPO5 (2) and DICER (2) knockouts, in two sets of libraries | 1 per sample (MiSeq) |
 | `gse271895_nextflex_v4_lps` | human fibroblasts, NEXTflex v4 (GEO GSE271895, McLaurin et al. 2025): a scenario of `gse271895_nextflex_v4` grouped by drug, LPS (11) against DMSO (12) with the siRNA arm as a covariate and per arm (`within: sirna`), and null splits; the 55,677-read library is left out (#414) | 1 per sample (NextSeq 2000) |
+| `gse271895_nextflex_v4` | human fibroblasts, NEXTflex v4 (GEO GSE271895): control, two coilin and the WRAP53 siRNAs, each with DMSO or LPS, in triplicate (24); the base of `gse271895_nextflex_v4_lps`; `prepare --per-group 1` takes one library per group | 1 per sample (NextSeq 2000) |
+| `gse168416_nextflex_v3` | human colorectal cancer cell line DiFi, NEXTflex v3 (GEO GSE168416, Zhang et al. 2021): cells and three extracellular fractions (sEV-P, exomeres, supermeres), 3 each; `prepare --per-group 1` takes one library per fraction | 1 per sample (NovaSeq 6000) |
+| `gse196633_truseq` | human lung adenocarcinoma and adjacent normal tissue of 10 patients, paired, TruSeq Small RNA (GEO GSE196633): tumour against normal with the patient as a covariate, and null splits; `prepare --per-group 3` takes the first three patients | 1 per sample (HiSeq 2500) |
 
 A biological dataset with knockout cells declares `knockout:` (#452): the `control` group, the knockout whose
 surviving miRNAs are listed (`survival`), and optionally `within`, a field of the samples that pairs each knockout sample
@@ -866,9 +869,9 @@ Both the flag and `read_in_other_class` are lower bounds: they cover five classe
 `read_in_other_class` takes exact matches only, so a read with a non-templated end or a sequencing error does not match.
 
 With knockouts, `knockout.tsv` names each tested miRNA's other class, and `knockout_surviving_flagged` counts the
-surviving miRNAs that are flagged. Both human biological declarations have `other_rna`.
+surviving miRNAs that are flagged. Two of the human biological declarations have `other_rna`: `gse317995_nextflex_v4` and `gse77989_hct116_knockouts`.
 
-GSE317995 is the only public NEXTflex v4 dataset found. Its lanes are one library each, so they replicate sequencing
+GSE317995 and GSE271895 are the NEXTflex v4 datasets declared here. GSE317995's four lanes per sample sequence the same library, so they replicate sequencing
 only; library-preparation reproducibility needs separate libraries of one sample (e.g. the Giraldez 2018 plasma pool
 made in several labs). `blockers: [blood miRNA]` is inferred, not recorded: miR-486-5p and miR-451a are nearly absent.
 

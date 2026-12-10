@@ -92,19 +92,20 @@ READ = {n: 'ACGT' * 5 + 'A' * n for n in range(6)}  # reads of lengths 20 to 25
 
 def test_unitas_counts_classes_as_its_object(tmp_path):
     """Class precedence and the #554 share, as unitas_ncrna.py: snoRNA over lncRNA; snoRNA and snRNA, one level, 6 : 3 by
-    their reads alone over both samples; piRNA clusters, low complexity; unannotated reads unassigned."""
+    their reads alone over both samples; piRNA clusters; unannotated reads unassigned."""
     unitas_project(tmp_path / 'quant', {
         'S1': [(unitas_fixture.LET7, 10, ['let-7z-5p']), (READ[0], 4, [SNO + ' (1-20)', LNC + ' (5-24)']),
-               (READ[1], 2, [SNO + ' (3-22)', SN + ' (1-20)']), (READ[2], 2, ['low_complexity']),
+               (READ[1], 2, [SNO + ' (3-22)', SN + ' (1-20)']),
                (READ[3], 3, ['piR-cluster:Mmus_0001_1:100..9000']), (READ[4], 4, [])],
         'S2': [(READ[0], 2, [SNO + ' (1-20)', LNC + ' (5-24)']), (READ[5], 3, [SN + ' (2-21)'])]},
         {'miRNA': {'S1': 10}, 'snoRNA|nuclear': {'S1': 4 + 2 * 6 / 9, 'S2': 2}, 'snRNA|nuclear': {'S1': 2 * 3 / 9, 'S2': 3},
-         'no annotation|piRNA cluster': {'S1': 3}, 'no annotation|unannotated': {'S1': 4}, 'low_complexity': {'S1': 2}})
+         'no annotation|piRNA cluster': {'S1': 3}, 'no annotation|unannotated': {'S1': 4}})
     out = classes.unitas(tmp_path / 'quant', ['S1'])
+    assert 'low complexity' not in classes.STATES['unitas']
     assert out.classes['S1'] == {('miRNA', 22): 10, ('snoRNA', 20): 4, ('snoRNA', 21): pytest.approx(4 / 3),
-                                 ('snRNA', 21): pytest.approx(2 / 3), ('low_complexity', 22): 2, ('piRNA cluster', 23): 3}
-    assert out.assigned['S1'] == {22: 12, 20: 4, 21: 2, 23: 3}  # the unannotated read is left to the baseline
-    assert [classes.common(n) for n in ('low_complexity', 'piRNA cluster', 'snoRNA')] == ['low complexity', 'piRNA', 'snoRNA']
+                                 ('snRNA', 21): pytest.approx(2 / 3), ('piRNA cluster', 23): 3}
+    assert out.assigned['S1'] == {22: 10, 20: 4, 21: 2, 23: 3}  # the unannotated read is left to the baseline
+    assert [classes.common(n) for n in ('piRNA cluster', 'snoRNA')] == ['piRNA', 'snoRNA']
     write(tmp_path / 'quant/unitas/export/class_counts.tsv', (tmp_path / 'quant/unitas/export/class_counts.tsv').read_text().replace(
         'snoRNA|nuclear\t{}'.format(4 + 2 * 6 / 9), 'snoRNA|nuclear\t5'))
     with pytest.raises(ValueError, match='S1 snoRNA: 5.333 reads from the read table, 5 in .*class_counts.tsv'):

@@ -48,7 +48,8 @@ prefixes library columns that overlap biological annotations with `library_`.
 Both ownership levels survive even when values agree; generated-name collisions fail.
 The technical attachment exclusions and null/text serialization policy are listed in
 [the metadata contract](metadata-contract.md#6-configuration-ownership-and-delivery).
-Non-Parse parsing and broadcast behavior retain the existing compatibility policy.
+For every input format, the identity columns (`barcode`, `Sample_ID`, `library_id`, `source_barcode`) are read as
+text, so they join the sample and library tables as written; outside Parse they are trimmed of surrounding spaces.
 
 No persistent `aggregation_info` table is currently used.
 
@@ -121,17 +122,16 @@ fails if the converter starts writing one.
 
 ## 4. Annotation data flow
 
-Annotation currently spans more than one workflow role. The intended direction is to
-separate QC-support classification from downstream biological annotation rather than
-treat all annotation output as one interchangeable sidecar. The current implementation
-does not yet fully reflect this separation.
+Annotation has two workflow roles, kept apart: QC-support classification before automatic
+QC (`celltype_annotation.method`), and biological annotation in preprocessing
+(`preprocessing.annotation.methods`). Both are off by default.
 
 ### 4.1 QC-support annotation
 
 An early MapMyCells run may be used specifically to derive a coarse QC-support variable,
-for example `qc_cell_class`, before automatic QC.
+for example `qc_cell_class`, before automatic QC (rule `mapmycells_qc_cell_class`).
 
-The intended flow is:
+The flow is:
 
 ```text
 filtered counts
@@ -158,21 +158,22 @@ later biological annotation run.
 
 ### 4.2 Biological annotation
 
-MapMyCells may also be run later for biological/reference annotation. This role shares its
-goal with CellTypist and is conceptually distinct from the QC-support MapMyCells run.
+MapMyCells is also run in preprocessing for biological/reference annotation
+(`preprocess_mapmycells`). This role shares its goal with CellTypist and is conceptually
+distinct from the QC-support MapMyCells run.
 
-A likely future flow is:
+The flow is:
 
 ```text
 filtered AnnData
       |
       v
-QC / doublet selection
+QC / doublet selection (retained cells)
+      |
+      +--> biological MapMyCells (filtered AnnData, retained cells)
       |
       v
-preprocessing and canonical representation
-      |
-      +--> biological MapMyCells
+preprocessing and canonical representation and graph
       |
       +--> CellTypist
       |
@@ -180,29 +181,23 @@ preprocessing and canonical representation
 preprocessed / final AnnData
 ```
 
-The exact future placement is intentionally not fixed yet. In particular, biological
-MapMyCells can operate on raw, filtered, or preprocessed expression because its reference
-mapping does not require a query-derived biological clustering. A late placement may
-still be preferable when annotation is intended to describe the same retained population
-as the canonical preprocessed analysis.
+Biological MapMyCells needs no query-derived biological clustering, so it reads the filtered
+AnnData restricted to the retained cells and does not wait for the representation or graph;
+its annotation still describes the same retained population as the canonical preprocessed
+analysis.
 
 ### 4.3 CellTypist placement
 
-The current CellTypist workflow already restricts annotation to auto-QC-passing cells and
-can therefore produce useful annotations without first running the canonical preprocessing
-pipeline.
-
-Longer term, however, late preprocessing is the preferred architectural direction because
-CellTypist majority voting depends on a biologically meaningful neighborhood/clustering
-structure. A late placement can reuse the canonical preprocessing representation and
-neighborhood graph, while still allowing annotation-specific over-clustering at a finer
-resolution than the canonical biological clustering.
+CellTypist runs in preprocessing only (`preprocess_celltypist`); listing it in
+`celltype_annotation.method` stops the workflow at load. CellTypist majority voting depends on
+a biologically meaningful neighborhood/clustering structure, so the rule reads the canonical
+preprocessing connectivities, distances and graph-clustering selection, while still allowing
+annotation-specific over-clustering at a finer resolution than the canonical biological
+clustering.
 
 This avoids maintaining a second largely parallel PCA/neighbors/clustering path solely for
 annotation and keeps CellTypist labels tied to the same analysis geometry as the
 preprocessed object.
-
-The final design is deliberately deferred to a future branch.
 
 ### 4.4 Terminology
 

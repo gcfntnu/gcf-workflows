@@ -47,10 +47,10 @@ def arguments(log, command, flag):
 
 
 def assert_local_build(log, ref):
-    genome, = arguments(log, 'cellranger mkref ', '--genome')
+    genome, = arguments(log, 'cellranger_buildref.sh gex ', '--genome')
     assert re.fullmatch(r'[a-zA-Z0-9_-]+', genome), genome
-    assert arguments(log, 'cellranger mkref ', '--fasta') == {f'{ref}/fasta/genome.fa'}
-    assert arguments(log, 'cellranger mkref ', '--genes') == {f'{ref}/anno/genes.gtf'}
+    assert arguments(log, 'cellranger_buildref.sh gex ', '--fasta') == {f'{ref}/fasta/genome.fa'}
+    assert arguments(log, 'cellranger_buildref.sh gex ', '--genes') == {f'{ref}/anno/genes.gtf'}
     assert arguments(log, 'cellranger count ', '--transcriptome') == {f'{ref}/cellranger'}
     mkref_job = log.split('rule cellranger_mkref:\n', 1)[1].split('Shell command:', 1)[0]
     outputs = next(line for line in mkref_job.splitlines() if line.startswith('    output: '))
@@ -69,6 +69,7 @@ def assert_gene_metadata(log, ref):
 @pytest.mark.parametrize('organism,assembly,provider,settings', [
     ('salmo_salar', 'Ssal_v3.1', 'ensembl', {}),
     ('arabidopsis_thaliana', 'TAIR10', 'ensemblgenomes', {'db': {'10xgenomics': {'release': None}}}),
+    ('rattus_norvegicus', 'GRCr8', 'ensembl', {'db': {'10xgenomics': {'release': '2024-A'}}}),
 ])
 def test_ensembl_fallback_through_reporting(tmp_path, organism, assembly, provider, settings):
     log = plan(tmp_path, organism, **settings)
@@ -88,20 +89,51 @@ def test_ensembl_fallback_through_reporting(tmp_path, organism, assembly, provid
 
 @pytest.mark.parametrize('settings', [{}, {'ref_dir': ''}, {'ref_dir': None}])
 def test_vendor_inherits_default_release(tmp_path, settings):
-    log = plan(tmp_path, 'homo_sapiens', **settings)
-    release = DB['10xgenomics']['release']
-    ref = f'data/ext/10xgenomics/release-{release}/homo_sapiens/GRCh38'
-    assert f'refdata-gex-GRCh38-{release}.tar.gz' in log
+    log = plan(tmp_path, 'mus_musculus', **settings)
+    ref = 'data/ext/10xgenomics/release-2024-A/mus_musculus/GRCm39'
+    assert 'refdata-gex-GRCm39-2024-A.tar.gz' in log
     assert arguments(log, 'cellranger count ', '--transcriptome') == {ref}
     assert_gene_metadata(log, ref)
-    assert 'cellranger mkref ' not in log
+    assert 'cellranger_buildref.sh gex ' not in log
 
 
-@pytest.mark.parametrize('release', [None, ''])
+@pytest.mark.parametrize('release,organism,assembly,archive_genome', [
+    ('2020-A', 'homo_sapiens', 'GRCh38', 'GRCh38'),
+    ('2020-A', 'mus_musculus', 'GRCm38', 'mm10'),
+    ('2020-A', 'homo_sapiens__mus_musculus', 'GRCh38_GRCm38', 'GRCh38-and-mm10'),
+    ('2024-A', 'homo_sapiens', 'GRCh38', 'GRCh38'),
+    ('2024-A', 'mus_musculus', 'GRCm39', 'GRCm39'),
+    ('2024-A', 'homo_sapiens__mus_musculus', 'GRCh38_GRCm39', 'GRCh38_and_GRCm39'),
+])
+def test_vendor_bundle_through_reporting(tmp_path, release, organism, assembly, archive_genome):
+    log = plan(tmp_path, organism, db={'10xgenomics': {'release': release}})
+    ref = f'data/ext/10xgenomics/release-{release}/{organism}/{assembly}'
+    url = f'https://cf.10xgenomics.com/supp/cell-exp/refdata-gex-{archive_genome}-{release}.tar.gz'
+    download, = [line for line in log.splitlines() if 'curl ' in line and 'refdata-gex-' in line]
+    assert url in shlex.split(download)
+    assert arguments(download, 'tar ', '-C') == {ref}
+    for kind in ['genome', 'gtf']:
+        record, = [line for line in log.splitlines() if 'echo ' in line and f'> {ref}/logs/{kind}.log' in line]
+        assert f'release-{release},{url},' in record
+    assert f'{ref}/genes {ref}/anno/genes.gtf' in log
+    assert arguments(log, 'cellranger count ', '--transcriptome') == {ref}
+    assert_gene_metadata(log, ref)
+    assert 'cellranger_buildref.sh gex ' not in log
+
+
+def test_direct_bundle_target_rejects_mismatched_assembly(tmp_path):
+    organism = 'homo_sapiens__mus_musculus'
+    target = f'data/ext/10xgenomics/release-2024-A/{organism}/GRCh38_GRCm38/reference.json'
+    log = plan(tmp_path, organism, target, expect_success=False, db={'10xgenomics': {'release': '2024-A'}})
+    assert 'GRCh38_GRCm39' in log and 'GRCh38_GRCm38' in log
+    assert 'refdata-gex-' not in log
+
+
+@pytest.mark.parametrize('release', [None, '', 'unknown-release'])
 def test_vendor_requires_effective_release(tmp_path, release):
     log = plan(tmp_path, 'homo_sapiens', COUNT_TARGET, expect_success=False, db={'10xgenomics': {'release': release}})
     assert 'homo_sapiens' in log and 'db.10xgenomics.release' in log
-    assert 'cellranger mkref ' not in log and 'rule txgenomics_org_prebuild:' not in log
+    assert 'cellranger_buildref.sh gex ' not in log and 'rule txgenomics_org_prebuild:' not in log
 
 
 def write_panel(directory, missing=None):
@@ -124,9 +156,9 @@ def test_project_directory_through_reporting(tmp_path, organism, ref):
         db.update(ensembl={'release': None}, ensemblgenomes={'release': None})
     log = plan(tmp_path, organism, ref_dir=ref, db=db)
     if organism == ref:
-        # With mkref's default output directory this name would collide with the existing panel.
-        assert arguments(log, 'cellranger mkref ', '--genome') == {ref}
-        output_dir, = arguments(log, 'cellranger mkref ', '--output-dir')
+        # The default output directory would collide with the existing panel.
+        assert arguments(log, 'cellranger_buildref.sh gex ', '--genome') == {ref}
+        output_dir, = arguments(log, 'cellranger_buildref.sh gex ', '--output-dir')
         assert output_dir != ref
     assert_local_build(log, ref)
     assert_gene_metadata(log, ref)
@@ -139,7 +171,7 @@ def test_project_directory_requires_each_input(tmp_path, missing):
     write_panel(tmp_path / ref, missing)
     log = plan(tmp_path, 'homo_sapiens', COUNT_TARGET, ref_dir=ref, expect_success=False)
     assert f'{ref}/{missing}' in log
-    assert 'cellranger mkref ' not in log
+    assert 'cellranger_buildref.sh gex ' not in log
 
 
 @pytest.mark.parametrize('provider,assembly', [('custom_reference', 'Rtarandus_2.1'), ('ensembl', 'Rtarandus_2.1'), ('custom_reference', 0)])
@@ -147,7 +179,7 @@ def test_configured_custom_assembly(tmp_path, provider, assembly):
     db = {'reference_db': provider, 'custom_reference': {'assembly': assembly}}
     log = plan(tmp_path, 'rangifer_tarandus', COUNT_TARGET, db=db)
     assert_local_build(log, f'data/ext/custom_reference/rangifer_tarandus/{assembly}')
-    assert arguments(log, 'cellranger mkref ', '--genome') == {str(assembly).replace('.', '_')}
+    assert arguments(log, 'cellranger_buildref.sh gex ', '--genome') == {str(assembly).replace('.', '_')}
     if provider == 'ensembl':
         assert re.search(r'no hits in ensembl lookup file.*custom_reference', log, re.I)
 

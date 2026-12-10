@@ -123,7 +123,7 @@ The kit reaches production when gcf-workflows `main` is promoted and a BFQ image
 1. **gcf-docker.** Add or change the recipe and publish the image, following gcf-docker. This recipe stops at the published image reference.
 2. **gcf-workflows.**
    - Set the image in `docker.config` under the key the rules use: `container: 'docker://' + config['docker']['<key>']`.
-   - Pin by digest where that is established practice, as for `multiqc`. Otherwise use an explicit version tag.
+   - For `gcfntnu` images, select the published tag containing the tool version, including any numbered build revision. Keep hashes out of tags. Record the registry digest separately in the release PR so reviewers can verify the image tested.
 3. **gcf-bfq.** Needed only for tools BFQ itself runs (the `containers.py` tool set). It reads the new mapping from the installed checkout; check the gcf-bfq install verification.
 4. **Check:**
    - dry runs of the workflows that use the key
@@ -136,7 +136,8 @@ Running the tool in the container is an integration step outside these checks.
 1. **gcf-multiqc.** Implement or change the module or hook. Modules register through the `multiqc.modules.v1` entry points, hooks through `multiqc.hooks.v1`.
 2. **gcf-docker.** Rebuild and publish the `gcf-multiqc` image, following gcf-docker.
 3. **gcf-workflows.**
-   - Pin the new image digest under `multiqc` in `docker.config`.
+   - Set `docker.multiqc` to the published version tag, for example `gcfntnu/gcf-multiqc:1.35-gcf0.1.0-rc4-issue13`.
+     When migrating the existing digest selection, update [the report contract test](../misc/multiqc/.tests/test_report_contract.py) to assert the chosen tag. It also checks the image passed to each profile's report rule.
    - Add the module to `multiqc.<workflow>.modules` in `main.config`. `postprocess.smk` passes that list to MultiQC as `-m` options.
    - Adjust the report settings in `misc/multiqc/multiqc_config-<workflow>.yaml` if needed.
    - Make sure the workflow places the module's input files under `data/tmp/<workflow>/bfq/`.

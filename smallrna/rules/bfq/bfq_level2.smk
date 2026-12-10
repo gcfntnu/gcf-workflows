@@ -7,21 +7,20 @@ import shlex
 BFQ_ROUTE = QUANT_SELECTED[0] if len(QUANT_SELECTED) == 1 and QUANT_SELECTED[0] in QUANT_METHODS else None
 # What a route delivers that the other does not, so what an earlier delivery of the other route leaves in bfq/
 BFQ_ROUTE_ONLY = {'unitas': [join(BFQ_INTERIM, 'exprs', name) for name in ('unitas.h5mu', 'trf_counts.tsv', 'trf_fragment_counts.tsv',
-                                                                           'trf_fragment_absolute.tsv', 'isomirs.mirtop.gff',
-                                                                           'mirna_low_complexity.tsv')]
+                                                                           'trf_fragment_absolute.tsv', 'isomirs.mirtop.gff')]
                             + [join(BFQ_INTERIM, 'logs', 'unitas')],
                   'biocore': [join(BFQ_INTERIM, 'exprs', name) for name in ('biocore.h5mu', 'isomir_loci.tsv')]}
 # Delivered before and retired: bfq_level2_exprs removes these links of an earlier delivery itself; a retired file that
-# is not a link stops delivery (bfq_leftovers). Retired by #555, and the spike-in custom content by #667 (gcf_smallrna
-# shows the spike-in columns now), which an earlier run wrote as a file.
+# is not a link stops delivery (bfq_leftovers). Retired by #555 and #696, and the spike-in custom content by #667
+# (gcf_smallrna shows the spike-in columns now), which an earlier run wrote as a file.
 BFQ_RETIRED = [join(BFQ_INTERIM, 'exprs', 'annotations.tsv'), join(BFQ_INTERIM, 'exprs', 'isotrf_counts.tsv'),
+               join(BFQ_INTERIM, 'exprs', 'mirna_low_complexity.tsv'),
                join(BFQ_INTERIM, 'figs', 'unitas_misc_rna_mqc.yaml'), join(BFQ_INTERIM, 'figs', 'spikein_mqc.yaml')]
 # The tables exported from the route's object (<route>_export outputs, #560, #555): every route's, then the route's own
 BFQ_TABLES = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno', 'class_counts', 'ncrna_counts', 'ncrna_features',
               'misc_rna_families')
 # The matures' genome loci (#556) with a miRBase reference: always for biocore 2.0, for UNITAS with a miRBase dump.
-# UNITAS: the reads its low-complexity filter removed that fit a mature (#559).
-BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute', 'mirna_low_complexity') + tuple(UNITAS_EXPORT_LOCI),
+BFQ_ROUTE_TABLES = {'unitas': ('trf_counts', 'trf_fragment_counts', 'trf_fragment_absolute') + tuple(UNITAS_EXPORT_LOCI),
                     'biocore': ('isomir_loci', 'mirna_loci')}
 # and with spike-ins, the reads per spike-in (#574)
 BFQ_SPIKEIN_TABLES = ('spikein_counts',) if SPIKEIN_ACTIVE else ()
@@ -76,7 +75,7 @@ else:
                              'delivered: {}; delete it, or select miRBase again'.format(mirtop))
         kept = [path for path in BFQ_RETIRED if os.path.lexists(path) and not os.path.islink(path)]
         if kept:
-            raise ValueError('bfq/ holds retired files that delivery no longer writes (#555, #667), which are not links it can '
+            raise ValueError('bfq/ holds retired files that delivery no longer writes (#555, #667, #696), which are not links it can '
                              'remove: {}; move them out of bfq/'.format(', '.join(kept)))
         return []
 
@@ -126,7 +125,7 @@ else:
             for path in params.retired:
                 if os.path.islink(path):
                     os.remove(path)
-                    print('bfq_level2_exprs: removed {}, which is no longer delivered (#555)'.format(path))
+                    print('bfq_level2_exprs: removed {}, which is no longer delivered (#555, #667, #696)'.format(path))
             for name in BFQ_DELIVERED:
                 shell('ln -srf {} {}'.format(shlex.quote(getattr(input, name)), shlex.quote(getattr(output, name))))
 

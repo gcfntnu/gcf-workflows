@@ -9,10 +9,8 @@ can reuse an existing resource tree while selecting a distinct release or
 assembly. Keep reduced resources beside full resources under a different
 identity; do not replace a full reference or database with test contents.
 
-The values below describe configuration interfaces. Actual site selections,
-private fixtures, provenance and storage locations belong in the operator's
-private configuration/runbook. Changing a test override does not change the
-suite's scientific defaults.
+The values below describe configuration interfaces, not a site's selections.
+Changing a test override does not change the suite's scientific defaults.
 
 ### Project reference for Cell Ranger
 
@@ -30,14 +28,33 @@ Prepare both files before starting the workflow.
 | `refs/panel-v1/fasta/genome.fa` | The genome FASTA with the reporter contig added |
 | `refs/panel-v1/anno/genes.gtf` | Matching annotation, including gene and exon records for the reporter on that contig |
 
-Cell Ranger's `mkref` takes this FASTA as `--fasta` and this GTF as `--genes`.
+Cell Ranger 11's `buildref gex` takes this FASTA as `--fasta` and this GTF as `--genes`.
 The subsequent `count` takes `refs/panel-v1/cellranger` as `--transcriptome`.
 The workflow also uses the selected annotation to build `anno/genes.tsv` for the report.
 
-If `ref_dir` is absent, empty or null, the standard 10x kit uses the configured vendor bundle for a supported organism.
-Omit `db.10xgenomics.release` to inherit the default. A supported organism requires a nonempty effective release.
-For an organism with a matching Ensembl reference and no supported bundle, the workflow uses that Ensembl FASTA and GTF for the build and reporting.
-For example, Ensembl release 116 supplies assembly `Ssal_v3.1` for `salmo_salar`.
+### 10x gene-expression reference bundles
+
+When `ref_dir` is absent, empty or null, standard 10x kits select a vendor bundle by organism and release.
+Projects that omit the release inherit `2024-A`. To reproduce an analysis that used `2020-A`, pin the earlier release in the project’s `config.yaml`.
+
+```yaml
+db:
+  10xgenomics:
+    release: '2020-A'
+```
+
+| Project organism | `2020-A` | `2024-A` |
+| --- | --- | --- |
+| `homo_sapiens` | GRCh38, GENCODE v32 | GRCh38, GENCODE v44 |
+| `mus_musculus` | GRCm38 (mm10), GENCODE vM23 | GRCm39, GENCODE vM33 |
+| `homo_sapiens__mus_musculus` | GRCh38 + GRCm38 | GRCh38 + GRCm39 |
+
+The combined bundle uses the human and mouse annotations from its release. Each release has its own directory under
+`EXT_DIR/10xgenomics/release-<release>/<organism>/<assembly>/`. Human gene counts can change even though both releases use GRCh38.
+See the [10x reference release notes](https://www.10xgenomics.com/support/software/cell-ranger/latest/release-notes/cr-reference-release-notes).
+
+For organisms outside this table, a matching Ensembl reference supplies the FASTA and GTF for the build and reporting.
+With Ensembl release 116, `salmo_salar` uses `Ssal_v3.1` and `rattus_norvegicus` uses `GRCr8`.
 
 ### Download dates in logs
 
@@ -95,7 +112,7 @@ miRBase 23.1 annotates rat on Rnor_6.0; smallrna runs rat on mRatBN7.2 (Ensembl 
 [#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). [`mirbase_genome.db`](mirbase_genome.db) places the rat
 hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)), target
 `mirbase_genome_gff`, as `anno/mirbase-<release>/genes.placed.<id>.gff3` with a per-hairpin record under the genome's
-reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outcome are in
+reference directory. The matures' genome loci and biocore 2.0's extended features read it for rat. Method, checks and the rat 23.1 outcome are in
 [smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
 
 ### GtRNAdb tRNA genes
@@ -103,26 +120,26 @@ reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outco
 [`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
 assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high-confidence genes on the genome, every
 gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
-`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
 
 ### rDNA unit and mask
 
 [`rdna_genome.db`](rdna_genome.db) cuts one annotated 45S rDNA unit per organism (human KY962518.1, mouse
 BK000964.3, rat the chr3 copy of mRatBN7.2) and finds the genome's copies of it as a mask, listing the Ensembl genes
 the mask covers, under the genome's reference directory (target `rdna_mask_all`;
-[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
 
 ### Extended genome for small RNA
 
 [`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-trna-rrna.<id>.fa` (the
 rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-trna-rrna.<id>.gtf` (the Ensembl GTF
 plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
-`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). biocore 2.0 aligns to it ([route](../smallrna/docs/biocore-route.md)).
 
 [`extended_features.db`](extended_features.db) writes featureCounts' annotation of the extended genome beside it:
 `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` (the extended GTF's genes and miRBase's mature arms,
 from the corrected GFF3 or, for rat, the placement), a table of the features and the arms' check on the genome (target
-`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). Nothing reads it yet.
+`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). biocore 2.0 counts with it.
 
 ### Small-RNA quantifier references
 
@@ -255,7 +272,7 @@ Together with the normalized organism name, the FASTA location is:
 
 [`custom_reference.db`](custom_reference.db) obtains missing resources from the
 configured `winecellar.url` under the matching `custom_reference` path. It does
-not perform downsampling. A private fixture preparation step can place a
+not perform downsampling. A fixture preparation step can place a
 verified derived FASTA at the selected resource path before the normal
 [index rules](indexes.smk) are invoked. Required annotations remain separate
 resources; a FASTA-only fixture is not sufficient for routes that need them.

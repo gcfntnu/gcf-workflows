@@ -59,7 +59,7 @@ The configured provider and assembly still determine the supported lengths and o
 ## Tests
 
 - `metagenome/.tests`: synthetic dry-run fixture (Nextera XT, paired-end, two samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-metagenome.yaml`).
-- `metagenome/.tests/test_langmead_release.py` and `test_bracken_database.py`: dry-run regression tests of database paths and Bracken distributions, without downloads (CI job `bracken-database`).
+- `metagenome/.tests/test_langmead_release.py`, `test_bracken_database.py` and `test_project_database.py`: dry-run regression tests of database paths, Bracken distributions and the entry point's database arguments, without downloads (CI job `bracken-database`).
 - Commands and environments: [development guide](../docs/development.md#run-the-checks).
 
 ## More documentation

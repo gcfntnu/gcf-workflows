@@ -39,12 +39,12 @@ Neither the Drop-Seq and Smart-Seq entries nor `singlecell.config` set `quant.me
 | bfq | `rules/bfq/` (levels 1–3, per quantifier) | Collect delivery products into `bfq/` |
 | analysis | `rules/analysis/auto_qc.smk` | Included after `postprocess.smk`; does not add to `BFQ_ALL` |
 
-Velocity is produced through the Split-Pipe and STARsolo routes ([docs/velocity.md](docs/velocity.md)).
+Velocity layers come from the STARsolo routes; Split-Pipe velocity is not supported ([docs/velocity.md](docs/velocity.md)).
 
 Souporcell reference-based and reference-free demultiplexing use the configured `docker.souporcell` image (default `gcfntnu/souporcell:2.5`). Freemuxlet and the Vireo donor subset use `docker.popscle` and `docker.bcftools`, respectively.
 If a project or site override still sets `docker.souporcell` to `wheaton5/souporcell:latest` or a Singularity Hub or Sylabs Library reference, remove the override to use the default, or set it to a published Docker image such as `gcfntnu/souporcell:2.5`. Specify the image without a URI scheme because both rules prepend `docker://`.
 
-**Inactive source.** Files present in the source tree are not necessarily loaded. Which quant files load depends on the kit and configuration (see the quant row above). The following are never loaded under any configuration: `rules/quant/` `alevin.smk`, `expression_presence.smk`, `souporcell.smk`, `star.smk` and `velocyto.smk`; `rules/qc/bam.smk`; and the `rules/analysis/` files other than `auto_qc.smk` (for example cellxgene, scmatch, clustering, diffexp). Several of them duplicate capabilities that loaded files provide: souporcell demultiplexing is in `multiplex.smk`, expression presence is in `cellbender.smk`, and velocity comes from the Split-Pipe and STARsolo routes. The Alevin quantifier is not available.
+**Inactive source.** Files present in the source tree are not necessarily loaded. Which quant files load depends on the kit and configuration (see the quant row above). The following are never loaded under any configuration: `rules/quant/` `alevin.smk`, `expression_presence.smk`, `souporcell.smk`, `star.smk` and `velocyto.smk`; `rules/qc/bam.smk`; and the `rules/analysis/` files other than `auto_qc.smk` (for example cellxgene, scmatch, clustering, diffexp). Several of them duplicate capabilities that loaded files provide: souporcell demultiplexing is in `multiplex.smk`, expression presence is in `cellbender.smk`, and velocity comes from the STARsolo routes (Split-Pipe velocity is rejected). The Alevin quantifier is not available.
 
 ## Outputs in `bfq/`
 
@@ -63,6 +63,8 @@ logs/krona_all_samples_kraken.html
 logs/<sample>/<sample>.fastp.html, .fastp.json, _fastqc.html, _fastqc.zip, .kraken.kreport, .kraken.out
 ```
 
+The Cell Ranger MultiQC report shows General Statistics, UMAP, fastp, FastQC, Cell Ranger Count, Kraken and Software Versions in that order when their data are present.
+
 BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([README outputs](../README.md#outputs)).
 
 ## Key configuration
@@ -74,6 +76,7 @@ BFQ also delivers `summaries/all_samples*.html` as a separate web summary ([READ
 | `quant.aggregate`, `quant.cellbender`, `quant.doublet_detection`, `quant.demultiplex` | See file | `singlecell.config`; [rules/quant/multiplex.config](rules/quant/multiplex.config) when demultiplexing |
 | `preprocessing.*`, `celltype_annotation.*`, `qc.*`, `pseudobulk.*` | See file | `singlecell.config` |
 | `db.reference_db` | Per kit | Kit entry, releases in [main.config](../main.config) |
+| `db.10xgenomics.release` | `2024-A` | Project configuration ([10x bundles and release selection](../gcfdb/README.md#10x-gene-expression-reference-bundles)) |
 | `ref_dir` | Unset uses the configured provider | Top-level project configuration ([augmented reference example](../gcfdb/README.md#project-reference-for-cell-ranger)) |
 | `docker.*` | Pinned images, for example `splitpipe_immune` | [docker.config](../docker.config) |
 
@@ -89,7 +92,7 @@ No chromosome conversion is applied implicitly. Supporting a different naming sc
 ## Tests
 
 - `singlecell/.tests`: synthetic dry-run fixture (10x 3' v3, `mus_musculus`, two samples). CI runs `snakemake -n -p --cores 1 multiqc_report` there (`test-single-cell.yaml`).
-- In CI: `test_metadata.py`, `test_bfq_delivery.py`, `test_velocity.py`, `test_demultiplexing_profiles.py`, `test_tenx_reference.py`, `test_containers.py`, `test_doublet_seeds.py`, `test_lightweight_encoding.py`, `test_cellbender_presence.py`.
+- In CI: `test_metadata.py`, `test_bfq_delivery.py`, `test_velocity.py`, `test_demultiplexing_profiles.py`, `test_tenx_reference.py`, `test_reference_selection.py`, `test_cellranger_count_outputs.py`, `test_cellranger_count_metrics.py`, `test_containers.py`, `test_doublet_seeds.py`, `test_lightweight_encoding.py`, `test_cellbender_presence.py`.
 - Not in CI: `test_tcr_workflow.py`, `test_immune_config.py`.
 - Commands and environments: [development guide](../docs/development.md#run-the-checks). These checks do not run quantifiers or containers.
 

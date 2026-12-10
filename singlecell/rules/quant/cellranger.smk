@@ -33,11 +33,12 @@ rule cellranger_gtf:
     output:
         gtf = join(REF_DIR, 'anno', 'genes.gtf.filtered')
     params:
-        ' '.join('--attribute=gene_biotype:{}'.format(bt) for bt in CR_CONF['mkgtf']['gene_biotype'])
+        script = src_gcf('scripts/cellranger_buildref.sh'),
+        attributes = ['--attribute=gene_biotype:{}'.format(bt) for bt in CR_CONF['mkgtf']['gene_biotype']]
     container:
         'docker://' + config['docker']['cellranger']
     shell:
-        'cellranger mkgtf {input} {output} {params}'
+        'bash {params.script:q} gtf {input.gtf:q} {output.gtf:q} {params.attributes:q}'
 
 if not USE_TENX_PREBUILT:
     rule cellranger_mkref:
@@ -49,6 +50,7 @@ if not USE_TENX_PREBUILT:
             join(CR_REF_DIR, 'fasta', 'genome.fa'),
             join(CR_REF_DIR, 'genes', 'genes.gtf.gz')
         params:
+            script = src_gcf('scripts/cellranger_buildref.sh'),
             out_name = re.sub(r'[^A-Za-z0-9_-]', '_', DB_CONF.get('assembly') or ORG),
             out_dir = CR_REF_DIR
         threads:
@@ -59,7 +61,7 @@ if not USE_TENX_PREBUILT:
             """
             build=$(mktemp -d "$PWD/.cellranger-mkref.XXXXXXXX")
             trap 'rm -rf -- "$build"' EXIT
-            cellranger mkref --output-dir "$build/reference" --fasta {input.fasta:q} --genes {input.gtf:q} --nthreads {threads} --genome {params.out_name:q}
+            bash {params.script:q} gex --output-dir "$build/reference" --fasta {input.fasta:q} --genes {input.gtf:q} --nthreads {threads} --genome {params.out_name:q}
             cp -r -- "$build/reference/." {params.out_dir:q}/
             """
 
@@ -79,6 +81,7 @@ rule cellranger_quant_:
         gtf = join(CR_REF_DIR, 'anno', 'genes.gtf')
     params:
         input = input_fastq_path,
+        layout_script = src_gcf('scripts/cellranger_count_outputs.py'),
         id = '_tmp_{sample}',
         sample = '{sample}',
         genome_dir = CR_REF_DIR,
@@ -106,15 +109,16 @@ rule cellranger_quant_:
     benchmark:
         'benchmark/cellranger/{sample}-cellranger-count.txt'
     shell:
-        'rm -rf {params.id} && '
+        'rm -rf {params.id:q} && '
         'cellranger count '
         '--localcores {threads} '
-        '--fastqs {params.input} '
-        '--id {params.id} '
-        '--sample {params.sample} '
+        '--fastqs {params.input:q} '
+        '--id {params.id:q} '
+        '--sample {params.sample:q} '
         '--transcriptome {params.genome_dir:q} '
         '--chemistry {params.chemistry} '
-        '{params.extra_args} '
+        '{params.extra_args} && '
+        'python3 {params.layout_script:q} {params.id:q}/outs --threads {threads}'
 
 rule cellranger_quant:
     input:
@@ -147,12 +151,14 @@ rule cellranger_quant:
         filt_features = join(CR_INTERIM, '{sample}', 'outs', 'filtered_feature_bc_matrix', 'features.tsv.gz')
     params:
         outdir = join(CR_INTERIM, '{sample}'),
-        id = '_tmp_{sample}'
+        id = '_tmp_{sample}',
+        metrics_script = src_gcf('scripts/cellranger_count_metrics.py')
     threads:
         1
     shell:
-        'cp -r {params.id}/* {params.outdir} && '
-        'rm -rf {params.id} '
+        'cp -r {params.id:q}/* {params.outdir:q} && '
+        'python3 {params.metrics_script:q} {input.metrics:q} {output.metrics:q} && '
+        'rm -rf {params.id:q}'
 
 rule cellranger_bam:
     input:

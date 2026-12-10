@@ -62,9 +62,9 @@ flowchart LR
 
 | Workflow | Status | Entry point | Main rule groups (`rules/*.smk`) | More documentation |
 | --- | --- | --- | --- | --- |
-| `rnaseq` | Active | `rnaseq/rnaseq.smk` | filter, assembly, align, quant, analysis, qc, bfq | [rnaseq/README.md](rnaseq/README.md) |
+| `rnaseq` | Active | `rnaseq/rnaseq.smk` | filter, assembly, align, quant, analysis (empty), qc, bfq | [rnaseq/README.md](rnaseq/README.md) |
 | `singlecell` | Active | `singlecell/singlecell.smk` | immune, gcfdb, filter, quant, qc, bfq, analysis | [singlecell/README.md](singlecell/README.md), [singlecell/docs](singlecell/docs) |
-| `smallrna` | Active | `smallrna/smallrna.smk` | gcfdb, filter, align, quant, qc, bfq | [smallrna/README.md](smallrna/README.md) |
+| `smallrna` | Active | `smallrna/smallrna.smk` | gcfdb, filter, quant, qc, bfq | [smallrna/README.md](smallrna/README.md) |
 | `metagenome` | Active | `metagenome/metagenome.smk` | reference_db, filter, quant, bfq | [metagenome/README.md](metagenome/README.md) |
 | `wgs` | Active | `wgs/wgs.smk` | gcfdb, filter, align, qc, bfq | [wgs/README.md](wgs/README.md) |
 | `default` | Active | `default/default.smk` | bfq (shared FASTQ QC) | [default/README.md](default/README.md) |

@@ -41,7 +41,8 @@ def unitas_args(wildcards, input):
     # -species_miR_only: no other species' miRNA hairpins. UNITAS maps the reads left after the species' miRNAs to them
     # before tRNA and the other classes, and many are tRNA fragments (3' ends), so tRNA reads were counted as
     # "miRNA:other"; they now reach tRNA. The species' miRNA counts are unchanged.
-    args = ['-species_miR_only']
+    # Keep repeat-rich reads for annotation with UNITAS's documented DUST opt-out (#696).
+    args = ['-species_miR_only', '-skip_dust']
     if input.refseq:
         args.append('-refseq {}'.format(abspath(input.refseq)))
     return ' '.join(args)
@@ -51,7 +52,7 @@ def unitas_settings():
     """The settings that decide UNITAS's counting, recorded with its table (quant_settings, #417)."""
     refseq = [os.path.basename(str(f)) for f in get_unitas_refseq_fasta()]
     return [('refseq', ','.join(refseq) or 'none', 'filter.spikein, filter.contaminants'),
-            ('options', '-species_miR_only (no other species\' miRNA hairpins); otherwise UNITAS defaults', 'fixed'),
+            ('options', '-species_miR_only (no other species\' miRNA hairpins); -skip_dust (no DUST filter); otherwise UNITAS defaults', 'fixed'),
             ('several_annotations', 'not split: the simplified miR table (unitas_mirtable.py)', 'fixed')]
 
 
@@ -274,7 +275,7 @@ rule unitas_mirgff3:
 
 # UNITAS's reads per RNA class, ncRNA feature and tRNA fragment, re-assigned from each sample's annotation matrix by
 # the class precedence biocore 2.0 shares (#555, scripts/unitas_ncrna.py), in the MuData writer's input format v1.
-# Stops unless each sample's reads, miRNA, low-complexity and unannotated reads equal UNITAS's summary.
+# Stops unless each sample's reads, miRNA and unannotated reads equal UNITAS's summary.
 # The class map and its reader are ancient() inputs, so a checkout's file times do not rerun every project; an edit of
 # either reassigns the reads through params.classes_id, the digest biocore.smk names them by (#633).
 def unitas_classes_id():
@@ -322,81 +323,6 @@ rule unitas_ncrna:
         '--lengths {output.lengths:q}' + \
         (' --spikein-sets {input.spikein_sets:q} --spikeins {output.spikeins:q}' if SPIKEIN_NATIVE else '')
 
-# UNITAS's low-complexity filter runs on every read before any annotation, and some matures are low-complexity sequences
-# themselves (e.g. miR-574-5p), so their reads count as low_complexity, not miRNA. The route keeps the filter, as UNITAS's
-# defaults have it, and records what it removes (#559): UNITAS runs on one read per mature sequence of the dump to tell
-# which matures the filter removes, and unitas_low_complexity.py lists them and the samples' removed reads that fit a
-# mature, removed or not (the filter also removes some isomiRs of matures it keeps).
-# The object flags those matures and holds the reads (mod['mirna'].var and uns['low_complexity']); counts are unchanged.
-rule unitas_low_complexity_fastq:
-    input:
-        db = rules.unitas_db.output.db
-    output:
-        join(QUANT_INTERIM, 'unitas', 'low_complexity', 'matures.fastq')
-    params:
-        script = src_gcf('scripts/unitas_low_complexity.py'),
-        organism = config['organism']
-    resources:
-        mem_mb = 1000
-    benchmark:
-        join(QUANT_BENCHMARKS, 'unitas_low_complexity_fastq.tsv')
-    container:
-        'docker://' + config['docker']['default']
-    shell:
-        'python {params.script:q} fastq --dump {input.db:q} --organism {params.organism} > {output:q}'
-
-rule unitas_low_complexity_matures:
-    input:
-        fastq = rules.unitas_low_complexity_fastq.output,
-        db = rules.unitas_db.output.db,
-        db_log = rules.unitas_db.log,
-        reference = join(QUANT_INTERIM, 'unitas', 'reference.tsv')
-    output:
-        join(QUANT_INTERIM, 'unitas', 'low_complexity', 'unitas', 'unitas.full_annotation_matrix.txt')
-    params:
-        script = src_gcf('scripts/run_unitas.sh'),
-        workdir = join(QUANT_INTERIM, 'unitas', 'low_complexity', 'work'),
-        outdir = join(QUANT_INTERIM, 'unitas', 'low_complexity', 'unitas'),
-        org = config['organism'],
-        # the route's options (unitas_args) without -refseq: the filter decides before any reference is searched
-        args = '-species_miR_only'
-    threads:
-        1
-    resources:
-        mem_mb = 2000
-    log:
-        # beside its run, not in logs/ (named by sample)
-        join(QUANT_INTERIM, 'unitas', 'low_complexity', 'unitas.log')
-    benchmark:
-        join(QUANT_BENCHMARKS, 'unitas_low_complexity_matures.tsv')
-    container:
-        'docker://' + config['docker']['unitas']
-    shell:
-        'bash {params.script} --input {input.fastq} --species {params.org} --threads {threads} '
-        '--refdump {input.db} --workdir {params.workdir} --outdir {params.outdir} --log {log} '
-        '-- {params.args}'
-
-rule unitas_low_complexity:
-    input:
-        filtered = rules.unitas_low_complexity_matures.output,
-        matrices = expand(rules.unitas.output.full_annotation, sample=SAMPLES),
-        db = rules.unitas_db.output.db
-    output:
-        matures = join(QUANT_INTERIM, 'unitas', 'low_complexity', 'matures.tsv'),
-        reads = join(QUANT_INTERIM, 'unitas', 'low_complexity', 'reads.tsv')
-    params:
-        script = src_gcf('scripts/unitas_low_complexity.py'),
-        organism = config['organism']
-    resources:
-        mem_mb = 2000
-    benchmark:
-        join(QUANT_BENCHMARKS, 'unitas_low_complexity.tsv')
-    container:
-        'docker://' + config['docker']['default']
-    shell:
-        'python {params.script:q} table --dump {input.db:q} --organism {params.organism} --filtered {input.filtered:q} '
-        '--annotation-matrices {input.matrices:q} --matures {output.matures:q} --reads {output.reads:q}'
-
 # The route's MuData object: mod['mirna'] (layers per counting rule, X templated forms and 3' tails) and mod['isomir']
 # from the mirGFF3, mod['classes'], mod['ncrna'] and mod['trf'] from unitas_ncrna, over the sample sheet with library
 # sizes; built only when it passes the contract's validator. It holds what downstream analysis needs; provenance and QC
@@ -424,8 +350,6 @@ rule unitas_mudata:
         ncrna_counts = rules.unitas_ncrna.output.counts,
         trf = rules.unitas_ncrna.output.trf,
         reference = rules.unitas_reference.output,
-        low_complexity_matures = rules.unitas_low_complexity.output.matures,
-        low_complexity_reads = rules.unitas_low_complexity.output.reads,
         lengths = rules.unitas_ncrna.output.lengths,
         **UNITAS_SPIKEINS
     output:
@@ -445,14 +369,13 @@ rule unitas_mudata:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
         '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} '
-        '--low-complexity-matures {input.low_complexity_matures:q} --low-complexity-reads {input.low_complexity_reads:q} '
         '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(not SPIKEIN_NATIVE) if SPIKEIN_ACTIVE else '')
 
 # The delivered tables (bfq/exprs), exported from the object so they cannot disagree with it (#549, #560, #555): miRNA
 # counts per feature (the default rule), the feature table, and the isomiRs with their placement; the RNA classes, the
 # ncRNA features with their counts and the misc ncRNA families; the tRNA reads per isoacceptor and the tRNA fragments.
-# The reads UNITAS's low-complexity filter removed that fit a mature (#559). UNITAS's own tables
+# UNITAS's own tables
 # (mir_counts.tsv, isomir_counts.tsv above) stay the route's raw output. With a miRBase dump also
 # the matures' genome loci (#556); a MirGeneDB object has none. With spike-ins the reads per spike-in (#574). And a report
 # log per sample for the report (#664), checked against the reads the trim route passed on (its reports).
@@ -474,7 +397,6 @@ rule unitas_export:
         trf_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_counts.tsv'),
         trf_fragment_counts = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_counts.tsv'),
         trf_fragment_absolute = join(QUANT_INTERIM, 'unitas', 'export', 'trf_fragment_absolute.tsv'),
-        mirna_low_complexity = join(QUANT_INTERIM, 'unitas', 'export', 'mirna_low_complexity.tsv'),
         **UNITAS_EXPORT_LOCI,
         **({'spikein_counts': join(QUANT_INTERIM, 'unitas', 'export', 'spikein_counts.tsv')} if SPIKEIN_ACTIVE else {}),
         report_logs = expand(join(QUANT_INTERIM, 'unitas', 'export', 'multiqc', '{sample}.smallrna.json'), sample=SAMPLES)
@@ -493,7 +415,7 @@ rule unitas_export:
         '--class-counts {output.class_counts:q} --ncrna-counts {output.ncrna_counts:q} --ncrna-features {output.ncrna_features:q} '
         '--misc-rna-families {output.misc_rna_families:q} '
         '--trf-counts {output.trf_counts:q} --trf-fragment-counts {output.trf_fragment_counts:q} '
-        '--trf-fragment-absolute {output.trf_fragment_absolute:q} --mirna-low-complexity {output.mirna_low_complexity:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '') + \
+        '--trf-fragment-absolute {output.trf_fragment_absolute:q}' + (' --mirna-loci {output.mirna_loci:q}' if UNITAS_EXPORT_LOCI else '') + \
         (' --spikein-counts {output.spikein_counts:q}' if SPIKEIN_ACTIVE else '') + \
         ' --report-logs {params.report_logs:q} --trim-route {params.trim_route} --trim-reports {input.trim_reports:q} '
         '--report-samples {params.samples:q}'

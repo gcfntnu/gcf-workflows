@@ -1,6 +1,6 @@
 # smallrna
 
-**Status: active.** Maintained and covered by a CI dry run and an AnnData regression test. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
+**Status: active.** Maintained and covered by CI: a dry run, the routes' and delivery tests, the MuData object and its R reader, the DE entry's tests and the report figures. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
 
 Small RNA sequencing: adapter clipping and trimming, spike-in (calibrator) handling, miRNA, isomiR and tRNA-fragment quantification, and AnnData assembly.
 Entry point: [`smallrna.smk`](smallrna.smk). For how BFQ runs a workflow and what it delivers, see the [README](../README.md#how-a-workflow-runs-under-bfq).
@@ -59,7 +59,7 @@ The fastp report `logs/<sample>/<sample>.fastp.json` combines both passes; each 
 | --- | --- | --- |
 | gcfdb | `rules/gcfdb.smk` | Reference selection |
 | filter | `rules/quant/spikein.smk`, `rules/filter/cutadapt.smk`, `rules/filter/cliptrim.smk`, `rules/filter/spikein_bowtie.smk`, shared `common/` rules | Spike-in sets; FASTQ merging; adapter removal and filtering; spike-in counts and removal |
-| quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (delivered); biocore 2.0 ([route](docs/biocore-route.md), count tables only) |
+| quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (default); biocore 2.0 ([route](docs/biocore-route.md)); `quant.method` names the delivered one |
 | qc | `rules/qc/`, shared `common/` rules | FastQC; miRTrace contamination check and miRNA complexity on the filtered reads |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
 
@@ -81,7 +81,7 @@ What UNITAS does that the delivered tables inherit, and where the workflow's own
 - **Precursor reads count as miRNA.** Reads from the hairpin loop, or reaching past the mature's ends, are counted on the miRNA. The object keeps those beyond the placement window outside it (`beyond_limits`, or `no_mature` on an arm feature): in `all_forms` and the `miRNA` class, not in the default layer. Within the window, a longer read is an isomiR of the mature (a templated extension, a non-templated tail) and counts in the default layer.
 - **The arm is assigned by position** (the read's start plus half its length against half the hairpin's length). The object resolves the label to the mature on that arm by the same rule, so a mature whose name disagrees with its position still gets its reads. A read whose own position falls on the other half from its mature's (near the hairpin's middle) gets the other arm: it does not place on that arm's mature and is counted on the arm's feature outside the window (`beyond_limits` or `no_mature`; `all_forms` only).
 - **N bases and reads extending past the hairpin end** hide substitutions from UNITAS's own tail and modification tables. The object places the reads itself: an N that stays a substitution in the read's placement keeps it out of the default layer, while an N among the last bases (the mature's last base included) can place as a non-templated tail, and such a read counts in the default layer. The mirtop copy leaves every read with N out.
-- **The low-complexity filter runs before the miRNA search** (DUST, UNITAS's default), so a mature that is itself a low-complexity sequence loses its exact reads to the `low_complexity` class: a few matures of each reference, e.g. miR-574-5p and miR-483-5p. It judges each read by its own sequence, so it also removes some isomiRs of other repeat-rich matures; the common ones are trimmed forms (e.g. miR-214-3p one base shorter at each end). The filter is kept; the object flags the matures whose own sequence it removes (`var['low_complexity']`, the last column of `mir_features.tsv`) and holds the removed reads that fit any mature, delivered as `exprs/mirna_low_complexity.tsv` ([contract](docs/anndata-contract.md#2-the-mirna-modality), #559). The counts stay UNITAS's.
+- UNITAS runs with `-skip_dust` (#696), its documented option to disable DUST filtering before annotation. Repeat-rich reads reach the miRNA search and other annotation steps. Changing to this option reruns UNITAS and its downstream outputs; affected miRNA counts change.
 - **The piRNA-cluster search has no read-length window:** short reads hit clusters by chance, and long reads that are not piRNAs are included.
 - **Mitochondrial tRF-1 and leader records overlap neighbouring mitochondrial genes**, so UNITAS shares their reads with those genes; the object drops the tRF-1 or leader label of a read that also lies on a mitochondrial gene's body ([`unitas_ncrna.py`](rules/quant/scripts/unitas_ncrna.py)).
 - **Collapsed reads with equal counts are written in Perl's hash order**, which varies between runs; whether that changes any output was not tested.
@@ -98,7 +98,7 @@ Spike-ins are a project setting: listing sets in `filter.spikein.ref` (gcfdb set
 multiqc_<project>.html, .multiqc_config.yaml
 exprs/unitas.h5mu, settings.tsv
 exprs/mir_counts.tsv, mir_features.tsv, isomir_counts.tsv, isomir_counts_anno.tsv, class_counts.tsv, ncrna_counts.tsv, ncrna_features.tsv, misc_rna_families.tsv
-exprs/trf_counts.tsv, trf_fragment_counts.tsv, trf_fragment_absolute.tsv, mirna_low_complexity.tsv  (UNITAS)
+exprs/trf_counts.tsv, trf_fragment_counts.tsv, trf_fragment_absolute.tsv  (UNITAS)
 exprs/isomirs.mirtop.gff  (UNITAS with a miRBase dump: the isomiRs for mirtop and isomiRs)
 exprs/mirna_loci.tsv  (with a miRBase reference, so not from UNITAS with a MirGeneDB dump: the matures' genome loci, miRNA genes and host genes)
 exprs/spikein_counts.tsv  (with spike-in sets in filter.spikein.ref)
@@ -117,7 +117,7 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 - A delivery of the other route left in `bfq/` stops `bfq_all` and `multiqc_report`, as does an earlier `mirna_loci.tsv` or mirtop copy in a MirGeneDB delivery; `quant_all` still runs. Links of the tables #555 retired (`exprs/annotations.tsv`, `exprs/isotrf_counts.tsv`, `figs/unitas_misc_rna_mqc.yaml`) are removed by the delivery; a retired file that is not a link, such as an earlier run's spike-in columns `figs/spikein_mqc.yaml` (#667), stops `bfq_all` and `multiqc_report` until it is moved out of `bfq/`.
 - `mir_counts.tsv`: one row per miRNA feature that can have counts, zeros included (the same rows in every project of one reference), samples as columns; the object's default counting rule (`mod['mirna'].X`). A feature is a mature miRNA, or a hairpin arm without exactly one mature; reads UNITAS names after a hairpin copy (`let-7a-1-5p`) are counted on the mature. The reference mature can differ from the most frequent read; the object's `canonical` layer counts the reference sequence only. `mir_features.tsv` describes every feature (miRBase name and accessions, sequence, hairpins, arm, `counted_in`).
 - `isomir_counts.tsv`: one row per read sequence and miRNA feature (`read|mirna`), samples as columns, a read on several features shared between them; `isomir_counts_anno.tsv` gives each row's placement and variant fields (NA for reads without placement). `variant` is `NA` for the reference mature sequence, as in mirGFF3, and for reads without placement: `placement` and the `iso_*` fields (0 for the reference sequence) tell them apart.
-- `isomirs.mirtop.gff`: the isomiRs as mirtop reads them (miRBase names, whole read counts, UIDs), for `mirtop export --format isomir` and isomiRs; a read on the hairpin of an identical mature is named after that mature, as miRBase annotates it there; reads with N, hairpin arms without a mature and matures miRBase does not annotate on the read's hairpin are left out (see the [MuData contract](docs/anndata-contract.md), mirGFF3). R reads `<route>.h5mu` with Bioconductor's MuData.
+- `isomirs.mirtop.gff`: the isomiRs as mirtop reads them (miRBase names, whole read counts, UIDs), for `mirtop export --format isomir` and isomiRs; a read on the hairpin of an identical mature is named after that mature, as miRBase annotates it there; reads with N, hairpin arms without a mature and matures miRBase does not annotate on the read's hairpin are left out (see the [MuData contract](docs/anndata-contract.md), mirGFF3). In R, `read_h5mu_modality` of `common/scripts/read_h5mu.R` reads `<route>.h5mu` (the [contract](docs/anndata-contract.md) says why not Bioconductor's MuData).
 - The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples of the object's `mirna` modality, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
 - UNITAS's own tables stay in `quant/unitas/` (`mir_counts.tsv`, `isomir_counts.tsv`) as the route's raw output. `quant/unitas/adata.h5ad` (rule `unitas_mirna_anndata`, [`create_anndata.py`](rules/quant/scripts/create_anndata.py)) is legacy and no longer built by the delivery.
 
@@ -154,7 +154,7 @@ A dry run shows only that the job graph can be built. See [what the checks prove
 - [Differential expression](docs/differential-expression.md): the independent analysis `analysis/de.smk` of miRNAs, isomiRs and isomiR usage, one result per model, run after production
 - [Analytical representations](docs/analytical-representations.md): isomiR compositions and processing measurements derived from the route's MuData object, their universe, sum check and limits (#578, #695)
 - [miRNA knowledge resources](docs/knowledge-resources.md): miRNA set tables (miRBase, TransmiR, miRPathDB), how to build, join and read them, and their limits
-- [miRBase on the rat genome](docs/mirbase-rat-placement.md): miRBase 23.1 hairpins placed on mRatBN7.2 by sequence, its checks and the rat outcome (no route reads it yet)
+- [miRBase on the rat genome](docs/mirbase-rat-placement.md): miRBase 23.1 hairpins placed on mRatBN7.2 by sequence, its checks and the rat outcome (read for rat by the matures' genome loci and by biocore 2.0's extended features)
 - [Architecture](../docs/architecture.md), [configuration](../docs/configuration.md), [reference data](../gcfdb/README.md)
 
 ## Credits
