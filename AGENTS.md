@@ -6,12 +6,11 @@
 - Configuration merging and paths are in [docs/configuration.md](docs/configuration.md).
 - Companion repositories and shared interfaces are in [docs/suite.md](docs/suite.md).
 - For a new or updated `gcfntnu` image, select its published version tag in `docker.config`. Follow the [tool image update procedure](docs/suite.md#add-or-update-a-tool-image).
-- Before branching, ask whether `bfq-dev` could support the result if every follow-up
-  were postponed. Independent fixes and complete, compatible changes target `bfq-dev`.
-  When several issues must land together, branch from and target their shared
-  `delivery/<outcome>` branch. Clarify an unclear outcome in the issue first.
-- Verify the assembled delivery against current `bfq-dev`, including the affected
-  server fixture for operational changes, before its PR merges upstream.
+- When planning the board or picking up an issue, identify which changes can stand
+  alone on `bfq-dev` and which need each other to deliver one usable outcome.
+  For coupled work, name the outcome in a tracking issue and target component
+  PRs at its `delivery/<outcome>` branch. Clarify an unclear outcome before branching.
+- Review the assembled delivery in one PR to current `bfq-dev`.
   Production promotion to `main` is a separate decision.
   See [Choosing a PR target](CONTRIBUTING.md#choosing-a-pr-target).
 - Work in your own worktree and keep generated files under `.dev/` or an invocation-owned temporary directory.
@@ -83,6 +82,11 @@ contain no personal information, or cannot independently identify a person.
   project-specific configurations.
 
 ## Server integration operations
+
+Authors, reviewers and coordinating agents may recommend a server integration run.
+Explain what it would establish. A human maintainer decides whether and when to
+authorize the run and whether the merge should wait for its result.
+Treat fixture checklists from earlier deliveries as options for the current PR.
 
 Treat the server fixtures as a maintained integration-test harness: set up,
 execute the requested profile and its acceptance checks, then report results.

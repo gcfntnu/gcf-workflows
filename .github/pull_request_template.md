@@ -8,4 +8,5 @@ For production promotion, identify the tested changes selected for release. -->
 ## Verification
 
 <!-- Give the candidate and relevant companion revisions, checks and results.
-For an assembled delivery, include its acceptance outcome on current upstream. -->
+For an assembled delivery, explain how the combined change meets the tracking issue's outcome.
+If recommending a server run, say what it would establish. -->
