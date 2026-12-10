@@ -178,7 +178,7 @@ and rewrites the tables and the mirGFF3, so the project's next full run remakes 
 | `biocore.h5mu` | The route's MuData object ([contract](anndata-contract.md)) |
 | `export/` | The tables exported from the object (`mir_counts.tsv`, `mir_features.tsv`, the isomiR, loci, class, ncRNA and misc ncRNA family tables, `spikein_counts.tsv` with spike-in sets) and `multiqc/<sample>.smallrna.json`, the report logs; delivery links them (relative symlinks) |
 | `ncrna/features.tsv`, `ncrna/counts.tsv`, `ncrna/totals.tsv` | The classes in the MuData writer's input format (#555): features `<class>\|<gene ID or name>` with their compartment, reads per feature and sample, and per sample the reads per class and compartment, with `no feature`, `unusable` and `unaligned` as parts of `no annotation` |
-| `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates), once per sequence |
+| `loci.tsv.gz` | The loci behind each sequence's candidates (reference, start, end, strand; an added sequence's own coordinates) and, for a miRNA candidate, the arms that remain at each locus, once per sequence |
 | `competitors.tsv` | The competing-origin evidence per mature, sample and layer ([above](#competing-origin-evidence); opt-in, `biocore_competitors_all`) |
 | `settings.tsv` | The settings that decide the counts, bound to `mir_counts.tsv` (#417) |
 | `<sample>/collapsed.tsv` | Each sequence and its reads |

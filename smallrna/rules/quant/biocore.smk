@@ -369,6 +369,8 @@ rule biocore_mirgff3:
     params:
         script = src_gcf('scripts/biocore_mirgff3.py'),
         samples = SAMPLES,
+        # the assembly the GFF3 must name, as mirna_loci's (its rules link the arms to their hairpin loci, #700 review)
+        assembly = ENS_ASSEMBLY,
         release = MIRBASE_RELEASE,
         tools = '--tool {} --tool {}'.format(shlex.quote('bowtie2 ' + config['docker']['smallrna_bowtie2']),
                                              shlex.quote('featureCounts ' + config['docker']['smallrna_subread']))
@@ -380,7 +382,7 @@ rule biocore_mirgff3:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script:q} --assigned {input.assigned:q} --samples {params.samples} --features {input.features:q} '
-        '--mirbase-gff {input.mirbase_gff:q} --mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
+        '--mirbase-gff {input.mirbase_gff:q} --assembly {params.assembly:q} --mature {input.mature:q} --hairpins {input.hairpins:q} --release {params.release} {params.tools} '
         '--loci {input.loci:q} --gff {output.gff:q} --mirna-features {output.features:q} --reference {output.reference:q} '
         '--isomir-loci {output.isomir_loci:q} --hairpin-table {output.hairpins:q}'
 

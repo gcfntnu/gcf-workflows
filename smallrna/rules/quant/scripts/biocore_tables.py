@@ -53,7 +53,7 @@ import unitas_mirgff3
 import unitas_ncrna
 
 STATUSES = ('no feature', 'unusable', 'unaligned')
-LOCI_COLUMNS = ['sequence', 'class', 'candidate', 'reference', 'start', 'end', 'strand']
+LOCI_COLUMNS = ['sequence', 'class', 'candidate', 'reference', 'start', 'end', 'strand', 'arms']
 NO_ANNOTATION = 'no annotation'
 COMPARTMENTS = ('nuclear', 'mitochondrial')
 ENSEMBL_GENE = re.compile(r'ENS[A-Z]*G\d+')
