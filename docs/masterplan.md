@@ -51,11 +51,11 @@ semantics are fundamental parts of them; their provenance is recorded with them,
 workflow's contract defines.
 
 **Two ways to a measurement matrix.** Feature-based quantification counts named features, defined by a reference
-(genes, transcripts, miRNAs, taxa) or observed in the project (isomiRs). Coordinate-based quantification measures reference positions: genomic windows, regional
-coverage, reference-associated processing positions. Most of our workflows have reference-associated evidence, so
-their measurements need not be limited to predefined features. WGS is the clearest first application of
-coordinate-based quantification; related capabilities may be useful in the RNA workflows. This does not mean that
-every workflow must produce or keep a BAM file.
+(genes, transcripts, miRNAs, taxa) or observed in the project (isomiRs). Coordinate-based quantification measures
+reference positions: genomic windows, regional coverage, reference-associated processing positions. Most of our
+workflows have reference-associated evidence, so their measurements need not be limited to predefined features. WGS is
+the clearest first application of coordinate-based quantification; related capabilities may be useful in the RNA
+workflows. This does not mean that every workflow must produce or keep a BAM file.
 
 **Representations.** Downstream analysis may build other representations from the canonical measurements: abundance,
 conditional usage, composition, diversity, pseudobulk, biological activity. Different questions need different
@@ -86,8 +86,8 @@ project, which group delivered products ([terms](analysis-architecture.md#servic
 
 A workflow is mature when it provides its intended capabilities at their target levels, and each capability that is
 delivered, maintained or internal is reliable, documented and validated. For an enabled analysis, that applies to the
-measurements that enable it, not to the analysis. Documented contracts, tests and validation evidence are how this is established,
-not objectives in themselves; what counts as validation is in the
+measurements that enable it, not to the analysis. Documented contracts, tests and validation evidence are how this is
+established, not objectives in themselves; what counts as validation is in the
 [architecture page](analysis-architecture.md#validation).
 
 The order in which work is done does not decide what belongs to a workflow's maturity. A capability is a target here
@@ -202,7 +202,7 @@ The coverage capability is to be evaluated for reuse in the other reference-alig
 
 ## Other workflows
 
-- `default` has a deliberately limited operational scope, by design.
+- `default` has a deliberately limited operational scope.
 - `microbiome` and `sars-cov2` are outside the active scientific development programme; amplicon ambitions sit under
   metagenome.
 
