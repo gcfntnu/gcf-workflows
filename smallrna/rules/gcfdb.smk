@@ -15,6 +15,9 @@ include:
     join(GCFDB_DIR, 'unitas.db')
 include:
     join(GCFDB_DIR, 'mirbase.db')
+# miRBase's confidence classes of the hairpins (#694), for the objects' uns['hairpins']
+include:
+    join(GCFDB_DIR, 'mirbase_confidence.db')
 # Rat only: miRBase placed by sequence on the genome (#587), for the matures' genome loci (#556) and the extended features.
 include:
     join(GCFDB_DIR, 'mirbase_genome.db')

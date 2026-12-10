@@ -1,0 +1,112 @@
+#-*- mode:snakemake -*-
+"""miRBase's confidence class of each hairpin of the organism (#694, scripts/mirbase_confidence.py), for the small-RNA
+object (smallrna/docs/anndata-contract.md, `uns['hairpins']`). Reference metadata only: nothing filters, ranks or
+counts by it.
+
+miRBase publishes the classes (High, Medium, Low, "Not enough data") on its website only, for its current release, as
+the browse page of each species; no download file carries them. A release is therefore captured while it is current:
+the browse pages of the three organisms and the download area's CURRENT page, which states the release (the browse
+pages name none), all retrieved on one day (MIRBASE_CONFIDENCE_CAPTURES). They are archived as retrieved in the release
+store (`<winecellar.url>/mirbase_confidence/<release>/`, with SOURCE.tsv and SHA256SUMS), downloaded from there into
+`EXT_DIR/mirbase_confidence/<release>/` and must have the SHA-256 in checksums/mirbase_confidence.sha256, checked when
+downloaded and again before every build. The build checks that the CURRENT page states the configured release and that
+the browse page lists exactly the hairpins of that release's FASTA under their names; anything else stops it.
+The table is named by a digest of the checksum file and the script (MIRBASE_CONFIDENCE_ID).
+
+A release without a capture has no table (MIRBASE_CONFIDENCE is None); that is not an error, and the object then records
+no source. Captures:
+- 23.1, retrieved 2026-12-10. Human 1861 hairpins (472 High), mouse 1190 (452 High), rat 521 (323 High). The release's
+  paper (doi:10.1093/nar/gkag1249, Table 2) gives 453 High for mouse; the page of that day has 452, and the difference is
+  not resolved.
+
+These rules leave mirbase.db's rules and references unchanged.
+"""
+import hashlib
+import re
+
+include:
+    'mirbase.db'
+
+# The releases captured, and the day their pages were retrieved (the files' names carry it)
+MIRBASE_CONFIDENCE_CAPTURES = {'23.1': '2026-12-10'}
+MIRBASE_CONFIDENCE_CHECKSUMS = src_gcf('checksums/mirbase_confidence.sha256')
+
+
+def mirbase_confidence_files():
+    """{file: SHA-256} of the organism's browse page and the CURRENT page of the configured release's capture, from
+    checksums/mirbase_confidence.sha256; both must be pinned."""
+    retrieved = MIRBASE_CONFIDENCE_CAPTURES[MIRBASE_RELEASE]
+    files = ['browse_{}_{}.html'.format(MIR_ORG[ORG], retrieved), 'download_CURRENT_{}.html'.format(retrieved)]
+    sums = {}
+    with open(MIRBASE_CONFIDENCE_CHECKSUMS) as fh:
+        for line in fh:
+            if line.strip() and not line.startswith('#'):
+                digest, path = line.split()
+                sums[path] = digest
+    missing = ['{}/{}'.format(MIRBASE_RELEASE, f) for f in files if '{}/{}'.format(MIRBASE_RELEASE, f) not in sums]
+    if missing:
+        raise ValueError('{} has no SHA-256 for {}'.format(MIRBASE_CONFIDENCE_CHECKSUMS, ', '.join(missing)))
+    return {f: sums['{}/{}'.format(MIRBASE_RELEASE, f)] for f in files}
+
+
+def mirbase_confidence_id():
+    """The first 12 hex digits of a SHA-256 over the SHA-256 of the checksum file and of the build script."""
+    digest = hashlib.sha256()
+    for name in ('checksums/mirbase_confidence.sha256', 'scripts/mirbase_confidence.py'):
+        with open(src_gcf(name), 'rb') as source:
+            digest.update(hashlib.sha256(source.read()).digest())
+    return digest.hexdigest()[:12]
+
+
+MIRBASE_CONFIDENCE = None
+if MIRBASE_RELEASE in MIRBASE_CONFIDENCE_CAPTURES:
+    MIRBASE_CONFIDENCE_SHA256 = mirbase_confidence_files()
+    MIRBASE_CONFIDENCE_PAGE, MIRBASE_CONFIDENCE_CURRENT = MIRBASE_CONFIDENCE_SHA256
+    MIRBASE_CONFIDENCE_ID = mirbase_confidence_id()
+    MIRBASE_CONFIDENCE_SOURCES = join(EXT_DIR, 'mirbase_confidence', MIRBASE_RELEASE)
+    MIRBASE_CONFIDENCE = join(MIRBASE_EXT, 'anno', 'confidence.{}.tsv'.format(MIRBASE_CONFIDENCE_ID))
+
+    rule mirbase_confidence_download:
+        output:
+            join(MIRBASE_CONFIDENCE_SOURCES, '{name}')
+        params:
+            url = lambda wildcards: join(config.get('winecellar', {}).get('url', ''), 'mirbase_confidence', MIRBASE_RELEASE, wildcards.name),
+            sha256 = lambda wildcards: MIRBASE_CONFIDENCE_SHA256[wildcards.name],
+            release = MIRBASE_RELEASE,
+            proxy = config.get('proxy', {}).get('wget', ''),
+        log:
+            join(MIRBASE_CONFIDENCE_SOURCES, 'logs', '{name}.log')
+        wildcard_constraints:
+            name = '|'.join(re.escape(name) for name in MIRBASE_CONFIDENCE_SHA256)
+        shell:
+            """
+            [[ {params.url:q} == *://* ]] || {{ echo 'mirbase_confidence_download: winecellar.url is not a URL: the pages come from the release store' >&2; exit 1; }}
+            wget {params.proxy} -q -O {output:q}.download {params.url:q}
+            printf '%s  %s\\n' {params.sha256} {output:q}.download | sha256sum -c --quiet - || {{ printf '%s: not the SHA-256 of gcfdb/checksums/mirbase_confidence.sha256\\n' {params.url:q} >&2; rm -f {output:q}.download; exit 1; }}
+            mv {output:q}.download {output:q}
+            printf 'miRBase confidence %s,%s,%s\\n' {params.release:q} {params.url:q} "$(date +%d-%m-%Y)" > {log:q}
+            """
+
+    rule mirbase_confidence:
+        input:
+            page = join(MIRBASE_CONFIDENCE_SOURCES, MIRBASE_CONFIDENCE_PAGE),
+            current = join(MIRBASE_CONFIDENCE_SOURCES, MIRBASE_CONFIDENCE_CURRENT),
+            hairpins = rules.mirbase_hairpin_fasta.output.fasta
+        output:
+            MIRBASE_CONFIDENCE
+        params:
+            script = src_gcf('scripts/mirbase_confidence.py'),
+            release = MIRBASE_RELEASE,
+            species = MIR_ORG[ORG],
+            retrieved = MIRBASE_CONFIDENCE_CAPTURES[MIRBASE_RELEASE],
+            pin = lambda wildcards, input: [MIRBASE_CONFIDENCE_SHA256[MIRBASE_CONFIDENCE_PAGE], input.page,
+                                            MIRBASE_CONFIDENCE_SHA256[MIRBASE_CONFIDENCE_CURRENT], input.current]
+        log:
+            join(MIRBASE_EXT, 'logs', 'confidence.{}.tsv'.format(MIRBASE_CONFIDENCE_ID))
+        container:
+            'docker://' + config['docker']['default']
+        shell:
+            'printf "%s  %s\\n%s  %s\\n" {params.pin:q} | sha256sum -c --quiet - || {{ echo "mirbase_confidence: the pages are not the '
+            'downloads pinned in gcfdb/checksums/mirbase_confidence.sha256; delete them to download them again" >&2; exit 1; }}; '
+            'python {params.script:q} --release {params.release} --species {params.species} --retrieved {params.retrieved} '
+            '--page {input.page:q} --current {input.current:q} --hairpins {input.hairpins:q} --output {output:q} --record {log:q}'

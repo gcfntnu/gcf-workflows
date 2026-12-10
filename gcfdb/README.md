@@ -115,6 +115,14 @@ hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workf
 reference directory. The matures' genome loci and biocore 2.0's extended features read it for rat. Method, checks and the rat 23.1 outcome are in
 [smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
 
+### miRBase confidence classes
+
+[`mirbase_confidence.db`](mirbase_confidence.db) gives each hairpin of the organism miRBase's confidence class (High,
+Medium, Low, Not enough data) for the small-RNA object ([#694](https://github.com/gcfntnu/gcf-workflows/issues/694)).
+miRBase shows them only on its website, for its current release, so each release is captured once and the pages are
+downloaded from the release store, pinned in [`checksums/mirbase_confidence.sha256`](checksums/mirbase_confidence.sha256)
+and checked against the release's hairpin FASTA. Captured: 23.1 (human, mouse, rat). Other releases have no table.
+
 ### GtRNAdb tRNA genes
 
 [`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
