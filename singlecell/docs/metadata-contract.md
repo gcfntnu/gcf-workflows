@@ -3,7 +3,7 @@
 This document defines the metadata identities and join semantics used by the single-cell workflow.
 
 It complements `anndata-contract.md`. The AnnData contract defines the canonical filtered and
-preprocessed objects; this document defines how project-, library-, observation-, and feature-level
+preprocessed objects; this document defines how sample-, library-, observation-, and feature-level
 metadata are represented before they are materialized into `.obs` and `.var`.
 
 The contract is intentionally independent of a specific quantifier. Quantifier-specific code is
@@ -318,7 +318,7 @@ quantifier-specific conventions.
 
 ### 5.1 Parse Biosciences + split-pipe
 
-Current split-pipe metadata already resolves:
+Current split-pipe metadata resolves:
 
 ```text
 barcode
@@ -344,8 +344,8 @@ preserve the resolved biological sample and technical library identity of the re
 
 ### 5.3 10x Genomics + Cell Ranger
 
-The current implementation historically treats Cell Ranger aggregation `sample_id`, workflow sample
-identity, and biological `Sample_ID` as equivalent.
+Cell Ranger aggregation `sample_id`, workflow sample identity, and biological `Sample_ID` were
+historically treated as equivalent.
 
 That equivalence is a legacy compatibility condition, not part of this contract.
 
@@ -380,7 +380,7 @@ identifier.
 
 ### Parse transcriptome projects
 
-The existing input section determines ownership; equality across sublibraries never
+The input section (`wells` or `samples`) determines ownership; equality across sublibraries never
 establishes biological ownership.
 
 | Config source | Table | Key |
@@ -426,18 +426,20 @@ Deliberate `.obs` exclusions remain case-insensitive: biological `Flowcell_ID`, 
 
 `singlecell_metadata_tables` writes the two tables under the quantification metadata
 directory. The Parse transcriptome `bfq_all` target also collects regular copies under
-`BFQ_INTERIM/metadata/`, so the existing BFQ directory publication includes them in
+`BFQ_INTERIM/metadata/`, so the BFQ directory publication includes them in
 project QC delivery and archives. The common FASTQ-level `data/tmp/sample_info.tsv`
-and its reporting role are separate and unchanged. This does not add a TCR or 10x
-multiplexing analysis path.
+and its reporting role are separate. The tables add no TCR or 10x multiplexing
+analysis path.
+
+The `samples` and `wells` config sections are the interface shared with gcf-tools input validation.
 
 ### Non-Parse compatibility
 
-Legacy non-Parse `samples` rows continue to split using the existing technical field
+Non-Parse `samples` rows are split using the technical field
 list: `Flowcell_Name`, `Flowcell_ID`, `Index1`, `Index2`, `R1`, `R1_md5sum`, `R2`,
-`R2_md5sum`. Other columns remain sample metadata. Existing explicit `libraries`
-config handling and the one-library-per-sample compatibility mode are unchanged.
-This change introduces no new config sections or general sample/library API.
+`R2_md5sum`. Other columns remain sample metadata. A nonempty `libraries` mapping
+supplies the library table; an omitted or null `libraries` selects the one-library-per-sample
+compatibility mode; an empty mapping is an error.
 
 ---
 
@@ -481,23 +483,3 @@ feature metadata.
 and transformation policies.
 
 Metadata attachment itself does not remove cells or genes.
-
----
-
-## 9. Current implementation status
-
-The single-cell workflow implements the metadata boundary described by this contract:
-
-- normalized `sample_info.tsv` and `library_info.tsv` are produced centrally;
-- active biological-cell barcode-info producers expose canonical `barcode`, `Sample_ID`,
-  and `library_id` relationships;
-- 10x Cell Ranger and STARsolo preserve a strict legacy 1:1 compatibility fallback without
-  making `library_id == Sample_ID` a downstream assumption;
-- `convert_scanpy.py` distinguishes direct axis joins from entity broadcasts and rejects
-  missing identities, duplicate keys, conflicting metadata, and invalid coverage;
-- complete-domain and subset-domain observation sidecars are validated according to their
-  declared semantics.
-
-The Parse input-validation and config-propagation policy is coordinated with gcf-tools
-#68; workflow table export, AnnData attachment and delivery are covered by #200.
-The existing `samples` and `wells` config sections remain the shared interface.
