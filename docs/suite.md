@@ -9,15 +9,7 @@ This page describes how gcf-workflows relates to the other public GCF repositori
 
 The [README](../README.md) gives the overview and the BFQ runtime sequence.
 
-Facts were checked against these revisions; recheck them when an interface changes:
-
-| Repository | Revision |
-| --- | --- |
-| gcf-workflows `bfq-dev` | `6175d6e` |
-| [gcf-bfq](https://github.com/gcfntnu/gcf-bfq) `bfq-dev` | `d171c72` |
-| [gcf-tools](https://github.com/gcfntnu/gcf-tools) `bfq-dev` | `26888cc` |
-| [gcf-docker](https://github.com/gcfntnu/gcf-docker) `master` | `5c25322` |
-| [gcf-multiqc](https://github.com/gcfntnu/gcf-multiqc) `main` | `8953491` |
+Each [interface row](#interfaces-provided-by-gcf-workflows) names its compatibility check; recheck that row when the interface changes.
 
 ```mermaid
 flowchart TB
@@ -62,7 +54,7 @@ A change in one repository that alters what another repository reads needs linke
 | **`docker.config`** | **gcf-workflows:** `utils.py` fills missing `config['docker']` keys from it. Keys set earlier by the project, the kit entry, `GCF_SECRET` or `main.config` win ([configuration.md](configuration.md#effective-precedence)).<br>**gcf-bfq:** `containers.py` resolves a fixed tool set (`bcl-convert`, `bcl2fastq`, `cellranger`, `cellranger-atac`, `spaceranger`, their `*-mkfastq` variants, `multiqc`) from `/opt/gcf-workflows/docker.config`, or from the file named by `GCF_WORKFLOWS_DOCKER_CONFIG`. | [docker.config](../docker.config); images from gcf-docker | `misc/multiqc/.tests/test_report_contract.py`; gcf-bfq `tests/test_containers.py` and `scripts/check_install.py` |
 | **`demultiplexing.config`** | **gcf-bfq only:** `tenx_demultiplexing.py` requires `schema_version: 1` and records the file's SHA-256. No workflow rule reads it. | [demultiplexing.config](../demultiplexing.config); contract in [tenx-demultiplexing.md](tenx-demultiplexing.md) | `singlecell/.tests/test_demultiplexing_profiles.py` |
 | **`multiqc_report` target** | **gcf-bfq:** `afterFastq.snakemake_command` runs `snakemake --use-singularity … multiqc_report` in the project workdir, then copies the [delivered outputs](../README.md#outputs). | `postprocess.smk`; `BFQ_ALL` per workflow | Seven CI dry runs; `test-all.sh` |
-| **Project workdir layout** (`config.yaml`, `Snakefile`, `pep/`, `src/gcf-workflows/`, `data/raw/fastq/`, `data/tmp/`) | Created by configmaker. The generated `Snakefile` includes `src/gcf-workflows/<workflow>/<workflow>.smk`. gcf-bfq uses it in two separate ways. After finalization it archives the workdir without top-level `data/` as a provenance snapshot, which is not restored or executed. `fm rerun --from analysis --resume` reuses the existing recorded, owned workdir, including `data/` and Snakemake state. | gcf-tools [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md); gcf-bfq [snapshots](https://github.com/gcfntnu/gcf-bfq#retained-analysis-workdir-snapshots), [analysis resume](https://github.com/gcfntnu/gcf-bfq/blob/bfq-dev/docs/analysis-resume.md) | gcf-tools CLI checks; gcf-bfq snapshot and resume tests |
+| **Project workdir layout** (`config.yaml`, `Snakefile`, `pep/`, `src/gcf-workflows/`, `data/raw/fastq/`, `data/tmp/`) | Created by configmaker. The generated `Snakefile` includes `src/gcf-workflows/<workflow>/<workflow>.smk`. gcf-bfq archives it as a provenance snapshot and reuses it to resume an analysis, two separate mechanisms ([README](../README.md#how-a-workflow-runs-under-bfq)). | gcf-tools [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md); gcf-bfq [snapshots](https://github.com/gcfntnu/gcf-bfq#retained-analysis-workdir-snapshots), [analysis resume](https://github.com/gcfntnu/gcf-bfq/blob/bfq-dev/docs/analysis-resume.md) | gcf-tools CLI checks; gcf-bfq snapshot and resume tests |
 | **Report provenance** | `misc/multiqc/create_mqc_config.py` reads the branch and commit from the Git metadata of `src/gcf-workflows` and writes them into the report. | [misc/multiqc/README.md](../misc/multiqc/README.md) | `misc/multiqc/.tests` |
 | **Reference root** | Managed resources use `EXT_DIR` (project `ext_dir`, then `GCF_EXT`, then `data/ext`). Project `ref_dir` selects a prepared reference. | `utils.py`, [gcfdb/README.md](../gcfdb/README.md) | `gcfdb/.tests/test_reference_roots.py` |
 
@@ -71,18 +63,14 @@ A change in one repository that alters what another repository reads needs linke
 - **Standalone configmaker vs BFQ.**
   - Standalone, configmaker selects from `src/gcf-workflows/libprep.config`. If `src/gcf-workflows` is missing, it clones the default branch of gcf-workflows, unpinned.
   - Under BFQ, the configuration is the exact `libprep.config` bytes BFQ captured from the installed checkout. configmaker only verifies it against the hash, entry and read geometry BFQ passes in.
-- **Snapshot vs resumable workdir vs installed checkout.**
-  - The provenance snapshot is an archive record without `data/`; it is not a resumable execution context.
-  - A resumed analysis runs in its existing owned workdir and uses the workflow copy in that workdir's `src/gcf-workflows`.
-  - Installing a new gcf-workflows revision changes neither.
+- **Snapshot vs resumable workdir vs installed checkout.** The snapshot is a record and the resume reuses the workdir's own workflow copy ([README](../README.md#how-a-workflow-runs-under-bfq)); installing a new gcf-workflows revision changes neither.
 - **Project image keys vs shipped mapping.**
-  - Workflow rules take an image key from the first source that sets it: the project, the selected kit entry, `GCF_SECRET`, `main.config`, then `docker.config`.
+  - Workflow rules take an image key from the first source that sets it, with `docker.config` last ([effective precedence](configuration.md#effective-precedence)).
   - BFQ's own tool wrappers read only the installed `docker.config`, or the file named by `GCF_WORKFLOWS_DOCKER_CONFIG`.
 - **Kit routing.**
   - Every `libprep.config` entry names its workflow.
   - Unknown kits fail selection.
   - `default` is used only for entries that set `workflow: default`, for example `Custom`.
-- **Merge vs production.** Merging to `bfq-dev` is development integration. Production uses gcf-workflows `main`, built into a BFQ image and deployed in separate, deliberate steps.
 
 ## Recipes for cross-repository changes
 
@@ -161,7 +149,7 @@ Report rendering and content comparison are integration steps outside these chec
    - `gcfdb/.tests` (the guard against hardcoded roots)
    - dry runs of the affected workflows
 3. Document the database's identity and any reduced test variant in [gcfdb/README.md](../gcfdb/README.md).
-4. **A miRNA knowledge resource** (miRNA sets or regulator–miRNA relations, #582) is a getter as above with:
+4. **A miRNA knowledge resource** (miRNA sets or regulator–miRNA relations) is a getter as above with:
    - each source file's SHA-256 pinned in `gcfdb/checksums/<name>.sha256` and checked when downloaded and before every
      build; a source on an unreliable or unversioned host is archived in the release store (`winecellar.url`) and
      downloaded from there
@@ -187,6 +175,6 @@ Report rendering and content comparison are integration steps outside these chec
 
 ## Promotion and deployment
 
-A merged change is not deployed. For gcf-workflows, production promotion means merging `bfq-dev` into `main`.
-A new BFQ image built from gcf-bfq `master`, gcf-tools `master` and gcf-workflows `main` is what carries the change to production.
-Building and deploying that image belongs to the BFQ release process; see the gcf-bfq README.
+A merged change is not deployed.
+Promotion to `main` and the BFQ image that carries it to production are described in the
+[README](../README.md#branches-versions-and-production) and [CONTRIBUTING.md](../CONTRIBUTING.md#promotion-to-production).

@@ -10,7 +10,7 @@ Local checks use synthetic fixtures only. They do not need facility data, contai
 
 The suite's supported runtime is **Snakemake 9.7.1**.
 Every CI job that uses Snakemake pins this exact version, including the focused reference tests.
-The existing PyYAML 6.0 and PuLP 2.7.0 pins and unpinned peppy requirement are compatible with 9.7.1.
+The PyYAML 6.0 and PuLP 2.7.0 pins and the unpinned peppy requirement work with 9.7.1.
 
 ## Prepare local environments
 
@@ -51,7 +51,7 @@ unset GCF_EXT GCF_INTERIM GCF_FASTQ GCF_SECRET
 **Parallel pytest.** Add `-n auto` (`pytest-xdist`) to any `.dev/ci/bin/python -m pytest` command below to run its tests in parallel.
 Only `.dev/ci` installs `pytest-xdist`; in other environments (`.dev/anndata`, the scanpy figure tests) `-n` is an unrecognized argument unless `pytest-xdist` is installed there too.
 Each test works in its own pytest temporary directory, so the results are the same as a serial run; most of the time goes into the Snakemake dry runs the tests start, so the dry-run-heavy selections take about a quarter of the time (`smallrna/.tests`: about 4 minutes serially, 1 minute in parallel).
-The `unittest discover` commands are unaffected. CI runs the small-RNA selections with `-n auto` (#657); the other workflows' tests run serially.
+The `unittest discover` commands are unaffected. CI runs the small-RNA selections with `-n auto`; the other workflows' tests run serially.
 
 | Check | Command | Environment |
 | --- | --- | --- |
@@ -79,7 +79,7 @@ The `unittest discover` commands are unaffected. CI runs the small-RNA selection
 | Small-RNA DE engine on simulated objects, its `isomir` and `usage` types on simulated compositions | `DE_RSCRIPT=<Rscript> .dev/anndata/bin/python -m pytest -q --basetemp=<dir> smallrna/analysis/.tests/test_de_engine.py smallrna/analysis/.tests/test_de_usage.py`; `<Rscript>` needs edgeR, limma, jsonlite, anndataR and rhdf5 (the `r-analysis` image), and must see `<dir>` (skipped without `mudata` or `DE_RSCRIPT`) | `.dev/anndata` |
 | Small-RNA report figures (PCA, top miRNAs) | `python -m pytest -q smallrna/.tests/test_report_figures.py`; the figure tests need scanpy 1.12.3 and anndata 0.13.3.post0 (the `scanpy` image), the dry runs need `.dev/ci` | scanpy image versions |
 
-Run the checks for the areas you changed; the [area map](architecture.md#area-map) lists them.
+Pick the rows for the areas you changed; the [area map](architecture.md#area-map) shows where each area's source and tests live.
 Before handoff, run every check whose area the change touches and dry-run the workflows the change can affect:
 
 - a change inside `<workflow>/`: that workflow;
@@ -90,7 +90,7 @@ CI runs every workflow's dry run on each PR commit (small RNA's for the changes 
 
 ### Small-RNA fastp regression
 
-The issue #215 regression executes only fastp 0.20.1 on tiny synthetic FASTQs in pytest-owned temporary directories.
+The small-RNA fastp regression test runs only fastp 0.20.1 on tiny synthetic FASTQs in pytest-owned temporary directories.
 It does not run alignment/quantification, containers, real fixtures or SMTP.
 Prepare the binary once (the same checksum is enforced in CI):
 
@@ -156,7 +156,7 @@ To try a real project layout instead of the fixture, use the [standalone recipe]
 
 ## CI
 
-Each file in [.github/workflows](../.github/workflows) runs once per pull-request commit (`pull_request`) and on pushes to `bfq-dev` and `main`; a branch without a pull request gets no CI run (#657).
+Each file in [.github/workflows](../.github/workflows) runs once per pull-request commit (`pull_request`) and on pushes to `bfq-dev` and `main`; a branch without a pull request gets no CI run.
 The two small-RNA files run only for the changes they cover, by `paths:`:
 
 - `test-small-rna.yml` (production) runs for any change except one that touches only other workflows' folders, `docs/`, Markdown, other CI files, or the benchmark (`smallrna/benchmark/`) apart from its two contract test files. A new shared file therefore runs it.

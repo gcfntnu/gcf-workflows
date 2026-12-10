@@ -7,14 +7,14 @@ This is a convenience for recurring analyses, not a framework for research code.
 implementation, small-RNA differential expression (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
-Models drive independent analyses: research on the delivered data, run on request after production
+Models drive independent analyses: work on the delivered data, run on request after production
 ([terms](analysis-architecture.md#service-levels-and-terms)).
-`multiqc_report` is production and analyses are research: production code changes conservatively, while analysis code
-may have errors or be out of date, which is handled during the analysis.
+Production (`multiqc_report`) and analyses carry different maintenance and test obligations: see the three tiers in the
+[requirements](analysis-architecture.md#requirements) of the analysis architecture.
 The two never share a run: production never includes an analysis entry file or `common/models.smk`, so a wrong model,
 a missing models file or a broken analysis run this way cannot stop it.
 
-Two older analyses are still part of production, until they move to entry files:
+Two workflows include analysis rules in production ([include order](architecture.md#include-order)):
 
 - microbiome includes its analysis rules, which read `models:` (in an older format of their own) when the Snakefile is
   read;
@@ -52,7 +52,7 @@ rule de_all:
     input: de_models   # every model of get_models()
 ```
 
-- **Nothing of production is included** (#656). The analysis reads existing files: its inputs and output folder are
+- **Nothing of production is included.** The analysis reads existing files: its inputs and output folder are
   keys, whose defaults are the project's files. A missing input stops the call; it never plans the production job that
   would make it, and it never rebuilds a production output.
   So run it after a complete production run, or point its keys at a delivery.
@@ -88,8 +88,8 @@ paired:
   There are no project-wide defaults: a project's models state what the project needs.
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
-- **rnaseq** still uses a hand-edited include of its SARTools rules, its `load_model('models.yaml')` call and SARTools'
-  own keys, until it moves to `rnaseq/analysis/sartools.smk` and these keys (#548).
+- **rnaseq**'s SARTools rules, a hand-edited include with a `load_model('models.yaml')` call, use SARTools' own keys
+  and are not covered here; moving them to an entry file and these keys is tracked in #548.
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -109,7 +109,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
-| `method` | the vocabulary: `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2`; smallrna's engine accepts `limma-voom` only: `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit` |
+| `method` | `limma-voom`, the only value an engine accepts: smallrna's `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. `edger-qlf`, `edger-exact` and `deseq2` are names no engine implements |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |
