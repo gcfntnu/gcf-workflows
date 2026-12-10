@@ -8,7 +8,7 @@ over its forms (`usage`, #566; [isomir and usage models](#isomir-and-usage-model
 - Entry: [`analysis/de.smk`](../analysis/de.smk); defaults: [`analysis/de.defaults.yaml`](../analysis/de.defaults.yaml);
   engine: [`analysis/scripts/de.R`](../analysis/scripts/de.R) with its small-RNA adapter
   [`analysis/scripts/de_object.R`](../analysis/scripts/de_object.R), run in the `r-analysis` image (`docker: r-analysis:`
-  in `docker.config`; the `sartools` image before #668). The isomir and usage models' representations are written by
+  in `docker.config`). The isomir and usage models' representations are written by
   [`analysis/scripts/representation.py`](../analysis/scripts/representation.py) in the `scanpy` image (`docker: scanpy:`).
 - Tests: [`analysis/.tests/test_de.py`](../analysis/.tests/test_de.py) (the entry),
   [`analysis/.tests/test_de_engine.py`](../analysis/.tests/test_de_engine.py) (the engine),
@@ -45,18 +45,14 @@ same folder twice stops the call.
   rebuilds a production output.
 - **In a workspace of its own**, such as one reading a delivery's `exprs/<route>.h5mu`, name the object and the output
   folders, in the workspace's configuration or with `--config de_object=... de_dir=... usage_dir=... representation_dir=...`.
-- **Before #564** the analysis read the delivered tables `exprs/mir_counts.tsv` and `mir_features.tsv` and a sample
-  table (`de_counts`, `de_features`, `de_samples`). Those keys now stop the call with a message. The object holds the
-  same counts and features and the sample sheet's columns, so the results are the same (the evidence is in #564's
-  PR); with Snakemake's default rerun triggers the new input and engine rerun each earlier model once. Samples follow
-  the object's order, not the sheet's: where the two differ, the results agree to rounding (the same rows and calls).
+- **Delivered tables are not read.** The keys `de_counts`, `de_features` and `de_samples` stop the call with a
+  message: the object holds the same counts and features as those tables and the sample sheet's columns, so the
+  results are the same as from the tables (the evidence is in #564's PR). Samples follow the object's order, not the
+  sheet's: where the two differ, the results agree to rounding (the same rows and calls).
   A sample the route did not count is not in the object, so `exclude` naming it stops, a level with only such samples
   is no level, and `subset`'s column types are inferred without its values.
 - **In a project**, the only files it writes outside its three folders are Snakemake's own records in the project's
   `.snakemake/`.
-- **Before #656** the analysis included the project's `Snakefile` and wrote to
-  `<interim>/smallrna/analysis/de/<route>/<model>/`. Those results stay where they are; the analysis neither reads nor
-  replaces them.
 
 ```yaml
 # models.yaml
@@ -214,7 +210,7 @@ universe (`<read>|<miRNA>`).
   material, expect almost no calls.
 - **Benchmark (#567):** the small-RNA benchmark runs this model on the official routes' objects of a synthetic set
   with designed usage changes and scores the parent calls against the truth
-  ([benchmark README](../benchmark/README.md), Differential isomiR usage).
+  ([benchmark evaluation](../benchmark/evaluation.md#differential-isomir-usage)).
 
 ## Outputs
 
@@ -252,10 +248,7 @@ Per `usage` model, in `<usage_dir>/<model>/` (in a project: `<interim>/smallrna/
 In `<representation_dir>`: `isomir.h5mu` and `canonical.h5mu` as the models need them, and `<composition>.log`.
 
 With Snakemake's default rerun triggers, a changed model or default reruns that model's job only, and a changed
-engine (`de.R`, `de_object.R` or `common/scripts/read_h5mu.R`) or image reruns every model's. The move from the `sartools` image to `r-analysis` (#668) therefore
-reruns each earlier model once; both images have the same R, edgeR, limma and BLAS, so the results are the same.
-#566 adds `type: mirna` to the defaults and changes the engine, so it also reruns each earlier model once, with the
-same results. A change to `representation.py` or a module it imports (`smallrna_representations.py`, `mirgff3.py`,
+engine (`de.R`, `de_object.R` or `common/scripts/read_h5mu.R`) or image reruns every model's. A change to `representation.py` or a module it imports (`smallrna_representations.py`, `mirgff3.py`,
 `smallrna_mudata.py`, `rna_classes.py`) rebuilds the representations, and so reruns the models that read them.
 A run limited to file times (`--rerun-triggers mtime`) reruns none of these: add `--forcerun smallrna_de` (and
 `smallrna_representation`, `smallrna_usage`) to refresh every model.

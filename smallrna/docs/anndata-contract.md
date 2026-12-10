@@ -517,4 +517,4 @@ modalities sharing `obs`.
   report's PCA and highly-expressed figures read `mod['mirna']`.
 - Delivery (`bfq_level2_exprs`, #555) links the tables of the one route `quant.method` names into `bfq/exprs/`, with
   its object and `quant/<route>/settings.tsv`; with both routes listed it stops, while `quant_all` runs both.
-- What UNITAS's counting leaves in the object, and what the placement limits: [UNITAS counting limitations](../README.md#unitas-counting-limitations) (#561).
+- What UNITAS's counting leaves in the object, and what the placement limits: [UNITAS counting limitations](unitas-route.md#counting-limitations) (#561).
