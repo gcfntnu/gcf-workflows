@@ -51,16 +51,23 @@ EXPECTED = {
 }
 
 
-def write_project(base, reads=READS, summaries=SUMMARIES, samples=('S1', 'S2')):
+def write_project(base, reads=READS, summaries=SUMMARIES, samples=('S1', 'S2'), skip_dust=True):
+    """UNITAS's files per sample, as it writes them with -skip_dust (#696, #724): a read without labels has no matrix row,
+    and the no-annotation file lists it and the piRNA-cluster reads (the reads without annotation before that search).
+    With skip_dust False, as with DUST on: every read has a matrix row."""
     dump = base / 'dump'
     unitas_fixture.write_dump(dump)
     (dump / 'ncRNA.fas').write_text(NCRNA)
     for sample in samples:
         folder = base / 'quant' / sample
-        folder.mkdir(parents=True)
+        (folder / 'fasta').mkdir(parents=True)
         lines = ['sequence\treads\tannotation(s)']
-        lines += ['\t'.join([read, repr(float(counts[sample]))] + labels) + '\t' for read, counts, labels in reads if sample in counts]
+        lines += ['\t'.join([read, repr(float(counts[sample]))] + labels) + '\t' for read, counts, labels in reads
+                  if sample in counts and (labels or not skip_dust)]
         (folder / 'unitas.full_annotation_matrix.txt').write_text('\n'.join(lines) + '\n')
+        (folder / 'fasta' / 'unitas.no-annotation.fas').write_text(''.join(
+            '>{:g}\n{}\n'.format(counts[sample], read) for read, counts, labels in reads
+            if sample in counts and all(label.startswith('piR-cluster:') for label in labels)))
         top, pirna = summaries[sample]
         text = ''.join('{}\t{}\n'.format(name, count) + ('   mapped to piRNA producing loci\t{}\n'.format(pirna) if name == 'no annotation' else '')
                        for name, count in top)
@@ -68,12 +75,13 @@ def write_project(base, reads=READS, summaries=SUMMARIES, samples=('S1', 'S2')):
     return dump
 
 
-def args(base, samples=('S1', 'S2'), summaries=None):
+def args(base, samples=('S1', 'S2'), summaries=None, no_annotation=None):
     out = base / 'out'
     out.mkdir(exist_ok=True)
     return (['--dump', str(base / 'dump'), '--organism', 'mus_musculus', '--classes', str(CLASSES),
              '--annotation-matrices'] + [str(base / 'quant' / s / 'unitas.full_annotation_matrix.txt') for s in samples] +
             ['--summaries'] + [str(base / 'quant' / s / 'unitas.annotation_summary.txt') for s in (summaries or samples)] +
+            ['--no-annotation'] + [str(base / 'quant' / s / 'fasta' / 'unitas.no-annotation.fas') for s in (no_annotation or samples)] +
             ['--features', str(out / 'features.tsv'), '--counts', str(out / 'counts.tsv'), '--trf', str(out / 'trf.tsv'),
              '--totals', str(out / 'totals.tsv'), '--lengths', str(out / 'lengths.tsv')])
 
@@ -307,6 +315,58 @@ def test_an_empty_row_elsewhere_stops(tmp_path, text, line):
 def test_stops_on_summaries_of_other_samples(tmp_path):
     write_project(tmp_path)
     assert 'the summaries are not the samples of the annotation matrices' in run(tmp_path, summaries=('S2', 'S1'))
+
+
+def test_a_read_without_any_hit_comes_from_the_no_annotation_file(tmp_path):
+    """#724, the issue's reproduction: under -skip_dust UNITAS writes no matrix row for a read without any hit; the summary
+    still counts it. Such a read is unannotated, from UNITAS's no-annotation file, and the summary check passes."""
+    reads = [('M', {'S1': 5}, ['let-7z-5p']), ('N', {'S1': 1}, [])]
+    write_project(tmp_path, reads=reads, summaries={'S1': ([('miRNA', 5), ('no annotation', 1)], 0)}, samples=('S1',))
+    assert 'N\t' not in (tmp_path / 'quant/S1/unitas.full_annotation_matrix.txt').read_text()
+    unitas_ncrna.main(args(tmp_path, samples=('S1',)))
+    totals = {(r['class'], r['part']): float(r['count']) for r in table(tmp_path / 'out' / 'totals.tsv')}
+    assert totals == {('miRNA', ''): 5, ('no annotation', 'piRNA cluster'): 0, ('no annotation', 'unannotated'): 1}
+    assert lengths_of(tmp_path / 'out' / 'lengths.tsv')[('S1', 'class', 'no annotation|unannotated')] == {1: 1}
+
+
+def test_outputs_are_the_same_whether_unannotated_reads_have_matrix_rows_or_not(tmp_path):
+    """The fixture's reads with DUST on (every read a matrix row) and with -skip_dust give the same files: no annotated
+    read's count changes."""
+    for skip_dust in (True, False):
+        base = tmp_path / str(skip_dust)
+        write_project(base, skip_dust=skip_dust)
+        unitas_ncrna.main(args(base))
+    for name in ('features.tsv', 'counts.tsv', 'trf.tsv', 'totals.tsv', 'lengths.tsv'):
+        assert (tmp_path / 'True/out' / name).read_text() == (tmp_path / 'False/out' / name).read_text(), name
+
+
+@pytest.mark.parametrize('change, message', [
+    (lambda fas: fas.unlink(), 'No such file or directory'),
+    (lambda fas: fas.write_text(fas.read_text() + '>1\nM\n'), "M is without annotation in"),  # a read with a miRNA label
+    (lambda fas: fas.write_text(fas.read_text().replace('>3\nP', '>2\nP')), "P is without annotation in"),  # another count
+    (lambda fas: fas.write_text(fas.read_text() + '>1\nN\n'), 'a read without its count, or listed twice: N'),
+    (lambda fas: fas.write_text(fas.read_text() + 'Q\n'), 'a read without its count, or listed twice: Q'),
+    (lambda fas: fas.write_text(fas.read_text() + '>x\nQ\n'), "'x' is not a read count"),
+])
+def test_stops_on_a_no_annotation_file_that_does_not_fit_the_matrix(tmp_path, change, message):
+    write_project(tmp_path)
+    change(tmp_path / 'quant/S1/fasta/unitas.no-annotation.fas')
+    assert message in run(tmp_path)
+    assert not (tmp_path / 'out' / 'totals.tsv').exists()
+
+
+def test_stops_on_no_annotation_files_of_other_samples(tmp_path):
+    write_project(tmp_path)
+    assert 'the no-annotation files are not the samples of the annotation matrices' in run(tmp_path, no_annotation=('S2', 'S1'))
+
+
+def test_the_summary_check_still_guards_a_missing_unannotated_read(tmp_path):
+    """A read the summary counts as unannotated but neither the matrix nor the no-annotation file lists still stops the
+    script."""
+    write_project(tmp_path)
+    fas = tmp_path / 'quant/S1/fasta/unitas.no-annotation.fas'
+    fas.write_text(fas.read_text().replace('>4\nN\n', ''))
+    assert 'S1: reads 41.0 in the annotation matrix' in run(tmp_path)
 
 
 # Two spike-in sets as gcfdb and a project write them: a calibrator's name has `|`, a project header a description
