@@ -111,7 +111,7 @@ workflow, not every possible small-RNA method.
 | Quantification by the maintained routes, scientifically validated | Delivered by default |
 | Canonical MuData with molecular and reference annotations | Delivered by default |
 | QC report | Delivered by default |
-| Exploratory analysis: a sample overview in the QC report | Delivered by default |
+| Exploratory analysis: a figure of sample relationships (PCA or similar) in the QC report | Delivered by default |
 | Exploratory analysis: the common capability | Maintained on request |
 | RNA-class and other molecular composition measurements | Delivered by default |
 | miRNA and isomiR differential abundance | Maintained on request |
@@ -135,7 +135,7 @@ downstream analyses are to run independently of production, as the architecture 
 | Gene and transcript quantification | Delivered by default |
 | Canonical gene and transcript MuData | Delivered by default |
 | QC report, including coordinate-based QC from the alignments | Delivered by default |
-| Exploratory analysis: a sample overview in the QC report | Delivered by default |
+| Exploratory analysis: a figure of sample relationships (PCA or similar) in the QC report | Delivered by default |
 | Exploratory analysis: the common capability | Maintained on request |
 | Gene-level differential expression | Maintained on request |
 | Transcript-level differential expression and usage | Maintained on request |
@@ -152,7 +152,6 @@ distinct from the analytical representations used for integration, clustering an
 | Quantification, cell identification and canonical AnnData | Delivered by default |
 | Explicit biological sample, library and cell identities | Delivered by default |
 | QC, including doublet detection | Delivered by default; whether automatic QC is production QC or an independent analysis is still to be decided in [#600](https://github.com/gcfntnu/gcf-workflows/issues/600) |
-| Exploratory analysis: a sample overview in the QC report | Delivered by default |
 | Preprocessing and cell-level exploratory analysis | Maintained on request; the preprocessed AnnData is to leave the default delivery ([#600](https://github.com/gcfntnu/gcf-workflows/issues/600)) |
 | Optional integration and batch correction | Maintained on request |
 | Cell population identification and annotation | Maintained on request |
@@ -174,7 +173,7 @@ amplicon sequencing included.
 | Taxonomic classification and abundance estimation | Delivered by default |
 | Quantitative taxonomic representation with explicit hierarchy and aggregation semantics | Delivered by default |
 | QC report | Delivered by default |
-| Exploratory analysis: a sample overview in the QC report | Delivered by default |
+| Exploratory analysis: a figure of sample relationships (PCA or similar) in the QC report | Delivered by default |
 | Exploratory analysis: the common capability | Maintained on request |
 | Diversity and community composition | Maintained on request |
 | Scientifically appropriate differential abundance | Maintained on request |
@@ -235,9 +234,9 @@ structure: PCA, MDS, sample similarity, clustering, explained variance, feature 
 experimental metadata. The right normalization, transformation, feature selection and distance depend on the
 measurement representation.
 
-Exploratory analysis is a capability that any execution context can call. Its targets are a sample overview in each
-workflow's QC report, delivered by default; a common capability, maintained on request; and project-specific
-investigations, which the measurements enable.
+Exploratory analysis is a capability that any execution context can call. Its targets are a figure of sample
+relationships (PCA or similar) in the QC report of the workflows whose observations are samples, delivered by default;
+a common capability, maintained on request; and project-specific investigations, which the measurements enable.
 
 ## Priorities
 
