@@ -75,8 +75,11 @@ Two further labels appear in the tables. **Internal** marks our own assurance, s
 which is maintained but is not a service to projects. **Not maintained** marks what is outside a workflow's maturity
 criteria.
 
-These levels are not the delivery levels L1 to L3 of a project, which group delivered products
-([terms](analysis-architecture.md#service-levels-and-terms)).
+The levels map onto the maintenance tiers of the architecture page (production, recurring analyses, one-off research;
+[requirement 9](analysis-architecture.md#requirements)): delivered by default carries production's obligations,
+maintained on request at least a recurring analysis's, and enabled is one-off research. Whether a capability runs in
+production or independently is an execution context, not a level. The levels are not the delivery levels L1 to L3 of a
+project, which group delivered products ([terms](analysis-architecture.md#service-levels-and-terms)).
 
 ## What maturity means
 
@@ -229,8 +232,9 @@ structure: PCA, MDS, sample similarity, clustering, explained variance, feature 
 experimental metadata. The right normalization, transformation, feature selection and distance depend on the
 measurement representation.
 
-Exploratory analysis can be part of production QC (the sample overview, delivered by default), a maintained analysis
-run on request (the common capability), or a project-specific investigation (enabled).
+Exploratory analysis is a capability that any execution context can call: production QC (the sample overview,
+delivered by default), a maintained analysis run on request (the common capability), or a project-specific
+investigation (enabled).
 
 ## Statistical analysis and interpretation
 

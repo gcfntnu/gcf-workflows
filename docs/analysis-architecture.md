@@ -113,8 +113,11 @@ The small-RNA benchmark's own design is in [its README](../smallrna/benchmark/RE
    Experimental work may be archived without indefinite support. An approach kept after it was not chosen has a stated
    status and is not presented as a validated method, as the routes the small-RNA benchmark compares with the
    workflow's own are kept in the benchmark, not in the workflow.
-   A capability maintained on request carries at least the obligations of a recurring analysis; one that the
-   measurements only enable carries none of ours.
+   The [master plan](masterplan.md#service-and-maintenance-levels)'s levels map onto these tiers: a capability
+   delivered by default carries production's obligations; one maintained on request carries at least a recurring
+   analysis's (production's, where production runs it); one the measurements only enable is one-off research and
+   carries none of ours. Where a capability runs, independently or in production, is an execution context
+   (requirement 10), not a level.
 10. **Capabilities and execution contexts.**
     - A capability is maintained code with explicit inputs and outputs: a script or a set of functions.
       Several execution contexts can call it: production, independent analyses, benchmarks and one-off research.
@@ -148,7 +151,8 @@ Dependencies between requirements:
   does not mean that every workflow must produce or keep a BAM file.
 - **Exploratory analysis depends on the representation.** The normalization, transformation, feature selection and
   distance of a PCA, MDS, sample similarity or clustering are chosen for the measurement representation, and recorded
-  with the result. A sample overview in a QC report is one such analysis, with its choices fixed by the workflow.
+  with the result. Exploratory analysis is a capability that any execution context can call; a sample overview in a QC
+  report is production calling it, with its choices fixed by the workflow.
 
 ## Scientific constraints
 
