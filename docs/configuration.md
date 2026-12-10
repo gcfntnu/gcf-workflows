@@ -159,8 +159,9 @@ An empty project value falls through to the environment variable.
 The directories are created when the workflow loads. Relative paths are relative to the Snakemake working directory.
 
 **Release store (`winecellar.url`).** Getters of references GCF builds or archives download them from
-`<winecellar.url>/<resource>/<release>/`: the UNITAS dumps, the miRge3 libraries and the TransmiR and miRPathDB sources,
-among others. The key is in no shared configuration file; the site sets it, for example in the `GCF_SECRET` file. Without
+`<winecellar.url>/<resource>/<release>/`: the UNITAS dumps, the miRge3 libraries, the TransmiR and miRPathDB sources and
+miRBase's confidence pages, among others. The small-RNA object of either route (UNITAS or biocore 2.0) needs the
+confidence pages for a miRBase release that has them ([`mirbase_confidence.db`](../gcfdb/mirbase_confidence.db), #694). The key is in no shared configuration file; the site sets it, for example in the `GCF_SECRET` file. Without
 it the URLs are relative and those downloads fail.
 
 **Project reference directory (`ref_dir`).** Set this top-level key in the project's `config.yaml` to use a prepared reference.
