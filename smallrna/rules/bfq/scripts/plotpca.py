@@ -1,6 +1,7 @@
 #!/usr/bin env python
 
 import sys
+from pathlib import Path
 import argparse
 import warnings
 warnings.filterwarnings('ignore', message='numpy.dtype size changed')
@@ -20,10 +21,9 @@ import matplotlib
 matplotlib.use('Agg')
 import matplotlib.pyplot as plt
 plt.ioff()
-from matplotlib import cm, colors
+sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'common' / 'scripts'))
+from multiqc_pca import scatter_datasets
 
-gcf_10 = list(map(colors.to_hex, cm.tab10.colors))
-gcf_20 = list(map(colors.to_hex, cm.tab20.colors))
 
 def argparser():
     parser = argparse.ArgumentParser(description='Dimred plot from anndata')
@@ -91,7 +91,6 @@ def multiqc_pconfig(args):
     pconfig['title'] = 'PCA'
     pconfig['xlab'] = 'PC1'
     pconfig['ylab'] = 'PC2'
-    pconfig['tt_label'] =  'PC1 {point.x:.2f}: PC2 {point.y:.2f}'
     return pconfig
 
 def multiqc_yaml(adata, args):
@@ -102,67 +101,14 @@ def multiqc_yaml(adata, args):
         x = adata.obsm['X_pca'].copy()
         ratio = adata.uns['pca']['variance_ratio']
         axes = ['PC{} ({:.1f}%)'.format(i + 1, 100 * r) for i, r in enumerate(ratio[:4])]
-    max_comp = x.shape[1]
-    T = pd.DataFrame(x[:,:2], index=adata.obs_names, columns=['x', 'y'])  
-    T.index.name = 'Sample_ID'
-    S = adata.obs.copy()
-    df1 = pd.concat([T, S], axis="columns")
-    if max_comp > 3:
-        T2 = pd.DataFrame(x[:,2:4], index=adata.obs_names, columns=['x', 'y'])  
-        T2.index.name = 'Sample_ID'
-        df2 = pd.concat([T2, S], axis="columns")
-    
-    section =  multiqc_section(args, adata.uns.get('min_samples'))
+    scores = pd.DataFrame(x, index=adata.obs_names)
+    groups = adata.obs.get('Sample_Group')
+    section = multiqc_section(args, adata.uns.get('min_samples'))
     pconfig = multiqc_pconfig(args)
-    pconfig['xlab'], pconfig['ylab'] = axes[0], axes[1]
-    
-
-    #pconfig['xmax'] = float(T['x'].max() + 0.1*T['x'].max())
-    #pconfig['xmin'] = float(T['x'].min() + 0.1*T['x'].min())
-    #pconfig['ymax'] = float(T['y'].max() + 0.1*T['y'].max())
-    #pconfig['ymin'] = float(T['y'].min() + 0.1*T['y'].min())
-
-    data_labels = [{'name': 'PC1 vs PC2', 'xlab': axes[0], 'ylab': axes[1]}]
-    
-    if max_comp > 3:
-        data_labels.append({'name': 'PC3 vs PC4', 'xlab': axes[2], 'ylab': axes[3]})
-    pconfig['data_labels'] = data_labels
-
-    data = []
-    data1 = {}
-
-    if 'Sample_Group' in df1.columns:
-        groups = df1['Sample_Group'].astype('category').cat.categories
-        g_df = df1.groupby('Sample_Group')
-        colors = gcf_20 if len(groups) > len(gcf_10) else gcf_10
-        for i, g in enumerate(groups):
-            sub = g_df.get_group(g)[['x', 'y']]
-            sub['color'] = colors[i]
-            sub['name'] = g
-            this_series = sub.to_dict(orient='index')
-            data1.update(this_series)
-    else:
-        data1.update(T.to_dict(orient='index'))
-    data.append(data1)
-    
-    if max_comp > 3:
-        df2 = pd.concat([T2, S], axis="columns")
-        data2 = {}
-        if 'Sample_Group' in df2.columns:
-            groups = set(df2['Sample_Group'])
-            g_df = df2.groupby('Sample_Group')
-            for i, g in enumerate(groups):
-                sub = g_df.get_group(g)[['x', 'y']]
-                sub['color'] = colors[i]
-                sub['name'] = g
-                this_series = sub.to_dict(orient='index')
-                data2.update(this_series)
-        else:
-            data2.update(T2.to_dict(orient='index'))    
-        data.append(data2)
-        
+    pconfig.update(xlab=axes[0], ylab=axes[1], xsuffix='', ysuffix='')
+    pconfig['data_labels'], datasets = scatter_datasets(scores, groups, axes)
     section['pconfig'] = pconfig
-    section['data'] = data
+    section['data'] = datasets
     return section
 
 def rpca(adata):

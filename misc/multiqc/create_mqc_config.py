@@ -2,6 +2,7 @@ import sys
 import os
 import re
 import glob
+from html import escape
 import argparse
 import pandas as pd
 import yaml
@@ -183,7 +184,7 @@ def create_mqc_config(args):
         rg = [rg]
     
     header_text = args.header_template.read()
-    mqc_conf['intro_text'] = header_text.format(pname=title)
+    mqc_conf['intro_text'] = header_text.format(pname=escape(title), analysis=mqc_conf.get('intro_text', ''))
     software = get_software_versions(args)
     format_software = '<br/>'.join(["<strong>Software versions</strong>"] + software.split("\n"))
     mqc_conf['intro_text'] = '<br/><br/>'.join([mqc_conf['intro_text'],format_software])
@@ -201,6 +202,7 @@ def create_mqc_config(args):
 
     mqc_conf['report_header_info'] = report_header
 
+    mqc_conf['gcf_fastqc_single_end'] = len(rg) == 1
     if len(rg) == 1:
         mqc_conf['extra_fn_clean_exts'].append('_R1')
 

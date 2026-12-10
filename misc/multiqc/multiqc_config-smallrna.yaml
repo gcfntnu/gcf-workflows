@@ -10,7 +10,14 @@ custom_logo:    '/opt/images/logo_ntnu.png'
 custom_logo_url: 'https://www.ntnu.edu/mh/gcf'
 custom_logo_title:      'Genomics Core Facility'
 
-intro_text: "This report is generated for projects run at Genomics Core Facility, NTNU, Trondheim. The results are reported per sample."
+show_analysis_paths: false
+no_ai: true
+intro_text: >-
+  For small RNA, the analysis delivery includes miRNA and RNA class counts in
+  <code>exprs/mir_counts.tsv</code> and <code>exprs/class_counts.tsv</code>.
+  The same counts are available in the delivered route’s MuData object
+  (<code>exprs/unitas.h5mu</code> or <code>exprs/biocore.h5mu</code>).
+  <code>exprs/settings.tsv</code> records the quantification settings.
 
 fastqscreen_simpleplot: true
 
@@ -24,10 +31,9 @@ base_count_multiplier: 1
 base_count_prefix: ''
 base_count_desc: ''
 
-# In the order of the reads (#358): filtering, read QC, RNA classes and read lengths (gcf_smallrna, from the route's
-# object, #667), highly expressed miRNAs, then the exploratory PCA. Keys are module and section IDs as reported;
-# `exploratory` is the PCA/UMAP parent section. The UNITAS module is not run: gcf_smallrna shows both routes (#667).
 report_section_order:
+  exploratory:
+    order: 1000
   fastp:
     order: 950
   cutadapt:
@@ -42,8 +48,6 @@ report_section_order:
     order: 550
   gene_high:
     order: 500
-  exploratory:
-    order: 450
   gene_biotypes:
     order: 400
 remove_sections:

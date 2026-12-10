@@ -67,7 +67,7 @@ class ReportContractTests(unittest.TestCase):
     def test_profiles_keep_their_reporting_contract(self):
         main_config = yaml.safe_load((ROOT / "main.config").read_text())
         docker_config = yaml.safe_load((ROOT / "docker.config").read_text())["docker"]
-        self.assertRegex(docker_config["multiqc"], r"^gcfntnu/gcf-multiqc@sha256:[0-9a-f]{64}$")
+        self.assertRegex(docker_config["multiqc"], r"^gcfntnu/gcf-multiqc:\d+\.\d+[\w.-]*$")
         for profile in PROFILES:
             with self.subTest(profile=profile):
                 command, contract, _ = self.dry_run(profile, search_dirs=("logs", "figs"))
@@ -84,6 +84,13 @@ class ReportContractTests(unittest.TestCase):
                 self.assertEqual(contract["report_output"], [report])
                 self.assertEqual(contract["sample_info"], "data/tmp/sample_info.tsv")
         self.assertIn("parse", main_config["multiqc"]["singlecell"]["modules"].split(","))
+
+    def test_delivery_profiles_hide_analysis_paths_and_ai_controls(self):
+        for profile in PROFILES:
+            with self.subTest(profile=profile):
+                template = yaml.safe_load((ROOT / f"misc/multiqc/multiqc_config-{profile}.yaml").read_text())
+                self.assertIs(template["show_analysis_paths"], False)
+                self.assertIs(template["no_ai"], True)
 
     def test_singlecell_section_order(self):
         template = ROOT / "misc/multiqc/multiqc_config-singlecell.yaml"

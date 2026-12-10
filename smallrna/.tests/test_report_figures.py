@@ -81,7 +81,9 @@ def test_the_figures_read_the_mirna_modality_of_the_object(tmp_path):
     result = subprocess.run([sys.executable, str(SCRIPTS / 'plotpca.py'), '--recipe', 'smallrna', '--input', str(path),
                              '--output', str(output)], capture_output=True, text=True, timeout=300, cwd=tmp_path)
     assert result.returncode == 0, result.stdout + result.stderr
-    assert set(yaml.safe_load(output.read_text())['data'][0]) == {'S1', 'S2', 'S3', 'S4'}
+    points = yaml.safe_load(output.read_text())['data'][0]
+    assert {sample: (p['name'], p['group']) for sample, p in points.items()} == {
+        'S1': ('S1', 'a'), 'S2': ('S2', 'a'), 'S3': ('S3', 'b'), 'S4': ('S4', 'b')}
 
 
 def test_pca_uses_log_cpm_so_depth_alone_does_not_move_a_sample(tmp_path):
@@ -96,7 +98,38 @@ def test_pca_uses_log_cpm_so_depth_alone_does_not_move_a_sample(tmp_path):
     assert points['S1']['y'] == pytest.approx(points['S5']['y'], abs=1e-6)
     assert section['pconfig']['xlab'].startswith('PC1 (') and section['pconfig']['xlab'].endswith('%)')
     assert section['pconfig']['ylab'].startswith('PC2 (')
+    assert section['pconfig']['xsuffix'] == section['pconfig']['ysuffix'] == ''
     assert 'log2(CPM + 1)' in section['description'] and 'at least 3 samples' in section['description']
+
+
+def test_rnaseq_pca_keeps_sample_ids_groups_and_each_pairs_scores(tmp_path):
+    pytest.importorskip('seaborn')
+    import pandas as pd
+
+    samples = ['001', 'NA'] + [f'S{i}' for i in range(2, 16)]
+    groups = ['Pool A', 'Pool B'] * 8
+    counts = pd.DataFrame(np.random.default_rng(7).poisson(30, size=(200, len(samples))), columns=samples)
+    exprs = tmp_path / 'exprs.tsv'
+    info = tmp_path / 'samples.tsv'
+    counts.to_csv(exprs, sep='\t')
+    pd.DataFrame({'Sample_ID': samples, 'Sample_Group': groups}).to_csv(info, sep='\t', index=False)
+    script = ROOT / 'rnaseq/rules/bfq/scripts/plotpca.py'
+
+    def plot(extra):
+        path = tmp_path / 'pca_mqc.yaml'
+        subprocess.run([sys.executable, str(script), str(exprs), *extra, '--output', str(path)], cwd=tmp_path, check=True)
+        return yaml.safe_load(path.read_text())['data']
+
+    grouped = plot(['--sample-info', str(info)])
+    ungrouped = plot([])
+    assert len(grouped) == len(ungrouped) == 2
+    for sample, group in zip(samples, groups):
+        for i in range(2):
+            point = grouped[i][sample]
+            assert (point['name'], point['group']) == (sample, group)
+            assert point['color'] == grouped[0][sample]['color']
+            assert ungrouped[i][sample] == {k: point[k] for k in ('name', 'x', 'y')}
+        assert grouped[0][sample]['x'] != grouped[1][sample]['x']
 
 
 def test_pca_of_three_samples(tmp_path):

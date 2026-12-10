@@ -39,6 +39,12 @@ checked-out branch and the commit returned by `git -C <workflow-checkout> rev-pa
 For a retained BFQ recovery workdir, apply the reviewed fix to the workflow copy actually used by
 that project; updating only `/opt/gcf-workflows` does not update a retained `src/gcf-workflows` copy.
 
+## Delivered reports
+
+All seven workflow profiles hide analysis-directory paths in the report header and disable MultiQC’s AI controls.
+The introduction describes the project delivery. For small RNA it points to the count tables, MuData object and quantification settings.
+Single-end FastQC plots use the sample ID. Paired-end plots label each mate separately.
+
 ## Upstream MultiQC with the GCF extension
 
 The [root image mapping](../../docker.config) gives the reporting default for this checkout. For a new release,

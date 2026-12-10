@@ -161,6 +161,12 @@ class SampleMetadataTests(unittest.TestCase):
             # Verify the serialized configuration consumed by MultiQC, including key types.
             return yaml.safe_load(yaml.safe_dump(MQC.create_mqc_config(args)))
 
+    def test_fastqc_uses_declared_project_geometry(self):
+        for geometry, single in (([75], True), ("151,151", False)):
+            self.config.write_text(yaml.safe_dump({"read_geometry": geometry}))
+            report = self.generate(self.config, "Sample_ID\nS1\n")
+            self.assertIs(report["gcf_fastqc_single_end"], single)
+
     def test_blockers_header_row_only_when_given(self):
         rows = lambda report: [list(row)[0] for row in report["report_header_info"]]
         report = self.generate(self.config, "Sample_ID\nS1\n", blockers="tRNA/YRNA")

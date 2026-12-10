@@ -1,6 +1,8 @@
 import glob
 import shlex
 
+import yaml
+
 # Delivery takes one quantification route (#555). quant.method may list both routes, so that quant_all runs them side
 # by side, but a delivery holds one route's tables: with more than one route listed (or one the workflow lacks) bfq_all
 # and multiqc_report stop when they are planned (the input of bfq_route), not at load, so quant_all still runs.
@@ -129,6 +131,21 @@ else:
             for name in BFQ_DELIVERED:
                 shell('ln -srf {} {}'.format(shlex.quote(getattr(input, name)), shlex.quote(getattr(output, name))))
 
+    # Report the effective image references, including site overrides and digest pins.
+    route_tools = {'unitas': {'UNITAS': 'unitas'},
+                   'biocore': {'Bowtie 2': 'smallrna_bowtie2', 'featureCounts': 'smallrna_subread'}}
+    route_name = {'unitas': 'UNITAS', 'biocore': 'biocore 2.0'}[BFQ_ROUTE]
+    report_tools = dict(route_tools[BFQ_ROUTE], miRTrace='mirtrace')
+
+    rule bfq_level2_report_versions:
+        output:
+            join(BFQ_INTERIM, 'logs', 'smallrna_mqc_versions.yml')
+        params:
+            versions = yaml.safe_dump({route_name + ' (configured images)': {
+                tool: config['docker'][image] for tool, image in report_tools.items()}})
+        shell:
+            'printf %s {params.versions:q} > {output:q}'
+
     # The report logs written by the route's export (#664), next to each sample's trim report in logs/, where the
     # report's gcf_smallrna module finds them by name (*.smallrna.json). Both routes write the same names, so another
     # route's logs are replaced.
@@ -178,7 +195,7 @@ if BFQ_ROUTE is None:
 else:
     # The PCA section is always rewritten; with too few samples or miRNAs for two components it is a short note.
     BFQ_LEVEL2_ALL += [join(BFQ_INTERIM, 'figs', 'pca_mqc.yaml'), join(BFQ_INTERIM, 'figs', 'gene_high_mqc.yaml'),
-                       rules.bfq_level2_exprs.output, rules.bfq_level2_report_logs.output]
+                       rules.bfq_level2_exprs.output, rules.bfq_level2_report_logs.output, rules.bfq_level2_report_versions.output]
 if BFQ_ROUTE == 'unitas':
     BFQ_LEVEL2_ALL.append(rules.bfq_level2_unitas.output)
 BFQ_ALL.extend(BFQ_LEVEL2_ALL)
