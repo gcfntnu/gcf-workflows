@@ -67,11 +67,7 @@ The fastp report `logs/<sample>/<sample>.fastp.json` combines both passes; each 
 
 ## Quantification
 
-Both routes read the filtered reads: [UNITAS](docs/unitas-route.md), the default, and [biocore 2.0](docs/biocore-route.md). Each builds the route's MuData object ([contract](docs/anndata-contract.md)) and exports the delivered tables from it.
-
-### UNITAS counting limitations
-
-What UNITAS's counting leaves in the delivered tables: [UNITAS](docs/unitas-route.md#counting-limitations).
+Both routes read the filtered reads: [UNITAS](docs/unitas-route.md), the default ([what its counting leaves out](docs/unitas-route.md#counting-limitations)), and [biocore 2.0](docs/biocore-route.md). Each builds the route's MuData object ([contract](docs/anndata-contract.md)) and exports the delivered tables from it.
 
 ### Spike-in counts
 

@@ -405,7 +405,7 @@ representations in this format in R (`de_object.R`, tested in `smallrna/analysis
   arm or duplex measurement. Its matures' endpoint, tail and form usage stay, as mature-level measurements.
 - **Observed components differ between projects**: `isomir_usage`'s features are the rows of the project, and a read
   shared by several miRNAs is a component of each, with its share.
-- **What the route does not count** is in no representation ([UNITAS counting limitations](../README.md#unitas-counting-limitations), #561).
+- **What the route does not count** is in no representation ([UNITAS counting limitations](unitas-route.md#counting-limitations), #561).
 
 ## Planned
 
