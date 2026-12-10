@@ -1,6 +1,6 @@
 # wgs
 
-**Status: active.** Maintained and covered by a CI dry run and delivery regression tests. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
+**Status: active.** Maintained and covered by a CI dry run; its QC delivery regression tests run locally, not in CI. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
 
 Whole-genome sequencing: read QC and trimming, alignment with BWA, duplicate marking and alignment QC (Picard, Qualimap).
 Entry point: [`wgs.smk`](wgs.smk). For how BFQ runs a workflow and what it delivers, see the [README](../README.md#how-a-workflow-runs-under-bfq).

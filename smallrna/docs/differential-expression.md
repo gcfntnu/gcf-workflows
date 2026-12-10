@@ -153,7 +153,7 @@ checks them again.
   In simulated data the t-statistics differed from an exact fit by up to 6% (median 1%) with a fixed subject term, 2%
   with a batch covariate, and 4% with an uncentred slope; that can change small p-values by up to about a factor of
   two.
-  The engine keeps `contrasts.fit` for now; an exact fit per contrast can be revisited later (#564).
+  The engine keeps `contrasts.fit`.
 
 ## isomir and usage models
 
@@ -316,7 +316,8 @@ the production writer's sample-table code. `analysis/.tests/test_de_usage.py` ru
 simulated compositions (negative binomial parent totals, per-sample Dirichlet shares, a planted usage change), with
 representations written in `representation.py`'s format. Both need mudata (`.dev/anndata`) and `DE_RSCRIPT`, an
 `Rscript` with edgeR, limma, jsonlite, anndataR and rhdf5 (such as the `r-analysis` image's), and are skipped without
-them. `analysis/.tests/test_representation.py` runs `representation.py` on the synthetic object of
-`smallrna/.tests/test_smallrna_mudata.py` (`.dev/anndata`). CI runs the entry's tests, the representation step's test,
+them. `analysis/.tests/test_de_usage_tables.py` reads the columns and status values of the usage tables from `de.R`'s source,
+without R, so the benchmark's reader of them stays in step. `analysis/.tests/test_representation.py` runs `representation.py` on the synthetic object of
+`smallrna/.tests/test_smallrna_mudata.py` (`.dev/anndata`). CI runs the entry's tests (`test_de.py`, `test_de_usage_tables.py`), the representation step's test,
 one engine test on an object with a categorical and an escaped sample column, and `test_de_usage.py` in the
 `anndata-regression` job, the engine in the `r-analysis` image.

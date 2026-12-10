@@ -36,18 +36,20 @@ include: '../../common/models.smk'                 # nothing of production
 DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
 DE_OBJECT = de_setting('de_object', <the project's delivered object>)   # each input a key
 
-rule de:
+rule smallrna_de:
     input:
         object=DE_OBJECT,
+    output:
+        results=join(DE_DIR, '{model}', 'results.tsv'),
     ...
     params:
         script=join(str(workflow.current_basedir), 'scripts', 'de.R'),
-        args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=['counts', 'output'])
+        args=lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=DE_IO)   # DE_IO: the rule's own flags
     shell:
-        'Rscript {params.script} --counts={input.counts} --output={output} {params.args:q}'
+        'Rscript {params.script:q} --name={wildcards.model:q} --object={input.object:q} --results={output.results:q} ... {params.args:q}'
 
 rule de_all:
-    input: lambda wildcards: expand(..., model=get_models())
+    input: de_models   # every model of get_models()
 ```
 
 - **Nothing of production is included** (#656). The analysis reads existing files: its inputs and output folder are
@@ -107,7 +109,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
-| `method` | `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2` |
+| `method` | the vocabulary: `limma-voom`, `edger-qlf`, `edger-exact`, `deseq2`; smallrna's engine accepts `limma-voom` only: `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit` |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |
@@ -148,7 +150,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
   - `true` and `false` stay `true` and `false`.
   - A `null` or an empty list leaves the argument out.
   - A nested mapping, a line break or another control character in a value is an error.
-  - `reserved` lists the rule's own flags, such as `counts` and `output`. A model that sets one is an error, so it
+  - `reserved` lists the rule's own flags, such as `object` and `results`. A model that sets one is an error, so it
     cannot replace a rule's input or output.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**

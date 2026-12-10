@@ -9,10 +9,8 @@ can reuse an existing resource tree while selecting a distinct release or
 assembly. Keep reduced resources beside full resources under a different
 identity; do not replace a full reference or database with test contents.
 
-The values below describe configuration interfaces. Actual site selections,
-private fixtures, provenance and storage locations belong in the operator's
-private configuration/runbook. Changing a test override does not change the
-suite's scientific defaults.
+The values below describe configuration interfaces, not a site's selections.
+Changing a test override does not change the suite's scientific defaults.
 
 ### Project reference for Cell Ranger
 
@@ -114,7 +112,7 @@ miRBase 23.1 annotates rat on Rnor_6.0; smallrna runs rat on mRatBN7.2 (Ensembl 
 [#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). [`mirbase_genome.db`](mirbase_genome.db) places the rat
 hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)), target
 `mirbase_genome_gff`, as `anno/mirbase-<release>/genes.placed.<id>.gff3` with a per-hairpin record under the genome's
-reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outcome are in
+reference directory. The matures' genome loci and biocore 2.0's extended features read it for rat. Method, checks and the rat 23.1 outcome are in
 [smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
 
 ### GtRNAdb tRNA genes
@@ -122,26 +120,26 @@ reference directory. Nothing reads it yet. Method, checks and the rat 23.1 outco
 [`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
 assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high-confidence genes on the genome, every
 gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
-`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
 
 ### rDNA unit and mask
 
 [`rdna_genome.db`](rdna_genome.db) cuts one annotated 45S rDNA unit per organism (human KY962518.1, mouse
 BK000964.3, rat the chr3 copy of mRatBN7.2) and finds the genome's copies of it as a mask, listing the Ensembl genes
 the mask covers, under the genome's reference directory (target `rdna_mask_all`;
-[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
 
 ### Extended genome for small RNA
 
 [`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-trna-rrna.<id>.fa` (the
 rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-trna-rrna.<id>.gtf` (the Ensembl GTF
 plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
-`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). Nothing reads it yet.
+`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). biocore 2.0 aligns to it ([route](../smallrna/docs/biocore-route.md)).
 
 [`extended_features.db`](extended_features.db) writes featureCounts' annotation of the extended genome beside it:
 `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` (the extended GTF's genes and miRBase's mature arms,
 from the corrected GFF3 or, for rat, the placement), a table of the features and the arms' check on the genome (target
-`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). Nothing reads it yet.
+`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). biocore 2.0 counts with it.
 
 ### Small-RNA quantifier references
 
@@ -274,7 +272,7 @@ Together with the normalized organism name, the FASTA location is:
 
 [`custom_reference.db`](custom_reference.db) obtains missing resources from the
 configured `winecellar.url` under the matching `custom_reference` path. It does
-not perform downsampling. A private fixture preparation step can place a
+not perform downsampling. A fixture preparation step can place a
 verified derived FASTA at the selected resource path before the normal
 [index rules](indexes.smk) are invoked. Required annotations remain separate
 resources; a FASTA-only fixture is not sufficient for routes that need them.

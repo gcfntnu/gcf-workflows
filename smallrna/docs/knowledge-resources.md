@@ -285,7 +285,7 @@ Output, one row per set and feature:
 
 This is decoupler's network as it is (`source`, `target`, `weight`). Split by `source`, it is limma's index lists:
 unsigned sets for `camera`, `cameraPR`, `fry`, `mroast` and `romer`, signed sets for `fry` and `mroast` as data frames
-of feature and weight (limma 3.68.5 in the `sartools` image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
+of feature and weight (limma 3.68.5 in the `r-analysis` image). Signed sets in `camera` need limma 4.0.0. A minimum set size is the
 analysis's choice, not the join's.
 
 ```r

@@ -1,6 +1,6 @@
 # smallrna
 
-**Status: active.** Maintained and covered by a CI dry run and an AnnData regression test. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
+**Status: active.** Maintained and covered by CI: a dry run, the routes' and delivery tests, the MuData object and its R reader, the DE entry's tests and the report figures. Maintenance status does not mean every kit, route or output listed here has been scientifically validated.
 
 Small RNA sequencing: adapter clipping and trimming, spike-in (calibrator) handling, miRNA, isomiR and tRNA-fragment quantification, and AnnData assembly.
 Entry point: [`smallrna.smk`](smallrna.smk). For how BFQ runs a workflow and what it delivers, see the [README](../README.md#how-a-workflow-runs-under-bfq).
@@ -59,7 +59,7 @@ The fastp report `logs/<sample>/<sample>.fastp.json` combines both passes; each 
 | --- | --- | --- |
 | gcfdb | `rules/gcfdb.smk` | Reference selection |
 | filter | `rules/quant/spikein.smk`, `rules/filter/cutadapt.smk`, `rules/filter/cliptrim.smk`, `rules/filter/spikein_bowtie.smk`, shared `common/` rules | Spike-in sets; FASTQ merging; adapter removal and filtering; spike-in counts and removal |
-| quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (delivered); biocore 2.0 ([route](docs/biocore-route.md), count tables only) |
+| quant | `rules/quant/unitas.smk`, `rules/quant/biocore.smk` | UNITAS (default); biocore 2.0 ([route](docs/biocore-route.md)); `quant.method` names the delivered one |
 | qc | `rules/qc/`, shared `common/` rules | FastQC; miRTrace contamination check and miRNA complexity on the filtered reads |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
 
@@ -117,7 +117,7 @@ provenance/cutadapt/<sample>.{adapter,filter,artefacts}.{json,log}  (fastp route
 - A delivery of the other route left in `bfq/` stops `bfq_all` and `multiqc_report`, as does an earlier `mirna_loci.tsv` or mirtop copy in a MirGeneDB delivery; `quant_all` still runs. Links of the tables #555 retired (`exprs/annotations.tsv`, `exprs/isotrf_counts.tsv`, `figs/unitas_misc_rna_mqc.yaml`) are removed by the delivery; a retired file that is not a link, such as an earlier run's spike-in columns `figs/spikein_mqc.yaml` (#667), stops `bfq_all` and `multiqc_report` until it is moved out of `bfq/`.
 - `mir_counts.tsv`: one row per miRNA feature that can have counts, zeros included (the same rows in every project of one reference), samples as columns; the object's default counting rule (`mod['mirna'].X`). A feature is a mature miRNA, or a hairpin arm without exactly one mature; reads UNITAS names after a hairpin copy (`let-7a-1-5p`) are counted on the mature. The reference mature can differ from the most frequent read; the object's `canonical` layer counts the reference sequence only. `mir_features.tsv` describes every feature (miRBase name and accessions, sequence, hairpins, arm, `counted_in`).
 - `isomir_counts.tsv`: one row per read sequence and miRNA feature (`read|mirna`), samples as columns, a read on several features shared between them; `isomir_counts_anno.tsv` gives each row's placement and variant fields (NA for reads without placement). `variant` is `NA` for the reference mature sequence, as in mirGFF3, and for reads without placement: `placement` and the `iso_*` fields (0 for the reference sequence) tell them apart.
-- `isomirs.mirtop.gff`: the isomiRs as mirtop reads them (miRBase names, whole read counts, UIDs), for `mirtop export --format isomir` and isomiRs; a read on the hairpin of an identical mature is named after that mature, as miRBase annotates it there; reads with N, hairpin arms without a mature and matures miRBase does not annotate on the read's hairpin are left out (see the [MuData contract](docs/anndata-contract.md), mirGFF3). R reads `<route>.h5mu` with Bioconductor's MuData.
+- `isomirs.mirtop.gff`: the isomiRs as mirtop reads them (miRBase names, whole read counts, UIDs), for `mirtop export --format isomir` and isomiRs; a read on the hairpin of an identical mature is named after that mature, as miRBase annotates it there; reads with N, hairpin arms without a mature and matures miRBase does not annotate on the read's hairpin are left out (see the [MuData contract](docs/anndata-contract.md), mirGFF3). In R, `read_h5mu_modality` of `common/scripts/read_h5mu.R` reads `<route>.h5mu` (the [contract](docs/anndata-contract.md) says why not Bioconductor's MuData).
 - The report's PCA uses log2(CPM + 1) of the miRNAs detected in at least min(3, samples) samples of the object's `mirna` modality, with a note instead when two components are impossible; `gene_high_mqc.yaml` shows the ten most abundant miRNAs.
 - UNITAS's own tables stay in `quant/unitas/` (`mir_counts.tsv`, `isomir_counts.tsv`) as the route's raw output. `quant/unitas/adata.h5ad` (rule `unitas_mirna_anndata`, [`create_anndata.py`](rules/quant/scripts/create_anndata.py)) is legacy and no longer built by the delivery.
 
@@ -154,7 +154,7 @@ A dry run shows only that the job graph can be built. See [what the checks prove
 - [Differential expression](docs/differential-expression.md): the independent analysis `analysis/de.smk` of miRNAs, isomiRs and isomiR usage, one result per model, run after production
 - [Analytical representations](docs/analytical-representations.md): isomiR compositions and processing measurements derived from the route's MuData object, their universe, sum check and limits (#578, #695)
 - [miRNA knowledge resources](docs/knowledge-resources.md): miRNA set tables (miRBase, TransmiR, miRPathDB), how to build, join and read them, and their limits
-- [miRBase on the rat genome](docs/mirbase-rat-placement.md): miRBase 23.1 hairpins placed on mRatBN7.2 by sequence, its checks and the rat outcome (no route reads it yet)
+- [miRBase on the rat genome](docs/mirbase-rat-placement.md): miRBase 23.1 hairpins placed on mRatBN7.2 by sequence, its checks and the rat outcome (read for rat by the matures' genome loci and by biocore 2.0's extended features)
 - [Architecture](../docs/architecture.md), [configuration](../docs/configuration.md), [reference data](../gcfdb/README.md)
 
 ## Credits

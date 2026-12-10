@@ -27,11 +27,9 @@ Sample_ID
 library_id
 ```
 
-Where required for source mapping/provenance, the observation metadata may also include:
-
-```text
-source_barcode
-```
+`source_barcode`, the intermediate identity used to build and align canonical barcodes, stays in the barcode-info
+sidecars and is dropped from the observation metadata. `obs_names` holds the canonical identifier, which may replace the
+source suffix (aggregated STARsolo libraries get their aggregation index); the sidecar keeps the exact source identifier.
 
 Additional technology-specific barcode metadata may be present.
 

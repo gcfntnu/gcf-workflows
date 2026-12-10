@@ -148,8 +148,8 @@ Set equivalent `SINGULARITY_*` variables when the runtime uses those compatibili
 
 ## 4. Execute explicit targets
 
-Run on the execution server through its scheduler or in a persistent byobu/tmux session.
-At GCF, use the existing `geiramh` session for project jobs and retain stdout/stderr and exit status.
+Run on the execution server through its scheduler or in a persistent byobu/tmux session, and retain stdout/stderr and
+exit status.
 
 ```bash
 # Existing parent checks and Split-Pipe setup-only validation; no analysis target is reachable.
@@ -209,17 +209,17 @@ Do not delete successful outputs or force a completed production run merely to t
 
 ## Validation history and developer checks
 
-The precursor revision `393f3d631219c91c4ba793affe376553f871032d` completed all eight sublibraries,
+A precursor revision of this route, not kept in the repository's history, completed all eight sublibraries,
 combine and WT linkage on 2026-10-12 using the pinned image and default database.
 It retained 116,102 WT cells and linked 59,692 filtered TCR cells with zero unmatched cells.
 The final integration removes the unused optional FASTQ integrity scanner and documents the procedure;
 analysis commands, resource requests and output contracts are preserved.
 This establishes the tested parent-linked path, not coverage of every empty-repertoire or alternate-reference case.
 
-Run configuration, parent-linkage and runner regression tests from the repository root:
+Run configuration, parent-linkage and runner regression tests from the repository root (CI does not run them):
 
 ```bash
-python -m unittest discover -s singlecell/.tests -p 'test_*.py' -v
+.dev/ci/bin/python -m pytest -q singlecell/.tests/test_tcr_workflow.py singlecell/.tests/test_immune_config.py
 ```
 
 The legacy WT DAG check remains `snakemake -n -p --cores 1 multiqc_report` from `singlecell/.tests`

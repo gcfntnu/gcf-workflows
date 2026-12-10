@@ -91,12 +91,14 @@ Every route reads the same filtered reads and removes no adapters itself (mirflo
 | `db.mirge3.release`, `quant.mirge3.db` | `20-11-2026-2`, `mirbase` | [benchmark.config](benchmark.config) |
 | `db.mirflowz.ensembl_release`, `db.mirflowz.custom`, `quant.mirflowz.threads`, `quant.mirflowz.mem_gb` | 116 for human and mouse, 104 for rat; none; 8; 60 | [benchmark.config](benchmark.config) |
 | `quant.tesmall.order`, `max_length`, `mismatch`, `maxaln`, `structural_rnacentral` | `miRNA,hairpin,structural_RNA,exon,TE,intron,piRNA_cluster`, 36, 0, 100, false | [benchmark.config](benchmark.config) |
+| `quant.biocore_htseq.alignment`, `local_min_aligned`, `local_max_5p_clip` | `end_to_end` (or `local`), 0.9, 0 | [benchmark.config](benchmark.config) |
 | `quant.biocore_miraligner.ties` | `split` (or `best`) | [benchmark.config](benchmark.config) |
-| `quant.tinyrna.mismatch`, `five_prime_offsets`, `three_prime_extension`, `strand`, `length`, `normalize_by_genomic_hits`, `normalize_by_feature_hits` | 0, `-1,0,1`, 4, `sense`, `16-28`, true, true | [benchmark.config](benchmark.config) |
+| `quant.tinyrna.mismatch`, `alignment`, `seed_length`, `seed_total`, `five_prime_offsets`, `three_prime_extension`, `strand`, `length`, `normalize_by_genomic_hits`, `normalize_by_feature_hits` | 0, `end_to_end` (or `seed`), 18, 1, `-1,0,1`, 4, `sense`, `16-28`, true, true | [benchmark.config](benchmark.config) |
 
 Unsupported values of these keys stop the benchmark workflow at load, except the tiny-count counting rules
 (`five_prime_offsets`, `three_prime_extension`, `strand`, `length`), which the `tinyrna_features` job checks when it
-writes the Features Sheet. A dataset's `variant` sets one of them for its project (`benchmark/config.yaml`).
+writes the Features Sheet. The mode-specific keys are checked only in their mode: `local_min_aligned` and
+`local_max_5p_clip` with `alignment: local`, `seed_length` and `seed_total` with `alignment: seed`. A dataset's `variant` sets one of them for its project (`benchmark/config.yaml`).
 
 ## References
 
@@ -112,7 +114,7 @@ checks. Those built from the corrected miRBase GFF3 are named by its identity (`
   ([`mirge3_project_library.py`](rules/scripts/mirge3_project_library.py)).
 - **mirflowz references** ([`mirflowz.db`](gcfdb/mirflowz.db)): genome, GTF and miRBase GFF on one assembly, the Ensembl
   release fixed per organism in `db.mirflowz.ensembl_release`, prepared with mirflowz's own rules. segemehl needs about
-  60 GB of memory for a human or mouse genome index.
+  50 GB of memory for a human genome index.
 - **TEsmall databases** ([`tesmall.db`](gcfdb/tesmall.db)): built on the mirflowz reference's genome, with a Bowtie 1 index
   of it, and once per UNITAS dump, from which the piRNA clusters come. The genome FASTA and its index are built from the
   genome alone, so a new annotation does not rebuild them or the biocore_htseq index
