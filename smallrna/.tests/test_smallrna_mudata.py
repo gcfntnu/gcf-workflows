@@ -256,7 +256,7 @@ def test_the_object_holds_what_analysis_needs_and_no_provenance(built):
     route's own names and hits) are recorded elsewhere."""
     _, mdata = built
     assert set(mdata.uns) == {'contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window', 'obs_column_names'}
-    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '2'
+    assert mdata.uns['route'] == 'unitas' and mdata.uns['contract']['version'] == '3'
     assert dict(mdata.uns['reference']) == {'mirna_database': 'mirbase', 'mirna_release': '22', 'genome_assembly': GENOME_ASSEMBLY,
                                             'gene_annotation': GENE_ANNOTATION}
     # the shared obsm holds only mudata's own masks of which samples each modality has
@@ -539,7 +539,8 @@ def test_the_object_has_the_sequences_of_its_hairpins(built, tmp_path):
     an empty value an empty string."""
     base, mdata = built
     table = mdata.mod['mirna'].uns['hairpins']
-    assert list(table.columns) == list(mirgff3.HAIRPIN_COLUMNS) and dict(zip(table['hairpin'], table['sequence'])) == HAIRPINS
+    assert list(table.columns) == list(mirgff3.HAIRPIN_COLUMNS) + ['mirbase_confidence'] and dict(zip(table['hairpin'], table['sequence'])) == HAIRPINS
+    assert list(table['mirbase_confidence']) == [''] * len(table)  # built without a confidence source (#694)
     assert table.set_index('hairpin').loc['miR-9002', 'mirbase_hairpins'] == 'mmu-mir-9002-1,mmu-mir-9002-2'
     sequence = dict(zip(table['hairpin'], table['sequence']))
     var = mdata.mod['isomir'].var
@@ -562,6 +563,134 @@ def change_hairpins(mdata, change):
     table = mdata.mod['mirna'].uns['hairpins'].copy()
     mdata.mod['mirna'].uns['hairpins'] = change(table)
     return ' | '.join(smallrna_mudata.check(mdata))
+
+
+# Synthetic miRBase confidence classes of the fixture's release hairpins (#694). The route's miR-9002 stands for two
+# miRBase hairpins of one sequence with different classes, as two rat hairpins in miRBase 23.1 have.
+CONFIDENCE = {'MI9000001': 'High', 'MI9000002': 'Not enough data', 'MI9000003': 'Medium', 'MI9000004': 'Low', 'MI9000005': 'High',
+              'MI9000006': 'High', 'MI9000007': 'Not enough data', 'MI9000008': 'Medium'}
+CONFIDENCE_SOURCE = 'miRBase 22 browse table, retrieved 2026-12-10'
+
+
+def write_confidence(path, classes=CONFIDENCE, release='22', retrieved='2026-12-10', extra=()):
+    """gcfdb's confidence table (gcfdb/scripts/mirbase_confidence.py) for the fixture's release."""
+    with open(path, 'w') as fh:
+        fh.write('accession\tname\tconfidence\trelease\tretrieved\n')
+        fh.writelines('{}\tmmu-mir-x{}\t{}\t{}\t{}\n'.format(a, i, c, release, retrieved) for i, (a, c) in enumerate(list(classes.items()) + list(extra)))
+    return path
+
+
+@pytest.fixture(scope='module')
+def with_confidence(tmp_path_factory):
+    """The fixture's object built with and without the confidence table, from the same inputs."""
+    base = tmp_path_factory.mktemp('confidence')
+    files = inputs(base)
+    for name, extra in (('without', {}), ('with', {'hairpin-confidence': write_confidence(base / 'confidence.tsv')})):
+        result = build_cli(files, base / '{}.h5mu'.format(name), **extra)
+        assert result.returncode == 0, result.stderr
+    return base, mudata.read_h5mu(base / 'without.h5mu'), mudata.read_h5mu(base / 'with.h5mu')
+
+
+def test_each_mirbase_hairpin_has_its_confidence_class(with_confidence):
+    """#694: uns['hairpins']['mirbase_confidence'] gives each MI accession of a row its class, in their order, never one
+    class for a route hairpin that stands for several; uns['reference'] names the source."""
+    _, _, mdata = with_confidence
+    table = mdata.mod['mirna'].uns['hairpins'].set_index('hairpin')
+    assert table.loc['miR-9002', 'hairpin_accessions'] == 'MI9000004,MI9000005' and table.loc['miR-9002', 'mirbase_confidence'] == 'Low,High'
+    for accessions, classes in zip(table['hairpin_accessions'], table['mirbase_confidence']):
+        assert classes.split(',') == [CONFIDENCE[a] for a in accessions.split(',')]
+    assert 'Not enough data' in set(','.join(table['mirbase_confidence']).split(','))
+    assert mdata.uns['reference']['mirbase_confidence'] == CONFIDENCE_SOURCE
+    assert smallrna_mudata.check(mdata) == []
+
+
+def test_the_confidence_classes_change_nothing_else(with_confidence, tmp_path):
+    """#694: built with the classes, the object is the one built without them but for the column, the reference record
+    and nothing else; its exported tables are byte for byte the same."""
+    base, without, with_ = with_confidence
+    assert list(without.mod) == list(with_.mod) and without.obs.equals(with_.obs)
+    for name in without.mod:
+        a, b = without.mod[name], with_.mod[name]
+        assert a.obs.equals(b.obs) and a.var.equals(b.var), name
+        assert np.array_equal(_dense(a.X), _dense(b.X)), name
+        assert set(a.layers.keys()) == set(b.layers.keys()) and all(np.array_equal(_dense(a.layers[k]), _dense(b.layers[k])) for k in a.layers.keys() if k is not None), name
+        assert set(a.uns) == set(b.uns), name
+        for key in a.uns:
+            if name == 'mirna' and key == 'hairpins':
+                assert a.uns[key].drop(columns='mirbase_confidence').equals(b.uns[key].drop(columns='mirbase_confidence'))
+            elif isinstance(a.uns[key], pd.DataFrame):
+                assert a.uns[key].equals(b.uns[key]), (name, key)
+            else:
+                assert a.uns[key] == b.uns[key], (name, key)
+    assert set(without.uns) == set(with_.uns)
+    for key in without.uns:
+        expected = dict(without.uns[key], mirbase_confidence=CONFIDENCE_SOURCE) if key == 'reference' else without.uns[key]
+        assert json.dumps(expected, sort_keys=True, default=str) == json.dumps(with_.uns[key], sort_keys=True, default=str), key
+    # every table a UNITAS object gives (isomir_loci is biocore's)
+    tables = ('mir_counts', 'mir_features', 'isomir_counts', 'isomir_anno') + tuple(t for t in smallrna_mudata.EXPORT_OPTIONAL if t != 'isomir_loci')
+    for name in ('without', 'with'):
+        cmd = [sys.executable, str(SCRIPTS / 'smallrna_mudata.py'), 'export', str(base / '{}.h5mu'.format(name))]
+        for table in tables:
+            cmd += ['--' + table.replace('_', '-'), str(tmp_path / name / '{}.tsv'.format(table))]
+        (tmp_path / name).mkdir()
+        result = subprocess.run(cmd, capture_output=True, text=True)
+        assert result.returncode == 0, result.stderr
+    written = sorted(p.name for p in (tmp_path / 'without').iterdir())
+    assert written == sorted(p.name for p in (tmp_path / 'with').iterdir()) and len(written) >= 10
+    for table in written:
+        assert (tmp_path / 'without' / table).read_bytes() == (tmp_path / 'with' / table).read_bytes(), table
+
+
+def test_a_confidence_source_that_does_not_fit_stops_the_build(tmp_path):
+    files = inputs(tmp_path)
+    missing = dict(CONFIDENCE)
+    del missing['MI9000005']
+    cases = {
+        'a miRBase hairpin without a class': (dict(classes=missing), "1 miRBase hairpins without a confidence class in the source: ['MI9000005']"),
+        'another release': (dict(release='23.1'), 'the classes of miRBase 23.1, but the reference is miRBase 22'),
+        'an accession twice': (dict(extra=[('MI9000001', 'Low')]), "accessions twice: ['MI9000001']"),
+        "the browse page's '-'": (dict(extra=[('MI9000099', '-')]), "classes other than High, Medium, Low, Not enough data: ['-']"),
+    }
+    for case, (arguments, message) in cases.items():
+        path = write_confidence(tmp_path / 'confidence.tsv', **arguments)
+        result = build_cli(files, tmp_path / 'out.h5mu', **{'hairpin-confidence': path})
+        assert result.returncode != 0 and message in result.stderr, (case, result.stderr)
+        assert not (tmp_path / 'out.h5mu').exists()
+    write_confidence(tmp_path / 'confidence.tsv')
+    with open(tmp_path / 'confidence.tsv', 'a') as fh:  # a second retrieval date
+        fh.write('MI9000099\tmmu-mir-y\tHigh\t22\t2026-12-11\n')
+    result = build_cli(files, tmp_path / 'out.h5mu', **{'hairpin-confidence': tmp_path / 'confidence.tsv'})
+    assert result.returncode != 0 and "one retrieved on every row, got ['2026-12-10', '2026-12-11']" in result.stderr, result.stderr
+
+
+def test_a_mirgenedb_reference_takes_no_confidence_source(tmp_path):
+    files = inputs(tmp_path)
+    reference = (tmp_path / 'reference.tsv').read_text().replace('mirna_database\tmirbase', 'mirna_database\tmirgenedb')
+    assert 'mirgenedb' in reference
+    (tmp_path / 'mirgenedb_reference.tsv').write_text(reference)
+    with pytest.raises(SystemExit) as stop:
+        smallrna_mudata.build(*(str(files[k]) if k != 'reference' else str(tmp_path / 'mirgenedb_reference.tsv') for k in BUILD_ARGS), 'unitas',
+                              hairpins=str(files['hairpin_table']), hairpin_confidence=str(write_confidence(tmp_path / 'confidence.tsv')))
+    assert 'miRBase confidence classes (--hairpin-confidence) come with a miRBase reference; the reference is mirgenedb' in str(stop.value)
+
+
+def test_the_validator_keeps_the_three_confidence_states_apart(with_confidence):
+    """A class for each MI accession with a named source; an empty column without one; anything between fails."""
+    base, without, with_ = with_confidence
+    without = mudata.read_h5mu(base / 'without.h5mu')  # changed below; the module's objects stay as built
+    filled = with_.mod['mirna'].uns['hairpins']['mirbase_confidence']
+    message = "but uns['reference'] records no mirbase_confidence source"
+    assert message in change_hairpins(without, lambda t: t.assign(mirbase_confidence=list(filled)))
+    rule = "must give a class of High, Medium, Low, Not enough data for each MI accession"
+    for change in (lambda t: t.assign(mirbase_confidence=''),  # a source, but no classes
+                   lambda t: t.assign(mirbase_confidence=[c.split(',')[0] for c in t['mirbase_confidence']]),  # one class for two
+                   lambda t: t.assign(mirbase_confidence=[c.replace('Not enough data', '-') for c in t['mirbase_confidence']])):
+        assert rule in change_hairpins(mudata.read_h5mu(base / 'with.h5mu'), change)
+    mdata = mudata.read_h5mu(base / 'with.h5mu')
+    mdata.uns['reference'] = dict(mdata.uns['reference'], mirbase_confidence=' ')
+    assert "uns['reference']['mirbase_confidence'] must name the source" in ' | '.join(smallrna_mudata.check(mdata))
+    without.mod['mirna'].uns['hairpins'] = without.mod['mirna'].uns['hairpins'].drop(columns='mirbase_confidence')
+    assert 'must be a table with the columns hairpin, sequence, mirbase_hairpins, hairpin_accessions, mirbase_confidence' in ' | '.join(smallrna_mudata.check(without))
 
 
 @pytest.mark.parametrize('change, message', [
@@ -1236,7 +1365,7 @@ def test_the_lengths_modality_holds_each_class_and_family_by_read_length(tmp_pat
     result = build_cli(files, tmp_path / 'route.h5mu', route=route)
     assert result.returncode == 0, result.stderr
     mdata = mudata.read_h5mu(tmp_path / 'route.h5mu')
-    assert list(mdata.mod)[-1] == 'lengths' and smallrna_mudata.check(mdata) == [] and mdata.uns['contract']['version'] == '2'
+    assert list(mdata.mod)[-1] == 'lengths' and smallrna_mudata.check(mdata) == [] and mdata.uns['contract']['version'] == '3'
     lengths, classes = mdata.mod['lengths'], mdata.mod['classes']
     assert sp.issparse(lengths.X) and lengths.X.dtype == np.float64
     assert list(lengths.obs_names) == SAMPLES and smallrna_mudata.same_values(lengths.obs, mdata.obs)

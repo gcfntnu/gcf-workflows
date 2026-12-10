@@ -332,7 +332,19 @@ rule unitas_ncrna:
 # are recorded elsewhere (#549, #555).
 # Built by unitas_all (so quant_all); delivered with the tables exported from it (unitas_export), and read by the figures.
 # Bump when a contract change makes objects of the earlier draft invalid or incomplete (they are rebuilt, not migrated).
-smallrna_mudata_revision = "2: the matures' reference geometry in var (#704)"
+smallrna_mudata_revision = "3: miRBase's confidence classes in uns['hairpins'] (#694)"
+
+
+def mirbase_confidence_input(route):
+    """miRBase's confidence classes for a route's object (#694, gcfdb/mirbase_confidence.db): from a miRBase reference
+    whose release has a capture of miRBase's pages; none otherwise (MirGeneDB, or a release without one), and the
+    object's column stays empty."""
+    return MIRBASE_CONFIDENCE if MIRBASE_CONFIDENCE and (route == 'biocore' or UNITAS_MIRNA_DB == 'mirbase') else []
+
+
+def mirbase_confidence_args(wildcards, input):
+    """The builder's option for the object rule's confidence table (input.confidence)."""
+    return '--hairpin-confidence {}'.format(shlex.quote(input.confidence)) if input.confidence else ''
 
 # The object's spike-ins (#574), when the project lists sets: UNITAS's own counts with native spike-ins; otherwise those
 # of the bowtie spike-in filter, which removed the reads before UNITAS read them.
@@ -348,6 +360,7 @@ rule unitas_mudata:
         hairpins = rules.unitas_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         mirna_loci = mirna_loci_input('unitas'),
+        confidence = mirbase_confidence_input('unitas'),
         totals = rules.unitas_ncrna.output.totals,
         ncrna_features = rules.unitas_ncrna.output.features,
         ncrna_counts = rules.unitas_ncrna.output.counts,
@@ -363,6 +376,7 @@ rule unitas_mudata:
         # written under an earlier draft (the validator would reject it downstream), from the retained mirGFF3.
         contract_revision = smallrna_mudata_revision,
         mirna_loci = mirna_loci_args,
+        confidence = mirbase_confidence_args,
         **({'spikein_set_names': SPIKEIN_REF_SETS} if SPIKEIN_ACTIVE else {})
     benchmark:
         join(QUANT_BENCHMARKS, 'unitas_mudata.tsv')
@@ -371,7 +385,7 @@ rule unitas_mudata:
     shell:
         'python {params.script:q} build --route unitas --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} '
+        '--ncrna-counts {input.ncrna_counts:q} --trf {input.trf:q} --reference {input.reference:q} {params.mirna_loci} {params.confidence} '
         '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(not SPIKEIN_NATIVE) if SPIKEIN_ACTIVE else '')
 

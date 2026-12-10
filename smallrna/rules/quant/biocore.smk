@@ -423,6 +423,7 @@ rule biocore_mudata:
         hairpins = rules.biocore_mirgff3.output.hairpins,
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         mirna_loci = mirna_loci_input('biocore'),
+        confidence = mirbase_confidence_input('biocore'),
         totals = rules.biocore_tables.output.totals,
         ncrna_features = rules.biocore_tables.output.ncrna_features,
         ncrna_counts = rules.biocore_tables.output.ncrna_counts,
@@ -439,6 +440,7 @@ rule biocore_mudata:
         # the object's contract revision (unitas.smk): a change rebuilds an object written under an earlier draft
         contract_revision = smallrna_mudata_revision,
         mirna_loci = mirna_loci_args,
+        confidence = mirbase_confidence_args,
         **({'spikein_set_names': SPIKEIN_REF_SETS} if SPIKEIN_ACTIVE else {})
     benchmark:
         join(QUANT_BENCHMARKS, 'biocore_mudata.tsv')
@@ -447,7 +449,7 @@ rule biocore_mudata:
     shell:
         'python {params.script:q} build --route biocore --gff {input.gff:q} --features {input.features:q} '
         '--hairpin-table {input.hairpins:q} --sample-info {input.sample_info:q} --totals {input.totals:q} --ncrna-features {input.ncrna_features:q} '
-        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} '
+        '--ncrna-counts {input.ncrna_counts:q} --loci {input.loci:q} --reference {input.reference:q} {params.mirna_loci} {params.confidence} '
         '--lengths {input.lengths:q} --output {output:q}' + \
         (spikein_writer_args(True) if SPIKEIN_ACTIVE else '')
 

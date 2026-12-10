@@ -46,6 +46,10 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
     assert words[words.index('--hairpin-table') + 1] == 'data/tmp/smallrna/quant/biocore/biocore_hairpins.tsv'
     # the object (#628): the writer on the route's mirGFF3, classes in format v1 and loci, without tRNA fragments
     words = shell_words(output, 'biocore_mudata')
+    # with miRBase's confidence classes of the release's hairpins (#694, gcfdb/mirbase_confidence.db)
+    confidence = words[words.index('--hairpin-confidence') + 1]
+    assert re.fullmatch(r'data/ext/mirbase/{}/release-23\.1/anno/confidence\.[0-9a-f]{{12}}\.tsv'.format(genome.split('/')[1]), confidence)
+    assert output.count('rule mirbase_confidence:') == 1
     assert words[2:5] == ['build', '--route', 'biocore'] and words[1].endswith('smallrna/rules/quant/scripts/smallrna_mudata.py')
     assert {words[i]: words[i + 1] for i in range(3, len(words) - 1, 2)} == {
         '--route': 'biocore', '--gff': 'data/tmp/smallrna/quant/biocore/biocore.mirgff3.gff',
@@ -56,7 +60,7 @@ def test_biocore_aligns_each_sample_to_the_extended_genome_and_annotates_with_it
         '--loci': 'data/tmp/smallrna/quant/biocore/isomir_loci.tsv', '--reference': 'data/tmp/smallrna/quant/biocore/reference.tsv',
         '--mirna-loci': 'data/tmp/smallrna/quant/biocore/mirna_loci.tsv', '--genome-assembly': genome.split('/')[2],
         '--gene-annotation': 'Ensembl ' + genome.split('/')[0].split('-')[1], '--lengths': 'data/tmp/smallrna/quant/biocore/ncrna/lengths.tsv',
-        '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
+        '--hairpin-confidence': confidence, '--output': 'data/tmp/smallrna/quant/biocore/biocore.h5mu'}
     # the matures' genome loci (#556): miRBase's corrected GFF3, or the placement by sequence for rat, and the GTF
     words = shell_words(output, 'mirna_loci')
     loci = {words[i]: words[i + 1] for i in range(2, len(words) - 1, 2)}

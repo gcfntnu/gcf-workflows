@@ -24,7 +24,7 @@ import mudata  # noqa: E402
 import numpy as np  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 
-from test_smallrna_mudata import FEATURES, MISC, WRITTEN, add_written_columns, build_cli, inputs, loci_of, write_lengths  # noqa: E402
+from test_smallrna_mudata import FEATURES, MISC, WRITTEN, add_written_columns, build_cli, inputs, loci_of, write_confidence, write_lengths  # noqa: E402
 from test_smallrna_representations import EDGE, recipe, recipe_matches  # noqa: E402
 
 
@@ -34,7 +34,8 @@ def dumped(tmp_path_factory):
     base = tmp_path_factory.mktemp('route')
     files = write_lengths(inputs(base, features=FEATURES + MISC))  # with the reads by length (#666)
     add_written_columns(files['sample_info'])
-    result = build_cli(files, base / 'unitas.h5mu')
+    # with miRBase's confidence classes (#694): a filled list column in the hairpin table and a record in uns['reference']
+    result = build_cli(files, base / 'unitas.h5mu', **{'hairpin-confidence': write_confidence(base / 'confidence.tsv')})
     assert result.returncode == 0, result.stderr
     # where the reads lie, as a route that records it keeps them (#628)
     mdata = mudata.read_h5mu(base / 'unitas.h5mu')
@@ -94,6 +95,8 @@ def test_r_reads_the_file_level_uns(dumped):
     assert r['uns_records']['placement_window']['items']['max_offset']['class'] == 'integer'
     assert r['uns_records']['obs_column_names']['items']['Ratio 260%2F280']['values'] == ['Ratio 260/280']
     assert r['uns_records']['contract']['items']['version']['values'] == [mdata.uns['contract']['version']]
+    # the confidence classes' source (#694), a record beside the reference's others
+    assert r['uns_records']['reference']['items']['mirbase_confidence']['values'] == [mdata.uns['reference']['mirbase_confidence']]
 
 
 # the R code of the representations doc (#704), then its results as JSON, with an 'edge' mature at EDGE's anchors

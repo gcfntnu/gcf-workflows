@@ -1,8 +1,9 @@
-# Small-RNA MuData contract (v2)
+# Small-RNA MuData contract (v3)
 
 ## Scope
 
-Version 2 adds the matures' reference geometry to `mod['mirna'].var` (#704); version 1 added the `lengths` modality
+Version 3 adds miRBase's confidence class of each miRBase hairpin to `mod['mirna'].uns['hairpins']` (#694); version 2
+added the matures' reference geometry to `mod['mirna'].var` (#704); version 1 added the `lengths` modality
 (#666) to version 0. All are drafts, before the contract's first release: fields
 can still change without a new version, and an object written under an earlier draft is rebuilt from the route's
 outputs, not migrated.
@@ -176,10 +177,17 @@ Later levels (e.g. `isotrf`) are added after them.
   | `sequence` | the sequence the reads are placed on (DNA); it holds the mature sequence of every feature on the hairpin and, at a placed isomiR's `start`, its templated part (the read without `iso_add3p`, `iso_snv_ref` at `iso_snv_pos`) |
   | `mirbase_hairpins` | the miRBase hairpin IDs with this sequence, comma-separated (several where a dump keeps one of identical hairpins); at least one from miRBase, empty from MirGeneDB. A feature's `var['mirbase_hairpins']` and `var['hairpin_accessions']` are the pairs of its hairpins' rows |
   | `hairpin_accessions` | their MI accessions, in the same order |
+  | `mirbase_confidence` | miRBase's confidence class of each of them, in the same order (#694): `High`, `Medium`, `Low` or `Not enough data`. Empty on every row when `uns['reference']` names no `mirbase_confidence` source: a MirGeneDB reference, or a miRBase release whose classes were not captured |
 
   The route's mirGFF3 script writes the table beside the mirGFF3 (`mirgff3.HAIRPIN_COLUMNS`), and
   `smallrna_mudata.py build --hairpin-table` reads it with format v1's reader. It sits in the modality for the reason
   `uns['loci']` does (section 3). The writer computes `var`'s reference geometry from it (above).
+  `mirbase_confidence` comes from gcfdb's table of miRBase's classes for the reference's release
+  (`--hairpin-confidence`, [`gcfdb/mirbase_confidence.db`](../../gcfdb/mirbase_confidence.db)), joined by MI accession;
+  an accession the table lacks stops the writer. miRBase classifies a hairpin locus from the reads of all its collected
+  datasets (Doran et al. 2026, doi:10.1093/nar/gkag1249): `Not enough data` is not in itself evidence that the
+  annotation is wrong. A mature's classes are those of its hairpins' rows, one per miRBase hairpin, never combined into
+  one. The classes are reference metadata: no count, layer or other field depends on them.
 - **`uns['mirna_loci']`** (#556, an object from miRBase): where the matures lie on the genome, to join them to genomic
   resources (variants, QTLs, host genes, promoters). One row per mature feature, miRBase hairpin and locus of that
   hairpin; a table, not `var` columns, because a mature can lie in several hairpins and a read cannot say which locus
@@ -439,7 +447,8 @@ These stop the rule; nothing becomes zero or empty silently:
 - any validator rule (`smallrna_mudata.py validate`): types (the sample sheet's columns as text), missing values (variant fields missing exactly on the
   rows without placement), `counted_in` against `kind`, `same_sequence` and the counts, the sums of section 9, `hits`
   and `weight`, the `uns` keys, placed rows inside the placement window, every row's start and end within its hairpin
-  and over its read (section 3), the hairpin table against the features and
+  and over its read (section 3), the hairpin table against the features (its confidence classes against the
+  reference's source) and
   the placed isomiRs, the loci table against the features and hairpins, the matures' reference geometry against both
   (the anchors recomputed, `identity` from the loci and `shares_with`; which hairpins hold a core is the writer's
   search, checked by the tests), no sparse `obsm`, the
@@ -464,7 +473,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | --- | --- |
 | `contract` | name, version (`2`), this document |
 | `route` | e.g. `unitas` |
-| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a project `ref_dir` that may hold another release) |
+| `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a project `ref_dir` that may hold another release); with confidence classes in `mod['mirna'].uns['hairpins']`, `mirbase_confidence`, their source (`miRBase 23.1 browse table, retrieved 2026-12-10`), absent without them |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
 | `placement_window` | `max_offset` (nt from either end of the mature), `max_added` (non-templated 3' bases) and `max_substitutions`: the window the reads were placed in, from the mirGFF3 header's `PLACEMENT` line |
 | `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
@@ -500,7 +509,7 @@ The lists in the object today:
 | `mod['mirna'].var['same_sequence']` | a set in the route's order, not sorted: UNITAS keeps the dump's order, biocore sorts by feature ID |
 | `mod['mirna'].var['hairpin_accessions']` | positional, follows `mirbase_hairpins` |
 | `mod['mirna'].var`: `hairpin_offsets`, `hairpin_after` | positional, follow `hairpins`; empty for an arm feature |
-| `mod['mirna'].uns['hairpins']`: `mirbase_hairpins`; `hairpin_accessions` | a sorted set; positional, follows it |
+| `mod['mirna'].uns['hairpins']`: `mirbase_hairpins`; `hairpin_accessions`, `mirbase_confidence` | a sorted set; positional, follow it |
 | `mod['mirna'].uns['mirna_loci']`: `mirna_genes`, `host_genes`; `host_gene_names` | sorted lists, an ID repeated where the GTF repeats its gene row; positional, follows `host_genes` |
 
 Two values keep their own form: `mod['mirna'].var['identity']` joins its reasons with `; ` in a fixed order (section 2),

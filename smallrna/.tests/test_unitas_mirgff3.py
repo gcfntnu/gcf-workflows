@@ -1,6 +1,7 @@
 """UNITAS's miR tables as mirGFF3 and the miRNA features of its dump (#549), on a synthetic dump and synthetic tables:
 UNITAS's names resolved to miRNA features, tails rebuilt, the checks against its tables, and the rules' dry run."""
 import os
+import re
 import shutil
 import sys
 import time
@@ -268,6 +269,8 @@ def test_a_mirgenedb_dump_plans_no_release_hairpins(tmp_path):
     assert 'hairpin.fa' not in rule_block(output, 'unitas_mirgff3')
     # no genome loci of the matures from MirGeneDB (#556)
     assert 'rule mirna_loci:' not in output and '--mirna-loci' not in rule_block(output, 'unitas_mudata')
+    # nor miRBase's confidence classes (#694): the object's column stays empty
+    assert 'rule mirbase_confidence:' not in output and '--hairpin-confidence' not in rule_block(output, 'unitas_mudata')
     returncode, output = dry_run(tmp_path, 'unitas', select, target='multiqc_report')
     assert returncode == 0, output
     assert 'rule unitas_mirtop:' not in output and 'isomirs.mirtop.gff' not in output  # mirtop's copy needs miRBase names
@@ -335,6 +338,8 @@ def test_the_h5mu_is_planned_from_the_mirgff3_and_delivered_with_its_exports(tmp
     assert 'smallrna_mudata.py build --route unitas' in build and '--output ' + H5MU in build
     # the matures' genome loci (#556), with the genome they are on
     assert "--mirna-loci data/tmp/smallrna/quant/unitas/mirna_loci.tsv --genome-assembly GRCm39 --gene-annotation 'Ensembl 116'" in build
+    # miRBase's confidence classes of the release's hairpins (#694)
+    assert re.search(r'--hairpin-confidence data/ext/mirbase/mus_musculus/release-23\.1/anno/confidence\.[0-9a-f]{12}\.tsv', build)
     loci = rule_block(output, 'mirna_loci')
     assert '--features data/tmp/smallrna/quant/unitas/unitas_mirna_features.tsv' in loci and '--assembly GRCm39' in loci
     assert '--hairpin-table data/tmp/smallrna/quant/unitas/unitas_hairpins.tsv' in loci and '--gtf data/ext/ensembl/release-116/mus_musculus/GRCm39/anno/genes.gtf' in loci

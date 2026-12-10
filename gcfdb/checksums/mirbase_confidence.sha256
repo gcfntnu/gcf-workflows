@@ -1,0 +1,7 @@
+# SHA-256 of the miRBase pages the confidence classes are built from (gcfdb/mirbase_confidence.db, #694), as served by
+# https://mirbase.org/browse/results/?organism=<hsa|mmu|rno> and https://mirbase.org/download/CURRENT/ on 10-12-2026,
+# archived as retrieved in the release store; miRBase publishes no checksums for them.
+f34d9ae72dffa8044c8bf26fd2b0797634a50ddece28d4e39b5c4339fad2f8d0  23.1/browse_hsa_2026-12-10.html
+940d5cfa453b68805a992aa29afafab34b4812e3f38ece299fac4e405f6b20f7  23.1/browse_mmu_2026-12-10.html
+0731fa95394060bdc610d3d7f89911d7fcb1702fdee58535785c37e4d2cb0c59  23.1/browse_rno_2026-12-10.html
+c16652e97db27ed41bcb32fe5d81b0dd6abe7071b3bbe31749be84dd5db545e2  23.1/download_CURRENT_2026-12-10.html
