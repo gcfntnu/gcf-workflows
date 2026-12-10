@@ -1,5 +1,29 @@
 # gcfdb
-Snakemake rules for downloading data from external sources
+
+Snakemake rules that download, check and build reference data under `EXT_DIR`.
+
+## Getters
+
+The getters this page or a linked page describes. Defaults are in [main.config](../main.config); a kit entry or the
+project can set other values, and a workflow's configuration file fills only keys still missing
+([precedence](../docs/configuration.md#effective-precedence)).
+The other getters in this folder are described, where at all, in their file's docstring.
+
+| Getter | Resource and identity | Default | Read by | Documented in |
+|---|---|---|---|---|
+| [`ensembl.db`](ensembl.db) | Genome FASTA and GTF, `EXT_DIR/ensembl/release-<release>/<organism>/<assembly>/` | `db.ensembl.release` (`116`): the release for vertebrates and the assembly lookup; other Ensembl divisions download and store under `db.ensemblgenomes.release` (`56`) | Reference selection ([`reference_db.db`](reference_db.db)) with `db.reference_db: ensembl` | [Paths](../docs/configuration.md#paths) |
+| [`10xgenomics.db`](10xgenomics.db) | 10x bundles, `EXT_DIR/10xgenomics/release-<release>/<organism>/<assembly>/` | `db.10xgenomics.release` (`2024-A`) | Reference selection with `db.reference_db: 10xgenomics`, for the organisms in the table below | [Below](#10x-gene-expression-reference-bundles) |
+| [`custom_reference.db`](custom_reference.db) | `EXT_DIR/custom_reference/<organism>/<assembly>/`, from the release store | `db.custom_reference.assembly`, set by the project | Reference selection with `db.reference_db: custom_reference` | [Below](#resource-identity-and-test-overrides) |
+| [`langmead.db`](langmead.db) | Kraken2 and Bracken database, `EXT_DIR/langmead/release-<release>/metagenome/<assembly>/`, and its RAM copy | `db.langmead.release` (`20260626`), `db.langmead.assembly` (`k2_pluspf`) | Shared Kraken2 screening, metagenome classification | [Below](#langmead-prebuilt-kraken-databases) |
+| [`mirbase.db`](mirbase.db) | Hairpin and mature FASTA and the corrected GFF3 `anno/genes.<id>.gff3`, `EXT_DIR/mirbase/<organism>/release-<release>/` | `db.mirbase.release` (`23.1`) | smallrna: UNITAS with a miRBase dump (annotation, feature info, mirtop output), biocore 2.0, the matures' genome loci, the getters below; the benchmark | [miRBase GFF3 correction](#mirbase-gff3-correction) |
+| [`mirbase_genome.db`](mirbase_genome.db) | Rat: miRBase placed on the genome by sequence, `anno/mirbase-<release>/genes.placed.<id>.gff3` under the genome's reference directory | `db.mirbase.release` (23.1 only) | Rat: the matures' genome loci, the extended features | [Rat placement](../smallrna/docs/mirbase-rat-placement.md) |
+| [`mirbase_confidence.db`](mirbase_confidence.db) | miRBase's confidence class of each hairpin, `anno/confidence.<id>.tsv` under the miRBase release directory, from captured website pages in the release store, pinned in [`checksums/mirbase_confidence.sha256`](checksums/mirbase_confidence.sha256) | `db.mirbase.release`; captured for 23.1 only (human, mouse, rat), other releases have no table | smallrna: both routes' object (`uns['hairpins']`), as metadata only | The getter's docstring, [MuData contract](../smallrna/docs/anndata-contract.md) |
+| [`gtrnadb.db`](gtrnadb.db) | GtRNAdb's high-confidence tRNA genes on the genome, `anno/gtrnadb-<set>/`, the set taken from the assembly | None; download SHA-256 and time recorded | The extended genome | The getter's docstring |
+| [`rdna_genome.db`](rdna_genome.db) | One annotated 45S rDNA unit per organism and the genome's copies of it as a mask, `anno/rdna-<id>/` | None; units pinned by SHA-256 | The extended genome | The getter's docstring |
+| [`extended_genome.db`](extended_genome.db) | Genome, GTF and Bowtie 2 index extended with the 45S unit and mature tRNAs, rDNA copies masked, `genome.extended-trna-rrna.<id>` beside the Ensembl genome | None | biocore 2.0 (alignment) | The getter's docstring, [biocore 2.0](../smallrna/docs/biocore-route.md) |
+| [`extended_features.db`](extended_features.db) | featureCounts' annotation of the extended genome with miRBase's arms, `anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` and tables | `db.mirbase.release` | biocore 2.0 (counting) | The getter's docstring, [biocore 2.0](../smallrna/docs/biocore-route.md) |
+| [`unitas.db`](unitas.db) | `UNITAS_refdump_<organism>` under `EXT_DIR/unitas/<release>/`, from the release store | `db.unitas.release` (`05-12-2026`) | smallrna: UNITAS | [Below](#small-rna-quantifier-references), [UNITAS route](../smallrna/docs/unitas-route.md) |
+| [`mirbase_names.db`](mirbase_names.db), [`mirbase_collections.db`](mirbase_collections.db), [`transmir.db`](transmir.db), [`mirpathdb.db`](mirpathdb.db) | miRNA knowledge resources, named by digests | [Below](#mirna-knowledge-resources) | The name table: the other three getters, which resolve names with it. The prepared tables: no workflow rule; joined to a route's object with `smallrna_knowledge.py` | [Knowledge resources](../smallrna/docs/knowledge-resources.md) |
 
 ## Resource identity and test overrides
 
@@ -11,6 +35,38 @@ identity; do not replace a full reference or database with test contents.
 
 The values below describe configuration interfaces, not a site's selections.
 Changing a test override does not change the suite's scientific defaults.
+
+**Reduced custom references.** The custom-reference route uses this configuration shape (names are illustrative):
+
+```yaml
+db:
+  reference_db: custom_reference
+  custom_reference:
+    assembly: ExampleAssembly_reduced
+```
+
+Together with the normalized organism name, the FASTA location is:
+
+```text
+<EXT_DIR>/custom_reference/<organism>/<assembly>/fasta/genome.fa
+```
+
+[`custom_reference.db`](custom_reference.db) obtains missing resources from the
+configured `winecellar.url` under the matching `custom_reference` path. It does
+not perform downsampling. A fixture preparation step can place a
+verified derived FASTA at the selected resource path before the normal
+[index rules](indexes.smk) are invoked. Required annotations remain separate
+resources; a FASTA-only fixture is not sufficient for routes that need them.
+
+For a reduced WGS fixture, retain intact reference sequences to preserve names
+and coordinates, and select corresponding paired reads. Keep a deterministic
+recipe with original/derived checksums and paired-read integrity checks. Build
+indexes under the new assembly's paths using the existing rules. Validate
+meaningful alignment and coverage rather than completion alone.
+
+**Reduced classification databases.** A reduced database, such as the size-capped Langmead variant, changes
+classification results. Test useful retained classification and abundance outputs; do not require numerical equality
+with a different database/release. Record cold download/preparation time separately from warm workflow execution.
 
 ### Project reference for Cell Ranger
 
@@ -61,93 +117,19 @@ With Ensembl release 116, `salmo_salar` uses `Ssal_v3.1` and `rattus_norvegicus`
 Reference rules write their source and download date to the rule's log (e.g.
 `Mirbase mature,<release>,<url>,<dd-mm-yyyy>`). The date is taken when the job
 runs, in the shell command (`$(date +%d-%m-%Y)`), never in `params`: Snakemake
-reruns a finished job when its params change, so a date param made completed
-references and everything downstream rerun when a workflow was resumed on a later
+reruns a finished job when its params change, so a date param would rerun completed
+references and everything downstream when a workflow is resumed on a later
 day ([#330](https://github.com/gcfntnu/gcf-workflows/issues/330)).
 `.tests/test_rule_param_dates.py` checks that no rule's `params` reads the clock.
 
+## Small-RNA references
+
 ### miRBase GFF3 correction
 
-[`mirbase.db`](mirbase.db) downloads the hairpin and mature sequences and the genome GFF3 of `db.mirbase.release`. The
-GFF3 that every consumer reads, `EXT_DIR/mirbase/<organism>/release-<release>/anno/genes.<id>.gff3` (named after the
-corrections, below), is miRBase's file
-(`sources/<code>.gff3`) corrected with the reviewed rows of
-[`tables/mirbase_gff_corrections.tsv`](tables/mirbase_gff_corrections.tsv) and checked by
-[`mirbase_gff_correct.py`](scripts/mirbase_gff_correct.py) ([#429](https://github.com/gcfntnu/gcf-workflows/issues/429)).
-Its consumers are UNITAS's annotation and `genes.<id>.tsv`, and the references of the benchmark's routes.
-
-- **Table rows:** each names a GFF3 row by ID, `Derives_from` and old position, and gives its new position, how it is
-  checked and the reason. A row not found at that position stops the build, so a changed download or a stale table is
-  noticed. So does a row moved onto another row of the same miRNA and hairpin, which would merge two loci.
-- **Check:** every row must agree with the release's sequences, or the build stops:
-  - a hairpin row has a strand and spans its hairpin sequence;
-  - a mature row lies where its sequence is in its hairpin;
-  - chromosome names use one style.
-
-  Two table levels relax this. `placement`, for a mature whose sequence differs from a paralogous hairpin, checks only
-  that the row lies in the hairpin, on its strand, with the sequence's length. `none`, for a reviewed anomaly, skips
-  the check.
-- **Record:** the applied rows go to `logs/gff_corrections.<id>.tsv`.
-- **Name:** `<id>` (`MIRBASE_GFF_ID`) is a digest of the table and `mirbase_gff_correct.py`, so any change to either
-  gives new files, which an `EXT_DIR` then builds, and the consumers rebuild through the new path. Unchanged files are
-  never rebuilt: the table is an `ancient()` input, since a checkout gives it the checkout time
-  ([#438](https://github.com/gcfntnu/gcf-workflows/issues/438)). The shared files built from the GFF3 carry the same
-  identity ([#440](https://github.com/gcfntnu/gcf-workflows/issues/440)): `anno/genes.<id>.tsv`, and a `gff-<id>`
-  folder in the references built from it. Code versions with different corrections can therefore share an `EXT_DIR`,
-  each using its own; the files built from the genome alone are shared.
-
-**miRBase 23.1's corrections:**
-- hairpin rows that cover only the stem, with their matures placed from them; some of these rows have no strand;
-- hairpin rows not updated when release 23 changed the hairpin sequence;
-- mature rows away from their sequence;
-- in mouse, rows still on GRCm38 instead of GRCm39.
-
-The new positions are where the hairpin sequences lie exactly in GRCh38, GRCm39 and Rnor_6.0. Matures whose sequence
-differs from a paralogous hairpin are placed at their best match and checked for placement only. Releases 20, 21 and 22
-pass unchanged; 22 checks three rat rows for placement only, as their accession is missing from its `mature.fa`.
-
-### miRBase on the rat genome
-
-miRBase 23.1 annotates rat on Rnor_6.0; smallrna runs rat on mRatBN7.2 (Ensembl 113,
-[#588](https://github.com/gcfntnu/gcf-workflows/issues/588)). [`mirbase_genome.db`](mirbase_genome.db) places the rat
-hairpins on that genome by sequence ([#587](https://github.com/gcfntnu/gcf-workflows/issues/587)), target
-`mirbase_genome_gff`, as `anno/mirbase-<release>/genes.placed.<id>.gff3` with a per-hairpin record under the genome's
-reference directory. The matures' genome loci and biocore 2.0's extended features read it for rat. Method, checks and the rat 23.1 outcome are in
-[smallrna/docs/mirbase-rat-placement.md](../smallrna/docs/mirbase-rat-placement.md).
-
-### miRBase confidence classes
-
-[`mirbase_confidence.db`](mirbase_confidence.db) gives each hairpin of the organism miRBase's confidence class (High,
-Medium, Low, Not enough data) for the small-RNA object ([#694](https://github.com/gcfntnu/gcf-workflows/issues/694)).
-miRBase shows them only on its website, for its current release, so each release is captured once and the pages are
-downloaded from the release store, pinned in [`checksums/mirbase_confidence.sha256`](checksums/mirbase_confidence.sha256)
-and checked against the release's hairpin FASTA. Captured: 23.1 (human, mouse, rat). Other releases have no table.
-
-### GtRNAdb tRNA genes
-
-[`gtrnadb.db`](gtrnadb.db) takes GtRNAdb's tRNA set from the genome's assembly (hg38, mm39, rn6 or rn7; any other
-assembly stops), downloads it once to `EXT_DIR/gtrnadb/<set>/` and puts its high-confidence genes on the genome, every
-gene and mature sequence checked against it, as `anno/gtrnadb-<set>/` under the genome's reference directory (target
-`gtrnadb_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
-
-### rDNA unit and mask
-
-[`rdna_genome.db`](rdna_genome.db) cuts one annotated 45S rDNA unit per organism (human KY962518.1, mouse
-BK000964.3, rat the chr3 copy of mRatBN7.2) and finds the genome's copies of it as a mask, listing the Ensembl genes
-the mask covers, under the genome's reference directory (target `rdna_mask_all`;
-[#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). The extended genome reads it.
-
-### Extended genome for small RNA
-
-[`extended_genome.db`](extended_genome.db) builds, beside the Ensembl genome, `fasta/genome.extended-trna-rrna.<id>.fa` (the
-rDNA copies masked, the 45S unit and the mature tRNAs with CCA added), `anno/genes.extended-trna-rrna.<id>.gtf` (the Ensembl GTF
-plus GtRNAdb's genomic tRNA genes and the added sequences, with Ensembl biotypes) and its Bowtie 2 index (target
-`extended_genome_all`; [#585](https://github.com/gcfntnu/gcf-workflows/issues/585)). biocore 2.0 aligns to it ([route](../smallrna/docs/biocore-route.md)).
-
-[`extended_features.db`](extended_features.db) writes featureCounts' annotation of the extended genome beside it:
-`anno/features.extended-trna-rrna.mirbase-<release>.<id>.saf` (the extended GTF's genes and miRBase's mature arms,
-from the corrected GFF3 or, for rat, the placement), a table of the features and the arms' check on the genome (target
-`extended_features_all`; [#620](https://github.com/gcfntnu/gcf-workflows/issues/620)). biocore 2.0 counts with it.
+`mirbase.db` corrects miRBase's genome GFF3 with a reviewed table and checks it against the release's sequences.
+The corrected file and the shared files built from it are named by `MIRBASE_GFF_ID`, a digest of the table and the
+correction script, so a change to either gives new files beside the old ones.
+Rules, consumers and the 23.1 corrections: [miRBase GFF3 correction](../smallrna/docs/mirbase-gff-correction.md).
 
 ### Small-RNA quantifier references
 
@@ -167,10 +149,9 @@ The routes the smallrna benchmark compares with UNITAS build their references wi
 
 ### miRNA knowledge resources
 
-Getters of miRNA sets and regulator–miRNA relations (#582), keyed by miRBase accession, with names resolved by the
-miRBase name table ([`mirbase_names.db`](mirbase_names.db)). Sources are pinned in [`checksums/`](checksums/): miRBase's in
-`mirbase_names.sha256`, the others in `transmir.sha256` and `mirpathdb.sha256`. The
-tables, their identity and their use are in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
+Getters of miRNA sets and regulator–miRNA relations, keyed by miRBase accession, with names resolved by the
+miRBase name table ([`mirbase_names.db`](mirbase_names.db)); sources pinned in [`checksums/`](checksums/).
+The tables, their identity and their use are in [smallrna/docs/knowledge-resources.md](../smallrna/docs/knowledge-resources.md).
 
 | Getter | Release (default) | Names in | Terms recorded |
 |---|---|---|---|
@@ -178,7 +159,7 @@ tables, their identity and their use are in [smallrna/docs/knowledge-resources.m
 | [`transmir.db`](transmir.db) | `db.transmir.release` (`3.0`), from the release store | miRBase 22 | free for academic use |
 | [`mirpathdb.db`](mirpathdb.db) | `db.mirpathdb.release` (`2027.1`), from the release store | miRBase 21 | none stated |
 
-### Langmead prebuilt Kraken databases
+## Langmead prebuilt Kraken databases
 
 The shared default is full **`k2_pluspf`, release `'20260626'`**. The
 [upstream catalogue](https://benlangmead.github.io/aws-indexes/k2) publishes both
@@ -222,71 +203,28 @@ reviewed manifests are retained in [checksums](checksums); their sources are
 and [PlusPF-16](https://genome-idx.s3.amazonaws.com/kraken/pluspf_16_GB_20260626/pluspf_16_GB.md5).
 The archive entry is omitted because acquisition streams the compressed archive
 directly to extraction; all 17 extracted files are checked, including the three
-Kraken files, sequence mapping and all seven Bracken distributions. Existing
-older/custom release acquisition remains supported without requiring these new
-manifests. Existing completed cache entries are not automatically re-downloaded;
-to audit them, run `md5sum --check /absolute/path/to/the/matching/manifest.md5`
+Kraken files, sequence mapping and all seven Bracken distributions. Other
+releases are acquired without a manifest check. Completed cache entries are not
+re-downloaded; to audit one, run `md5sum --check /absolute/path/to/the/matching/manifest.md5`
 from the database directory.
 
-RAM copies now use
-`/dev/shm/langmead/release-<release>/metagenome/<assembly>/`. Both shared Kraken
+The RAM copy is `/dev/shm/langmead/release-<release>/metagenome/<assembly>/`. Both shared Kraken
 screening and metagenome classification obtain that location from the producer,
-so neither can silently use another release's RAM copy. Old disk and RAM paths
-are left intact; do not remove them while retained or active workflows need
-them. New workdirs use the new default; explicit overrides and retained workflow
-copies keep their configured release. RAM capacity must accommodate the selected
+so neither can silently use another release's RAM copy. The getter does not remove other releases' disk or RAM copies;
+keep them while an active or retained workdir needs them. A resumed workdir runs its own workflow copy and
+configuration, with the release and paths it was configured with ([README](../README.md#how-a-workflow-runs-under-bfq)),
+and explicit overrides keep their release. RAM capacity must accommodate the selected
 database (the full June 2026 index is about 110 GiB); the limited variant's size
 cap changes classification sensitivity independently of the release.
 
 Metagenome Bracken selects the nearest available distribution to the configured
-read length; the existing lower-length tie behavior remains unchanged. The
-available lengths are 50, 75, 100, 150, 200, 250 and 300. Focused dry-run tests
-exercise both consumers, both PlusPF variants, the old release, every supported
-distribution and regeneration when a required distribution is missing:
+read length, the lower length on a tie. The
+available lengths are 50, 75, 100, 150, 200, 250 and 300. The metagenome dry-run tests
+exercise both consumers, both PlusPF variants, an older release, every supported
+distribution and regeneration when a required distribution is missing; they do not download references or
+classify reads ([development guide](../docs/development.md#run-the-checks)). Scientific integration results on real
+classification and abundance outputs must be recorded separately.
 
-```bash
-python -m unittest discover -s metagenome/.tests -p 'test_*.py' -v
-```
-
-These tests require Snakemake and pandas. They do not download references or
-classify reads; scientific integration results must be recorded separately.
-
-Check library-prep overrides as well as `main.config`: a selected kit can
-override the main database selection, and explicit project configuration can
-take precedence over defaults. Inspect the actual effective configuration used
-by the analysis. Preserve unrelated database choices required by other routes.
-
-A reduced database changes classification results. Test useful retained
-classification and abundance outputs; do not require numerical equality with a
-different database/release. Record cold download/preparation time separately
-from warm workflow execution.
-
-### Reduced custom references
-
-The custom-reference route uses this configuration shape (names are illustrative):
-
-```yaml
-db:
-  reference_db: custom_reference
-  custom_reference:
-    assembly: ExampleAssembly_reduced
-```
-
-Together with the normalized organism name, the FASTA location is:
-
-```text
-<EXT_DIR>/custom_reference/<organism>/<assembly>/fasta/genome.fa
-```
-
-[`custom_reference.db`](custom_reference.db) obtains missing resources from the
-configured `winecellar.url` under the matching `custom_reference` path. It does
-not perform downsampling. A fixture preparation step can place a
-verified derived FASTA at the selected resource path before the normal
-[index rules](indexes.smk) are invoked. Required annotations remain separate
-resources; a FASTA-only fixture is not sufficient for routes that need them.
-
-For a reduced WGS fixture, retain intact reference sequences to preserve names
-and coordinates, and select corresponding paired reads. Keep a deterministic
-recipe with original/derived checksums and paired-read integrity checks. Build
-indexes under the new assembly's paths using the existing rules. Validate
-meaningful alignment and coverage rather than completion alone.
+A kit entry or the project can override `main.config`'s database selection; check the effective
+configuration ([precedence](../docs/configuration.md#effective-precedence)) and preserve database choices other routes need.
+For reduced databases, see [test overrides](#resource-identity-and-test-overrides).

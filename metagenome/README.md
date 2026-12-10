@@ -62,6 +62,6 @@ The synthetic dry-run fixture `metagenome/.tests` (Nextera XT, paired-end, two s
 
 ## More documentation
 
-- [gcfdb/README.md](../gcfdb/README.md): Langmead release, assembly and RAM-cache paths
+- [gcfdb/README.md](../gcfdb/README.md#langmead-prebuilt-kraken-databases): Langmead release, assembly and RAM-copy path
 - [docs/qiaseq-demultiplexing.md](../docs/qiaseq-demultiplexing.md): QIAseq region demultiplexing
 - [Architecture](../docs/architecture.md), [configuration](../docs/configuration.md)
