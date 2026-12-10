@@ -190,7 +190,8 @@ Reference-database (`gcfdb`) configuration and common defaults shared across wor
 - The QIAseq preset intentionally retains dormant QIIME2/DADA2 and classifier settings for an explicit switch back to microbiome; metagenome uses Langmead plusPF ([metagenome guide](../metagenome/README.md)).
 
 Workflow-specific defaults are in the workflow files: RNA-seq's assembly defaults, `qc.bam_subset` and its genome aligner are in `rnaseq.config`; small RNA's spike-in, ribosomal and contaminant defaults are in `smallrna.config` (small RNA does not align to the genome).
-A project may keep keys that nothing reads; loading does not strip project configuration. The synthetic fixtures, for example, keep explicit `quant.batch.method` values.
+No workflow reads `sample_group_id`, `batch_id`, `block_id`, `quant.batch.method`, `assembly.base_ref_dir`, `assembly.base_reference_db`, `align.transcriptome.aligner`, RNA-seq's `align.method` (its alignment stage reads `align.genome.aligner`) or small RNA's `align` settings, so setting them in a project has no effect.
+A project may keep such keys; loading does not strip project configuration. The synthetic fixtures, for example, keep explicit `quant.batch.method` values.
 
 ### `libprep.config`
 

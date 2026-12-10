@@ -65,7 +65,7 @@ A change in one repository that alters what another repository reads needs linke
   - Under BFQ, the configuration is the exact `libprep.config` bytes BFQ captured from the installed checkout. configmaker only verifies it against the hash, entry and read geometry BFQ passes in.
 - **Snapshot vs resumable workdir vs installed checkout.** The snapshot is a record and the resume reuses the workdir's own workflow copy ([README](../README.md#how-a-workflow-runs-under-bfq)); installing a new gcf-workflows revision changes neither.
 - **Project image keys vs shipped mapping.**
-  - Workflow rules take an image key from the first source that sets it, with `docker.config` last ([effective precedence](configuration.md#effective-precedence)).
+  - Workflow rules take an image key from the first source that sets it ([effective precedence](configuration.md#effective-precedence)).
   - BFQ's own tool wrappers read only the installed `docker.config`, or the file named by `GCF_WORKFLOWS_DOCKER_CONFIG`.
 - **Kit routing.**
   - Every `libprep.config` entry names its workflow.
