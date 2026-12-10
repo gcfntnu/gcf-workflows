@@ -76,9 +76,10 @@ def assert_same_matrix(got, matrix, where):
 
 
 def assert_same_record(value, got, where):
-    """A record of uns as R reads it: a mapping as a named list, its names in order and each item the same; a value with
-    its type's R class (R_RECORD_CLASSES), as a vector of length one, equal to it (numbers to double precision, text
-    exactly). Any other value has no comparison yet and fails."""
+    """A record of uns as R reads it: a mapping as a plain list, its names in order and each item the same; a value with
+    its type's R class (R_RECORD_CLASSES), as a vector of length one, equal to it: text exactly, a number to double
+    precision with no absolute tolerance (jsonlite writes 15 significant digits, so 0.1 + 0.2 arrives as 0.3). Any other
+    value has no comparison yet and fails."""
     if isinstance(value, Mapping):
         assert got['class'] == 'list', (where, got['class'])
         items = got['items'] or {}  # jsonlite writes an empty list as []
@@ -89,20 +90,26 @@ def assert_same_record(value, got, where):
     value = value.item() if isinstance(value, np.generic) else value
     assert type(value) in R_RECORD_CLASSES, (where, 'no R comparison for a {}'.format(type(value).__name__))
     assert got['class'] == R_RECORD_CLASSES[type(value)] and len(got['values']) == 1, (where, got['class'], got['values'])
-    assert got['values'][0] == (pytest.approx(value, rel=1e-12) if type(value) is float else value), (where, got['values'])
+    assert got['values'][0] == (pytest.approx(value, rel=1e-12, abs=0) if type(value) is float else value), (where, got['values'])
 
 
-def assert_same_records(uns, got, where):
-    """Every entry of uns that is not a table, and no other, as R reads it (assert_same_record)."""
-    records = {name: value for name, value in uns.items() if not isinstance(value, pd.DataFrame)}
-    assert list(got or {}) == list(records), (where, list(got or {}))
+def assert_same_uns(uns, got, where, tables=()):
+    """uns as R reads it (`got`'s uns_tables and uns_records): the same tables on both sides, the named ones, each with
+    its columns (assert_same_columns), and every other entry, on both sides the same, as a record (assert_same_record)."""
+    python_tables = [name for name, value in uns.items() if isinstance(value, pd.DataFrame)]
+    r_tables = list(got.get('uns_tables') or {})  # jsonlite writes an empty list as []
+    assert sorted(python_tables) == sorted(r_tables) == sorted(tables), (where, 'uns tables', python_tables, r_tables)
+    for name in tables:
+        assert_same_columns(uns[name], got['uns_tables'][name], (where, 'uns', name))
+    records = {name: value for name, value in uns.items() if name not in python_tables}
+    assert list(got.get('uns_records') or {}) == list(records), (where, 'uns records', list(got.get('uns_records') or {}))
     for name, value in records.items():
-        assert_same_record(value, got[name], (where, name))
+        assert_same_record(value, got['uns_records'][name], (where, 'uns', name))
 
 
 def assert_conforms(adata, got, where, uns_tables=()):
-    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's; also its uns: the tables, which
-    must be the named ones and which R must read with their columns, and every other entry (assert_same_records)."""
+    """The R reading of one AnnData (an .h5ad, or one modality) agrees with Python's; also its uns (assert_same_uns),
+    whose tables must be `uns_tables`."""
     assert_same_identities(adata, got, where)
     assert_same_columns(adata.obs, got['obs'], (where, 'obs'))
     assert_same_columns(adata.var, got['var'], (where, 'var'))
@@ -111,9 +118,4 @@ def assert_conforms(adata, got, where, uns_tables=()):
     assert sorted(got['layers'] or {}) == sorted(layers), where
     for layer in layers:
         assert_same_matrix(got['layers'][layer], adata.layers[layer], (where, layer))
-    tables = [name for name, value in adata.uns.items() if isinstance(value, pd.DataFrame)]
-    assert sorted(tables) == sorted(uns_tables), (where, 'uns tables', tables)
-    for name in uns_tables:
-        assert name in (got.get('uns_tables') or {}), (where, 'uns', name)
-        assert_same_columns(adata.uns[name], got['uns_tables'][name], (where, 'uns', name))
-    assert_same_records(adata.uns, got['uns_records'], (where, 'uns'))
+    assert_same_uns(adata.uns, got, where, uns_tables)

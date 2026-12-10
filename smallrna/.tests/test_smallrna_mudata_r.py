@@ -87,13 +87,13 @@ def test_r_reads_x_and_the_layers(read):
 def test_r_reads_the_file_level_uns(dumped):
     """The file-level records as anndataR's root read gives them, compared with mudata's record by record."""
     mdata, r = dumped
-    anndata_r.assert_same_records(mdata.uns, r['uns'], 'uns')
+    anndata_r.assert_same_uns(mdata.uns, r, 'uns')
     # the comparison covers every record the writer adds, nested ones, integers and an escaped column name
     assert sorted(mdata.uns) == sorted(['contract', 'route', 'reference', 'mirna_layers', 'mirna_default_layer', 'placement_window',
                                         'obs_column_names'])
-    assert r['uns']['placement_window']['items']['max_offset']['class'] == 'integer'
-    assert r['uns']['obs_column_names']['items']['Ratio 260%2F280']['values'] == ['Ratio 260/280']
-    assert r['uns']['contract']['items']['version']['values'] == [mdata.uns['contract']['version']]
+    assert r['uns_records']['placement_window']['items']['max_offset']['class'] == 'integer'
+    assert r['uns_records']['obs_column_names']['items']['Ratio 260%2F280']['values'] == ['Ratio 260/280']
+    assert r['uns_records']['contract']['items']['version']['values'] == [mdata.uns['contract']['version']]
 
 
 # the R code of the representations doc (#704), then its results as JSON, with an 'edge' mature at EDGE's anchors

@@ -3,9 +3,10 @@
 # obs and var column with its R class, and X and the layers (whether R holds each as a sparse matrix, its element type,
 # and its values as a dense row-major matrix), the tables in uns with their columns, and the other entries of uns, the
 # records. An .h5ad is read with anndataR::read_h5ad, a modality with read_h5mu_modality of common/scripts/read_h5mu.R.
-# For an .h5mu the output is {mod: the modalities, uns: the file-level records, read with anndataR::read_h5ad's HDF5
-# backend on the file's root}. A record is a named list ({class: list, items}) or a value with its R class and all its
-# values, never unboxed: R has no scalars, and the comparison sees a Python scalar's length-one vector as R holds it.
+# For an .h5mu the output is {mod: the modalities, uns_tables, uns_records: the file-level uns, read with
+# anndataR::read_h5ad's HDF5 backend on the file's root}. A record is a plain R list ({class: list, items}) or anything
+# else with its R class and, if atomic, all its values, never unboxed: R has no scalars, and the comparison sees a Python
+# scalar's length-one vector as R holds it. A data frame inside a record stays a data frame (its class, no values).
 # Usage: Rscript dump_anndata.R <read_h5mu.R> <object.h5ad|object.h5mu> <output.json>
 args <- commandArgs(trailingOnly = TRUE)
 stopifnot(length(args) == 3)
@@ -18,7 +19,8 @@ matrix_read <- function(m) {
 # the tables (data frames) in uns, each as its columns
 uns_tables <- function(uns) lapply(Filter(is.data.frame, if (is.null(uns)) list() else uns), columns)
 # the other entries of uns, each as a record
-record <- function(x) if (is.list(x)) list(class = jsonlite::unbox('list'), items = lapply(x, record)) else list(class = jsonlite::unbox(class(x)[1]), values = x)
+record <- function(x) if (identical(class(x), 'list')) list(class = jsonlite::unbox('list'), items = lapply(x, record)) else
+  list(class = jsonlite::unbox(class(x)[1]), values = if (is.atomic(x)) x)
 uns_records <- function(uns) lapply(Filter(Negate(is.data.frame), if (is.null(uns)) list() else uns), record)
 object_read <- function(a) list(obs_names = a$obs_names, var_names = a$var_names, obs = columns(a$obs), var = columns(a$var),
                                  X = matrix_read(a$X), layers = lapply(a$layers, matrix_read), uns_tables = uns_tables(a$uns),
@@ -29,7 +31,7 @@ if (grepl('\\.h5mu$', args[2])) {
   uns <- root$uns
   root$close()
   read <- list(mod = lapply(setNames(modalities, modalities), function(modality) object_read(read_h5mu_modality(args[2], modality))),
-               uns = uns_records(uns))
+               uns_tables = uns_tables(uns), uns_records = uns_records(uns))
 } else {
   read <- list(h5ad = object_read(anndataR::read_h5ad(args[2], as = 'InMemoryAnnData')))
 }
