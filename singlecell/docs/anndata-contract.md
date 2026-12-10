@@ -84,6 +84,8 @@ semantics and relationship to the canonical axes are explicit.
 
 `adata.var` represents the complete feature universe of the selected canonical count
 representation.
+Gene IDs are literal feature keys: numeric-looking IDs and `NA` retain their exact
+spelling through matrix import and metadata joins.
 
 Canonical filtered assembly does not remove features merely because they have zero
 counts across the current aggregate. Analysis-specific feature selection belongs in

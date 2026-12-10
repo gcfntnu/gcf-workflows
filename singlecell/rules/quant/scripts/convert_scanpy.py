@@ -197,7 +197,9 @@ def _feature_info_reader(
 
     fn = pathlib.Path(fn)
     sep = _sniff_sep(fn)
-    df = pd.read_csv(fn, sep=sep)
+    headers = pd.read_csv(fn, sep=sep, nrows=0).columns
+    gene_id_converters = {column: str for column in headers if column.lower() == "gene_id"}
+    df = pd.read_csv(fn, sep=sep, converters=gene_id_converters)
 
     # Require gene_id (case-insensitive), normalize to 'gene_id'
     cols_lower = {c.lower(): c for c in df.columns}
@@ -1122,8 +1124,19 @@ def read_cellranger(fn, args, add_sample_id=True, **kw):
     else:
         mtx_dir = os.path.dirname(fn)
         dir_name = os.path.dirname(mtx_dir)
-        data = sc.read_10x_mtx(mtx_dir, gex_only=not args.no_gex_only, var_names="gene_ids")
-        data.var["gene_ids"] = list(data.var_names)
+        data = sc.read_10x_mtx(mtx_dir, gex_only=False, var_names="gene_ids")
+        mtx_path = pathlib.Path(mtx_dir)
+        feature_path = mtx_path / ("genes.tsv" if (mtx_path / "genes.tsv").is_file() else "features.tsv.gz")
+        # Scanpy infers numeric-looking and NA feature IDs when it reads the matrix.
+        gene_ids = pd.read_csv(feature_path, sep="\t", header=None, converters={0: str})[0]
+        data.var_names = gene_ids.to_numpy()
+        data.var["gene_ids"] = gene_ids.to_numpy()
+        if not args.no_gex_only and "feature_types" in data.var:
+            data = data[:, data.var["feature_types"] == "Gene Expression"].copy()
+        if (data.var_names.str.strip() == "").any():
+            raise ValueError(f"{feature_path}: empty gene IDs are not allowed")
+        if not data.var_names.is_unique:
+            raise ValueError(f"{feature_path}: duplicate gene IDs are not allowed")
         data.var.index.name = "gene_id"
 
     sample_id = os.path.basename(os.path.dirname(dir_name)) if add_sample_id else None
