@@ -228,7 +228,9 @@ visible in the container. `de.R` fits copies of the inputs and records their MD5
 table it writes. `evaluate --de` stops before writing anything unless that record matches the current inputs, `de.R`
 and the results table; after new counts, run `evaluate` without `--de` (it writes the current inputs), then
 `de.smk`, which also reruns after a change to `de.R`. A project prepared before its dataset declared `de:` enables
-DE by adding the dataset's `de:` to `benchmark/dataset.yaml`. The DE files are not listed in `evaluation.json`; the report gives each set's results SHA-256.
+DE by adding the dataset's `de:` to `benchmark/dataset.yaml`. DE inputs without `model.tsv` or the column `feature` in
+the counts and results come from code that did not yet write them: run `evaluate` once more, without `--de`, before
+`de.smk`. The DE files are not listed in `evaluation.json`; the report gives each set's results SHA-256.
 `evaluation.json` records which analysis made the DE metrics (`de_analysis`: `preset` or `other`, from the fits
 `evaluate --de` checked); the summary shows a synthetic or biological project's DE metrics only under `preset`.
 
@@ -430,7 +432,9 @@ depths of its ladder 1M, 4M and 16M and at their own depth: per evaluated route,
 reads and the miRNA reads (medians per sample). Within a project the routes are at the same depth already; the table
 compares projects, and whether a route's gap holds at another project's depth. A series stops at the depth every
 sample reaches. Differential expression and agreement by depth stay in each `depth.md`: recall is against each
-project's own full depth, and agreement under independent thinning is not that of real shallow data.
+project's own full depth, and agreement under independent thinning is not that of real shallow data: each method's
+counts are thinned with draws of their own ([Depth](#depth)), noise that two routes counting the same shallow reads
+would not have.
 A settings variant (`prepare --set`) gets a table against the project of the same dataset, samples, draw and
 reads processed run with the defaults (metrics over the routes' shared features left out): per key metric, the
 varied route's value with the defaults and with the setting, and the routes whose order with it (higher, lower or
@@ -455,7 +459,8 @@ or mixture project, from its tables, without running the workflow again ([README
 
 Each method's common table (and isomiR output) is thinned binomially to each depth: every read is kept with
 probability depth / the sample's sequenced reads (the first cutadapt pass's input, from the reports kept with
-`--notemp`), the same draw for every method. For detection this equals subsampling the reads when a read counts
+`--notemp`), with one seeded generator whose draws are independent for each method's counts and for the isomiR
+output, so methods with the same counts at full depth can differ once thinned. For detection this equals subsampling the reads when a read counts
 for one miRNA; tiny-count's and mirflowz's fractional counts are rounded first, so it is approximate for them.
 Depths above the shallowest sample are left out, and each sample's full depth ends the series. Merged samples only.
 - **Per method and depth** (`depth.tsv`, `depth.md`): median miRNA reads per sample; miRNAs with at least 1, 5 and

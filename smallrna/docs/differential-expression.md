@@ -46,8 +46,9 @@ same folder twice stops the call.
 - **In a workspace of its own**, such as one reading a delivery's `exprs/<route>.h5mu`, name the object and the output
   folders, in the workspace's configuration or with `--config de_object=... de_dir=... usage_dir=... representation_dir=...`.
 - **Delivered tables are not read.** The keys `de_counts`, `de_features` and `de_samples` stop the call with a
-  message: the object holds the counts, the features and the sample sheet's columns. Samples follow
-  the object's order, not the sheet's.
+  message: the object holds the same counts and features as those tables and the sample sheet's columns, so the
+  results are the same as from the tables (the evidence is in #564's PR). Samples follow the object's order, not the
+  sheet's: where the two differ, the results agree to rounding (the same rows and calls).
   A sample the route did not count is not in the object, so `exclude` naming it stops, a level with only such samples
   is no level, and `subset`'s column types are inferred without its values.
 - **In a project**, the only files it writes outside its three folders are Snakemake's own records in the project's

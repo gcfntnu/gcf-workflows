@@ -27,8 +27,9 @@ With `db.unitas.mirna_db: mirgenedb` miRNAs are annotated against MirGeneDB 3.0 
 (`Let-7-P1b-5p`), so tables are not comparable by name with miRBase runs.
 
 Ensembl ncRNA targets are named `<class>|<symbol>-<gene>` (`lncRNA|A1BG-AS1-ENSG00000268895.6`), a gene's further
-transcripts with `_(n)` appended, and transcripts without a gene symbol `<class>|<transcript>-<gene>`.
-cDNA targets are named `<class>|<symbol>-<gene>`, or `<class>|<gene>` for a gene without a symbol
+transcripts with `_(n)` appended, and transcripts without a gene symbol `<class>|<transcript>-<gene>`; dumps before
+`20-11-2026` kept a `>` in the latter and wrote `<symbol>-(n)`.
+The `05-12-2026` dumps name cDNA targets `<class>|<symbol>-<gene>`, or `<class>|<gene>` for a gene without a symbol
 (`IG_V_gene|ENSG00000278263.2`).
 
 The default release's dumps (`db.unitas.release`, below):
@@ -50,7 +51,7 @@ as `lncRNA`, and rat's Y RNA genes under a class of their own (`Y_RNA`); the cla
 | Key | Default | Effect |
 | --- | --- | --- |
 | `db.unitas.release`, `db.unitas.mirna_db`, `db.unitas.mirgenedb_release` | `05-12-2026`, `mirbase`, `05-12-2026-mirgenedb` ([main.config](../../main.config)) | The dump and its miRNA database |
-| `db.mirbase.release` | `23.1` | Must equal the UNITAS dump's miRBase release |
+| `db.mirbase.release` | `23.1` | With a miRBase dump, must equal the dump's miRBase release; a MirGeneDB dump is annotated from its own GFF, whose release must equal the dump's |
 | `filter.spikein.quantifier` | `bowtie` | `native`: UNITAS estimates the spike-ins itself from the reads that include them ([spike-ins](../README.md#spike-in-counts)) |
 | `filter.contaminants` | Off | `quantifier: unitas` adds the sequences to the UNITAS reference |
 
