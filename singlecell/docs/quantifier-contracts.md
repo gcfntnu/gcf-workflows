@@ -104,7 +104,8 @@ and [10x metric definitions for the multi pipeline adopted by v11 count](https:/
 `python -m pytest -q singlecell/.tests/test_bfq_delivery.py` constructs synthetic
 reporting DAGs for all four methods with preprocessing enabled and disabled. It
 checks delivery dependencies without executing quantifiers or downloading inputs.
-These checks do not cover real quantifier outputs or delivery archives.
+These checks do not cover real quantifier outputs or delivery archives; a server integration run
+would verify compatibility with both.
 
 ## 3. 10x Genomics + STARsolo
 
@@ -273,7 +274,12 @@ counts drive preprocessing. With `counts_source: cellbender`, the denoised CellB
 layer drives gene filtering, representation construction, and normalized analysis
 expression while original counts remain preserved as count provenance.
 
-Synthetic tests cover these semantics; real-data validation of either CellBender path is not recorded here.
+Synthetic tests check that the Cell Ranger + CellBender filtered object keeps original
+counts in `X` and the denoised counts in a separate `cellbender` layer
+(`test_anndata_r.py`), and that expression presence reads CellBender's own input matrix on
+both 10x routes (`test_cellbender_presence.py`). They do not exercise preprocessing with
+`counts_source: cellbender` or the count inputs of downstream sidecars.
+Real-data validation of either CellBender path is not recorded here.
 
 ## 7. Demultiplexing sidecars
 

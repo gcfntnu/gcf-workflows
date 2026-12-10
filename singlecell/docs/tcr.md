@@ -170,8 +170,8 @@ printf '%s\n' "$status" > logs/tcr-production.exit-status
 running `tcr_preflight_all` separately is optional.
 Setup-only checks retain Split-Pipe's own chemistry sampling and can take several minutes.
 There are no workflow FASTQ checksum, full-record integrity or read-pair verification rules.
-Input errors are left to the analysis software to report; the workflow adds no preflight checks of its own.
-Existing checks validate configuration, WT metadata, successful completion and expected output contracts.
+FASTQ input errors are left to the analysis software to report; the workflow adds no FASTQ content checks.
+The workflow's own checks validate configuration, WT parent metadata, successful completion and expected output contracts.
 
 Each Split-Pipe job requests 12 threads, 96,000 MB and one `io_jobs` slot.
 The example budget permits two concurrent jobs; use a smaller budget where needed.

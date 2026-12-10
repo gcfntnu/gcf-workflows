@@ -47,8 +47,10 @@ The metadata regression tests execute only local helpers with synthetic data.
 ## Validation scope
 
 Local checks establish configuration selection and DAG compatibility.
-They do not validate real Multiome outputs: count and aggregation results, canonical metadata
-and AnnData, reports, and nuclei-related QC and doublet assumptions.
+They do not validate real Multiome outputs. Enabling the preset in production requires
+integration validation with the Cell Ranger image being enabled, inspecting count and
+aggregation results, canonical metadata and AnnData, reports, and nuclei-related QC and
+doublet assumptions.
 
 The preset adds no BFQ BCL conversion route.
 ATAC, joint Multiome analysis and alternative quantifiers are not supported.

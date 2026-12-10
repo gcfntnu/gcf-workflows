@@ -333,4 +333,4 @@ only metadata generation/copying, and verifies BFQ target membership and copied 
 It runs no scientific tools. Numeric sample-name rewriting by the Split-pipe
 quantifier adapter is upstream of this boundary; exact-ID tests
 exercise supplied metadata and canonical cell relationships.
-Facility integration and real Parse datasets are outside these checks.
+Facility integration and representative Parse datasets are separate validation requirements.

@@ -60,7 +60,8 @@ standard BFQ bundle; request the intended analysis targets as usual.
 
 ## Existing configurations and retained workdirs
 
-WT configurations produced by configmaker omit `use_velo` and get the method defaults.
+Default WT configurations produced by configmaker omit `use_velo` and get the method defaults.
+An explicit project setting is kept in the generated configuration and validated by the workflow.
 
 An old saved or manually expanded configuration may contain `use_velo: true`.
 There is no reliable provenance distinguishing a copied historical default from a
@@ -90,4 +91,8 @@ requests and direct converter validation using synthetic inputs and dry runs.
 Run it with the dependencies in `singlecell/.tests/requirements.txt`; it executes
 no quantifiers, containers, downloads or SMTP delivery.
 
+A server run of a normal Parse Split-Pipe WT project without a velocity override would
+check expression matrices, sample/library metadata, doublet detection, QC, preprocessing,
+reports and standard delivery. Where STARsolo velocity is enabled, it would check the
+declared matrices and attached layers using the scientific validation procedure.
 Local dry runs establish configuration and DAG behavior, not scientific output validity.

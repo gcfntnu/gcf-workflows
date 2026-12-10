@@ -437,9 +437,9 @@ The `samples` and `wells` config sections are the interface shared with gcf-tool
 
 Non-Parse `samples` rows are split using the technical field
 list: `Flowcell_Name`, `Flowcell_ID`, `Index1`, `Index2`, `R1`, `R1_md5sum`, `R2`,
-`R2_md5sum`. Other columns remain sample metadata. An explicit `libraries` config
-section, when present, supplies the library table; otherwise the one-library-per-sample
-compatibility mode applies.
+`R2_md5sum`. Other columns remain sample metadata. A nonempty `libraries` mapping
+supplies the library table; an omitted or null `libraries` selects the one-library-per-sample
+compatibility mode; an empty mapping is an error.
 
 ---
 
