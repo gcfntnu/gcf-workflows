@@ -57,13 +57,13 @@ logs/<sample>/<sample>.Log.final.out, .rnaseq.metrics, .tin.summary.txt
 logs/<sample>/aux_info/meta_info.json
 ```
 
-`exprs/salmon.h5mu` is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
+`exprs/salmon.h5mu` (`salmon2.h5mu` with `quant.method: salmon2`) is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
 
 ## Key configuration
 
 | Key | Default | Set in |
 | --- | --- | --- |
-| `quant.method` | `salmon` | [rnaseq.config](rnaseq.config) |
+| `quant.method` | `salmon`; `salmon2` runs Salmon 2 with its own index | [rnaseq.config](rnaseq.config) |
 | `align.genome.aligner` | `star` | [rnaseq.config](rnaseq.config) |
 | `align.star.args`, `align.star.guided_index` | STAR options | `rnaseq.config` |
 | `db.reference_db`, `db.ensembl.release` | `ensembl`, release in `main.config` | Kit entry, `main.config` |
