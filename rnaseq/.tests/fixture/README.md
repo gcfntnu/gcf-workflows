@@ -15,7 +15,7 @@ made once by `make_fixture.py` (seeded) and `run_salmon.sh`; tests use the commi
 
 | Feature | Case | For |
 |---|---|---|
-| `SYNG0001` (`SYNT0001.1` 500 bp, `SYNT0002.1` 3,000 bp, shared exons) | isoform switch: 90% short in L1 and L2, 90% long in L3 and L4 | gene lengths that change between libraries (tximport offsets), ambiguous reads |
+| `SYNG0001` (`SYNT0001.1` 500 bp, `SYNT0002.1` 3,000 bp, shared exons) | isoform switch: simulated as 90% short molecules in L1 and L2 and 90% long in L3 and L4; Salmon's TPM gives the short isoform 90.7%, 90.3%, 10.8% and 7.2% of the gene in L1 to L4, and 50.5%, 49.3%, 1.3% and 0.8% of its reads | gene lengths that change between libraries (tximport offsets), ambiguous reads |
 | `SYNG0002` (`SYNT0003.1`, `SYNT0004.1`) | zero in every library | gene length when abundance is zero everywhere |
 | `SYNG0003` (`SYNT0005.1`) | zero in L4 only | gene length when abundance is zero in some libraries |
 | `SYNG0004` (`SYNT0006.1`, 350 bp) | short, high TPM | TPM and counts ranking genes differently |
