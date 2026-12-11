@@ -73,7 +73,8 @@ Later levels (e.g. `isotrf`) are added after them.
   A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
-  they must have a value for every sample.
+  they must have a value for every sample. Both names are provisional: a project-level declaration of which column
+  identifies an individual or the same material in another assay, recorded in the object, is to replace them (#604).
 - No library sizes: `obs` holds the sample sheet alone. `mod['classes']` holds every read the route classified, so a
   library size is a sum of its rows, and the analysis chooses which classes count (#555). The DE module uses the miRNA
   column sums. In Python:

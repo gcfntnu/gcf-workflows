@@ -164,7 +164,7 @@ The commands, environments and test selections are in the [development guide](de
 | Sample table | `common.smk` `sample_info`, `scripts/create_sampleinfo.py` | Workflow dry runs |
 | Statistical models and independent analyses | `common/models.smk`; entry files `<workflow>/analysis/<name>.smk` and their defaults files, such as `smallrna/analysis/de.smk` | `.tests/test_models.py`, `smallrna/analysis/.tests/` ([models.md](models.md); direction in [analysis-architecture.md](analysis-architecture.md)) |
 | 10x conversion profiles (read by BFQ) | `demultiplexing.config` | `singlecell/.tests/test_demultiplexing_profiles.py` ([tenx-demultiplexing.md](tenx-demultiplexing.md)) |
-| rnaseq | `rnaseq/` | `rnaseq/.tests` dry run |
+| rnaseq | `rnaseq/`, the shared sample sheet reading `common/scripts/sample_sheet.py` ([MuData contract](../rnaseq/docs/anndata-contract.md), draft) | `rnaseq/.tests/test_*.py` (the object's in the tximport image), dry run |
 | singlecell | `singlecell/` ([singlecell/docs](../singlecell/docs)) | `singlecell/.tests/`, dry run |
 | smallrna | `smallrna/`, the R reader `common/scripts/read_h5mu.R` ([MuData contract](../smallrna/docs/anndata-contract.md), [knowledge-resource tables](../smallrna/docs/knowledge-resources.md), [analytical representations](../smallrna/docs/analytical-representations.md)) | `smallrna/.tests/`, dry run |
 | metagenome | `metagenome/` | `metagenome/.tests/test_*.py`, dry run |
