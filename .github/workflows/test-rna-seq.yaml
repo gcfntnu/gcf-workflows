@@ -17,6 +17,13 @@ jobs:
 
     steps:
     - uses: actions/checkout@v2
+    - name: Check that this workflow names every rnaseq test file
+      run: |
+        missing=0
+        for f in rnaseq/.tests/test_*.py; do
+          grep -qF "$f" .github/workflows/test-rna-seq.yaml || { echo "::error file=$f::$f is not run by .github/workflows/test-rna-seq.yaml"; missing=1; }
+        done
+        exit $missing
     - name: Set up Python ${{ matrix.python-version }}
       uses: actions/setup-python@v2
       with:
@@ -24,8 +31,10 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pulp==2.7.0 -r .tests/requirements-config.txt
+        python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pulp==2.7.0 pytest numpy==2.4.6 pandas==3.0.5 -r .tests/requirements-config.txt
         python --version
+    - name: Run the tximport rules' commands on the synthetic Salmon fixture, in the tximport image of docker.config (#739)
+      run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_tximport_exports.py
     - name: Dry run multiqc_report
       working-directory: ./rnaseq/.tests
       run: |
