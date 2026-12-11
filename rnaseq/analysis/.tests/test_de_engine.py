@@ -61,8 +61,8 @@ def objects(tmp_path_factory):
 def engine(method, object_path, out, *model):
     out.mkdir(parents=True, exist_ok=True)
     args = ['--name=m', '--object={}'.format(object_path), '--results={}'.format(out / 'results.tsv'), '--volcano={}'.format(out / 'volcano.pdf'),
-            '--record={}'.format(out / 'record.json'), '--method=' + method, '--alpha=0.05', '--adjust=BH', '--lfc=0'] + list(model)
-    args += [a for a in ('--condition=Sample_Group', '--ref_level=A') if a.split('=')[0] not in ' '.join(model)]
+            '--record={}'.format(out / 'record.json'), '--method=' + method, '--alpha=0.05', '--adjust=BH'] + list(model)
+    args += [a for a in ('--condition=Sample_Group', '--ref_level=A', '--lfc=0') if a.split('=')[0] not in ' '.join(model)]
     result = subprocess.run([os.environ[RSCRIPT[method]], str(ENGINE)] + args, capture_output=True, text=True, timeout=600)
     return result.returncode, result.stderr, out
 
@@ -126,6 +126,12 @@ def test_the_default_contrasts_take_levels_that_are_not_r_names(objects, tmp_pat
     assert code == 0, err
     record = json.loads((out / 'record.json').read_text())
     assert record['contrasts'] == ['24h - 0h'] and set(record['versions']) == {'R', 'edgeR', 'limma'}
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+def test_edgers_treat_reports_no_statistic(objects, tmp_path):
+    code, err, out = engine('edger-qlf', objects['object'], tmp_path, '--lfc=1')
+    assert code == 0 and pd.read_csv(out / 'results.tsv', sep='\t').statistic.isna().all(), err
 
 
 @pytest.mark.parametrize('method', METHODS)

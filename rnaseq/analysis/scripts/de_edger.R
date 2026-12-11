@@ -8,7 +8,7 @@ de_fit <- function(txi, coldata, design, contrasts, adjust, alpha, lfc, block = 
   tables <- sapply(colnames(contrasts), function(name) {
     test <- if (lfc > 0) edgeR::glmTreat(fit, contrast = contrasts[, name], lfc = lfc) else edgeR::glmQLFTest(fit, contrast = contrasts[, name])
     t <- edgeR::topTags(test, n = Inf)$table
-    data.frame(gene_id = rownames(t), log2FC = t$logFC, mean = t$logCPM, statistic = if (is.null(t$F)) NA_real_ else t$F,
+    data.frame(gene_id = rownames(t), log2FC = t$logFC, mean = t$logCPM, statistic = if (is.null(t[['F']])) NA_real_ else t[['F']],  # exact: t$F would match FDR
                pvalue = t$PValue, padj = p.adjust(t$PValue, adjust))
   }, simplify = FALSE)
   list(tables = tables, tested = nrow(y), packages = 'edgeR',

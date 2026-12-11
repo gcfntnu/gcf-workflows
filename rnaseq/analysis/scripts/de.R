@@ -97,8 +97,8 @@ colnames(design) <- make.names(colnames(design), unique = TRUE)
 # --- contrasts: expressions over the condition's levels, by default every level against ref_level ----------------------
 lv <- setNames(lapply(seq_len(nlevels(condition)), function(i) replace(numeric(ncol(design)), i, 1)), levels(condition))
 contrast_names <- if (is.null(args$contrasts)) paste(levels(condition)[-1], '-', args$ref_level) else as_list(args$contrasts)
-contrasts <- vapply(contrast_names, function(x) {
-  if (is.null(args$contrasts)) return(lv[[sub(' - .*', '', x)]] - lv[[1]])  # by level, so levels that are not R names work
+contrasts <- if (is.null(args$contrasts)) vapply(seq_len(nlevels(condition))[-1], function(i) lv[[i]] - lv[[1]], numeric(ncol(design))) else  # by level index
+  vapply(contrast_names, function(x) {
   w <- tryCatch(eval(str2lang(x), lv, baseenv()), error = function(e) fail('--contrasts: ', x, ': ', conditionMessage(e), " (names: levels of '", args$condition, "')"))
   if (!is.numeric(w) || all(w == 0) || abs(sum(w)) > 1e-8) fail('--contrasts: ', x, ': not a difference between levels')
   w
