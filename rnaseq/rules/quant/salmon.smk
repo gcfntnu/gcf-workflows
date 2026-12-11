@@ -156,88 +156,6 @@ rule salmon_tximport:
         '-o {output} '
 
 
-# The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md): tximport's tables without the Gibbs draws, then the
-# object built and validated from them. Not requested by a default target yet.
-SALMON_OBJECT_INPUTS = join(SALMON_INTERIM, 'object')
-SALMON_OBJECT_TABLES = ('tx_counts', 'tx_abundance', 'tx_length', 'gene_counts', 'gene_abundance', 'gene_length')
-# The object's contract revision, here for Snakemake's params trigger alone: changing it rebuilds an object written
-# under an earlier draft (the validator would reject it downstream), from the retained tables.
-rnaseq_mudata_revision = '0: the draft (#605)'
-
-
-def salmon_object_reference():
-    """(genome assembly, gene annotation) the object records in uns['reference']: the managed reference's, or ('',
-    'ref_dir') with a project ref_dir, whose release the workflow does not know (its path is not recorded)."""
-    if config.get('ref_dir'):
-        return '', 'ref_dir'
-    provider = config['db']['reference_db']
-    if provider == 'ensembl':
-        name = 'Ensembl' if not ENS_DIVISION or ENS_DIVISION == 'vertebrates' else 'Ensembl Genomes'
-        return ENS_ASSEMBLY, '{} {}'.format(name, ENS_ARCHIVE_RELEASE)
-    db = config['db'].get(provider, {})
-    return str(db.get('assembly') or ''), '{} {}'.format(provider, db.get('release') or '').strip()
-
-
-rule salmon_object_inputs:
-    input:
-        quant = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
-        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
-    output:
-        **{name: join(SALMON_OBJECT_INPUTS, name + '.tsv.gz') for name in SALMON_OBJECT_TABLES},
-        importer = join(SALMON_OBJECT_INPUTS, 'importer.tsv')
-    params:
-        script = src_gcf('scripts/rnaseq_object_inputs.R'),
-        outdir = SALMON_OBJECT_INPUTS,
-        # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
-        samples = SAMPLES
-    threads:
-        1
-    resources:
-        mem_mb = 1000 + 100 * len(SAMPLES)
-    container:
-        'docker://' + config['docker']['tximport']
-    shell:
-        'Rscript {params.script:q} --samples {params.samples:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
-
-
-rule salmon_mudata:
-    input:
-        tx_counts = rules.salmon_object_inputs.output.tx_counts,
-        tx_abundance = rules.salmon_object_inputs.output.tx_abundance,
-        tx_length = rules.salmon_object_inputs.output.tx_length,
-        gene_counts = rules.salmon_object_inputs.output.gene_counts,
-        gene_abundance = rules.salmon_object_inputs.output.gene_abundance,
-        gene_length = rules.salmon_object_inputs.output.gene_length,
-        importer = rules.salmon_object_inputs.output.importer,
-        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
-        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
-        geneinfo = join(REF_DIR, 'anno', 'genes.tsv')
-    output:
-        join(SALMON_INTERIM, 'salmon.h5mu')
-    params:
-        script = src_gcf('scripts/rnaseq_mudata.py'),
-        contract_revision = rnaseq_mudata_revision,
-        image = config['docker']['tximport'],
-        samples = SAMPLES,
-        organism = ORG,
-        assembly = salmon_object_reference()[0],
-        annotation = salmon_object_reference()[1]
-    threads:
-        1
-    resources:
-        mem_mb = 1000 + 150 * len(SAMPLES)
-    container:
-        'docker://' + config['docker']['scanpy']
-    shell:
-        'python {params.script:q} build --tx-counts {input.tx_counts:q} --tx-abundance {input.tx_abundance:q} '
-        '--tx-length {input.tx_length:q} --gene-counts {input.gene_counts:q} --gene-abundance {input.gene_abundance:q} '
-        '--gene-length {input.gene_length:q} --importer {input.importer:q} --importer-image {params.image:q} '
-        '--samples {params.samples:q} --sample-info {input.sample_info:q} '
-        '--transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
-        '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
-        '--output {output:q}'
-
-
 rule salmon_tximeta:
     input:
         files = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
@@ -377,3 +295,63 @@ rule terminus_info:
         16
     shell:
         'python {params.script} {input} {output}'
+
+
+# The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md), not requested by a default target yet
+SALMON_OBJECT_INPUTS = join(SALMON_INTERIM, 'object')
+
+
+def salmon_object_reference():
+    """(genome assembly, gene annotation) for uns['reference']: the managed reference's, or ('', 'ref_dir')."""
+    if config.get('ref_dir'):
+        return '', 'ref_dir'
+    provider = config['db']['reference_db']
+    if provider == 'ensembl':
+        return ENS_ASSEMBLY, ('Ensembl {}' if ENS_DIVISION in (None, '', 'vertebrates') else 'Ensembl Genomes {}').format(ENS_ARCHIVE_RELEASE)
+    db = config['db'].get(provider, {})
+    return str(db.get('assembly') or ''), '{} {}'.format(provider, db.get('release') or '').strip()
+
+
+rule salmon_object_inputs:
+    input:
+        quant = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
+        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
+    output:
+        expand(join(SALMON_OBJECT_INPUTS, '{level}_{kind}.tsv.gz'), level=('tx', 'gene'), kind=('counts', 'abundance', 'length'))
+    params:
+        script = src_gcf('scripts/rnaseq_object_inputs.R'),
+        outdir = SALMON_OBJECT_INPUTS,
+        samples = SAMPLES  # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
+    resources:
+        mem_mb = 1000 + 100 * len(SAMPLES)
+    container:
+        'docker://' + config['docker']['tximport']
+    shell:
+        'Rscript {params.script:q} --samples {params.samples:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
+
+
+rule salmon_mudata:
+    input:
+        tables = rules.salmon_object_inputs.output,
+        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
+        geneinfo = join(REF_DIR, 'anno', 'genes.tsv')
+    output:
+        join(SALMON_INTERIM, 'salmon.h5mu')
+    params:
+        script = src_gcf('scripts/rnaseq_mudata.py'),
+        contract_revision = '0: the draft (#605)',  # changing it rebuilds an object written under an earlier draft
+        image = config['docker']['tximport'],
+        samples = SAMPLES,
+        organism = ORG,
+        assembly = salmon_object_reference()[0],
+        annotation = salmon_object_reference()[1]
+    resources:
+        mem_mb = 1000 + 150 * len(SAMPLES)
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} build --tables {input.tables:q} --importer-image {params.image:q} --samples {params.samples:q} '
+        '--sample-info {input.sample_info:q} --transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
+        '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
+        '--output {output:q}'

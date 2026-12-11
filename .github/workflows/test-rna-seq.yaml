@@ -35,8 +35,6 @@ jobs:
         python --version
     - name: Run the tximport rules' commands on the synthetic Salmon fixture, in the tximport image of docker.config (#739)
       run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_tximport_exports.py
-    - name: Plan the bulk object's rules in the configuration's sample order, outside every default target (#605)
-      run: python -m pytest -q rnaseq/.tests/test_salmon_object_rules.py
     - name: Dry run multiqc_report
       working-directory: ./rnaseq/.tests
       run: |

@@ -34,8 +34,8 @@ made once by `make_fixture.py` (seeded) and `run_salmon.sh`; tests use the commi
 
 - `rnaseq/.tests/test_tximport_exports.py` (#739): runs `salmon_tximport` and `tximport_transcript_tpm` as the rules
   write them, in the tximport image.
-- `rnaseq/.tests/test_rnaseq_mudata.py` (#605): runs `salmon_object_inputs` in the tximport image and `salmon_mudata`, and
-  compares the object with `salmon_tximport`'s RDS.
+- `rnaseq/.tests/test_rnaseq_mudata.py` (#605): runs the bulk object's two scripts, the supplier in the tximport image,
+  and compares the object with a separate R tximport call.
 
 ## Regenerating
 

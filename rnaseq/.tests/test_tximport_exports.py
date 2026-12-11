@@ -5,6 +5,7 @@ Runs with TXIMPORT_RSCRIPT, an Rscript in the `tximport` image of docker.config 
 skipped without it."""
 import os
 from pathlib import Path
+import re
 import shlex
 import subprocess
 from types import SimpleNamespace
@@ -12,8 +13,6 @@ from types import SimpleNamespace
 import numpy as np
 import pandas as pd
 import pytest
-
-from rule_shell import shell_template  # noqa: E402 (the shell command as the rule writes it)
 
 RSCRIPT = os.environ.get('TXIMPORT_RSCRIPT')
 if not RSCRIPT:
@@ -23,6 +22,20 @@ ROOT = Path(__file__).resolve().parents[2]
 RULES = ROOT / 'rnaseq/rules/quant'
 FIXTURE = Path(__file__).resolve().parent / 'fixture'
 LIBRARIES = ['L1', 'L2', 'L3', 'L4']
+
+
+def shell_template(smk, rule):
+    """The rule's shell command as written: its adjacent quoted fragments joined, commented-out fragments left out."""
+    text = smk.read_text()
+    block = re.search(rf'^rule {rule}:\n(.*?)(?=^rule |\Z)', text, re.S | re.M).group(1)
+    shell = block[block.index('    shell:\n') + len('    shell:\n'):]
+    fragments = []
+    for line in shell.splitlines():
+        line = line.strip()
+        if not line or line.startswith('#'):
+            continue
+        fragments.append(re.fullmatch(r"'([^']*)'", line).group(1))
+    return ''.join(fragments)
 
 
 def run_rule(smk, rule, **values):
