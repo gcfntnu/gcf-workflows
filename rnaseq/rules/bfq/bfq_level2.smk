@@ -1,3 +1,5 @@
+# the quantification's export of its object (#605): the delivered tables
+QUANT_EXPORT = join(QUANT_INTERIM, config['quant']['method'], 'export')
 
 rule bfq_level2_pca:
     input:
@@ -14,11 +16,11 @@ rule bfq_level2_pca:
 
 rule bfq_level2_gene_biotypes:
     input:
-        counts = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_counts.tsv'),
-        abundance = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_tpm.tsv'),
+        counts = join(QUANT_EXPORT, 'gene_counts.tsv'),
+        abundance = join(QUANT_EXPORT, 'gene_tpm.tsv'),
         sample_info =  join(INTERIM_DIR, 'sample_info.tsv'),
         feature_info = join(REF_DIR, 'anno', 'genes.tsv'),
-        gene_lengths = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_lengths.tsv')
+        gene_lengths = join(QUANT_EXPORT, 'gene_lengths.tsv')
     params:
         script = src_gcf('scripts/counts_qc.py')
     container:
@@ -37,9 +39,9 @@ rule bfq_level2_gene_biotypes:
        
 rule bfq_level2_gene_high:
     input:
-        abundance = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_tpm.tsv'),
-        counts = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_counts.tsv'),
-        gene_lengths = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_lengths.tsv'),
+        abundance = join(QUANT_EXPORT, 'gene_tpm.tsv'),
+        counts = join(QUANT_EXPORT, 'gene_counts.tsv'),
+        gene_lengths = join(QUANT_EXPORT, 'gene_lengths.tsv'),
         sample_info =  join(INTERIM_DIR, 'sample_info.tsv'),
         feature_info = join(REF_DIR, 'anno', 'genes.tsv')
     params:
@@ -93,23 +95,24 @@ else:
 
 rule bfq_level2_exprs:
     input:
-        rds = join(QUANT_INTERIM, config['quant']['method'], 'tximport', '{}_{}.rds'.format(SALMON_INDEX_TYPE, config['quant']['method']) ),
-        gene_counts = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_counts.tsv'),
+        mudata = join(QUANT_INTERIM, config['quant']['method'], config['quant']['method'] + '.h5mu'),
+        gene_counts = join(QUANT_EXPORT, 'gene_counts.tsv'),
         gene_vst = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_vst.tsv'),
-        gene_tpm = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_tpm.tsv'),
-        transcript_counts = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'transcript_counts.tsv'),
+        gene_tpm = join(QUANT_EXPORT, 'gene_tpm.tsv'),
+        gene_lengths = join(QUANT_EXPORT, 'gene_lengths.tsv'),
+        transcript_counts = join(QUANT_EXPORT, 'transcript_counts.tsv'),
         transcript_vst = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'transcript_vst.tsv'),
-        transcript_tpm = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'transcript_tpm.tsv'),
-        gene_info = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_info.tsv'),
-        tx_info = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'transcript_info.tsv')
+        transcript_tpm = join(QUANT_EXPORT, 'transcript_tpm.tsv'),
+        gene_info = join(QUANT_EXPORT, 'gene_info.tsv'),
+        tx_info = join(QUANT_EXPORT, 'transcript_info.tsv')
     params:
-        outdir = join(BFQ_INTERIM, 'exprs'),
-        rds_tmp = join(BFQ_INTERIM, 'exprs', '{}_{}.rds'.format(SALMON_INDEX_TYPE, config['quant']['method']) )
+        outdir = join(BFQ_INTERIM, 'exprs')
     output:
-        rds = join(BFQ_INTERIM, 'exprs', 'tx_{}.rds'.format(config['quant']['method']) ),
+        mudata = join(BFQ_INTERIM, 'exprs', config['quant']['method'] + '.h5mu'),
         gene_counts = join(BFQ_INTERIM, 'exprs', 'gene_counts.tsv'),
         gene_vst = join(BFQ_INTERIM, 'exprs', 'gene_vst.tsv'),
         gene_tpm = join(BFQ_INTERIM, 'exprs', 'gene_tpm.tsv'),
+        gene_lengths = join(BFQ_INTERIM, 'exprs', 'gene_lengths.tsv'),
         transcript_counts = join(BFQ_INTERIM, 'exprs', 'transcript_counts.tsv'),
         transcript_vst = join(BFQ_INTERIM, 'exprs', 'transcript_vst.tsv'),
         transcript_tpm = join(BFQ_INTERIM, 'exprs', 'transcript_tpm.tsv'),
@@ -118,7 +121,6 @@ rule bfq_level2_exprs:
     run:
         for fn in input:
             shell('ln -srfv -t {params.outdir} {fn}')
-        shell('mv {params.rds_tmp} {output.rds}')
 
 rule bfq_level2_aligned:
     input:

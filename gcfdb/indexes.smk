@@ -231,38 +231,6 @@ rule salmon_index:
         '--transcripts {input}'
 
 
-rule salmon_index_tximeta:
-    input:
-        fasta = join('{ref_dir}', 'fasta', '{prefix}.fa'),
-        json = join('{ref_dir}', 'index', '{prefix}', 'salmon', 'info.json'),
-        gtf = join('{ref_dir}', 'anno', 'genes.gtf')
-    output:
-        json = join('{ref_dir}', 'index', '{prefix}', 'salmon', 'tximeta.json')
-    params:
-        script = src_gcf('scripts/make_linked_txome.R'),
-        org = config['organism'],
-        db = lambda x: 'GCF_' + config['db']['reference_db'],
-        release = lambda x: DB_CONF['release'],
-        assembly = lambda x: DB_CONF['assembly'],
-        cache = join(EXT_CACHE, 'tximeta')
-    threads:
-        16
-    container:
-        'docker://' + config['docker']['tximport']
-    shell:
-        'Rscript {params.script} -v '
-        '--index {input.json} '
-        '--cachedir {params.cache} '
-        '--transcriptome {input.fasta} '
-        '--organism {params.org} '
-        '--gtf {input.gtf} '
-        '--source {params.db} '
-        '--release {params.release} '
-        '--assembly {params.assembly} '
-        '-o {output.json} '
-        '--verbose '
-       
-
 rule splitpipe_mkref_parfile:
     output:
         temp(join('{ref_dir}', 'index', '{prefix}', 'splitpipe.mkref.par'))

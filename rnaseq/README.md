@@ -35,7 +35,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 
 **Inactive source.** Files present in the source tree are not necessarily loaded. The entry point does not load these, so configuration cannot select them:
 
-- `rules/analysis/` (`preprocess`, `diff_expr`, `co-exprs`): `rules/analysis.smk` includes nothing.
+- `rules/analysis/` (`diff_expr`, `co-exprs`): `rules/analysis.smk` includes nothing.
   The SARTools differential-expression rules (`rules/analysis/diff_expr/sartools.smk`) read `config['models']` and run only through an include added by hand ([models](../docs/models.md)).
 - `rules/quant/` alternative splicing, CNVkit, HLA typing, T-cell repertoire and variant calling.
 
@@ -46,8 +46,9 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 ```text
 multiqc_<project>.html, .multiqc_config.yaml
 align/<sample>.sorted.bam, .sorted.bai, .sorted.bam.md5
-exprs/gene_counts.tsv, gene_tpm.tsv, gene_vst.tsv, gene_info.tsv
-exprs/transcript_counts.tsv, transcript_tpm.tsv, transcript_vst.tsv, transcript_info.tsv, tx_salmon.rds
+exprs/salmon.h5mu
+exprs/gene_counts.tsv, gene_tpm.tsv, gene_lengths.tsv, gene_vst.tsv, gene_info.tsv
+exprs/transcript_counts.tsv, transcript_tpm.tsv, transcript_vst.tsv, transcript_info.tsv
 figs/gene_biotypes_mqc.yaml, gene_high_mqc.yaml, pca_mqc.yaml
 logs/krona_all_samples_kraken.html
 logs/<sample>/<sample>.fastp.html, .fastp.json, _fastqc.html, _fastqc.zip
@@ -55,6 +56,8 @@ logs/<sample>/<sample>.kraken.kreport, .kraken.out
 logs/<sample>/<sample>.Log.final.out, .rnaseq.metrics, .tin.summary.txt
 logs/<sample>/aux_info/meta_info.json
 ```
+
+`exprs/salmon.h5mu` is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
 
 ## Key configuration
 

@@ -22,7 +22,6 @@ SCRIPTS = Path(__file__).resolve().parents[1] / 'rules/quant/scripts'
 FIXTURE = Path(__file__).resolve().parent / 'fixture'
 sys.path.insert(0, str(SCRIPTS))
 import rnaseq_mudata  # noqa: E402
-from test_tximport_exports import RULES, rds, read_table, run_rule  # noqa: E402,F401
 
 LIBRARIES = ['L1', 'L2', 'L3', 'L4']
 ORDER = ['L3', 'L1', 'L4', 'L2']  # the workflow's order here: neither sorted nor the sample sheet's (L2, L4, L1, L3)
@@ -128,17 +127,22 @@ def test_a_broken_gene_sum_fails_validation(built, tmp_path):
     assert result.returncode != 0 and "gene: X must be the sum of its transcripts'" in result.stderr
 
 
-def test_the_export_is_todays_tables(written, built, rds, tmp_path):
-    """The five value tables equal today's tximport2csv.R tables by value, as a customer reads them; the info tables are
-    gcfdb's rows as written."""
+def test_the_export_is_r_tximports_result(written, built, tmp_path):
+    """The five value tables equal R tximport's own result by ID, as a customer reads the delivered tables (features as
+    rows, samples as columns); the info tables are gcfdb's rows as written."""
     result = run(sys.executable, SCRIPTS / 'rnaseq_mudata.py', 'export', written, '--outdir', tmp_path / 'export')
     assert result.returncode == 0, result.stderr
+    (tmp_path / 'reference.R').write_text(REFERENCE_R)
+    result = run(RSCRIPT, tmp_path / 'reference.R', tmp_path, FIXTURE / 'transcripts.tsv', *[FIXTURE / 'salmon' / lib / 'quant.sf' for lib in LIBRARIES])
+    assert result.returncode == 0, result.stderr
+    reference = {'gene_counts': 'gene_counts', 'gene_tpm': 'gene_abundance', 'gene_lengths': 'gene_length',
+                 'transcript_counts': 'tx_counts', 'transcript_tpm': 'tx_abundance'}
     for stem, _, _ in rnaseq_mudata.EXPORTS:
-        run_rule(RULES / 'tximport.smk', 'tximport_' + stem, input={'rds': rds}, params={'script': RULES / 'scripts/tximport2csv.R'},
-                 output=tmp_path / (stem + '.tsv'))
-        today, ours = read_table(tmp_path / (stem + '.tsv')), read_table(tmp_path / 'export' / (stem + '.tsv'))
-        assert sorted(ours.index) == sorted(today.index) and sorted(ours.columns) == sorted(today.columns), stem
-        np.testing.assert_allclose(ours.loc[today.index, today.columns].to_numpy(), today.to_numpy(), rtol=1e-12, atol=0, err_msg=stem)
+        theirs = pd.read_csv(tmp_path / (reference[stem] + '.tsv'), sep='\t', index_col=0, float_precision='round_trip')
+        ours = pd.read_csv(tmp_path / 'export' / (stem + '.tsv'), sep='\t', index_col=0, float_precision='round_trip')
+        assert list(ours.columns) == ORDER and sorted(ours.index) == sorted(theirs.index), stem
+        # the export writes 15 significant digits, as today's tables did
+        np.testing.assert_allclose(ours.loc[theirs.index, theirs.columns].to_numpy(), theirs.to_numpy(), rtol=1e-14, atol=0, err_msg=stem)
     for stem, name, id_column in rnaseq_mudata.INFO:
         ours = pd.read_csv(tmp_path / 'export' / (stem + '.tsv'), sep='\t', dtype=str, keep_default_na=False)
         gcfdb = pd.read_csv(FIXTURE / ('genes.tsv' if name == 'gene' else 'transcripts.tsv'), sep='\t', dtype=str, keep_default_na=False)

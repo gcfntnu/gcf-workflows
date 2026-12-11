@@ -11,9 +11,9 @@ It follows the [small-RNA contract](../../smallrna/docs/anndata-contract.md) whe
 sample table, `uns['reference']`, build then validate), and it is specific to the rnaseq workflow until a
 repository-level contract exists (#548).
 
-**Status.** Rule `salmon_mudata` builds and validates the object, but no default target requests it yet: the delivered
-tables still come from the tximport rules; rule `salmon_export` writes them from the object (section 8). Scaled counts come
-next.
+**Status.** The object is delivered: rule `salmon_mudata` builds and validates it, rule `salmon_export` writes the
+delivered tables from it (section 8), and level 2 places both in `bfq/exprs/` (`salmon.h5mu`). The VST tables still come
+from the tximport RDS. Scaled counts come next.
 
 The object holds counts, abundances and effective lengths, the sample design and the features' annotation. Provenance
 and QC are recorded outside it.
