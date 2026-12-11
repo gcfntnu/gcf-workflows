@@ -1,7 +1,7 @@
 """The columns and status values of de.R's usage tables (#566), read from de.R's source so that this runs without R:
-components.tsv (--results of --type=usage) and parents.tsv (--parents). The small-RNA benchmark scores them (#567,
-smallrna/benchmark/usage.py; its test_production_agreement.py checks what it reads against the lists here), so a
-change to them must change this test, and the benchmark with it."""
+components.tsv (--results of --type=usage) and parents.tsv (--parents). A change to them must change this test. The
+finished small-RNA benchmark's usage.py reads them (#567); its own tests (test_production_agreement.py) check what it
+reads against the lists here (#745)."""
 from pathlib import Path
 import re
 
