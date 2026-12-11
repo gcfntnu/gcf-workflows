@@ -43,7 +43,7 @@ def written(tmp_path_factory):
     result = supply(out)
     assert result.returncode == 0, result.stderr
     result = run(sys.executable, SCRIPTS / 'rnaseq_mudata.py', 'build', '--tables', *[out / (t + '.tsv.gz') for t in rnaseq_mudata.TABLES],
-                 '--importer-image', 'example/tximport:test', '--samples', *ORDER, '--sample-info', FIXTURE / 'sample_info.tsv',
+                 '--importer-image', 'example/tximport:test', '--route', 'salmon2', '--samples', *ORDER, '--sample-info', FIXTURE / 'sample_info.tsv',
                  '--transcript-info', FIXTURE / 'transcripts.tsv', '--gene-info', FIXTURE / 'genes.tsv', '--organism', 'synthetic',
                  '--genome-assembly=', '--gene-annotation=ref_dir', '--output', out / 'salmon.h5mu')
     assert result.returncode == 0, result.stderr
@@ -83,7 +83,7 @@ def test_the_object_is_r_tximports_result_by_id(built, tmp_path):
             ours = frame(mod, layer)
             assert sorted(ours.index) == sorted(theirs.index) and sorted(ours.columns) == sorted(theirs.columns)
             np.testing.assert_array_equal(ours.loc[theirs.index, theirs.columns].to_numpy(), theirs.to_numpy(), err_msg=f'{level} {kind}')
-    assert list(built.obs_names) == ORDER and rnaseq_mudata.check(built) == []
+    assert list(built.obs_names) == ORDER and rnaseq_mudata.check(built) == [] and built.uns['route'] == 'salmon2'
 
 
 def test_the_supplier_stops_on_misaligned_libraries(tmp_path):

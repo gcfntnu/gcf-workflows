@@ -104,7 +104,38 @@ rule salmon_map:
         '--seqBias '
         '-o {params.output} '
         '{params.sample_args} '
-        
+
+
+# Salmon 2 (the Rust rewrite): drop-in output with its own index format. Options as salmon_map's, translated by Salmon's
+# MIGRATION.md: --validateMappings is the default; -g (quant.genes.sf) and -d (eq_classes) are dropped, nothing reads them
+rule salmon2_map:
+    input:
+        unpack(get_filtered_fastq),
+        index = join(REF_DIR, 'index', SALMON_INDEX_TYPE, 'salmon2', 'info.json')
+    output:
+        quant = join(QUANT_INTERIM, 'salmon2', '{sample}', 'quant.sf'),
+        meta_log = join(QUANT_INTERIM, 'salmon2', '{sample}', 'aux_info', 'meta_info.json'),
+        dist_log = join(QUANT_INTERIM, 'salmon2', '{sample}', 'libParams', 'flenDist.txt')
+    params:
+        output = join(QUANT_INTERIM, 'salmon2', '{sample}'),
+        nboot = 100,
+        lib_type = LIB_TYPE,
+        index = join(REF_DIR, 'index', SALMON_INDEX_TYPE, 'salmon2'),
+        sample_args = sample_args
+    threads:
+        24
+    container:
+        'docker://' + config['docker']['salmon2']
+    shell:
+        'salmon quant -i {params.index} -l {params.lib_type} -p {threads} --numGibbsSamples {params.nboot} '
+        '--rangeFactorizationBins 4 --seqBias -o {params.output} {params.sample_args}'
+
+# The map rule of the configured quantifier, whose logs QC and level 2 read
+SALMON_MAP = rules.salmon2_map if config['quant']['method'] == 'salmon2' else rules.salmon_map
+# The rules from tximport on serve both, by the method name ({quant}): quant/<method>/...
+SALMON_METHODS = 'salmon|salmon2'
+
+
 def unmapped_sample_args(wildcards):
     """Sample specific args for unmapped reads.
     """
@@ -139,7 +170,7 @@ rule salmon_unmapped_fastq:
 
 rule salmon_tximport:
     input:
-        files = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
+        files = expand(join(QUANT_INTERIM, '{{quant}}', '{sample}', 'quant.sf'), sample=SAMPLES),
         txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
     params:
         script = src_gcf('scripts/tximport.R')
@@ -148,7 +179,9 @@ rule salmon_tximport:
     threads:
         48
     output:
-        rds = join(QUANT_INTERIM, 'salmon', 'tximport', '{}_salmon.rds'.format(SALMON_INDEX_TYPE))
+        rds = join(QUANT_INTERIM, '{quant}', 'tximport', SALMON_INDEX_TYPE + '_{quant}.rds')
+    wildcard_constraints:
+        quant = SALMON_METHODS
     shell:
         'Rscript {params.script} {input.files} '
         '--txinfo {input.txinfo} '
@@ -157,7 +190,7 @@ rule salmon_tximport:
 
 
 # The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md) and its export, which level 2 delivers
-SALMON_OBJECT_INPUTS = join(SALMON_INTERIM, 'object')
+SALMON_OBJECT_INPUTS = join(QUANT_INTERIM, '{quant}', 'object')
 
 
 def salmon_object_reference():
@@ -173,16 +206,18 @@ def salmon_object_reference():
 
 rule salmon_object_inputs:
     input:
-        quant = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
+        quant = expand(join(QUANT_INTERIM, '{{quant}}', '{sample}', 'quant.sf'), sample=SAMPLES),
         txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
     output:
-        expand(join(SALMON_OBJECT_INPUTS, '{level}_{kind}.tsv.gz'), level=('tx', 'gene'), kind=('counts', 'abundance', 'length'))
+        expand(join(SALMON_OBJECT_INPUTS, '{level}_{kind}.tsv.gz'), level=('tx', 'gene'), kind=('counts', 'abundance', 'length'), allow_missing=True)
     params:
         script = src_gcf('scripts/rnaseq_object_inputs.R'),
         outdir = SALMON_OBJECT_INPUTS,
         samples = SAMPLES  # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
     resources:
         mem_mb = 1000 + 100 * len(SAMPLES)
+    wildcard_constraints:
+        quant = SALMON_METHODS
     container:
         'docker://' + config['docker']['tximport']
     shell:
@@ -196,7 +231,7 @@ rule salmon_mudata:
         txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
         geneinfo = join(REF_DIR, 'anno', 'genes.tsv')
     output:
-        join(SALMON_INTERIM, 'salmon.h5mu')
+        join(QUANT_INTERIM, '{quant}', '{quant}.h5mu')
     params:
         script = src_gcf('scripts/rnaseq_mudata.py'),
         contract_revision = '0: the draft (#605), every matrix dense (#751)',  # changing it rebuilds an object written under an earlier draft
@@ -207,10 +242,12 @@ rule salmon_mudata:
         annotation = salmon_object_reference()[1]
     resources:
         mem_mb = 1000 + 150 * len(SAMPLES)
+    wildcard_constraints:
+        quant = SALMON_METHODS
     container:
         'docker://' + config['docker']['scanpy']
     shell:
-        'python {params.script:q} build --tables {input.tables:q} --importer-image {params.image:q} --samples {params.samples:q} '
+        'python {params.script:q} build --tables {input.tables:q} --importer-image {params.image:q} --route {wildcards.quant:q} --samples {params.samples:q} '
         '--sample-info {input.sample_info:q} --transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
         '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
         '--output {output:q}'
@@ -220,13 +257,15 @@ rule salmon_export:
     input:
         rules.salmon_mudata.output
     output:
-        expand(join(SALMON_INTERIM, 'export', '{table}.tsv'), table=('gene_counts', 'gene_tpm', 'gene_lengths', 'transcript_counts',
-                                                                     'transcript_tpm', 'gene_info', 'transcript_info'))
+        expand(join(QUANT_INTERIM, '{{quant}}', 'export', '{table}.tsv'), table=('gene_counts', 'gene_tpm', 'gene_lengths', 'transcript_counts',
+                                                                                 'transcript_tpm', 'gene_info', 'transcript_info'))
     params:
         script = src_gcf('scripts/rnaseq_mudata.py'),
-        outdir = join(SALMON_INTERIM, 'export')
+        outdir = join(QUANT_INTERIM, '{quant}', 'export')
     resources:
         mem_mb = 2000 + 100 * len(SAMPLES)
+    wildcard_constraints:
+        quant = SALMON_METHODS
     container:
         'docker://' + config['docker']['scanpy']
     shell:

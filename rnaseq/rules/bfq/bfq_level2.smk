@@ -66,8 +66,8 @@ if len(config['read_geometry']) > 1:
         input:
             expand(rules.picard_rnametrics.output.metrics, sample=SAMPLES),
             expand(rules.picard_insertsize.output.log, sample=SAMPLES),
-            expand(rules.salmon_map.output.dist_log, sample=SAMPLES),
-            expand(rules.salmon_map.output.meta_log, sample=SAMPLES),
+            expand(SALMON_MAP.output.dist_log, sample=SAMPLES),
+            expand(SALMON_MAP.output.meta_log, sample=SAMPLES),
             expand(rules.star_align.output.log, sample=SAMPLES),
         output:
             expand(join(BFQ_INTERIM, 'logs', '{sample}', '{sample}.rnaseq.metrics'), sample=SAMPLES),
@@ -82,7 +82,7 @@ else:
     rule bfq_level2_qc:
         input:
             expand(rules.picard_rnametrics.output.metrics, sample=SAMPLES),
-            expand(rules.salmon_map.output.meta_log, sample=SAMPLES),
+            expand(SALMON_MAP.output.meta_log, sample=SAMPLES),
             expand(rules.star_align.output.log, sample=SAMPLES),
         output:
             expand(join(BFQ_INTERIM, 'logs', '{sample}', '{sample}.rnaseq.metrics'), sample=SAMPLES),

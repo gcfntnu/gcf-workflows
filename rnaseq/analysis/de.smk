@@ -101,7 +101,7 @@ def de_models(wildcards):
     models = get_models()
     if not models:  # a call without the configuration would otherwise do nothing, silently
         raise ValueError('de_all: no models; give them in models: or in the file models_file: names (in a project: --configfile config.yaml)')
-    return [join(DE_DIR, name, de_method(name), 'results.tsv') for name in models]
+    return [join(DE_DIR, name, de_method(name), f) for name in models for f in ('results.tsv', 'volcano.pdf', 'record.json')]
 
 
 rule de_all:

@@ -107,7 +107,6 @@ dimnames(contrasts) <- list(colnames(design), contrast_names)
 
 # --- the method --------------------------------------------------------------------------------------------------------
 txi <- list(counts = counts[, keep, drop = FALSE], length = len[, keep, drop = FALSE], countsFromAbundance = 'no')
-txi$abundance <- txi$counts / txi$length  # read by neither importer's fit; DESeqDataSetFromTximport checks it is there
 fit <- de_fit(txi, data.frame(condition, row.names = data$Sample_ID), design, contrasts, args$adjust, alpha, lfc, block = if (!is.null(args$block)) data[[args$block]])
 results <- do.call(rbind, lapply(contrast_names, function(name) {
   t <- fit$tables[[name]]

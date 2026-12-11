@@ -46,9 +46,9 @@ def write_object(path, scale_b_lengths=False):
             pd.DataFrame(values, index=[g.replace('G', 'T') if level == 'tx' else g for g in genes], columns=SAMPLES).to_csv(tables[-1], sep='\t')
     pd.DataFrame({'transcript_id': [g.replace('G', 'T') for g in genes], 'gene_id': genes}).to_csv(path.parent / 'transcripts.tsv', sep='\t', index=False)
     pd.DataFrame({'gene_id': genes}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
-    pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 6 + ['24h'] * 6, 'Batch': ['1', '2'] * 6,
-                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
-    rnaseq_mudata.build(tables, 'example/tximport:test', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
+    pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 4 + ['24h'] * 4 + ['48h'] * 4, 'Batch': ['1', '2'] * 6,
+                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2, 'Dose': ['lo'] * 4 + ['mid'] * 4 + ['hi'] * 4}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
+    rnaseq_mudata.build(tables, 'example/tximport:test', 'salmon', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
                         path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
     return path
 
@@ -125,7 +125,7 @@ def test_the_default_contrasts_take_levels_that_are_not_r_names(objects, tmp_pat
     code, err, out = engine('limma-voom', objects['object'], tmp_path, '--condition=Time', '--ref_level=0h')
     assert code == 0, err
     record = json.loads((out / 'record.json').read_text())
-    assert record['contrasts'] == ['24h - 0h'] and set(record['versions']) == {'R', 'edgeR', 'limma'}
+    assert record['contrasts'] == ['24h - 0h', '48h - 0h'] and set(record['versions']) == {'R', 'edgeR', 'limma'}
 
 
 @pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
@@ -135,8 +135,9 @@ def test_edgers_treat_reports_no_statistic(objects, tmp_path):
 
 
 @pytest.mark.parametrize('method', METHODS)
-def test_a_continuous_column_enters_each_fit_as_one_slope(method, objects, tmp_path):
-    code, err, out = engine(method, objects['object'], tmp_path, '--continuous=RIN')
+def test_a_continuous_slope_and_written_contrasts_over_three_levels_enter_each_fit(method, objects, tmp_path):
+    code, err, out = engine(method, objects['object'], tmp_path, '--continuous=RIN', '--condition=Dose', '--ref_level=lo', '--contrasts=hi - lo,(mid + hi)/2 - lo')
     assert code == 0, err
     record = json.loads((out / 'record.json').read_text())
-    assert record['design']['columns'] == ['A', 'B', 'RIN'] and record['design']['continuous'] == ['RIN']
+    assert record['design']['columns'] == ['lo', 'hi', 'mid', 'RIN'] and record['design']['continuous'] == ['RIN']
+    assert set(pd.read_csv(out / 'results.tsv', sep='\t').contrast) == set(record['genes']['significant']) == {'hi - lo', '(mid + hi)/2 - lo'}

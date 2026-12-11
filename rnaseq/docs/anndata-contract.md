@@ -6,7 +6,7 @@ Version 0 is a draft, before the contract's first release: fields can still chan
 object written under an earlier draft is rebuilt from the retained inputs, not migrated (#605).
 
 This contract defines the canonical object of a bulk RNA-seq quantification in `gcf-workflows`: a MuData file (`.h5mu`)
-with a gene and a transcript modality over one sample table. Salmon is the one quantification it covers today.
+with a gene and a transcript modality over one sample table. It covers Salmon (`quant.method: salmon`, the default) and Salmon 2 (`salmon2`).
 It follows the [small-RNA contract](../../smallrna/docs/anndata-contract.md) where the two kinds of object meet (the
 sample table, `uns['reference']`, build then validate), and it is specific to the rnaseq workflow until a
 repository-level contract exists (#548).
@@ -20,7 +20,7 @@ and QC are recorded outside it.
 
 ## The object
 
-`quant/salmon/salmon.h5mu`, with the modalities `gene` and `transcript`.
+`quant/<method>/<method>.h5mu` (`quant/salmon/salmon.h5mu`), with the modalities `gene` and `transcript`.
 
 | Part | Content |
 | --- | --- |
@@ -72,7 +72,7 @@ computes every value; the writer packages them.
 | Key | Content |
 | --- | --- |
 | `contract` | `name` (`rnaseq MuData`), `version` (`0`), `document` (this file) |
-| `route` | `salmon` |
+| `route` | the quantifier, `quant.method`: `salmon` or `salmon2` |
 | `importer` | `name` (`tximport`), `image` (the `tximport` image of `docker.config`) |
 | `counts_from_abundance` | `no` |
 | `reference` | `organism`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`). With a project `ref_dir` `gene_annotation` is `ref_dir` and `genome_assembly` empty |
@@ -107,7 +107,7 @@ Rule `salmon_object_inputs` runs [rnaseq_object_inputs.R](../rules/quant/scripts
 
 ## 8. Export and reading in R
 
-Rule `salmon_export` (`rnaseq_mudata.py export`) writes the delivered tables to `quant/salmon/export/`:
+Rule `salmon_export` (`rnaseq_mudata.py export`) writes the delivered tables to `quant/<method>/export/`:
 `gene_counts`, `gene_tpm`, `gene_lengths`, `transcript_counts` and `transcript_tpm` (`X`, `abundance` and `length` of a
 modality) in the layout of today's tximport tables, features as rows and samples as columns, at 15 significant digits;
 `gene_info` and `transcript_info`, the modality's `var` as written with the ID column first. All are `.tsv`.

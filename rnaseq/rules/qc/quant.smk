@@ -5,7 +5,7 @@
 
 rule salmon_meta_info:
     input:
-        rules.salmon_map.output.meta_log
+        SALMON_MAP.output.meta_log
     output:
         join('logs', '{sample}', 'aux_info', 'meta_info.json')
     shell:
@@ -13,7 +13,7 @@ rule salmon_meta_info:
 
 rule salmon_flendist:
     input:
-        rules.salmon_map.output.dist_log
+        SALMON_MAP.output.dist_log
     output:
         join('logs', '{sample}', 'libParams', 'flenDist.txt')
     shell:
