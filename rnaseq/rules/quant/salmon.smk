@@ -156,142 +156,78 @@ rule salmon_tximport:
         '-o {output} '
 
 
-rule salmon_tximeta:
+# The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md) and its export, which level 2 delivers
+SALMON_OBJECT_INPUTS = join(SALMON_INTERIM, 'object')
+
+
+def salmon_object_reference():
+    """(genome assembly, gene annotation) for uns['reference']: the managed reference's, or ('', 'ref_dir')."""
+    if config.get('ref_dir'):
+        return '', 'ref_dir'
+    provider = config['db']['reference_db']
+    if provider == 'ensembl':
+        return ENS_ASSEMBLY, ('Ensembl {}' if ENS_DIVISION in (None, '', 'vertebrates') else 'Ensembl Genomes {}').format(ENS_ARCHIVE_RELEASE)
+    db = config['db'].get(provider, {})
+    return str(db.get('assembly') or ''), '{} {}'.format(provider, db.get('release') or '').strip()
+
+
+rule salmon_object_inputs:
     input:
-        files = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
-        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
-        index = join(REF_DIR, 'index', '{prefix}', 'salmon', 'tximeta.json')
+        quant = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
+        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
+    output:
+        expand(join(SALMON_OBJECT_INPUTS, '{level}_{kind}.tsv.gz'), level=('tx', 'gene'), kind=('counts', 'abundance', 'length'))
     params:
-        script = src_gcf('scripts/tximeta.R'),
-        index_dir = join(REF_DIR, 'index', '{prefix}', 'salmon'),
-        cache = join(EXT_CACHE, 'tximeta')
-    threads:
-        48
+        script = src_gcf('scripts/rnaseq_object_inputs.R'),
+        outdir = SALMON_OBJECT_INPUTS,
+        samples = SAMPLES  # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
+    resources:
+        mem_mb = 1000 + 100 * len(SAMPLES)
     container:
         'docker://' + config['docker']['tximport']
-    output:
-        rds = join(QUANT_INTERIM, 'salmon', 'tximeta', '{prefix}_salmon.rds')
     shell:
-        'Rscript {params.script} {input.files} '
-        '--sample-info {input.sample_info} '
-        '--txome {input.index} '
-        '--cachedir {params.cache} '
-        '-t salmon '
-        '--verbose '
-        '-o {output} '
+        'Rscript {params.script:q} --samples {params.samples:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
 
-   
-rule salmon_gene_anndata:
+
+rule salmon_mudata:
     input:
-        gene_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_counts.tsv'),
-        gene_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm.tsv'),
-        gene_abundance = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm_length_scaled.tsv'),
-        gene_vst = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_vst.tsv'),
-        gene_length = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_lengths.tsv')
+        tables = rules.salmon_object_inputs.output,
+        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
+        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
+        geneinfo = join(REF_DIR, 'anno', 'genes.tsv')
     output:
-        join(QUANT_INTERIM, 'salmon', 'gene_anndata.adh5')
+        join(SALMON_INTERIM, 'salmon.h5mu')
     params:
-        script = src_gcf('scripts/create_anndata.py')
-    threads:
-        48
+        script = src_gcf('scripts/rnaseq_mudata.py'),
+        contract_revision = '0: the draft (#605)',  # changing it rebuilds an object written under an earlier draft
+        image = config['docker']['tximport'],
+        samples = SAMPLES,
+        organism = ORG,
+        assembly = salmon_object_reference()[0],
+        annotation = salmon_object_reference()[1]
+    resources:
+        mem_mb = 1000 + 150 * len(SAMPLES)
     container:
         'docker://' + config['docker']['scanpy']
     shell:
-        'python {params.script} '
-        '--gene-counts {input.gene_counts} '
-        '--tpm {input.gene_tpm} '
-        '--vst {input.gene_vst} '
-        '--abundance {input.gene_abundance} '
-        '--output {output} '
+        'python {params.script:q} build --tables {input.tables:q} --importer-image {params.image:q} --samples {params.samples:q} '
+        '--sample-info {input.sample_info:q} --transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
+        '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
+        '--output {output:q}'
 
-        
-rule salmon_quant:
+
+rule salmon_export:
     input:
-        gene_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_counts.tsv'),
-        gene_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm.tsv'),
-        gene_abundance = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm_length_scaled.tsv'),
-        gene_vst = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_vst.tsv'),
-        tx_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'transcript_counts.tsv'),
-        tx_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'transcript_tpm.tsv')
-
-
-rule terminus_group:
-    input:
-        join(SALMON_INTERIM, '{sample}', 'quant.sf')
+        rules.salmon_mudata.output
+    output:
+        expand(join(SALMON_INTERIM, 'export', '{table}.tsv'), table=('gene_counts', 'gene_tpm', 'gene_lengths', 'transcript_counts',
+                                                                     'transcript_tpm', 'gene_info', 'transcript_info'))
     params:
-        salmon_dir = join(SALMON_INTERIM, '{sample}'),
-        outdir = join(QUANT_INTERIM, 'terminus'),
-        m = 0.05,
-        tolerance = 0.001
+        script = src_gcf('scripts/rnaseq_mudata.py'),
+        outdir = join(SALMON_INTERIM, 'export')
+    resources:
+        mem_mb = 2000 + 100 * len(SAMPLES)
     container:
-        'docker://' + config['docker']['salmon']
-    threads:
-        16       
-    output:
-        join(QUANT_INTERIM, 'terminus', '{sample}', 'groups.txt')
+        'docker://' + config['docker']['scanpy']
     shell:
-        'terminus group -m {params.m} -d {params.salmon_dir} -o {params.outdir} '
-
-rule terminus_collapse:
-    input:
-       salmon = expand(rules.terminus_group.input, sample=SAMPLES),
-       groups = expand(rules.terminus_group.output, sample=SAMPLES)
-    container:
-        'docker://' + config['docker']['salmon']
-    params:
-        input_dirs = lambda wildcards, input: ' '.join([os.path.dirname(n) for n in input.salmon]),
-        outdir = join(QUANT_INTERIM, 'terminus'),
-        consensus_thresh = 0.5
-    output:
-        expand(join(QUANT_INTERIM, 'terminus', '{sample}', 'quant.sf'), sample=SAMPLES),
-        expand(join(QUANT_INTERIM, 'terminus', '{sample}', 'clusters.txt'), sample=SAMPLES)
-    threads:
-        16  
-    shell:
-        'terminus collapse -c {params.consensus_thresh} -d {params.input_dirs} -o {params.outdir} '
-
-
-rule terminus_tx2terminus:
-    input:
-        quant = join(SALMON_INTERIM, SAMPLES[0], 'quant.sf'),
-        clusters = join(QUANT_INTERIM, 'terminus', SAMPLES[0], 'clusters.txt'),
-        tx2gene = join(REF_DIR, 'anno', 'tx2gene.tsv')
-    output:
-        join(QUANT_INTERIM, 'terminus', 'tx2terminus.tsv')
-    params:
-        script = src_gcf('scripts/extract_txp_group.py')
-    threads:
-        16
-    shell:
-        'python {params.script} {input.quant} {input.clusters} {input.tx2gene} {output}'
-       
-rule terminus_tximport:
-    input:
-        files = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
-        txinfo = join(QUANT_INTERIM, 'terminus', 'tx2terminus.tsv')
-    params:
-        script = src_gcf('scripts/tximport.R')
-    container:
-        'docker://' + config['docker']['tximport']
-    output:
-        rds = join(QUANT_INTERIM, 'terminus', 'tximport', '{}_terminus.rds'.format(SALMON_INDEX_TYPE))
-    threads:
-        48
-    shell:
-        'Rscript {params.script} {input.files} '
-        '--txinfo {input.txinfo} '
-        '-t terminus '
-        '-o {output} '
-
-rule terminus_info:
-    input:
-        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
-        tx2terminus = join(QUANT_INTERIM, 'terminus', 'tx2terminus.tsv')
-    params:
-        script = src_gcf('scripts/terminus_anno.py')
-    output:
-        join(QUANT_INTERIM, 'terminus', 'terminus_info.tsv')
-    threads:
-        16
-    shell:
-        'python {params.script} {input} {output}'
+        'python {params.script:q} export {input:q} --outdir {params.outdir:q}'

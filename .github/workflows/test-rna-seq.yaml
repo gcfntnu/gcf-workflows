@@ -33,9 +33,19 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pulp==2.7.0 pytest numpy==2.4.6 pandas==3.0.5 -r .tests/requirements-config.txt
         python --version
-    - name: Run the tximport rules' commands on the synthetic Salmon fixture, in the tximport image of docker.config (#739)
-      run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_tximport_exports.py
     - name: Dry run multiqc_report
       working-directory: ./rnaseq/.tests
       run: |
         snakemake -n -p --cores 1 multiqc_report
+
+  object:
+    runs-on: ubuntu-latest
+    steps:
+    - uses: actions/checkout@v4
+    - uses: actions/setup-python@v5
+      with:
+        python-version: '3.14'
+    - name: Install supported AnnData test dependencies
+      run: python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5 mudata==0.4.1
+    - name: Build the bulk object from the Salmon fixture (supplier in the tximport image of docker.config), compare it and its export with R tximport by ID, and read it with read_h5mu.R in the r-analysis image (#605)
+      run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_rnaseq_mudata.py

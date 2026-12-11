@@ -15,4 +15,4 @@ for lib in L1 L2 L3 L4; do
   cp "$D/quant/salmon/$lib/aux_info/meta_info.json" "$out/aux_info/"
   cp "$D/quant/salmon/$lib/aux_info/bootstrap/"{bootstraps.gz,names.tsv.gz} "$out/aux_info/bootstrap/"
 done
-cp "$D/fixture/transcripts.tsv" "$here/"
+cp "$D/fixture/transcripts.tsv" "$D/fixture/genes.tsv" "$here/"

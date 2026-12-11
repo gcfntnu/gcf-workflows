@@ -43,8 +43,11 @@ import numpy as np
 import pandas as pd
 import scipy.sparse as sp
 
-import mirgff3
-from rna_families import FAMILIES, FAMILY_NAMES, family  # noqa: F401 (the routes' copy too, #666)
+sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), '..', '..', '..', '..', 'common', 'scripts'))
+import mirgff3  # noqa: E402
+import sample_sheet  # noqa: E402 (the sample sheet's reading, shared with the bulk writer, #605)
+from sample_sheet import FILE_COLUMNS, encode_column_names  # noqa: E402,F401 (as before, for the tests' and DE's use)
+from rna_families import FAMILIES, FAMILY_NAMES, family  # noqa: E402,F401 (the routes' copy too, #666)
 
 CONTRACT_VERSION = '3'  # 1: the lengths modality (#666); 2: the matures' reference geometry in mod['mirna'].var (#704);
 # 3: miRBase's confidence class of each miRBase hairpin in mod['mirna'].uns['hairpins'] (#694)
@@ -104,10 +107,9 @@ VAR_COLUMNS = {'classes': CLASSES_COLUMNS, 'ncrna': NCRNA_COLUMNS, 'trf': TRF_CO
                'lengths': LENGTHS_COLUMNS}
 # mod['isomir'].uns['loci'], when a route records where its reads lie (biocore 2.0, #628)
 LOCI_COLUMNS = ('read', 'mirna', 'reference', 'start', 'end', 'strand')
-# Sample sheet columns with a reserved meaning when present (filled by the project, never invented here).
+# Sample sheet columns with a reserved meaning when present (filled by the project, never invented here); small RNA's
+# own, provisional until a project-level declaration replaces them (#604). The shared sample_sheet module reserves none.
 RESERVED_OBS = ('sample_key', 'donor')
-# Sample sheet columns that describe files, not the design: not carried.
-FILE_COLUMNS = ('R1', 'R2', 'paired_end')
 class ContractError(ValueError):
     pass
 
@@ -122,26 +124,12 @@ def fail(message):
 
 # Building
 
-def encode_column_names(frame):
-    """Escape HDF5 path separators in column names: {safe name: original} of the changed ones."""
-    changed = {name: name.replace('%', '%25').replace('/', '%2F') for name in frame.columns}
-    changed = {safe: name for name, safe in changed.items() if safe != name}
-    frame.rename(columns={name: safe for safe, name in changed.items()}, inplace=True)
-    return changed
-
-
 def sample_obs(path, samples):
-    """The sample sheet rows of `samples`, in that order, without its file columns (FILE_COLUMNS). Every value is the
-    sheet's text as written (010 stays 010, a gap is ''): no type is inferred, and an analysis that needs a number
-    converts it (#604)."""
-    sheet = pd.read_csv(path, sep='\t', index_col=0, dtype=str, keep_default_na=False)
-    sheet.index.name = None
-    if sheet.index.duplicated().any():
-        fail('{}: duplicate samples {}'.format(path, sorted(set(sheet.index[sheet.index.duplicated()]))))
-    missing = [s for s in samples if s not in sheet.index]
-    if missing:
-        fail('{}: no row for samples {}'.format(path, missing))
-    return sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
+    """The sample sheet rows of `samples`, as the shared sample_sheet module reads them (text as written, no file columns)."""
+    try:
+        return sample_sheet.read_sample_sheet(path, samples)
+    except sample_sheet.SampleSheetError as error:
+        fail(str(error))
 
 
 def read_v1(path, columns):
@@ -1196,10 +1184,7 @@ def check(mdata):
         absent = [c for c in required if c not in mod.var.columns]
         if absent:
             errors.append('{}: var lacks {}'.format(name, absent))
-    for column in mdata.obs.columns:
-        # the sample sheet's columns are text as written (stored as categoricals once written)
-        if not all(isinstance(v, str) for v in mdata.obs[column].astype(object)):
-            errors.append('obs[{!r}] must hold the sample sheet as written: text, a gap an empty string'.format(column))
+    errors += sample_sheet.text_errors(mdata.obs)
     for column in RESERVED_OBS:
         if column in mdata.obs.columns and (mdata.obs[column].astype(str) == '').any():
             errors.append('obs[{!r}] is reserved and, when present, has a value for every sample'.format(column))
