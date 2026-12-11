@@ -5,7 +5,7 @@ length as layers, as tximport gives them (countsFromAbundance 'no'). It packages
 rnaseq_object_inputs.R with gcfdb's transcript and gene tables and the sample sheet; it computes no values.
 
     rnaseq_mudata.py build --tables tx_counts.tsv.gz tx_abundance.tsv.gz tx_length.tsv.gz gene_counts.tsv.gz \\
-        gene_abundance.tsv.gz gene_length.tsv.gz --importer-image gcfntnu/tximport:1.42.0-1 --samples S1 S2 [...] \\
+        gene_abundance.tsv.gz gene_length.tsv.gz --importer-image gcfntnu/tximport:1.42.0-1 --route salmon --samples S1 S2 [...] \\
         --sample-info sample_info.tsv --transcript-info transcripts.tsv --gene-info genes.tsv \\
         --organism homo_sapiens --genome-assembly GRCh38 --gene-annotation 'Ensembl 116' --output salmon.h5mu
     rnaseq_mudata.py validate salmon.h5mu
@@ -65,9 +65,9 @@ def read_info(path, id_column, ids):
     return table.loc[list(ids)]
 
 
-def build(tables, importer_image, samples, sample_info, transcript_info, gene_info, reference):
-    """The object from the supplier's six `tables` (paths, in TABLES' order), for `samples` in the workflow's order,
-    with `reference` = (organism, genome assembly, gene annotation)."""
+def build(tables, importer_image, route, samples, sample_info, transcript_info, gene_info, reference):
+    """The object of quantifier `route` from the supplier's six `tables` (paths, in TABLES' order), for `samples` in the
+    workflow's order, with `reference` = (organism, genome assembly, gene annotation)."""
     import anndata as ad
     import mudata
 
@@ -91,7 +91,7 @@ def build(tables, importer_image, samples, sample_info, transcript_info, gene_in
     mdata = mudata.MuData(mods)
     mdata.obs = obs.copy()
     mdata.uns['contract'] = dict(CONTRACT)
-    mdata.uns['route'] = 'salmon'
+    mdata.uns['route'] = route
     mdata.uns['importer'] = {'name': 'tximport', 'image': importer_image}
     mdata.uns['counts_from_abundance'] = 'no'
     mdata.uns['reference'] = dict(zip(REFERENCE_KEYS, reference))
@@ -154,6 +154,7 @@ def main(argv=None):
     b = sub.add_parser('build')
     b.add_argument('--tables', nargs=6, required=True, help="rnaseq_object_inputs.R's tables: " + ', '.join(TABLES))
     b.add_argument('--importer-image', required=True, help='the image tximport ran in')
+    b.add_argument('--route', required=True, help="the quantifier, quant.method: salmon or salmon2")
     b.add_argument('--samples', nargs='+', required=True, help="the workflow's samples, in its order (the tables' columns)")
     b.add_argument('--sample-info', required=True, help='the sample sheet, sample_info.tsv')
     b.add_argument('--transcript-info', required=True, help="gcfdb's transcripts.tsv")
@@ -169,7 +170,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
-        mdata = build(args.tables, args.importer_image, args.samples, args.sample_info, args.transcript_info, args.gene_info,
+        mdata = build(args.tables, args.importer_image, args.route, args.samples, args.sample_info, args.transcript_info, args.gene_info,
                       (args.organism, args.genome_assembly, args.gene_annotation))
         try:
             validate(mdata)

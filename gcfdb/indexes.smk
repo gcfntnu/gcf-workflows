@@ -231,6 +231,21 @@ rule salmon_index:
         '--transcripts {input}'
 
 
+rule salmon2_index:
+    input:
+        join('{ref_dir}', 'fasta', '{prefix}.fa')
+    output:
+        join('{ref_dir}', 'index', '{prefix}', 'salmon2', 'info.json')
+    params:
+        out = join('{ref_dir}', 'index', '{prefix}', 'salmon2')
+    threads:
+        16
+    container:
+        'docker://' + config['docker']['salmon2']
+    shell:
+        'salmon index --threads {threads} --index {params.out} --transcripts {input}'
+
+
 rule splitpipe_mkref_parfile:
     output:
         temp(join('{ref_dir}', 'index', '{prefix}', 'splitpipe.mkref.par'))
