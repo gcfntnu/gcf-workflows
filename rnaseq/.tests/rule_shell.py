@@ -1,6 +1,6 @@
 """A rule's shell command as its Snakefile writes it, for tests that run it: the adjacent single-quoted fragments of its
 `shell:` joined, then {input.x}, {params.y:q}, {output} filled as Snakemake fills them (a list joined by spaces; `:q`
-quotes each item)."""
+quotes each non-empty item, and leaves an empty value empty, as Snakemake does)."""
 import re
 import shlex
 
@@ -28,7 +28,7 @@ def render(template, values):
         for part in match.group(1).split('.'):
             value = value[part]
         items = value if isinstance(value, (list, tuple)) else [value]
-        return ' '.join(shlex.quote(str(i)) if match.group(2) else str(i) for i in items)
+        return ' '.join(shlex.quote(str(i)) if match.group(2) and str(i) else str(i) for i in items)
     return re.sub(r'\{([A-Za-z_][\w.]*)(:q)?\}', fill, template)
 
 

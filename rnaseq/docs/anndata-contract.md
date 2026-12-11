@@ -43,8 +43,8 @@ checksums) and QC are recorded outside it.
   small-RNA object uses ([common/scripts/sample_sheet.py](../../common/scripts/sample_sheet.py)): every value is the
   text of `sample_info.tsv` (`010` stays `010`, `2.10` stays `2.10`, `NA` stays `NA`), a gap is an empty string, and no
   type is inferred; an analysis that needs a number converts the text. The file columns (`R1`, `R2`, `paired_end`) are
-  left out. A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names
-  back. Every quantified sample must have a row; rows of other samples are left out.
+  left out. A `/` in a column name is written as `%2F` (`%` as `%25`), and a column named `_index`, a name anndata
+  reserves, as `%5Findex`; `uns['obs_column_names']` maps the written names back. Every quantified sample must have a row; rows of other samples are left out.
 - **Order: the order of the project configuration's `samples:`** (the workflow's `SAMPLES`). Rule
   `salmon_object_inputs` gives tximport the `quant.sf` files in that order, so the tables' columns follow it, and the
   writer stops unless they are exactly its `--samples`. It is also the column order of `salmon_tximport`'s RDS and of
@@ -101,7 +101,7 @@ modality's `uns`.
 | `counts_from_abundance` | `no`; also in each modality's `uns` |
 | `values` | what `X`, `abundance` and `length` hold, in words |
 | `reference` | `organism`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`), the small-RNA object's field names. With a project `ref_dir`, whose release the workflow does not know, `gene_annotation` is `ref_dir` and `genome_assembly` empty; no path is recorded (the small-RNA object writes the GTF's path there) |
-| `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
+| `obs_column_names` | only when a sample sheet column name had a `/` or `%` or was `_index`: the written names mapped back |
 
 ## 5. Validation
 
@@ -111,7 +111,7 @@ The validator's rules (`rnaseq_mudata.py check`):
 - the modalities are `gene`, `transcript`, in that order;
 - `obs_names` are unique and non-empty; each modality's `obs_names` and `obs` equal the shared ones; every `obs`
   column is text;
-- in each modality: `var_names` unique and non-empty; no missing value in `var`; exactly the layers `abundance` and
+- in each modality: `var_names` unique and non-empty; every `var` value text, no missing value; exactly the layers `abundance` and
   `length`; `X` and both layers float64, finite, non-negative, lengths positive; the transcript modality's `X` and
   `abundance` sparse CSR, every other matrix dense; `uns['counts_from_abundance']` is `no`;
 - the genes are in code-point order of `gene_id`;
@@ -125,8 +125,9 @@ The build also stops, before the object exists, when:
 - one library's targets differ from another's in name or order (tximport's check, in the supplier);
 - a quantified target has no gene in the transcript table (`summarizeToGene` would drop it silently), or the table
   lists a transcript twice or without a `gene_id`;
-- the supplier's tables disagree in features or libraries, or their libraries are not the workflow's samples in its
-  order;
+- the quantification folders are not the workflow's samples in its order (the supplier gets them as a param, so a new
+  order reruns it), or the supplier's tables disagree in features or libraries, or their libraries are not those
+  samples;
 - the importer is not tximport or its counts mode is not `no`;
 - a sample has no sample sheet row, or the sheet lists a sample twice;
 - a feature has no row in its gcfdb table.
@@ -149,6 +150,9 @@ The build also stops, before the object exists, when:
   [rnaseq_object_inputs.R](../rules/quant/scripts/rnaseq_object_inputs.R): tximport on every `quant.sf` without the
   draws, written as six private tables, `quant/salmon/object/{tx,gene}_{counts,abundance,length}.tsv.gz`, at 17
   significant digits, so they read back to the same doubles, and `importer.tsv`, the tximport version and counts mode.
+  A table's header is its first row, read as written, so a library may have any name, `gene_id` included. Its
+  `samples` param, the workflow's `SAMPLES` in order, reruns it when the order changes: Snakemake's input trigger
+  ignores the order of the files.
 - Rule `salmon_mudata` (the `scanpy` image) runs [rnaseq_mudata.py](../rules/quant/scripts/rnaseq_mudata.py) `build` on
   them with the sample sheet and the gcfdb tables. Its `contract_revision` param is its rerun trigger: changing it
   rebuilds an object written under an earlier draft, from the retained tables.

@@ -46,12 +46,13 @@ def run(argv, executable):
     return result
 
 
-def supply(out, libraries=ORDER, base=FIXTURE / 'salmon', txinfo=FIXTURE / 'transcripts.tsv'):
-    """Rule salmon_object_inputs' command on the libraries' quant.sf, in their order; the CompletedProcess."""
+def supply(out, libraries=ORDER, base=FIXTURE / 'salmon', txinfo=FIXTURE / 'transcripts.tsv', samples=None):
+    """Rule salmon_object_inputs' command on the libraries' quant.sf, in their order (the workflow's samples unless
+    `samples`); the CompletedProcess."""
     out.mkdir(parents=True, exist_ok=True)
     argv = rule_argv(QUANT / 'salmon.smk', 'salmon_object_inputs', {
         'input': {'quant': quant(libraries, base), 'txinfo': txinfo},
-        'params': {'script': SCRIPTS / 'rnaseq_object_inputs.R', 'outdir': out}})
+        'params': {'script': SCRIPTS / 'rnaseq_object_inputs.R', 'outdir': out, 'samples': samples or libraries}})
     assert argv[0] == 'Rscript', argv
     return run(argv, RSCRIPT)
 
@@ -256,6 +257,27 @@ def test_the_supplier_stops_on_misaligned_libraries_and_unmapped_targets(tmp_pat
     (tmp_path / 'twice.tsv').write_text(''.join(lines + lines[1:2]))
     result = supply(tmp_path / 'out3', txinfo=tmp_path / 'twice.tsv')
     assert result.returncode != 0 and 'transcripts listed twice: SYNT0001.1' in result.stderr
+    # the folders must be the workflow's samples in its order (tables from an earlier order are never reused)
+    result = supply(tmp_path / 'out4', samples=LIBRARIES)
+    assert result.returncode != 0 and "the quantification folders must be the workflow's samples in its order" in result.stderr
+
+
+def test_any_sample_name_and_sheet_column_name_is_carried(tmp_path):
+    """A library named like the tables' ID columns, and a sheet column named like anndata's reserved `_index`."""
+    names = {'L1': 'gene_id', 'L2': 'transcript_id'}
+    for lib, name in names.items():
+        (tmp_path / 'q' / name).mkdir(parents=True)
+        (tmp_path / 'q' / name / 'quant.sf').write_bytes((FIXTURE / 'salmon' / lib / 'quant.sf').read_bytes())
+    samples = list(names.values())
+    assert supply(tmp_path / 'inputs', samples, base=tmp_path / 'q').returncode == 0
+    sheet = 'Sample_ID\t_index\tSource\n' + ''.join('{}\tx{}\tSRC1\n'.format(s, i) for i, s in enumerate(samples))
+    (tmp_path / 'sheet.tsv').write_text(sheet)
+    result = write(tmp_path / 'inputs', tmp_path / 'x.h5mu', samples=samples, sheet=tmp_path / 'sheet.tsv')
+    assert result.returncode == 0, result.stderr
+    mdata = mudata.read_h5mu(tmp_path / 'x.h5mu')
+    assert list(mdata.obs_names) == samples and list(mdata.obs.columns) == ['%5Findex', 'Source']
+    assert dict(mdata.uns['obs_column_names']) == {'%5Findex': '_index'} and mdata.obs['%5Findex'].astype(str).tolist() == ['x0', 'x1']
+    assert frame(mdata.mod['gene']).columns.tolist() == samples
 
 
 def test_the_writer_stops_on_inputs_that_disagree(supplied, tmp_path):
@@ -325,6 +347,8 @@ BREAKS = [
     ('obs text', lambda m: set_all_obs(m, 'Batch', [10, 11, 7, 10]), "obs['Batch'] must hold the sample sheet as written"),
     ('modality obs', lambda m: m.mod['gene'].obs.__setitem__('Source', ['x'] * 4), 'gene: obs differs from the shared obs'),
     ('var missing', lambda m: m.mod['gene'].var.__setitem__('gene_name', [None] + [''] * 35), 'gene: var has missing values'),
+    ('var text', lambda m: m.mod['transcript'].var.__setitem__('length', m.mod['transcript'].var['length'].astype(int)),
+     "transcript: var['length'] must hold the reference table as written: text"),
     ('layers', lambda m: m.mod['transcript'].layers.pop('length'), 'transcript: layers must be abundance, length'),
     ('float64', lambda m: setattr(m.mod['gene'], 'X', m.mod['gene'].X.astype(np.float32)), 'gene: X must be float64'),
     ('sparse', lambda m: setattr(m.mod['transcript'], 'X', m.mod['transcript'].X.toarray()), 'transcript: X must be sparse CSR'),

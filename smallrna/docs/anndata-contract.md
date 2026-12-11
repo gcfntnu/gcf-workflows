@@ -70,7 +70,8 @@ Later levels (e.g. `isotrf`) are added after them.
   number converts the text ([analysis architecture](../../docs/analysis-architecture.md), #604).
   The text values are the guarantee; a written object may store a column as categorical text or as plain strings
   (anndata leaves a column with a different value for every sample as strings).
-  A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names back.
+  A `/` in a column name is written as `%2F` (`%` as `%25`), and a column named `_index`, a name anndata reserves, as
+  `%5Findex`; `uns['obs_column_names']` maps the written names back.
 - Reserved sample sheet columns, carried like any other: `sample_key` (the identifier the sample has in other assays of
   the same material, e.g. its RNA-seq library) and `donor` (the individual or source, for paired or repeated designs). They are filled by the project, never invented; when present
   they must have a value for every sample. Both names are provisional: a project-level declaration of which column
@@ -479,7 +480,7 @@ These stop the rule; nothing becomes zero or empty silently:
 | `reference` | `mirna_database` (`mirbase` or `mirgenedb`) and `mirna_release`: what the names, accessions and "canonical" refer to; with `mod['mirna'].uns['mirna_loci']`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`; the GTF's path when the workflow reads a project `ref_dir` that may hold another release); with confidence classes in `mod['mirna'].uns['hairpins']`, `mirbase_confidence`, their source (`miRBase 23.1 browse table, retrieved 2026-12-10`), absent without them |
 | `mirna_layers`, `mirna_default_layer` | the layer rules and the default |
 | `placement_window` | `max_offset` (nt from either end of the mature), `max_added` (non-templated 3' bases) and `max_substitutions`: the window the reads were placed in, from the mirGFF3 header's `PLACEMENT` line |
-| `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
+| `obs_column_names` | only when a sample sheet column name had a `/` or `%` or was `_index`: the written names mapped back |
 
 "Canonical" depends on the reference: a miRNA's dominant 5' form can be an `iso_5p` against miRBase and the mature in
 MirGeneDB, so the reference is part of every object.

@@ -31,9 +31,10 @@ def read_sample_sheet(path, samples):
 
 
 def encode_column_names(frame):
-    """Escape HDF5 path separators in column names, in place: {safe name: original} of the changed ones, which a writer
-    records as uns['obs_column_names']."""
+    """Escape HDF5 path separators in column names, and anndata's reserved column name `_index` (as `%5Findex`), in
+    place: {safe name: original} of the changed ones, which a writer records as uns['obs_column_names']."""
     changed = {name: name.replace('%', '%25').replace('/', '%2F') for name in frame.columns}
+    changed = {name: '%5Findex' if safe == '_index' else safe for name, safe in changed.items()}
     changed = {safe: name for name, safe in changed.items() if safe != name}
     frame.rename(columns={name: safe for safe, name in changed.items()}, inplace=True)
     return changed

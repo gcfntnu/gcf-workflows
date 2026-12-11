@@ -46,10 +46,24 @@ def test_the_sample_order_is_the_configurations(tmp_path):
     supplier = command(output, 'salmon_object_inputs').split()
     files = [w for w in supplier if w.endswith('/quant.sf')]
     assert [Path(f).parent.name for f in files] == order
+    i = supplier.index('--samples')  # a param, so a new order reruns the supplier too
+    assert supplier[i + 1:i + 1 + len(order)] == order
     writer = command(output, 'salmon_mudata').split()
     i = writer.index('--samples')
     assert writer[i + 1:i + 1 + len(order)] == order and writer[i + 1 + len(order)].startswith('--')
-    assert "--organism homo_sapiens --genome-assembly GRCh38 --gene-annotation 'Ensembl 116'" in command(output, 'salmon_mudata')
+    assert "--organism homo_sapiens --genome-assembly=GRCh38 --gene-annotation='Ensembl 116'" in command(output, 'salmon_mudata')
+
+
+def test_a_project_ref_dir_gives_an_empty_assembly_the_writer_can_read(tmp_path):
+    """Snakemake renders an empty :q value as nothing, so the value is attached to its option."""
+    (tmp_path / 'project').mkdir()
+    work = project(tmp_path / 'project', ['GRPA_1', 'GRPB_2', 'GRPC_2', 'GRPD_2'])
+    ref = tmp_path / 'ref'
+    for name in ('anno/genes.gtf', 'anno/transcripts.tsv', 'anno/genes.tsv', 'index/transcriptome/salmon/info.json'):
+        (ref / name).parent.mkdir(parents=True, exist_ok=True)
+        (ref / name).touch()
+    output = snakemake(work, TARGET, '--config', f'ref_dir={ref}')
+    assert ' --genome-assembly= --gene-annotation=ref_dir ' in command(output, 'salmon_mudata')
 
 
 @pytest.mark.parametrize('target', [[], ['multiqc_report']], ids=['default', 'multiqc_report'])

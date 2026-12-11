@@ -187,7 +187,9 @@ rule salmon_object_inputs:
         importer = join(SALMON_OBJECT_INPUTS, 'importer.tsv')
     params:
         script = src_gcf('scripts/rnaseq_object_inputs.R'),
-        outdir = SALMON_OBJECT_INPUTS
+        outdir = SALMON_OBJECT_INPUTS,
+        # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
+        samples = SAMPLES
     threads:
         1
     resources:
@@ -195,7 +197,7 @@ rule salmon_object_inputs:
     container:
         'docker://' + config['docker']['tximport']
     shell:
-        'Rscript {params.script:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
+        'Rscript {params.script:q} --samples {params.samples:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
 
 
 rule salmon_mudata:
@@ -232,7 +234,7 @@ rule salmon_mudata:
         '--gene-length {input.gene_length:q} --importer {input.importer:q} --importer-image {params.image:q} '
         '--samples {params.samples:q} --sample-info {input.sample_info:q} '
         '--transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
-        '--organism {params.organism:q} --genome-assembly {params.assembly:q} --gene-annotation {params.annotation:q} '
+        '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
         '--output {output:q}'
 
 

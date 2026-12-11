@@ -55,16 +55,17 @@ def fail(message):
 def read_values(path, id_column, samples):
     """(feature IDs, obs × features float64) of one of the supplier's tables, its IDs as written, its values parsed
     exactly (Python's correctly rounded conversion of the 17 digits written); the columns must be `samples`, in order."""
-    frame = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False)
+    frame = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False, header=None)  # read as written: no renaming
+    frame = frame.iloc[1:].set_axis(frame.iloc[0].tolist(), axis=1)
     if list(frame.columns[:1]) != [id_column]:
         fail('{}: the first column must be {}, got {}'.format(path, id_column, list(frame.columns[:1])))
     if list(frame.columns[1:]) != list(samples):
         fail('{}: the libraries must be the samples in the workflow\'s order {}, got {}'.format(path, list(samples), list(frame.columns[1:])))
-    ids = pd.Index(frame[id_column])
+    ids = pd.Index(frame.iloc[:, 0])
     if ids.has_duplicates or (ids == '').any():
         fail('{}: {} must be unique and non-empty'.format(path, id_column))
     try:
-        values = np.array(frame[list(samples)].to_numpy(), dtype=np.float64).T
+        values = np.array(frame.iloc[:, 1:].to_numpy(), dtype=np.float64).T
     except ValueError as error:
         fail('{}: {}'.format(path, error))
     if not np.isfinite(values).all():
@@ -197,6 +198,9 @@ def check(mdata):
             errors.append('{}: var_names must be unique and non-empty'.format(name))
         if mod.var.isna().any().any():
             errors.append('{}: var has missing values; a gap is an empty string'.format(name))
+        else:
+            errors += ['{}: var[{!r}] must hold the reference table as written: text'.format(name, column) for column in mod.var.columns
+                       if not all(isinstance(v, str) for v in mod.var[column].astype(object))]
         layers = sorted(k for k in mod.layers.keys() if k is not None)  # anndata 0.13 lists X as the layer None
         if layers != sorted(LAYERS):
             errors.append('{}: layers must be {}, got {}'.format(name, ', '.join(LAYERS), layers))
