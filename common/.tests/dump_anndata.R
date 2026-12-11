@@ -4,7 +4,7 @@
 # and its values as a dense row-major matrix), the tables in uns with their columns, and the other entries of uns, the
 # records. An .h5ad is read with anndataR::read_h5ad, a modality with read_h5mu_modality of common/scripts/read_h5mu.R.
 # For an .h5mu the output is {mod: the modalities, uns_tables, uns_records: the file-level uns, read with
-# anndataR::read_h5ad's HDF5 backend on the file's root}. A record is a plain R list ({class: list, items}) or anything
+# read_h5mu_shared of common/scripts/read_h5mu.R}. A record is a plain R list ({class: list, items}) or anything
 # else with its R class and, if atomic, all its values, never unboxed: R has no scalars, and the comparison sees a Python
 # scalar's length-one vector as R holds it. A data frame inside a record stays a data frame (its class, no values).
 # Usage: Rscript dump_anndata.R <read_h5mu.R> <object.h5ad|object.h5mu> <output.json>
@@ -27,9 +27,7 @@ object_read <- function(a) list(obs_names = a$obs_names, var_names = a$var_names
                                  uns_records = uns_records(a$uns))
 if (grepl('\\.h5mu$', args[2])) {
   modalities <- rhdf5::h5readAttributes(args[2], 'mod')[['mod-order']]
-  root <- anndataR::read_h5ad(args[2], as = 'HDF5AnnData', mode = 'r')
-  uns <- root$uns
-  root$close()
+  uns <- read_h5mu_shared(args[2])$uns
   read <- list(mod = lapply(setNames(modalities, modalities), function(modality) object_read(read_h5mu_modality(args[2], modality))),
                uns_tables = uns_tables(uns), uns_records = uns_records(uns))
 } else {

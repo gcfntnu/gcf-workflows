@@ -3,7 +3,7 @@ Validation): the shared R reader common/scripts/read_h5mu.R on an object from th
 reader, with the comparison of common/.tests/anndata_r.py. Per modality: identities and order, every obs and var
 value with its type and missing values, X and the layers with their storage, fractional values included, and the
 isomiR loci table in the isomir modality's uns and the hairpin and genome loci tables in the mirna modality's, and every
-other entry of a modality's uns (the spike-in modality's counted_by). The file-level uns, read with anndataR's root read
+other entry of a modality's uns (the spike-in modality's counted_by). The file-level uns, read with read_h5mu_shared
 (as de_object.R reads it), record by record, nested ones included. The file-level obs is not compared.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
@@ -86,7 +86,7 @@ def test_r_reads_x_and_the_layers(read):
 
 
 def test_r_reads_the_file_level_uns(dumped):
-    """The file-level records as anndataR's root read gives them, compared with mudata's record by record."""
+    """The file-level records as read_h5mu_shared gives them, compared with mudata's record by record."""
     mdata, r = dumped
     anndata_r.assert_same_uns(mdata.uns, r, 'uns')
     # the comparison covers every record the writer adds, nested ones, integers and an escaped column name

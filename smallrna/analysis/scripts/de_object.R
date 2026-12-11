@@ -20,9 +20,7 @@ de_object <- function(path) {
                           "sample sheet's text", call. = FALSE)
   # the shared obs is the object's sample table and each modality's obs a copy of it: a column changed or joined in one
   # of them only would fit another design than the object states
-  root <- anndataR::read_h5ad(path, as = 'HDF5AnnData', mode = 'r')
-  shared <- list(obs = root$obs, obs_names = root$obs_names, uns = root$uns)
-  root$close()
+  shared <- read_h5mu_shared(path)
   if (!identical(as.character(shared$obs_names), ids)) stop("the shared obs and mod['mirna'].obs name other samples", call. = FALSE)
   columns <- union(names(shared$obs), names(obs))
   differ <- columns[!vapply(columns, function(c) identical(as.character(shared$obs[[c]]), as.character(obs[[c]])), TRUE)]
