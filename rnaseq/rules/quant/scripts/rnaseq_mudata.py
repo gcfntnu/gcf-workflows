@@ -85,9 +85,9 @@ def build(tables, importer_image, route, samples, sample_info, transcript_info, 
     names = sample_sheet.encode_column_names(obs)
     mods = {'gene': ad.AnnData(X=values['gene_counts'], obs=obs.copy(), var=read_info(gene_info, 'gene_id', values['gene']),
                                layers={'abundance': values['gene_abundance'], 'length': values['gene_length']}),
-            'transcript': ad.AnnData(X=sp.csr_matrix(values['tx_counts']), obs=obs.copy(),
+            'transcript': ad.AnnData(X=values['tx_counts'], obs=obs.copy(),
                                      var=read_info(transcript_info, 'transcript_id', values['tx']),
-                                     layers={'abundance': sp.csr_matrix(values['tx_abundance']), 'length': values['tx_length']})}
+                                     layers={'abundance': values['tx_abundance'], 'length': values['tx_length']})}
     mdata = mudata.MuData(mods)
     mdata.obs = obs.copy()
     mdata.uns['contract'] = dict(CONTRACT)
@@ -98,10 +98,6 @@ def build(tables, importer_image, route, samples, sample_info, transcript_info, 
     if names:
         mdata.uns['obs_column_names'] = names
     return mdata
-
-
-def _dense(x):
-    return x.toarray() if sp.issparse(x) else np.asarray(x)
 
 
 def check(mdata):
@@ -123,8 +119,7 @@ def check(mdata):
     # The gene modality is the transcripts summed to their genes (summarizeToGene)
     g = pd.Index(gene.var_names).get_indexer(gene_of)
     member = sp.csr_matrix((np.ones(len(g)), (np.arange(len(g)), g)), shape=(len(g), gene.n_vars))
-    for key, gx, txx in (('X', gene.X, tx.X), ('abundance', gene.layers['abundance'], tx.layers['abundance'])):
-        a, b = _dense(gx), _dense(txx @ member)
+    for key, a, b in (('X', gene.X, tx.X @ member), ('abundance', gene.layers['abundance'], tx.layers['abundance'] @ member)):
         if not np.all(np.abs(a - b) <= RELATIVE * np.maximum(np.abs(a), np.abs(b))):
             errors.append("gene: {} must be the sum of its transcripts'".format(key))
     return errors
@@ -142,7 +137,7 @@ def export(mdata, outdir):
     os.makedirs(outdir, exist_ok=True)
     for stem, name, layer in EXPORTS:
         mod = mdata.mod[name]
-        values = _dense(mod.X if layer is None else mod.layers[layer]).T
+        values = (mod.X if layer is None else mod.layers[layer]).T
         pd.DataFrame(values, index=mod.var_names, columns=mod.obs_names).to_csv(os.path.join(outdir, stem + '.tsv'), sep='\t', float_format='%.15g')
     for stem, name, id_column in INFO:
         mdata.mod[name].var.to_csv(os.path.join(outdir, stem + '.tsv'), sep='\t', index_label=id_column)

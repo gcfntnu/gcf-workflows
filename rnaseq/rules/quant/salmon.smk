@@ -234,7 +234,7 @@ rule salmon_mudata:
         join(QUANT_INTERIM, '{quant}', '{quant}.h5mu')
     params:
         script = src_gcf('scripts/rnaseq_mudata.py'),
-        contract_revision = '0: the draft (#605)',  # changing it rebuilds an object written under an earlier draft
+        contract_revision = '0: the draft (#605), every matrix dense (#751)',  # changing it rebuilds an object written under an earlier draft
         image = config['docker']['tximport'],
         samples = SAMPLES,
         organism = ORG,

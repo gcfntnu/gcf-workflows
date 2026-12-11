@@ -70,7 +70,7 @@ for (l in names(txi)) for (k in c("counts", "abundance", "length")) { m <- txi[[
 def frame(mod, layer=None):
     """A modality's matrix as features × samples, by ID."""
     x = mod.X if layer is None else mod.layers[layer]
-    return pd.DataFrame(rnaseq_mudata._dense(x).T, index=mod.var_names, columns=mod.obs_names)
+    return pd.DataFrame(x.T, index=mod.var_names, columns=mod.obs_names)
 
 
 def test_the_object_is_r_tximports_result_by_id(built, tmp_path):

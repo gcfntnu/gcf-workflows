@@ -26,7 +26,7 @@ and QC are recorded outside it.
 | --- | --- |
 | `obs` (shared, and the same in both modalities) | one row per `Sample_ID`: the sample sheet's design columns |
 | `mod['gene']` | `X`: estimated counts per gene; `layers['abundance']`: TPM; `layers['length']`: effective length; `var`: gcfdb's gene table; all dense |
-| `mod['transcript']` | `X`: estimated counts per transcript, sparse; `layers['abundance']`: TPM, sparse; `layers['length']`: effective length, dense; `var`: gcfdb's transcript table |
+| `mod['transcript']` | `X`: estimated counts per transcript; `layers['abundance']`: TPM; `layers['length']`: effective length; `var`: gcfdb's transcript table; all dense |
 | `uns` | contract, route, importer, the counts mode, the reference |
 
 ## 1. Observations
