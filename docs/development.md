@@ -159,9 +159,9 @@ To try a real project layout instead of the fixture, use the [standalone recipe]
 Each file in [.github/workflows](../.github/workflows) runs once per pull-request commit (`pull_request`) and on pushes to `bfq-dev` and `main`; a branch without a pull request gets no CI run.
 The two small-RNA files run only for the changes they cover, by `paths:`:
 
-- `test-small-rna.yml` (production) runs for any change except one that touches only other workflows' folders, `docs/`, Markdown, other CI files, or the benchmark (`smallrna/benchmark/`) apart from its two contract test files. A new shared file therefore runs it.
-- `test-small-rna-benchmark.yml` runs for changes under `smallrna/benchmark/` (not Markdown alone), weekly on the default branch, and on request (Actions, Run workflow).
-- Production changes run the benchmark's contract with production: its tests `test_project_files.py` (what the benchmark reads from a project) and `test_production_agreement.py` (where the benchmark's code must agree with production's), and the `benchmark_all` dry run on the test project, which loads production's configuration, gcfdb modules and test fixture. Not the benchmark's other tests: a production change that breaks only those (an organism-specific shared table, a helper only another benchmark test imports) is found in the weekly run or the next benchmark change.
+- `test-small-rna.yml` (production) runs for any change except one that touches only other workflows' folders, `docs/`, Markdown, other CI files, or the benchmark (`smallrna/benchmark/`). A new shared file therefore runs it.
+- `test-small-rna-benchmark.yml` runs for changes under `smallrna/benchmark/` (not Markdown alone) and on request (Actions, Run workflow).
+- The benchmark is finished and not kept in step with production (#745): production changes run none of its tests, its contract with production included, so a production change can break it unnoticed. Its [README](../smallrna/benchmark/README.md) names the last commit at which its tests passed.
 - `bfq-dev` has no branch protection or required checks, so a workflow skipped by its paths blocks nothing.
 
 | File | Job | Python | Snakemake | Runs |
@@ -170,7 +170,7 @@ The two small-RNA files run only for the changes they cover, by `paths:`:
 | `test-rna-seq.yaml` | `build` | 3.11 | 9.7.1 | `rnaseq` dry run |
 | `test-single-cell.yaml` | `build` | 3.11 | 9.7.1 (`singlecell/.tests/requirements.txt`) | `singlecell` dry run, singlecell pytest selection |
 | `test-single-cell.yaml` | `anndata-r-reader` | 3.12 | none | the filtered AnnData written with the scanpy image's versions, read in the `r-analysis` image of `docker.config` |
-| `test-small-rna.yml` | `build` | 3.11 | 9.7.1 | `smallrna` dry run, synthetic fastp 0.20.1 and cutadapt regressions, the small-RNA pytest selection, the DE entry's tests (`smallrna/analysis/.tests`), the benchmark's contract tests and its `benchmark_all` dry run |
+| `test-small-rna.yml` | `build` | 3.11 | 9.7.1 | `smallrna` dry run, synthetic fastp 0.20.1 and cutadapt regressions, the small-RNA pytest selection, the DE entry's tests (`smallrna/analysis/.tests`) |
 | `test-small-rna.yml` | `anndata-regression` | 3.14 | none | small-RNA AnnData and MuData pytest, with the DE analysis's representation step; the R reader test, two DE engine tests on objects (a fit, and the stop without the records the fit names) and the engine's `isomir` and `usage` tests (`test_de_usage.py`) in the `r-analysis` image of `docker.config` |
 | `test-small-rna.yml` | `report-figures` | 3.12 | none | the report figures with the scanpy image's versions |
 | `test-small-rna-benchmark.yml` | `build` | 3.11 | 9.7.1 | every test in `smallrna/benchmark/.tests`, and the `benchmark_all` dry run on the test project |

@@ -1,8 +1,7 @@
-# Small RNA's production tests (#657): the workflow, its object and report, the independent DE entry's dry runs
-# (smallrna/analysis/.tests), and the benchmark's contract with production: what it reads from a project, where its code
-# must agree with production's, and that it still loads and plans its routes on the test project. The benchmark's own
-# tests are in test-small-rna-benchmark.yml. A change runs this workflow unless every file it touches is
-# another workflow's, the benchmark's (contract tests aside), documentation or another CI file.
+# Small RNA's production tests (#657): the workflow, its object and report, and the independent DE entry's dry runs
+# (smallrna/analysis/.tests). The finished benchmark's tests, its contract with production among them, are in
+# test-small-rna-benchmark.yml and do not run on production changes (#745). A change runs this workflow unless every
+# file it touches is another workflow's, the benchmark's, documentation or another CI file.
 
 name: Test small-rna
 
@@ -20,8 +19,6 @@ on:
       - '!sars-cov2/**'
       - '!default/**'
       - '!smallrna/benchmark/**'
-      - 'smallrna/benchmark/.tests/test_project_files.py'
-      - 'smallrna/benchmark/.tests/test_production_agreement.py'
       - '!.github/workflows/**'
       - '.github/workflows/test-small-rna.yml'
       - '!**/*.md'
@@ -37,8 +34,6 @@ on:
       - '!sars-cov2/**'
       - '!default/**'
       - '!smallrna/benchmark/**'
-      - 'smallrna/benchmark/.tests/test_project_files.py'
-      - 'smallrna/benchmark/.tests/test_production_agreement.py'
       - '!.github/workflows/**'
       - '.github/workflows/test-small-rna.yml'
       - '!**/*.md'
@@ -98,12 +93,6 @@ jobs:
       working-directory: ./smallrna/.tests
       run: |
         snakemake -n -p --cores 1 multiqc_report
-    - name: Test the benchmark's contract with production (what it reads from a project, and where its code must agree)
-      run: python -m pytest -q -n auto smallrna/benchmark/.tests/test_project_files.py smallrna/benchmark/.tests/test_production_agreement.py
-    - name: Dry run the small-RNA benchmark workflow on the test project (it loads production's configuration, gcfdb modules and test fixture)
-      run: |
-        python smallrna/benchmark/.tests/bench_fixture.py "$RUNNER_TEMP/benchmark-project"
-        snakemake -n -p --cores 1 -s smallrna/benchmark/benchmark.smk -d "$RUNNER_TEMP/benchmark-project" benchmark_all
 
   anndata-regression:
     runs-on: ubuntu-latest

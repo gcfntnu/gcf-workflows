@@ -2,8 +2,9 @@
 smallrna/rules/quant/scripts/rna_classes.py, and the benchmark's classes.py), the isomiR variant classes (production's
 placement, smallrna/rules/quant/scripts/mirgff3.py, starts from the benchmark's isomirs.variant()), and the usage step
 (#567, usage.py): the DE analysis's files and images it runs (smallrna/analysis/de.smk) and the columns and statuses it
-reads from de.R's usage tables (smallrna/analysis/.tests/test_de_usage_tables.py). Production's tests import no benchmark
-code; these run with the benchmark's tests and also on production changes (the small-RNA CI)."""
+reads from de.R's usage tables (smallrna/analysis/.tests/test_de_usage_tables.py), and the Snakemake benchmark files of
+the official routes' steps that resources.py reads. Production's tests import no benchmark code; these run with the
+benchmark's tests only (#745)."""
 import ast
 import importlib.util
 import os
@@ -24,8 +25,10 @@ spec.loader.exec_module(rna_classes)
 
 import classes  # noqa: E402
 import isomirs  # noqa: E402
+import resources  # noqa: E402
 import test_de  # noqa: E402
 import test_de_usage_tables  # noqa: E402
+import test_quant_methods  # noqa: E402
 import usage  # noqa: E402
 from test_mirgff3 import ARMS, HAIRPIN, INSIDE, VARIANT_CLASSES, mature, placed, substitute, tail, window  # noqa: E402
 
@@ -85,3 +88,27 @@ def test_the_usage_step_runs_the_analysis_entrys_files_and_images(tmp_path):
     assert [Path(p) for p in representation] == [Path(os.path.realpath(p)) for p in usage.REPRESENTATION_FILES]
     images = yaml.safe_load((ROOT / 'docker.config').read_text())['docker']   # usage.smk's
     assert (images['r-analysis'], images['scanpy']) == (r_image, scanpy_image)
+
+
+def test_official_route_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
+    """Every step benchmark/resources.py counts for UNITAS and biocore 2.0 declares its Snakemake benchmark file where
+    resources.jobs reads it (#386): quant/benchmarks/<rule>/<sample>.tsv per sample, <rule>.tsv per project; planned
+    as the benchmark runs them, with the exported tables it reads."""
+    test_quant_methods.configure(tmp_path, 'unitas,biocore')
+    returncode, output = test_quant_methods.snakemake(tmp_path, '-n', 'quant_all', 'unitas_export', 'biocore_export')
+    assert returncode == 0, output
+    declared = {}
+    for block in output.split('\nrule ')[1:]:
+        match = re.search(r'^    benchmark: (\S+)$', block, re.M)
+        if match:
+            declared.setdefault(block.split(':', 1)[0], set()).add(match.group(1))
+    base = 'data/tmp/smallrna/quant/benchmarks/'
+    samples = {Path(p).stem for p in declared['unitas']}
+    assert len(samples) == 4
+    for step, per_sample, kind in resources.STEPS['unitas'] + resources.STEPS['biocore']:
+        expected = {f'{base}{step}/{s}.tsv' for s in samples} if per_sample else {f'{base}{step}.tsv'}
+        if step.startswith('mirna_loci_'):  # one rule for both routes (#556), its file named by the route
+            assert expected <= declared['mirna_loci'], step
+        else:
+            assert declared.get(step) == expected, step
+    assert declared['mirna_loci'] == {f'{base}mirna_loci_unitas.tsv', f'{base}mirna_loci_biocore.tsv'}
