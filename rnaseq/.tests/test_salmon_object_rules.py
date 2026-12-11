@@ -30,9 +30,8 @@ def project(tmp_path, order):
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(config, sort_keys=False))
     (tmp_path / 'Snakefile').write_text(f"pepfile:\n    {str(TESTS / 'pep/pep_config.yaml')!r}\nconfigfile:\n    'config.yaml'\n\n"
                                         f"include:\n    {str(TESTS.parent / 'rnaseq.smk')!r}\n")
-    (tmp_path / 'data').mkdir()
-    for name in ('raw', 'ext'):
-        (tmp_path / 'data' / name).symlink_to(TESTS / 'data' / name)
+    (tmp_path / 'data' / 'ext').mkdir(parents=True)  # the project's own (an empty folder is not in the checkout)
+    (tmp_path / 'data' / 'raw').symlink_to(TESTS / 'data' / 'raw')
     return tmp_path
 
 
