@@ -22,6 +22,7 @@ SCRIPTS = Path(__file__).resolve().parents[1] / 'rules/quant/scripts'
 FIXTURE = Path(__file__).resolve().parent / 'fixture'
 sys.path.insert(0, str(SCRIPTS))
 import rnaseq_mudata  # noqa: E402
+from test_tximport_exports import RULES, rds, read_table, run_rule  # noqa: E402,F401
 
 LIBRARIES = ['L1', 'L2', 'L3', 'L4']
 ORDER = ['L3', 'L1', 'L4', 'L2']  # the workflow's order here: neither sorted nor the sample sheet's (L2, L4, L1, L3)
@@ -37,7 +38,8 @@ def supply(out, libraries=ORDER, base=FIXTURE / 'salmon', txinfo=FIXTURE / 'tran
 
 
 @pytest.fixture(scope='module')
-def built(tmp_path_factory):
+def written(tmp_path_factory):
+    """The writer's file."""
     out = tmp_path_factory.mktemp('object')
     result = supply(out)
     assert result.returncode == 0, result.stderr
@@ -46,7 +48,12 @@ def built(tmp_path_factory):
                  '--transcript-info', FIXTURE / 'transcripts.tsv', '--gene-info', FIXTURE / 'genes.tsv', '--organism', 'synthetic',
                  '--genome-assembly=', '--gene-annotation=ref_dir', '--output', out / 'salmon.h5mu')
     assert result.returncode == 0, result.stderr
-    return mudata.read_h5mu(out / 'salmon.h5mu')
+    return out / 'salmon.h5mu'
+
+
+@pytest.fixture(scope='module')
+def built(written):
+    return mudata.read_h5mu(written)
 
 
 # R tximport's own result on the same libraries, gene level by tximport's tx2gene path, written at 17 digits
@@ -119,3 +126,34 @@ def test_a_broken_gene_sum_fails_validation(built, tmp_path):
     mdata.write(tmp_path / 'broken.h5mu')
     result = run(sys.executable, SCRIPTS / 'rnaseq_mudata.py', 'validate', tmp_path / 'broken.h5mu')
     assert result.returncode != 0 and "gene: X must be the sum of its transcripts'" in result.stderr
+
+
+def test_the_export_is_todays_tables(written, built, rds, tmp_path):
+    """The five value tables equal today's tximport2csv.R tables by value, as a customer reads them; the info tables are
+    gcfdb's rows as written."""
+    result = run(sys.executable, SCRIPTS / 'rnaseq_mudata.py', 'export', written, '--outdir', tmp_path / 'export')
+    assert result.returncode == 0, result.stderr
+    for stem, _, _ in rnaseq_mudata.EXPORTS:
+        run_rule(RULES / 'tximport.smk', 'tximport_' + stem, input={'rds': rds}, params={'script': RULES / 'scripts/tximport2csv.R'},
+                 output=tmp_path / (stem + '.tsv'))
+        today, ours = read_table(tmp_path / (stem + '.tsv')), read_table(tmp_path / 'export' / (stem + '.tsv'))
+        assert sorted(ours.index) == sorted(today.index) and sorted(ours.columns) == sorted(today.columns), stem
+        np.testing.assert_allclose(ours.loc[today.index, today.columns].to_numpy(), today.to_numpy(), rtol=1e-12, atol=0, err_msg=stem)
+    for stem, name, id_column in rnaseq_mudata.INFO:
+        ours = pd.read_csv(tmp_path / 'export' / (stem + '.tsv'), sep='\t', dtype=str, keep_default_na=False)
+        gcfdb = pd.read_csv(FIXTURE / ('genes.tsv' if name == 'gene' else 'transcripts.tsv'), sep='\t', dtype=str, keep_default_na=False)
+        assert ours.columns[0] == id_column and list(ours[id_column]) == list(built.mod[name].var_names), stem
+        pd.testing.assert_frame_equal(ours, gcfdb.set_index(id_column).loc[ours[id_column]].reset_index()[ours.columns])
+
+
+@pytest.mark.skipif(not os.environ.get('ANNDATA_RSCRIPT'), reason='ANNDATA_RSCRIPT: an Rscript with anndataR, rhdf5 and jsonlite (the r-analysis image)')
+def test_r_reads_the_object_as_python_does(written, built, tmp_path):
+    """common/scripts/read_h5mu.R reads both modalities (X, layers, obs and var as text) and the file-level obs as mudata does."""
+    sys.path.insert(0, str(SCRIPTS.parents[3] / 'common/.tests'))
+    import anndata_r
+    r = anndata_r.read_in_r(written, tmp_path / 'r.json')
+    assert list(r['mod']) == list(built.mod) == ['gene', 'transcript']
+    for name, mod in built.mod.items():
+        anndata_r.assert_conforms(mod, r['mod'][name], name)
+    assert r['obs_names'] == list(built.obs_names) and r['obs']['Batch']['values'][list(built.obs_names).index('L2')] == '010'
+    anndata_r.assert_same_columns(built.obs, r['obs'], 'obs')

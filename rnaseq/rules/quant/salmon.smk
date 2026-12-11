@@ -355,3 +355,20 @@ rule salmon_mudata:
         '--sample-info {input.sample_info:q} --transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
         '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
         '--output {output:q}'
+
+
+rule salmon_export:
+    input:
+        rules.salmon_mudata.output
+    output:
+        expand(join(SALMON_INTERIM, 'export', '{table}.tsv'), table=('gene_counts', 'gene_tpm', 'gene_lengths', 'transcript_counts',
+                                                                     'transcript_tpm', 'gene_info', 'transcript_info'))
+    params:
+        script = src_gcf('scripts/rnaseq_mudata.py'),
+        outdir = join(SALMON_INTERIM, 'export')
+    resources:
+        mem_mb = 2000 + 100 * len(SAMPLES)
+    container:
+        'docker://' + config['docker']['scanpy']
+    shell:
+        'python {params.script:q} export {input:q} --outdir {params.outdir:q}'
