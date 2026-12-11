@@ -32,7 +32,7 @@ settings (aligner options included), the aligner image and the two scripts, so a
   `mask_alignments.tsv` and `mask_overlaps.tsv`;
 - `sources/` (human, mouse): the GenBank record and `sources.tsv` (URL, SHA-256, retrieval time).
 
-Nothing reads them yet. Target: rdna_mask_all.
+Read by the extended genome and its features (extended_genome.db, extended_features.db). Target: rdna_mask_all.
 """
 import hashlib
 import json
