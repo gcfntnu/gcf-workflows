@@ -24,9 +24,10 @@ and each isomiR names its parent miRNA, each tRNA fragment its parent ncRNA feat
 Each modality is an ordinary AnnData, so a reader of one level reads that modality alone
 (`mudata.read_h5ad(path, 'mirna')`).
 In R, `read_h5mu_modality(path, 'mirna')` of [common/scripts/read_h5mu.R](../../common/scripts/read_h5mu.R) is the
-tested reader: it reads one modality with anndataR (the `r-analysis` image of `docker.config`); `test_smallrna_mudata_r.py` checks that it reads
+tested reader: it reads one modality with anndataR (the `r-analysis` image of `docker.config`, 1.2.3; 1.4.0 and later
+read it another way, chosen by the installed version); `test_smallrna_mudata_r.py` checks that it reads
 each modality's obs, var, X, layers and `uns` as mudata does.
-The file-level `uns` records are read with anndataR's root read, `anndataR::read_h5ad(path, as = 'HDF5AnnData', mode = 'r')$uns`,
+The file-level `uns` records are read with `read_h5mu_shared(path)$uns` of the same file,
 as named lists whose values are vectors of length one; the same test compares them with mudata's. anndataR's SingleCellExperiment conversion of the result makes
 column names syntactic (`Project ID` becomes `Project.ID`); the values stay as written.
 Bioconductor's MuData package does not read the file under R 4.5, the R of the `r-analysis` image: MuData 1.14.0

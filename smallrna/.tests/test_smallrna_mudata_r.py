@@ -3,8 +3,8 @@ Validation): the shared R reader common/scripts/read_h5mu.R on an object from th
 reader, with the comparison of common/.tests/anndata_r.py. Per modality: identities and order, every obs and var
 value with its type and missing values, X and the layers with their storage, fractional values included, and the
 isomiR loci table in the isomir modality's uns and the hairpin and genome loci tables in the mirna modality's, and every
-other entry of a modality's uns (the spike-in modality's counted_by). The file-level uns, read with anndataR's root read
-(as de_object.R reads it), record by record, nested ones included. The file-level obs is not compared.
+other entry of a modality's uns (the spike-in modality's counted_by). The file-level obs and uns, read with read_h5mu_shared
+(as de_object.R reads them): the sample names and every obs column, and the uns record by record, nested ones included.
 Runs with ANNDATA_RSCRIPT, an Rscript with anndataR, rhdf5 and jsonlite (the `r-analysis` image of docker.config,
 which CI uses), and needs mudata then; skipped without ANNDATA_RSCRIPT."""
 import json
@@ -85,8 +85,18 @@ def test_r_reads_x_and_the_layers(read):
     assert mdata.mod['spikein'].uns['counted_by'] == r['spikein']['uns_records']['counted_by']['values'][0] == 'route'
 
 
+def test_r_reads_the_file_level_obs(dumped):
+    """The shared sample table as read_h5mu_shared gives it (de_object.R checks each modality's obs against it): the sample
+    names in order and every column with its type, missing values and values, the sheet's text as written."""
+    mdata, r = dumped
+    assert r['obs_names'] == list(mdata.obs_names)
+    anndata_r.assert_same_columns(mdata.obs, r['obs'], 'obs')
+    for column, values in WRITTEN.items():
+        assert r['obs'][column]['values'] == values, column
+
+
 def test_r_reads_the_file_level_uns(dumped):
-    """The file-level records as anndataR's root read gives them, compared with mudata's record by record."""
+    """The file-level records as read_h5mu_shared gives them, compared with mudata's record by record."""
     mdata, r = dumped
     anndata_r.assert_same_uns(mdata.uns, r, 'uns')
     # the comparison covers every record the writer adds, nested ones, integers and an escaped column name
