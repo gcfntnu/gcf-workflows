@@ -342,7 +342,7 @@ def test_the_representations_code_digest_covers_the_modules_it_imports_from_the_
     code, output = snakemake(work, 'de_all', '-s', 'probe.smk', '--configfile', 'config.yaml', entry=False)
     assert code == 0, output
     listed = {Path(p) for p in ast.literal_eval(output.split('files: ', 1)[1].splitlines()[0])}
-    folders = {REPRESENTATION.parent, ROOT / 'smallrna' / 'rules' / 'quant' / 'scripts'}
+    folders = {REPRESENTATION.parent, ROOT / 'smallrna' / 'rules' / 'quant' / 'scripts', ROOT / 'common' / 'scripts'}
     seen, todo = set(), [REPRESENTATION]
     while todo:
         path = todo.pop()

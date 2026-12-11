@@ -1,0 +1,5 @@
+Sample_ID	R1	R2	paired_end	Sample_Group	Source	Batch	Dose	RIN	Comment	Ratio 260/280
+L2	L2_R1.fastq.gz		0	short	SRC1	010	2.10	NA		2.0
+L4	L4_R1.fastq.gz		0	long	SRC3	011	2.1	9.1	second aliquot	
+L1	L1_R1.fastq.gz		0	short	SRC1	010		8.0		1.9
+L3	L3_R1.fastq.gz		0	long	SRC2	7	10	NA	NA	2.1

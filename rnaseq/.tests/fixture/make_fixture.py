@@ -65,9 +65,13 @@ with open(out / 'transcripts.tsv', 'w') as tt:  # gcfdb columns that matter, plu
     tt.write('transcript_id\tgene_id\ttranscript_name\ttranscript_support_level\tlength\n')
     for t, s in tx.items():
         tt.write(f'{t}\t{t2g[t]}\t{t2g[t]}-{t[-6:]}\t{"NA" if t.endswith("1.1") else ""}\t{len(s)}\n')
-with open(out / 'genes.tsv', 'w') as gt:
-    gt.write('gene_id\tgene_name\tgene_biotype\tlength\n')
-    for g, ts in genes.items():
-        gt.write(f'{g}\t{"" if g == "SYNG0002" else g.replace("SYNG", "GENE")}\tprotein_coding\t{max(len(tx[t]) for t in ts)}\n')
+with open(out / 'genes.tsv', 'w') as gt:  # gcfdb's gene columns (unversioned gene_id, gene_version, a name empty, GC as
+    # Python writes it), listed in reverse order, as a GTF's order is not the object's
+    gt.write('gene_id\tgene_version\tgene_name\tgene_biotype\tgc_content\tlength\n')
+    for g, ts in reversed(genes.items()):
+        exons = ''.join(tx[t] for t in ts)
+        gc = 100 * sum(exons.count(c) for c in 'GC') / len(exons)
+        gt.write(f'{g}\t{1 + int(g[-1]) % 3}\t{"" if g == "SYNG0002" else g.replace("SYNG", "GENE")}\t'
+                 f'{"lncRNA" if g == "SYNG0005" else "protein_coding"}\t{gc!r}\t{max(len(tx[t]) for t in ts)}\n')
 json.dump({'truth': truth, 'tx2gene': t2g, 'libs': libs}, open(out / 'truth.json', 'w'), indent=1)
 print(len(tx), 'transcripts', len(genes), 'genes')
