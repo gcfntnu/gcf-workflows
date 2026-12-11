@@ -21,16 +21,16 @@ include:
 # Rat only: miRBase placed by sequence on the genome (#587), for the matures' genome loci (#556) and the extended features.
 include:
     join(GCFDB_DIR, 'mirbase_genome.db')
-# GtRNAdb tRNA genes on the genome (#585); built by nothing in the workflow yet.
+# GtRNAdb tRNA genes on the genome (#585), for the extended genome; built for quant.method: biocore.
 include:
     join(GCFDB_DIR, 'gtrnadb.db')
-# The 45S rDNA unit and the genome's copies of it (#585); built by nothing in the workflow yet.
+# The 45S rDNA unit and the genome's copies of it (#585), for the extended genome and its features; built for quant.method: biocore.
 include:
     join(GCFDB_DIR, 'rdna_genome.db')
-# The genome extended with the 45S unit and mature tRNAs, rDNA copies masked (#585); built by nothing in the workflow yet.
+# The genome extended with the 45S unit and mature tRNAs, rDNA copies masked (#585); built for quant.method: biocore.
 include:
     join(GCFDB_DIR, 'extended_genome.db')
-# featureCounts' annotation of the extended genome: its genes and miRBase's arms (#620); built by nothing in the workflow yet.
+# featureCounts' annotation of the extended genome: its genes and miRBase's arms (#620); built for quant.method: biocore.
 include:
     join(GCFDB_DIR, 'extended_features.db')
 include:

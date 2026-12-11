@@ -15,7 +15,7 @@ says what is annotated, for readers; <id> is a digest of the extended genome's n
 - `anno/features.extended-trna-rrna.mirbase-<release>.<id>.arms.tsv`: every arm locus with its mismatches against
   the genome and whether the rDNA mask covers it.
 
-Nothing reads them yet. Target: extended_features_all.
+Read by biocore 2.0 (smallrna/rules/quant/biocore.smk). Target: extended_features_all.
 """
 import hashlib
 import json

@@ -15,7 +15,8 @@ mask settings), the assembly and the script:
   Mt_tRNA), `compartment` and `source` (scripts/extended_genome.py);
 - `index/genome.extended-trna-rrna.<id>/bowtie2/`: the Bowtie 2 index (bowtie2_index, gcfdb/indexes.smk).
 
-Nothing reads them yet. Target: extended_genome_all.
+Read by biocore 2.0 (smallrna/rules/quant/biocore.smk) and the extended features (extended_features.db).
+Target: extended_genome_all.
 """
 
 if ORG in RDNA_UNITS:

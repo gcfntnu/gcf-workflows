@@ -8,8 +8,8 @@ hairpin, and the placements are checked against the genome and, through UCSC's r
 own Rnor_6.0 loci (scripts/mirbase_place.py). The GFF3 and its record are named by a digest of the placement code and
 the corrected miRBase GFF3's identity (MIRBASE_GFF_ID, #438), so another code version builds its own.
 
-Nothing in the workflow reads the placed GFF3 yet: biocore 2.0 (#526) and the extended reference (#585) will. Human and
-mouse, whose miRBase GFF3 is on the genome's assembly, get their interface with #526. Target: mirbase_genome_gff.
+Read by the matures' genome loci (smallrna/rules/quant/mirna_loci.smk) and the extended features (extended_features.db).
+Human and mouse, whose miRBase GFF3 is on the genome's assembly, use that GFF3 instead. Target: mirbase_genome_gff.
 """
 import hashlib
 
