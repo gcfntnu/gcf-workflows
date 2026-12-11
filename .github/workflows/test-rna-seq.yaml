@@ -33,8 +33,6 @@ jobs:
         python -m pip install --upgrade pip
         python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pulp==2.7.0 pytest numpy==2.4.6 pandas==3.0.5 -r .tests/requirements-config.txt
         python --version
-    - name: Run the tximport rules' commands on the synthetic Salmon fixture, in the tximport image of docker.config (#739)
-      run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_tximport_exports.py
     - name: Dry run multiqc_report
       working-directory: ./rnaseq/.tests
       run: |

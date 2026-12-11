@@ -156,65 +156,6 @@ rule salmon_tximport:
         '-o {output} '
 
 
-rule salmon_tximeta:
-    input:
-        files = expand(join(SALMON_INTERIM, '{sample}', 'quant.sf'), sample=SAMPLES),
-        sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
-        index = join(REF_DIR, 'index', '{prefix}', 'salmon', 'tximeta.json')
-    params:
-        script = src_gcf('scripts/tximeta.R'),
-        index_dir = join(REF_DIR, 'index', '{prefix}', 'salmon'),
-        cache = join(EXT_CACHE, 'tximeta')
-    threads:
-        48
-    container:
-        'docker://' + config['docker']['tximport']
-    output:
-        rds = join(QUANT_INTERIM, 'salmon', 'tximeta', '{prefix}_salmon.rds')
-    shell:
-        'Rscript {params.script} {input.files} '
-        '--sample-info {input.sample_info} '
-        '--txome {input.index} '
-        '--cachedir {params.cache} '
-        '-t salmon '
-        '--verbose '
-        '-o {output} '
-
-   
-rule salmon_gene_anndata:
-    input:
-        gene_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_counts.tsv'),
-        gene_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm.tsv'),
-        gene_abundance = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm_length_scaled.tsv'),
-        gene_vst = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_vst.tsv'),
-        gene_length = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_lengths.tsv')
-    output:
-        join(QUANT_INTERIM, 'salmon', 'gene_anndata.adh5')
-    params:
-        script = src_gcf('scripts/create_anndata.py')
-    threads:
-        48
-    container:
-        'docker://' + config['docker']['scanpy']
-    shell:
-        'python {params.script} '
-        '--gene-counts {input.gene_counts} '
-        '--tpm {input.gene_tpm} '
-        '--vst {input.gene_vst} '
-        '--abundance {input.gene_abundance} '
-        '--output {output} '
-
-        
-rule salmon_quant:
-    input:
-        gene_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_counts.tsv'),
-        gene_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm.tsv'),
-        gene_abundance = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_tpm_length_scaled.tsv'),
-        gene_vst = join(QUANT_INTERIM, 'salmon', 'tximport', 'gene_vst.tsv'),
-        tx_counts = join(QUANT_INTERIM, 'salmon', 'tximport', 'transcript_counts.tsv'),
-        tx_tpm = join(QUANT_INTERIM, 'salmon', 'tximport', 'transcript_tpm.tsv')
-
-
 rule terminus_group:
     input:
         join(SALMON_INTERIM, '{sample}', 'quant.sf')
@@ -297,7 +238,7 @@ rule terminus_info:
         'python {params.script} {input} {output}'
 
 
-# The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md), not requested by a default target yet
+# The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md) and its export, which level 2 delivers
 SALMON_OBJECT_INPUTS = join(SALMON_INTERIM, 'object')
 
 
