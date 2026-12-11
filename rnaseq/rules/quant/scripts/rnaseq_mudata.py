@@ -9,8 +9,10 @@ rnaseq_object_inputs.R with gcfdb's transcript and gene tables and the sample sh
         --sample-info sample_info.tsv --transcript-info transcripts.tsv --gene-info genes.tsv \\
         --organism homo_sapiens --genome-assembly GRCh38 --gene-annotation 'Ensembl 116' --output salmon.h5mu
     rnaseq_mudata.py validate salmon.h5mu
+    rnaseq_mudata.py export salmon.h5mu --outdir export
 
-`build` validates the object (check()) before it writes it; `validate` checks a written file.
+`build` validates the object (check()) before it writes it; `validate` checks a written file; `export` writes the
+delivered tables (EXPORTS and the two var tables).
 Needs anndata, mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
@@ -28,6 +30,10 @@ CONTRACT_VERSION = '0'  # 0: the draft (#605)
 CONTRACT = {'name': 'rnaseq MuData', 'version': CONTRACT_VERSION, 'document': 'rnaseq/docs/anndata-contract.md'}
 TABLES = ('tx_counts', 'tx_abundance', 'tx_length', 'gene_counts', 'gene_abundance', 'gene_length')
 REFERENCE_KEYS = ('organism', 'genome_assembly', 'gene_annotation')
+# export's value tables: file stem, modality, layer (None: X); features as rows, samples as columns, as tximport2csv.R wrote them
+EXPORTS = (('gene_counts', 'gene', None), ('gene_tpm', 'gene', 'abundance'), ('gene_lengths', 'gene', 'length'),
+           ('transcript_counts', 'transcript', None), ('transcript_tpm', 'transcript', 'abundance'))
+INFO = (('gene_info', 'gene', 'gene_id'), ('transcript_info', 'transcript', 'transcript_id'))
 # The gene modality agrees with the transcripts it sums to this relative tolerance (the sums' order differs from R's)
 RELATIVE = 1e-12
 
@@ -130,6 +136,18 @@ def validate(mdata):
         raise ContractError('; '.join(errors))
 
 
+def export(mdata, outdir):
+    """The delivered tables: EXPORTS at 15 significant digits (write.table's), and each modality's var as written, its ID
+    column first (INFO)."""
+    os.makedirs(outdir, exist_ok=True)
+    for stem, name, layer in EXPORTS:
+        mod = mdata.mod[name]
+        values = _dense(mod.X if layer is None else mod.layers[layer]).T
+        pd.DataFrame(values, index=mod.var_names, columns=mod.obs_names).to_csv(os.path.join(outdir, stem + '.tsv'), sep='\t', float_format='%.15g')
+    for stem, name, id_column in INFO:
+        mdata.mod[name].var.to_csv(os.path.join(outdir, stem + '.tsv'), sep='\t', index_label=id_column)
+
+
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
@@ -145,6 +163,9 @@ def main(argv=None):
     b.add_argument('--gene-annotation', required=True, help="e.g. 'Ensembl 116'; 'ref_dir' with a project ref_dir")
     b.add_argument('--output', required=True)
     sub.add_parser('validate').add_argument('h5mu')
+    e = sub.add_parser('export')
+    e.add_argument('h5mu')
+    e.add_argument('--outdir', required=True)
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
@@ -155,6 +176,8 @@ def main(argv=None):
         except ContractError as error:
             fail('the object breaks the contract: {}'.format(error))
         mdata.write(args.output)
+    elif args.command == 'export':
+        export(mudata.read_h5mu(args.h5mu), args.outdir)
     else:
         try:
             validate(mudata.read_h5mu(args.h5mu))

@@ -12,7 +12,8 @@ sample table, `uns['reference']`, build then validate), and it is specific to th
 repository-level contract exists (#548).
 
 **Status.** Rule `salmon_mudata` builds and validates the object, but no default target requests it yet: the delivered
-tables still come from the tximport rules. Exports from the object, an R reader and scaled counts come next.
+tables still come from the tximport rules; rule `salmon_export` writes them from the object (section 8). Scaled counts come
+next.
 
 The object holds counts, abundances and effective lengths, the sample design and the features' annotation. Provenance
 and QC are recorded outside it.
@@ -103,3 +104,12 @@ its gcfdb table.
 Rule `salmon_object_inputs` runs [rnaseq_object_inputs.R](../rules/quant/scripts/rnaseq_object_inputs.R) in the
 `tximport` image and writes six tables at 17 significant digits; rule `salmon_mudata` runs
 [rnaseq_mudata.py](../rules/quant/scripts/rnaseq_mudata.py) `build` on them in the `scanpy` image.
+
+## 8. Export and reading in R
+
+Rule `salmon_export` (`rnaseq_mudata.py export`) writes the delivered tables to `quant/salmon/export/`:
+`gene_counts`, `gene_tpm`, `gene_lengths`, `transcript_counts` and `transcript_tpm` (`X`, `abundance` and `length` of a
+modality) in the layout of today's tximport tables, features as rows and samples as columns, at 15 significant digits;
+`gene_info` and `transcript_info`, the modality's `var` as written with the ID column first. All are `.tsv`.
+In R, `read_h5mu_modality` and `read_h5mu_shared` of [read_h5mu.R](../../common/scripts/read_h5mu.R) read a modality and
+the shared `obs`, every sheet value as text.
