@@ -102,6 +102,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `ref_level` | the condition's reference level; required |
 | `contrasts` | expressions over the condition's levels, such as `treated - control` or `(low + high)/2 - control`; none: every level against `ref_level` |
 | `covariates` | sample-sheet columns added as fixed nuisance terms |
+| `continuous` | sample-sheet columns added as numeric slopes; a value that is not a number stops |
 | `batch` | sample-sheet columns of technical groupings (run, plate), added as fixed terms and recorded as batch |
 | `pairs` | the sample-sheet column of units sampled under several levels of the condition, added as a fixed term |
 | `block` | the sample-sheet column of units with repeated samples, whose correlation within units is estimated |

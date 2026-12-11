@@ -47,7 +47,7 @@ def write_object(path, scale_b_lengths=False):
     pd.DataFrame({'transcript_id': [g.replace('G', 'T') for g in genes], 'gene_id': genes}).to_csv(path.parent / 'transcripts.tsv', sep='\t', index=False)
     pd.DataFrame({'gene_id': genes}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
     pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 6 + ['24h'] * 6, 'Batch': ['1', '2'] * 6,
-                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
+                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
     rnaseq_mudata.build(tables, 'example/tximport:test', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
                         path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
     return path
@@ -102,6 +102,8 @@ def test_the_lengths_enter_each_fit(method, objects, tmp_path):
     (['--batch=Batch', '--covariates=Batch'], 'limma-voom', 'Batch is named twice'),
     (['--pairs=Unit', '--block=Unit'], 'limma-voom', '--pairs and --block in one model'),
     (['--normalization=TMM'], 'limma-voom', 'not one of'),
+    (['--continuous=Unit'], 'edger-qlf', '--continuous=Unit: not a number for S01 (u1)'),
+    (['--continuous=RIN', '--covariates=RIN'], 'limma-voom', 'RIN is named twice'),
 ])
 def test_a_design_that_is_not_valid_stops_naming_its_cause(model, method, message, objects, tmp_path):
     code, err, _ = engine(method, objects['object'], tmp_path, *model)
@@ -124,3 +126,11 @@ def test_the_default_contrasts_take_levels_that_are_not_r_names(objects, tmp_pat
     assert code == 0, err
     record = json.loads((out / 'record.json').read_text())
     assert record['contrasts'] == ['24h - 0h'] and set(record['versions']) == {'R', 'edgeR', 'limma'}
+
+
+@pytest.mark.parametrize('method', METHODS)
+def test_a_continuous_column_enters_each_fit_as_one_slope(method, objects, tmp_path):
+    code, err, out = engine(method, objects['object'], tmp_path, '--continuous=RIN')
+    assert code == 0, err
+    record = json.loads((out / 'record.json').read_text())
+    assert record['design']['columns'] == ['A', 'B', 'RIN'] and record['design']['continuous'] == ['RIN']

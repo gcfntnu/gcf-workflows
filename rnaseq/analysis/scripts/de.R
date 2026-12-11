@@ -8,7 +8,7 @@
 suppressPackageStartupMessages(library(jsonlite))
 
 IO <- c('name', 'object', 'results', 'volcano', 'record')
-MODEL <- c('method', 'condition', 'ref_level', 'contrasts', 'covariates', 'batch', 'pairs', 'block', 'subset', 'exclude', 'alpha', 'adjust', 'lfc')
+MODEL <- c('method', 'condition', 'ref_level', 'contrasts', 'covariates', 'continuous', 'batch', 'pairs', 'block', 'subset', 'exclude', 'alpha', 'adjust', 'lfc')
 REQUIRED <- c(IO, 'method', 'condition', 'ref_level', 'alpha', 'adjust', 'lfc')
 METHODS <- c('limma-voom' = 'de_limma_voom.R', 'edger-qlf' = 'de_edger.R', deseq2 = 'de_deseq2.R')
 ADJUST <- c('BH', 'BY', 'holm', 'hochberg', 'hommel', 'bonferroni', 'none')
@@ -52,7 +52,7 @@ names(sheet) <- gsub('%25', '%', gsub('%2F', '/', names(gene$obs), fixed = TRUE)
 sheet$Sample_ID <- ids
 
 # --- samples ------------------------------------------------------------------------------------------------------------
-roles <- list(condition = args$condition, covariates = as_list(args$covariates), batch = as_list(args$batch),
+roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
               pairs = args$pairs, block = args$block)
 columns <- unlist(roles)
 if (length(absent <- setdiff(columns, names(sheet)))) fail("not sample-sheet columns: ", paste(absent, collapse = ', '))
@@ -68,6 +68,8 @@ if (!is.null(args$subset)) {
 }
 data <- sheet[keep, , drop = FALSE]
 for (v in columns) if (any(data[[v]] %in% c('', 'NA'))) fail("'", v, "' has no value for ", paste(data$Sample_ID[data[[v]] %in% c('', 'NA')], collapse = ', '))
+for (v in roles$continuous) if (any(bad <- !is.finite(suppressWarnings(as.numeric(data[[v]])))))
+  fail("--continuous=", v, ': not a number for ', paste(sprintf('%s (%s)', data$Sample_ID[bad], data[[v]][bad]), collapse = ', '))
 used <- unique(data[[args$condition]])
 if (!args$ref_level %in% used) fail('--ref_level=', args$ref_level, " has no samples of '", args$condition, "' after --subset and --exclude")
 if (length(used) < 2) fail("'", args$condition, "' has fewer than two levels after --subset and --exclude")
@@ -77,10 +79,10 @@ if (!is.null(args$pairs)) {
   if (length(one)) fail("--pairs=", args$pairs, ': units with one level of the condition only (leave their samples out with --exclude): ', paste(one, collapse = ', '))
 }
 
-# --- design: ~ 0 + condition + covariates + batch + pairs, every term the sheet's text as a factor -----------------------
-terms <- c(roles$covariates, roles$batch, roles$pairs)
+# --- design: ~ 0 + condition + covariates + continuous + batch + pairs; factors of the sheet's text, continuous as numbers ---
+terms <- c(roles$covariates, roles$continuous, roles$batch, roles$pairs)
 frame <- data.frame(condition)
-frame[terms] <- lapply(data[terms], factor)
+frame[terms] <- lapply(terms, function(v) if (v %in% roles$continuous) as.numeric(data[[v]]) else factor(data[[v]]))
 design <- model.matrix(as.formula(paste(c('~ 0 + condition', sprintf('`%s`', terms)), collapse = ' + ')), frame)
 term_of <- c('condition', terms)[attr(design, 'assign')]
 colnames(design) <- c(levels(condition), colnames(design)[-seq_len(nlevels(condition))])
@@ -128,7 +130,7 @@ record <- list(model = args$name, arguments = args[setdiff(names(args), IO)],
                input = list(object = args$object, md5 = object_md5, modality = 'gene', lengths = "layers['length'], as stored"),
                samples = list(used = I(data$Sample_ID), excluded = I(excluded), removed_by_subset = I(setdiff(ids[!ids %in% excluded], data$Sample_ID)),
                               per_level = as.list(table(condition))),
-               design = list(columns = I(colnames(design)), terms = I(term_of), covariates = I(roles$covariates), batch = I(roles$batch),
+               design = list(columns = I(colnames(design)), terms = I(term_of), covariates = I(roles$covariates), continuous = I(roles$continuous), batch = I(roles$batch),
                              pairs = args$pairs, block = args$block),
                contrasts = I(contrast_names), genes = list(in_object = nrow(counts), tested = fit$tested,
                                                            significant = as.list(tapply(results$significant, factor(results$contrast, contrast_names), sum))),

@@ -33,11 +33,13 @@ treated_vs_control:          # in models.yaml (models_file:) or models: of the c
 
 ## Design keys
 
-The design is `~ 0 + condition + covariates + batch + pairs`. Every column enters as a factor of the sheet's text.
+The design is `~ 0 + condition + covariates + continuous + batch + pairs`. Every column enters as a factor of the sheet's
+text, except `continuous`, whose columns enter as numbers. Nothing is inferred from the values.
 
 | Key | Enters as | Stops when |
 | --- | --- | --- |
 | `covariates` | design terms (nuisance variables) | |
+| `continuous` | numeric slopes (RIN, age) | a used sample's value is not a number: the message names it |
 | `batch` | design terms, recorded as batch | |
 | `pairs` | a design term (a unit sampled under several levels of the condition) | a used unit holds one level only: the message names it |
 | `block` | the correlation within units, `voomLmFit(block=)` | the method is not `limma-voom`, or `pairs` is also given |
