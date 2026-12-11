@@ -76,22 +76,3 @@ rule tximport_transcript_rlog:
         #'--txinfo {input.txinfo} '
         '--output {output} '
         '{input.rds} '
-
-rule tximport_terminus_info:
-    input:
-        rds = join(QUANT_INTERIM, 'terminus', 'tximport', SALMON_INDEX_TYPE + '_terminus.rds'),
-        txinfo = join(QUANT_INTERIM, 'terminus', 'terminus_info.tsv')
-    params:
-        script = src_gcf('scripts/tximport2csv.R')
-    container:
-        'docker://' + config['docker']['tximport']
-    threads:
-        8
-    output:
-        join(QUANT_INTERIM, 'terminus', 'tximport', 'transcript_info.tsv')
-    shell:
-        'Rscript {params.script} '
-        '--type tx_info '
-        '--txinfo {input.txinfo} '
-        '--output {output} '
-        '{input.rds} '
