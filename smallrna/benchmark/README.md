@@ -1,5 +1,11 @@
 # Small-RNA quantification benchmark
 
+**Status: finished** ([#745](https://github.com/gcfntnu/gcf-workflows/issues/745)). The benchmark guided the choice of
+the default routes and is not kept in step with production. Its tests run only when its files change or on request,
+not on production changes. They last passed against production at
+[`09f387cd`](https://github.com/gcfntnu/gcf-workflows/commit/09f387cdc05e4f173134e11ba9a33079bad296e9): check out that
+commit to rerun it.
+
 Compares small-RNA quantification methods on datasets with a known truth, and makes adding a method or a dataset a
 small change ([#338](https://github.com/gcfntnu/gcf-workflows/issues/338)): the smallrna workflow's official routes,
 UNITAS and biocore 2.0, which a project's `quant_all` runs and which are evaluated from the tables their MuData objects
@@ -8,7 +14,7 @@ biocore_htseq, biocore_miraligner), which run in the benchmark's own workflow on
 ([routes.md](routes.md)). Both run as rules, never the
 tools directly, so the benchmark measures what a project would get.
 Its datasets are not run in CI; its code and workflow are tested in `smallrna/benchmark/.tests/`, by CI's
-`test-small-rna-benchmark.yml` when the benchmark changes and weekly.
+`test-small-rna-benchmark.yml` when the benchmark changes and on request.
 
 | Page | Contents |
 | --- | --- |

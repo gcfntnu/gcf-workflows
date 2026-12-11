@@ -347,7 +347,7 @@ def test_route_steps_write_the_benchmark_files_the_benchmark_reads(tmp_path):
     samples = {Path(p).stem for p in declared['tesmall_quant']}
     assert len(samples) == 4 and set(resources.STEPS) == {'unitas', 'biocore', *ROUTES}
     for method, steps in resources.STEPS.items():
-        if method in ('unitas', 'biocore'):  # the project's own (smallrna/.tests/test_quant_methods.py)
+        if method in ('unitas', 'biocore'):  # the project's own (test_production_agreement.py)
             continue
         for step, per_sample, kind in steps:
             if kind == 'classes':  # biocore_htseq's ncRNA tables (#503): human only, this fixture is mouse

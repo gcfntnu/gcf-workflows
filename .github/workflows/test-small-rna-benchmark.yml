@@ -1,7 +1,7 @@
-# The small-RNA benchmark's tests (#657): its routes, references and records, its evaluation, datasets and DE step, on
-# synthetic data, and the benchmark_all dry run. They run when the benchmark changes, weekly on the default branch, and on
-# request (Actions, Run workflow). Its contract tests with production and the benchmark_all dry run also run in
-# test-small-rna.yml on production changes. Its datasets are not run in CI.
+# The small-RNA benchmark's tests (#657): its routes, references and records, its contract with production, its
+# evaluation, datasets and DE step, on synthetic data, and the benchmark_all dry run. The benchmark is finished and not
+# kept in step with production (#745): they run only when the benchmark changes and on request (Actions, Run workflow),
+# not on production changes. Its datasets are not run in CI.
 
 name: Test small-rna benchmark
 
@@ -17,8 +17,6 @@ on:
       - 'smallrna/benchmark/**'
       - '.github/workflows/test-small-rna-benchmark.yml'
       - '!**/*.md'
-  schedule:
-    - cron: '17 3 * * 1'
   workflow_dispatch:
 
 jobs:
