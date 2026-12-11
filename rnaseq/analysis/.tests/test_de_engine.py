@@ -1,0 +1,126 @@
+"""rnaseq's differential expression engine (rnaseq/analysis/scripts/de.R and its method files) on small files built by the
+rnaseq writer (rnaseq_mudata.build), each method in its image. Needs mudata, and DE_RSCRIPT (an Rscript in the r-analysis
+image: limma-voom, edgeR) and DESEQ2_RSCRIPT (in the deseq2 image); CI: .github/scripts/Rscript-r-analysis and
+Rscript-deseq2, whose mounts need pytest's temporary directory under RUNNER_TEMP. A method without its Rscript is skipped."""
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+
+import pytest
+
+mudata = pytest.importorskip('mudata')
+import numpy as np  # noqa: E402
+import pandas as pd  # noqa: E402
+
+ROOT = Path(__file__).resolve().parents[3]
+ENGINE = ROOT / 'rnaseq/analysis/scripts/de.R'
+sys.path.insert(0, str(ROOT / 'rnaseq/rules/quant/scripts'))
+import rnaseq_mudata  # noqa: E402
+
+RSCRIPT = {'limma-voom': 'DE_RSCRIPT', 'edger-qlf': 'DE_RSCRIPT', 'deseq2': 'DESEQ2_RSCRIPT'}
+METHODS = [pytest.param(m, marks=pytest.mark.skipif(not os.environ.get(v), reason=v + ': an Rscript in its image')) for m, v in RSCRIPT.items()]
+GENES, DE = 200, 20  # the first DE genes are four-fold up in group B
+SAMPLES = ['S{:02d}'.format(i) for i in range(1, 13)]
+
+
+def write_object(path, scale_b_lengths=False):
+    """Twelve libraries, six per group, one transcript per gene. Group B's lengths change gene by gene with
+    scale_b_lengths (the counts stay)."""
+    rng = np.random.default_rng(1)
+    genes = ['G{:03d}'.format(i) for i in range(GENES)]
+    length = rng.uniform(500, 3000, (GENES, 1)) * rng.uniform(0.8, 1.25, (GENES, 12))
+    mu = rng.gamma(2, 150, (GENES, 1)) * length / 1500  # reads in proportion to the effective length
+    mu[:DE, 6:] *= 4
+    mu[-10:] = 0.05  # filtered out by filterByExpr
+    counts = rng.negative_binomial(10, 10 / (10 + mu)).astype(float)
+    if scale_b_lengths:
+        length[:, 6:] *= rng.uniform(0.3, 3, (GENES, 1))
+    tpm = counts / length
+    tpm = 1e6 * tpm / tpm.sum(axis=0)
+    tables = []
+    for level in ('tx', 'gene'):
+        for name, values in (('counts', counts), ('abundance', tpm), ('length', length)):
+            tables.append(path.parent / '{}_{}.tsv'.format(level, name))
+            pd.DataFrame(values, index=[g.replace('G', 'T') if level == 'tx' else g for g in genes], columns=SAMPLES).to_csv(tables[-1], sep='\t')
+    pd.DataFrame({'transcript_id': [g.replace('G', 'T') for g in genes], 'gene_id': genes}).to_csv(path.parent / 'transcripts.tsv', sep='\t', index=False)
+    pd.DataFrame({'gene_id': genes}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
+    pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 6 + ['24h'] * 6, 'Batch': ['1', '2'] * 6,
+                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
+    rnaseq_mudata.build(tables, 'example/tximport:test', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
+                        path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
+    return path
+
+
+@pytest.fixture(scope='module')
+def objects(tmp_path_factory):
+    return {key: write_object(tmp_path_factory.mktemp(key) / 'salmon.h5mu', key == 'lengths') for key in ('object', 'lengths')}
+
+
+def engine(method, object_path, out, *model):
+    out.mkdir(parents=True, exist_ok=True)
+    args = ['--name=m', '--object={}'.format(object_path), '--results={}'.format(out / 'results.tsv'), '--volcano={}'.format(out / 'volcano.pdf'),
+            '--record={}'.format(out / 'record.json'), '--method=' + method, '--alpha=0.05', '--adjust=BH', '--lfc=0'] + list(model)
+    args += [a for a in ('--condition=Sample_Group', '--ref_level=A') if a.split('=')[0] not in ' '.join(model)]
+    result = subprocess.run([os.environ[RSCRIPT[method]], str(ENGINE)] + args, capture_output=True, text=True, timeout=600)
+    return result.returncode, result.stderr, out
+
+
+@pytest.mark.parametrize('method', METHODS)
+def test_each_method_finds_the_changed_genes_and_writes_the_shared_columns(method, objects, tmp_path):
+    code, err, out = engine(method, objects['object'], tmp_path, '--batch=Batch')
+    assert code == 0, err
+    results = pd.read_csv(out / 'results.tsv', sep='\t', keep_default_na=False, na_values=[''])
+    assert list(results.columns[:8]) == ['contrast', 'gene_id', 'log2FC', 'mean', 'statistic', 'pvalue', 'padj', 'significant']
+    called = set(results.gene_id[results.significant])  # 200 genes: a loose bound (DESeq2 calls 5 of 25 false here)
+    truth = {'G{:03d}'.format(i) for i in range(DE)}
+    assert len(called & truth) >= DE - 2 and len(called - truth) <= len(called) // 4, (sorted(called - truth), sorted(truth - called))
+    assert (results.set_index('gene_id').loc[sorted(truth), 'log2FC'] > 1).all()
+    record = json.loads((out / 'record.json').read_text())
+    assert record['method']['name'] == method and record['design']['batch'] == ['Batch'] and record['contrasts'] == ['B - A']
+    assert (out / 'volcano.pdf').stat().st_size > 0
+
+
+@pytest.mark.parametrize('method', METHODS)
+def test_the_lengths_enter_each_fit(method, objects, tmp_path):
+    """The same counts with other lengths give other results: the offset (limma-voom, edgeR, kept through filterByExpr) and
+    DESeq2's normalization factors are the stored lengths."""
+    tables = [pd.read_csv(engine(method, objects[key], tmp_path / key)[2] / 'results.tsv', sep='\t').set_index('gene_id').sort_index()
+              for key in ('object', 'lengths')]
+    shared = tables[0].index.intersection(tables[1].index)
+    if method != 'deseq2':  # the offset is subset with the genes filterByExpr keeps
+        assert json.loads((tmp_path / 'object/record.json').read_text())['genes']['tested'] < GENES
+    assert (tables[0].loc[shared, 'log2FC'] - tables[1].loc[shared, 'log2FC']).abs().max() > 0.1
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+@pytest.mark.parametrize('model, method, message', [
+    (['--pairs=Run'], 'limma-voom', 'units with one level of the condition only (leave their samples out with --exclude): r1, r2'),
+    (['--block=Unit'], 'edger-qlf', 'fitted by limma-voom only'),
+    (['--batch=Run'], 'limma-voom', 'cannot be estimated: Run confounded'),
+    (['--batch=Batch', '--covariates=Batch'], 'limma-voom', 'Batch is named twice'),
+    (['--pairs=Unit', '--block=Unit'], 'limma-voom', '--pairs and --block in one model'),
+    (['--normalization=TMM'], 'limma-voom', 'not one of'),
+])
+def test_a_design_that_is_not_valid_stops_naming_its_cause(model, method, message, objects, tmp_path):
+    code, err, _ = engine(method, objects['object'], tmp_path, *model)
+    assert code == 1 and message in err, err
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+@pytest.mark.parametrize('key', ['pairs', 'block'])
+def test_pairs_enter_the_design_and_a_block_its_correlation(key, objects, tmp_path):
+    code, err, out = engine('limma-voom', objects['object'], tmp_path, '--{}=Unit'.format(key))
+    assert code == 0, err
+    record = json.loads((out / 'record.json').read_text())
+    assert any(c.startswith('Unit') for c in record['design']['columns']) == (key == 'pairs')
+    assert (record['method']['block_correlation'] is None) == (key == 'pairs')
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+def test_the_default_contrasts_take_levels_that_are_not_r_names(objects, tmp_path):
+    code, err, out = engine('limma-voom', objects['object'], tmp_path, '--condition=Time', '--ref_level=0h')
+    assert code == 0, err
+    record = json.loads((out / 'record.json').read_text())
+    assert record['contrasts'] == ['24h - 0h'] and set(record['versions']) == {'R', 'edgeR', 'limma'}

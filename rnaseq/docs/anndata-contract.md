@@ -56,7 +56,7 @@ computes every value; the writer packages them.
 - **`layers['length']`: effective length in bases**, per sample and feature, the input to an offset.
 - **Genes:** `X` and `abundance` are the sums of the gene's transcripts; `length` is tximport's abundance-weighted mean
   of their effective lengths. Where the gene's abundance is 0, it is tximport's imputation over the object's libraries,
-  not a measurement, so an analysis of a subset re-imputes over its own libraries (the scaled-count function will).
+  not a measurement; an analysis of a subset uses the lengths as stored ([differential expression](differential-expression.md)).
 
 ## 3. Features
 

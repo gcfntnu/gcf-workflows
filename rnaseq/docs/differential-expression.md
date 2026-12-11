@@ -1,0 +1,50 @@
+# Differential expression (bulk RNA-seq)
+
+Gene-level differential expression on the project's MuData file ([contract](anndata-contract.md)), one result per
+[model](../../docs/models.md). It runs on request after production, and production never includes it:
+
+```bash
+snakemake -s src/gcf-workflows/rnaseq/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
+```
+
+It reads `data/tmp/rnaseq/bfq/exprs/<quant.method>.h5mu`, or the file `de_object` names: the gene modality's estimated
+counts and effective lengths, as stored, and the sample sheet. Each model writes `<de_dir>/<model>/<method>/`
+(default `data/tmp/rnaseq/analysis/de`): `results.tsv` for every contrast, `volcano.pdf` with one page per contrast,
+`record.json` and `de.log`. Defaults are in [de.defaults.yaml](../analysis/de.defaults.yaml).
+
+```yaml
+treated_vs_control:          # in models.yaml (models_file:) or models: of the configuration
+  ref_level: control
+  batch: [Run]
+  pairs: Patient
+  method: deseq2             # the same model under another method is a second model
+```
+
+## Methods
+
+`method` chooses one rule, which runs in its own image. The filter and the normalization are fixed per method, so
+`normalization` and `filter` are not keys here. The lengths enter every fit, as stored, also for a subset of samples.
+
+| `method` | Steps | How lengths enter | Image |
+| --- | --- | --- | --- |
+| `limma-voom` (default) | `filterByExpr`, TMM, `voomLmFit`, `contrasts.fit`, `eBayes` (`treat` when `lfc` > 0) | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
+| `edger-qlf` | `filterByExpr`, TMM, `glmQLFit`, `glmQLFTest` (`glmTreat` when `lfc` > 0) | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
+| `deseq2` | `DESeq` (Wald, no shrinkage), `results` with independent filtering at `alpha` | normalization factors of `DESeqDataSetFromTximport` (rounded counts) | `deseq2` |
+
+## Design keys
+
+The design is `~ 0 + condition + covariates + batch + pairs`. Every column enters as a factor of the sheet's text.
+
+| Key | Enters as | Stops when |
+| --- | --- | --- |
+| `covariates` | design terms (nuisance variables) | |
+| `batch` | design terms, recorded as batch | |
+| `pairs` | a design term (a unit sampled under several levels of the condition) | a used unit holds one level only: the message names it |
+| `block` | the correlation within units, `voomLmFit(block=)` | the method is not `limma-voom`, or `pairs` is also given |
+
+A column has one role. A design that cannot be estimated stops, naming the confounded term.
+`subset`, `exclude`, `contrasts`, `alpha`, `adjust` and `lfc` are as in [models](../../docs/models.md).
+
+`results.tsv` starts with `contrast`, `gene_id`, `log2FC`, `mean`, `statistic`, `pvalue`, `padj` and `significant`
+(`padj` < `alpha`), followed by the method's own columns (`deseq2`: `lfcSE`). `mean` and `statistic` are the method's
+own, and the record names them.

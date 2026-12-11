@@ -1,0 +1,7 @@
+# Defaults of rnaseq's differential expression (de.smk, rnaseq/docs/differential-expression.md): the values a model leaves
+# out. The engine (scripts/de.R and the method files) has none of its own.
+method: limma-voom
+condition: Sample_Group
+alpha: 0.05
+adjust: BH
+lfc: 0
