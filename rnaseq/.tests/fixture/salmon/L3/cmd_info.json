@@ -1,0 +1,17 @@
+{
+    "salmon_version": "1.7.0",
+    "index": "index/salmon",
+    "libType": "SR",
+    "geneMap": "fixture/genes.gtf",
+    "threads": "4",
+    "numGibbsSamples": "100",
+    "dumpEqWeights": [],
+    "validateMappings": [],
+    "rangeFactorizationBins": "4",
+    "seqBias": [],
+    "output": "quant/salmon/L3",
+    "unmatedReads": "fixture/L3_R1.fastq.gz",
+    "fldMean": "200",
+    "fldSD": "20",
+    "auxDir": "aux_info"
+}

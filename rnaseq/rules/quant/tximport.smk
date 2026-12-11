@@ -167,7 +167,7 @@ rule tximport_transcript_tpm:
         join(QUANT_INTERIM, '{quant}', 'tximport', 'transcript_tpm.tsv')
     shell:
         'Rscript {params.script} '
-        '--type tx '
+        '--type tx_tpm '
         #'--txinfo {input.txinfo} '
         '--output {output} '
         '{input.rds} '      
