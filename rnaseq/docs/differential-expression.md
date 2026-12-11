@@ -45,7 +45,8 @@ text, except `continuous`, whose columns enter as numbers. Nothing is inferred f
 | `block` | the correlation within units, `voomLmFit(block=)` | the method is not `limma-voom`, or `pairs` is also given |
 
 A column has one role. A design that cannot be estimated stops, naming the confounded term.
-`subset`, `exclude`, `contrasts`, `alpha`, `adjust` and `lfc` are as in [models](../../docs/models.md).
+`subset`, `exclude`, `contrasts`, `alpha`, `adjust` and `lfc` are as in [models](../../docs/models.md); in `subset`,
+Sample_ID and the model's factor columns are the sheet's text (`timepoint != '00'`), other columns numbers where they read as such.
 
 `results.tsv` starts with `contrast`, `gene_id`, `log2FC`, `mean`, `statistic`, `pvalue`, `padj` and `significant`
 (`padj` < `alpha`), followed by the method's own columns (`deseq2`: `lfcSE`). `mean` and `statistic` are the method's

@@ -62,6 +62,7 @@ if (length(unknown <- setdiff(excluded, ids))) fail('--exclude: not samples of t
 keep <- !ids %in% excluded
 if (!is.null(args$subset)) {
   typed <- data.frame(lapply(sheet, type.convert, as.is = TRUE), check.names = FALSE)
+  for (v in c('Sample_ID', setdiff(columns, roles$continuous))) typed[[v]] <- sheet[[v]]  # factor columns compare as written ('00')
   chosen <- tryCatch(eval(parse(text = args$subset), typed, baseenv()), error = function(e) fail('--subset: ', conditionMessage(e)))
   if (!is.logical(chosen) || length(chosen) != length(ids) || anyNA(chosen)) fail('--subset=', args$subset, ': give TRUE or FALSE for every sample')
   keep <- keep & chosen
