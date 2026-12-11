@@ -43,9 +43,8 @@ checksums) and QC are recorded outside it.
   small-RNA object uses ([common/scripts/sample_sheet.py](../../common/scripts/sample_sheet.py)): every value is the
   text of `sample_info.tsv` (`010` stays `010`, `2.10` stays `2.10`, `NA` stays `NA`), a gap is an empty string, and no
   type is inferred; an analysis that needs a number converts the text. The file columns (`R1`, `R2`, `paired_end`) are
-  left out. A `/` in a column name is written as `%2F` (`%` as `%25`), and a column named `_index`, a name anndata
-  reserves, as `%5Findex` (small RNA's object does not escape it); `uns['obs_column_names']` maps the written names back:
-  a reader renames through it. Every quantified sample must have a row; rows of other samples are left out.
+  left out. A `/` in a column name is written as `%2F` (`%` as `%25`); `uns['obs_column_names']` maps the written names
+  back. Every quantified sample must have a row; rows of other samples are left out.
 - **Order: the order of the project configuration's `samples:`** (the workflow's `SAMPLES`). Rule
   `salmon_object_inputs` gives tximport the `quant.sf` files in that order, so the tables' columns follow it, and the
   writer stops unless they are exactly its `--samples`. It is also the column order of `salmon_tximport`'s RDS and of
@@ -102,7 +101,7 @@ modality's `uns`.
 | `counts_from_abundance` | `no`; also in each modality's `uns` |
 | `values` | what `X`, `abundance` and `length` hold, in words |
 | `reference` | `organism`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`), the small-RNA object's field names. With a project `ref_dir`, whose release the workflow does not know, `gene_annotation` is `ref_dir` and `genome_assembly` empty; no path is recorded (the small-RNA object writes the GTF's path there) |
-| `obs_column_names` | only when a sample sheet column name had a `/` or `%` or was `_index`: the written names mapped back |
+| `obs_column_names` | only when a sample sheet column name had a `/` or `%`: the written names mapped back |
 
 ## 5. Validation
 

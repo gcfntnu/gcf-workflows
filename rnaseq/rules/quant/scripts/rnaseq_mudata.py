@@ -130,7 +130,7 @@ def build(tables, importer, importer_image, samples, sample_info, transcript_inf
         obs = sample_sheet.read_sample_sheet(sample_info, samples)
     except sample_sheet.SampleSheetError as error:
         fail(str(error))
-    names = sample_sheet.encode_column_names(obs, escape_index=True)
+    names = sample_sheet.encode_column_names(obs)
     tx_layers = {'abundance': sp.csr_matrix(values['tx', 'abundance']), 'length': values['tx', 'length']}
     gene_layers = {'abundance': values['gene', 'abundance'], 'length': values['gene', 'length']}
     mods = {'gene': ad.AnnData(X=values['gene', 'counts'], obs=obs.copy(), var=gvar, layers=gene_layers),

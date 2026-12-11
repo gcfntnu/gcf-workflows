@@ -262,27 +262,21 @@ def test_the_supplier_stops_on_misaligned_libraries_and_unmapped_targets(tmp_pat
     assert result.returncode != 0 and "the quantification folders must be the workflow's samples in its order" in result.stderr
 
 
-def test_any_sample_name_and_sheet_column_name_is_carried(tmp_path):
-    """A library named like the tables' ID columns, and a sheet column named like anndata's reserved `_index`."""
+def test_a_library_named_like_an_id_column_is_carried(tmp_path):
+    """A library named like the tables' ID columns."""
     names = {'L1': 'gene_id', 'L2': 'transcript_id'}
     for lib, name in names.items():
         (tmp_path / 'q' / name).mkdir(parents=True)
         (tmp_path / 'q' / name / 'quant.sf').write_bytes((FIXTURE / 'salmon' / lib / 'quant.sf').read_bytes())
     samples = list(names.values())
     assert supply(tmp_path / 'inputs', samples, base=tmp_path / 'q').returncode == 0
-    sheet = 'Sample_ID\t_index\tSource\n' + ''.join('{}\tx{}\tSRC1\n'.format(s, i) for i, s in enumerate(samples))
+    sheet = 'Sample_ID\tSource\n' + ''.join('{}\tSRC1\n'.format(s) for s in samples)
     (tmp_path / 'sheet.tsv').write_text(sheet)
     result = write(tmp_path / 'inputs', tmp_path / 'x.h5mu', samples=samples, sheet=tmp_path / 'sheet.tsv')
     assert result.returncode == 0, result.stderr
     mdata = mudata.read_h5mu(tmp_path / 'x.h5mu')
-    assert list(mdata.obs_names) == samples and list(mdata.obs.columns) == ['%5Findex', 'Source']
-    assert dict(mdata.uns['obs_column_names']) == {'%5Findex': '_index'} and mdata.obs['%5Findex'].astype(str).tolist() == ['x0', 'x1']
+    assert list(mdata.obs_names) == samples and list(mdata.obs.columns) == ['Source']
     assert frame(mdata.mod['gene']).columns.tolist() == samples
-    # small RNA's writer, whose DE reader undoes only %2F and %25, leaves `_index` to anndata (it stops the write)
-    import sample_sheet
-    names = pd.DataFrame(columns=['Ratio 260/280', '50%', '_index', 'index'])
-    assert sample_sheet.encode_column_names(names.copy()) == {'Ratio 260%2F280': 'Ratio 260/280', '50%25': '50%'}
-    assert sample_sheet.encode_column_names(names, escape_index=True) == {'Ratio 260%2F280': 'Ratio 260/280', '50%25': '50%', '%5Findex': '_index'}
 
 
 def test_the_writer_stops_on_inputs_that_disagree(supplied, tmp_path):

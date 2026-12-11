@@ -30,13 +30,10 @@ def read_sample_sheet(path, samples):
     return sheet.loc[list(samples)].drop(columns=[c for c in FILE_COLUMNS if c in sheet.columns])
 
 
-def encode_column_names(frame, escape_index=False):
+def encode_column_names(frame):
     """Escape HDF5 path separators in column names, in place: {safe name: original} of the changed ones, which a writer
-    records as uns['obs_column_names']. With `escape_index` (the bulk writer), also anndata's reserved column name
-    `_index`, as `%5Findex`; small RNA's DE reader undoes only `%2F` and `%25`, so its writer does not escape it."""
+    records as uns['obs_column_names']."""
     changed = {name: name.replace('%', '%25').replace('/', '%2F') for name in frame.columns}
-    if escape_index:
-        changed = {name: '%5Findex' if safe == '_index' else safe for name, safe in changed.items()}
     changed = {safe: name for name, safe in changed.items() if safe != name}
     frame.rename(columns={name: safe for safe, name in changed.items()}, inplace=True)
     return changed
