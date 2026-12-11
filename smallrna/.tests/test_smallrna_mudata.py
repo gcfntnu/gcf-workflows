@@ -230,13 +230,6 @@ def test_counted_in_marks_where_a_feature_can_have_counts(built):
         assert np.asarray(mirna[:, name].layers['templated_tails']).sum() == 0, name
 
 
-def test_column_names_hdf5_or_anndata_cannot_hold_are_escaped_and_mapped_back():
-    """common/scripts/sample_sheet.py, shared with the bulk writer: `/` and `%`, and anndata's reserved `_index`."""
-    frame = pd.DataFrame(columns=['Ratio 260/280', '50%', '_index', 'index', 'Source'])
-    assert smallrna_mudata.encode_column_names(frame) == {'Ratio 260%2F280': 'Ratio 260/280', '50%25': '50%', '%5Findex': '_index'}
-    assert list(frame.columns) == ['Ratio 260%2F280', '50%25', '%5Findex', 'index', 'Source']
-
-
 def test_samples_carry_the_sheet_and_library_sizes_come_from_the_classes(built):
     """#549: the sample sheet's design columns, not its file columns. No library sizes in obs (#555): they are sums of
     the classes at analysis time, as the contract's recipe takes them."""

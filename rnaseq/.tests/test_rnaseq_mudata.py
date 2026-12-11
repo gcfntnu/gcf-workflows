@@ -278,6 +278,11 @@ def test_any_sample_name_and_sheet_column_name_is_carried(tmp_path):
     assert list(mdata.obs_names) == samples and list(mdata.obs.columns) == ['%5Findex', 'Source']
     assert dict(mdata.uns['obs_column_names']) == {'%5Findex': '_index'} and mdata.obs['%5Findex'].astype(str).tolist() == ['x0', 'x1']
     assert frame(mdata.mod['gene']).columns.tolist() == samples
+    # small RNA's writer, whose DE reader undoes only %2F and %25, leaves `_index` to anndata (it stops the write)
+    import sample_sheet
+    names = pd.DataFrame(columns=['Ratio 260/280', '50%', '_index', 'index'])
+    assert sample_sheet.encode_column_names(names.copy()) == {'Ratio 260%2F280': 'Ratio 260/280', '50%25': '50%'}
+    assert sample_sheet.encode_column_names(names, escape_index=True) == {'Ratio 260%2F280': 'Ratio 260/280', '50%25': '50%', '%5Findex': '_index'}
 
 
 def test_the_writer_stops_on_inputs_that_disagree(supplied, tmp_path):
