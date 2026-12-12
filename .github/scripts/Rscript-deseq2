@@ -1,0 +1,9 @@
+#!/bin/sh
+# Rscript in the deseq2 image of docker.config, as the calling user on a read-only root filesystem (as Apptainer
+# runs images), with the checkout (read-only) and RUNNER_TEMP mounted: DESEQ2_RSCRIPT for the DESeq2 tests of rnaseq's differential expression in CI
+# (rnaseq/analysis/.tests/test_de_engine.py). Pytest's temporary directory must be under RUNNER_TEMP.
+set -eu
+image=$(sed -n 's/^  deseq2: *//p' "$GITHUB_WORKSPACE/docker.config")
+test -n "$image"
+exec docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/tmp --read-only --tmpfs /tmp \
+  -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" "$image" Rscript "$@"

@@ -4,7 +4,7 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 This is a convenience for recurring analyses, not a framework for research code. It describes the current
-implementation, small-RNA differential expression (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
+implementation: small-RNA differential expression and rnaseq's gene-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
 Models drive independent analyses: work on the delivered data, run on request after production
@@ -89,7 +89,7 @@ paired:
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
 - **rnaseq**'s SARTools rules, a hand-edited include with a `load_model('models.yaml')` call, use SARTools' own keys
-  and are not covered here; moving them to an entry file and these keys is tracked in #548.
+  and are not covered here; rnaseq's entry file `rnaseq/analysis/de.smk` uses these keys.
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -102,14 +102,17 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `ref_level` | the condition's reference level; required |
 | `contrasts` | expressions over the condition's levels, such as `treated - control` or `(low + high)/2 - control`; none: every level against `ref_level` |
 | `covariates` | sample-sheet columns added as fixed nuisance terms |
-| `block` | the sample-sheet column of correlated units: pairs, repeated measures |
+| `continuous` | sample-sheet columns added as numeric slopes; a value that is not a number stops |
+| `batch` | sample-sheet columns of technical groupings (run, plate), added as fixed terms and recorded as batch |
+| `pairs` | the sample-sheet column of units sampled under several levels of the condition, added as a fixed term |
+| `block` | the sample-sheet column of units with repeated samples, whose correlation within units is estimated |
 | `formula` | a design formula such as `~ batch + treatment`, in place of `covariates` |
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
-| `method` | `limma-voom`, the only value an engine accepts: smallrna's `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. `edger-qlf`, `edger-exact` and `deseq2` are names no engine implements |
+| `method` | `limma-voom`, `edger-qlf` or `deseq2`. smallrna accepts `limma-voom` only: its `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. rnaseq fits all three, one rule each |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |
@@ -118,12 +121,11 @@ A workflow's engine documents which keys it supports, and stops on any other.
 
 - **Role words, not tool words.**
   A key says what a variable is for, and the method decides how to use it.
-- **`block`** covers pairs and repeated measures; there is no separate `pairing` key.
-  - edgeR and DESeq2 add it as a fixed term.
-  - limma adds it as a fixed term when the condition varies within the blocks (pairs), and estimates the correlation
-    within blocks (`duplicateCorrelation`, `voomLmFit(block=)`) when it varies between them (repeated samples of a
-    subject).
-    A design that mixes the two is not decided yet; until it is, the engine stops with a message.
+- **`pairs` and `block`** are two keys, and nothing is detected from the data.
+  `pairs` is a fixed term in every method, and stops when a used unit holds one level of the condition only.
+  `block` is the correlation within units (`voomLmFit(block=)`), so limma-voom only; the other methods stop.
+  The two in one model stop, and a column has one role.
+  Small RNA's engine still reads `block` the earlier way, as a fixed term or a correlation by the design; it moves to these keys later.
 - **Formulas** use the part of R's formula syntax that other formula parsers read the same way: terms, `+`, `:`, `*`,
   and `0 +` or `- 1`.
   There is no random-effect syntax such as `(1 | subject)`: that is what `block` is for.

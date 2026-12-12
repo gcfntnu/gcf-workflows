@@ -42,6 +42,8 @@ jobs:
       run: |
         snakemake -n -p --cores 1 multiqc_report --config quant='{method: salmon}' > salmon.dry.txt
         grep -q '^rule salmon_map:' salmon.dry.txt && ! grep -qE '^rule salmon2_(map|index):' salmon.dry.txt
+    - name: Dry runs of the differential expression entry (rnaseq/analysis/de.smk)
+      run: python -m pytest -q rnaseq/analysis/.tests/test_de.py
 
   object:
     runs-on: ubuntu-latest
@@ -54,3 +56,5 @@ jobs:
       run: python -m pip install pytest anndata==0.13.3.post0 numpy==2.5.2 pandas==3.0.5 mudata==0.4.1
     - name: Build the bulk object from the Salmon fixture (supplier in the tximport image of docker.config), compare it and its export with R tximport by ID, and read it with read_h5mu.R in the r-analysis image (#605)
       run: TXIMPORT_RSCRIPT="$PWD/.github/scripts/Rscript-tximport" ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_rnaseq_mudata.py
+    - name: Differential expression on files built by the writer, limma-voom and edgeR in the r-analysis image, DESeq2 in the deseq2 image
+      run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" DESEQ2_RSCRIPT="$PWD/.github/scripts/Rscript-deseq2" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/de" rnaseq/analysis/.tests/test_de_engine.py
