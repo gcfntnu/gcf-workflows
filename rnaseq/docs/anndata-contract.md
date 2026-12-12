@@ -6,13 +6,13 @@ Version 0 is a draft, before the contract's first release: fields can still chan
 object written under an earlier draft is rebuilt from the retained inputs, not migrated (#605).
 
 This contract defines the canonical object of a bulk RNA-seq quantification in `gcf-workflows`: a MuData file (`.h5mu`)
-with a gene and a transcript modality over one sample table. It covers Salmon (`quant.method: salmon`, the default) and Salmon 2 (`salmon2`).
+with a gene and a transcript modality over one sample table. It covers Salmon 2 (`quant.method: salmon2`, the default) and Salmon 1.x (`salmon`).
 It follows the [small-RNA contract](../../smallrna/docs/anndata-contract.md) where the two kinds of object meet (the
 sample table, `uns['reference']`, build then validate), and it is specific to the rnaseq workflow until a
 repository-level contract exists (#548).
 
 **Status.** The object is delivered: rule `salmon_mudata` builds and validates it, rule `salmon_export` writes the
-delivered tables from it (section 8), and level 2 places both in `bfq/exprs/` (`salmon.h5mu`). The VST tables still come
+delivered tables from it (section 8), and level 2 places both in `bfq/exprs/` (`<method>.h5mu`). The VST tables still come
 from the tximport RDS. Scaled counts come next.
 
 The object holds counts, abundances and effective lengths, the sample design and the features' annotation. Provenance
@@ -20,7 +20,7 @@ and QC are recorded outside it.
 
 ## The object
 
-`quant/<method>/<method>.h5mu` (`quant/salmon/salmon.h5mu`), with the modalities `gene` and `transcript`.
+`quant/<method>/<method>.h5mu` (`quant/salmon2/salmon2.h5mu`), with the modalities `gene` and `transcript`.
 
 | Part | Content |
 | --- | --- |

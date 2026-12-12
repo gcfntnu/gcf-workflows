@@ -121,6 +121,10 @@ rule bfq_level2_exprs:
     run:
         for fn in input:
             shell('ln -srfv -t {params.outdir} {fn}')
+        # after a switch between Salmon and Salmon 2, the other method's object must not stay beside these tables
+        other = {'salmon': 'salmon2', 'salmon2': 'salmon'}.get(config['quant']['method'])
+        if other and os.path.lexists(join(params.outdir, other + '.h5mu')):
+            shell('rm -v {params.outdir}/{other}.h5mu')
 
 rule bfq_level2_aligned:
     input:

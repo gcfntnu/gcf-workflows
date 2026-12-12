@@ -37,11 +37,11 @@ jobs:
       working-directory: ./rnaseq/.tests
       run: |
         snakemake -n -p --cores 1 multiqc_report
-    - name: Dry run multiqc_report with Salmon 2 (quant.method salmon2), without Salmon 1.x jobs
+    - name: Dry run multiqc_report with Salmon 1.x (quant.method salmon), without Salmon 2 jobs
       working-directory: ./rnaseq/.tests
       run: |
-        snakemake -n -p --cores 1 multiqc_report --config quant='{method: salmon2}' > salmon2.dry.txt
-        grep -q '^rule salmon2_map:' salmon2.dry.txt && ! grep -qE '^rule salmon_(map|index):' salmon2.dry.txt
+        snakemake -n -p --cores 1 multiqc_report --config quant='{method: salmon}' > salmon.dry.txt
+        grep -q '^rule salmon_map:' salmon.dry.txt && ! grep -qE '^rule salmon2_(map|index):' salmon.dry.txt
     - name: Dry runs of the differential expression entry (rnaseq/analysis/de.smk)
       run: python -m pytest -q rnaseq/analysis/.tests/test_de.py
 

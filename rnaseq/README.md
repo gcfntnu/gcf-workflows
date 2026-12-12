@@ -29,7 +29,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 | filter | `rules/filter.smk`, shared `common/` rules | FASTQ merging and fastp trimming |
 | assembly | `rules/assembly.smk` | Transcript and genome assembly rules, loaded only when an assembler is not `skip` (the default) |
 | align | `rules/align/star.smk`, `hisat2.smk` | STAR by default (`align.genome.aligner`); HISAT2 available |
-| quant | `rules/quant/salmon.smk`, `featurecounts.smk`, `tximport.smk` | Salmon by default (`quant.method`), featureCounts, tximport |
+| quant | `rules/quant/salmon.smk`, `featurecounts.smk`, `tximport.smk` | Salmon 2 by default (`quant.method`), Salmon 1.x, featureCounts, tximport |
 | qc | `rules/qc/fastq.smk`, `bam.smk`, `quant.smk`; shared `common/` rules | FastQC and Kraken2 screening (shared); BAM (Picard RNA metrics, RSeQC TIN) and quantification QC |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
 
@@ -46,7 +46,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 ```text
 multiqc_<project>.html, .multiqc_config.yaml
 align/<sample>.sorted.bam, .sorted.bai, .sorted.bam.md5
-exprs/salmon.h5mu
+exprs/salmon2.h5mu
 exprs/gene_counts.tsv, gene_tpm.tsv, gene_lengths.tsv, gene_vst.tsv, gene_info.tsv
 exprs/transcript_counts.tsv, transcript_tpm.tsv, transcript_vst.tsv, transcript_info.tsv
 figs/gene_biotypes_mqc.yaml, gene_high_mqc.yaml, pca_mqc.yaml
@@ -57,19 +57,22 @@ logs/<sample>/<sample>.Log.final.out, .rnaseq.metrics, .tin.summary.txt
 logs/<sample>/aux_info/meta_info.json
 ```
 
-`exprs/salmon.h5mu` (`salmon2.h5mu` with `quant.method: salmon2`) is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
+`exprs/salmon2.h5mu` (`salmon.h5mu` with `quant.method: salmon`) is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
 
 ## Key configuration
 
 | Key | Default | Set in |
 | --- | --- | --- |
-| `quant.method` | `salmon`; `salmon2` runs Salmon 2 with its own index | [rnaseq.config](rnaseq.config) |
+| `quant.method` | `salmon2` (Salmon 2, its own index); `salmon` runs Salmon 1.x | [rnaseq.config](rnaseq.config) |
 | `align.genome.aligner` | `star` | [rnaseq.config](rnaseq.config) |
 | `align.star.args`, `align.star.guided_index` | STAR options | `rnaseq.config` |
 | `db.reference_db`, `db.ensembl.release` | `ensembl`, release in `main.config` | Kit entry, `main.config` |
 | `read_orientation`, `adapter`, `filter.trim` | Per kit | Kit entry |
 | `assembly.*` | `skip`; `merge.type: fastq` | `rnaseq.config` |
 | `qc.bam_subset` | `housekeeping_genes` | `rnaseq.config` |
+
+**Quantifier.** A project whose `config.yaml` does not set `quant.method` follows the default, so a finished project rerun under current code is quantified again with Salmon 2, and level 2 replaces `exprs/salmon.h5mu` with `exprs/salmon2.h5mu`.
+To stay on Salmon 1.x, set `quant: {method: salmon}`. Salmon 2 has no decoy-aware (`quant.salmon.index: gentrome`) index: such projects stop when the object is built, and need `quant.method: salmon`.
 
 Precedence between these sources is described in [docs/configuration.md](../docs/configuration.md#effective-precedence).
 
