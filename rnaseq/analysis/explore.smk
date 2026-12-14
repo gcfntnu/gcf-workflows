@@ -1,9 +1,7 @@
 #-*- mode: snakemake -*-
-"""Exploratory analysis of a bulk RNA-seq project (rnaseq/docs/exploratory-analysis.md): one exploration per model of
-`models:` and one named `all`, every sample. An analysis entry file, as de.smk: production never includes it, and it
-includes nothing of production. A transform reads the MuData file (exprs/<quant.method>.h5mu, or --config
-explore_object=...) and writes <explore_dir>/<name>/<transform>/: one rule per transform, each in its image. The figures
-are common (common/scripts/explore_figures.R) and read the transform's two tables only.
+"""Exploratory analysis of a bulk RNA-seq project (rnaseq/docs/exploratory-analysis.md), an analysis entry file as de.smk:
+one exploration per model of `models:` and `all`, every sample, in <explore_dir>/<name>/<transform>/. One transform rule
+per method, each in its image, reads the MuData file; the common figures step reads the transform's two tables.
 """
 import hashlib
 import os
@@ -53,29 +51,24 @@ EX_DIR = ex_setting('explore_dir', join(EX_INTERIM, 'rnaseq', 'analysis', 'explo
 
 
 def ex_models():
-    models = get_models()
-    if 'all' in models:
+    if 'all' in (models := get_models()):
         raise ValueError('a model is named all, the exploration of every sample: rename the model')
     return models
 
 
 def ex_args(name, step):
-    """The exploration `name` over the defaults as arguments for one step; the other step's and DE's keys are left out,
-    and any other key reaches the engine, which stops on it. `all` is the defaults alone."""
-    ex_models()
-    if name == 'all':
-        args = ['--{}={}'.format(k, model_text(name, k, v)) for k, v in sorted(read_mapping(EX_DEFAULTS, 'the exploration defaults').items())]
-    else:
-        args = model_args(name, EX_DEFAULTS, reserved=EX_IO)
+    """The exploration `name` over the defaults as arguments for one step, without the other step's and DE's keys; any
+    other key reaches the engine, which stops on it. `all` is the defaults alone."""
+    defaults = read_mapping(EX_DEFAULTS, 'the exploration defaults')
+    args = model_args(name, EX_DEFAULTS, reserved=EX_IO) if name in ex_models() else ['--{}={}'.format(k, v) for k, v in sorted(defaults.items())]
     return [a for a in args if a[2:].split('=', 1)[0] not in EX_SKIP[step]]
 
 
 def ex_transform(name):
     """The transform of the exploration `name`, checked when a call plans it."""
-    models = ex_models()
-    if name != 'all' and name not in models:
+    if name != 'all' and name not in (models := ex_models()):
         raise ValueError('no model {} (models: {}; and all)'.format(name, ', '.join(map(str, models)) or 'none'))
-    transform = {**read_mapping(EX_DEFAULTS, 'the exploration defaults'), **models.get(name, {})}.get('transform')
+    transform = {**read_mapping(EX_DEFAULTS, 'the exploration defaults'), **ex_models().get(name, {})}.get('transform')
     if transform not in EX_METHODS:
         raise ValueError('model {}: transform: {!r}: give one of {}'.format(name, transform, ', '.join(EX_METHODS)))
     return transform

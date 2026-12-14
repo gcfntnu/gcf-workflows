@@ -29,7 +29,6 @@ columns <- unlist(roles, use.names = FALSE)
 if (length(absent <- setdiff(columns, names(samples)))) fail(args$samples, ': no columns ', paste(absent, collapse = ', '))
 if (length(absent <- setdiff(samples$Sample_ID, names(tab)))) fail(args$transformed, ': no columns for the samples ', paste(absent, collapse = ', '))
 x <- as.matrix(tab[samples$Sample_ID])
-rownames(x) <- tab$gene_id
 value <- function(v) if (v %in% roles$continuous) as.numeric(samples[[v]]) else factor(samples[[v]])
 condition <- factor(samples[[roles$condition]])
 marker <- c(roles$batch, roles$pairs)[1]  # the symbol: the first batch column, else pairs
@@ -45,6 +44,7 @@ if (length(roles$batch)) {
   views$batch_removed <- limma::removeBatchEffect(x, covariates = do.call(cbind, lapply(roles$batch, sum_coded)),
                                                   design = stats::model.matrix(as.formula(paste(c('~ 1', sprintf('`%s`', protect)), collapse = ' + ')), frame))
 }
+features <- lapply(views, function(v) order(matrixStats::rowVars(v), decreasing = TRUE)[seq_len(min(top, nrow(v)))])  # chosen per view
 title <- c(measured = 'as measured', batch_removed = paste('batch removed:', paste(roles$batch, collapse = ', ')))
 legend_right <- function(...) legend('topleft', inset = c(1.02, 0), xpd = TRUE, bty = 'n', cex = 0.75, ...)
 key <- function(symbols = TRUE) {
@@ -56,28 +56,24 @@ key <- function(symbols = TRUE) {
 scores <- loadings <- associations <- list()
 pdf(args$pca, width = 8, height = 6)
 for (view in names(views)) {
-  v <- views[[view]]
-  features <- order(matrixStats::rowVars(v), decreasing = TRUE)[seq_len(min(top, nrow(v)))]
-  pc <- prcomp(t(v[features, ]), center = TRUE)
+  pc <- prcomp(t(views[[view]][features[[view]], ]), center = TRUE)
   share <- pc$sdev^2 / sum(pc$sdev^2)
   k <- min(10, nrow(samples) - 1, ncol(pc$x))
   axis_label <- function(i) sprintf('PC%d (%.1f%%)', i, 100 * share[i])
   par(mar = c(5, 4, 4, 9))
   for (pair in list(1:2, 3:4)) if (max(pair) <= k) {
     plot(pc$x[, pair], col = colour, pch = symbol, xlab = axis_label(pair[1]), ylab = axis_label(pair[2]),
-         main = sprintf('PCA, %s (%d genes)', title[[view]], length(features)))
+         main = sprintf('PCA, %s (%d genes)', title[[view]], length(features[[view]])))
     key()
   }
   barplot(100 * share[seq_len(k)], names.arg = paste0('PC', seq_len(k)), ylab = 'variance explained (%)', main = paste('Scree,', title[[view]]))
   scores[[view]] <- data.frame(view = view, Sample_ID = samples$Sample_ID, pc$x[, seq_len(k), drop = FALSE], check.names = FALSE)
-  loadings[[view]] <- data.frame(view = view, gene_id = tab$gene_id[features], gene_name = tab$gene_name[features], pc$rotation[, seq_len(k), drop = FALSE], check.names = FALSE)
+  loadings[[view]] <- data.frame(view = view, tab[features[[view]], c('gene_id', 'gene_name')], pc$rotation[, seq_len(k), drop = FALSE], check.names = FALSE)
   associations[[view]] <- do.call(rbind, lapply(seq_len(k), function(i) do.call(rbind, lapply(columns, function(column) {
-    y <- value(column)
-    fit <- if (length(unique(y)) > 1) summary(lm(pc$x[, i] ~ y))
-    data.frame(view = view, component = paste0('PC', i), component_variance = share[i], column = column,
-               role = rep(names(roles), lengths(roles))[match(column, columns)],
-               variance_explained = if (is.null(fit)) NA else fit$r.squared,
-               p_value = if (is.null(fit)) NA else pf(fit$fstatistic[1], fit$fstatistic[2], fit$fstatistic[3], lower.tail = FALSE))
+    fit <- if (length(unique(value(column))) > 1) summary(lm(pc$x[, i] ~ value(column)))$fstatistic  # R² = F df1 / (F df1 + df2)
+    data.frame(view = view, component = paste0('PC', i), component_variance = share[i], column = column, role = rep(names(roles), lengths(roles))[match(column, columns)],
+               variance_explained = if (is.null(fit)) NA else fit[1] * fit[2] / (fit[1] * fit[2] + fit[3]),
+               p_value = if (is.null(fit)) NA else pf(fit[1], fit[2], fit[3], lower.tail = FALSE))
   }))))
 }
 invisible(dev.off())
@@ -101,10 +97,8 @@ bar_colours <- function(column) {
 n <- nrow(samples)
 pdf(args$distances, width = 8, height = 8)
 for (view in names(views)) {
-  v <- views[[view]]
-  d <- as.matrix(dist(t(v[order(matrixStats::rowVars(v), decreasing = TRUE)[seq_len(min(top, nrow(v)))], ])))
-  tree <- hclust(as.dist(d))
-  o <- tree$order
+  d <- as.matrix(dist(t(views[[view]][features[[view]], ])))
+  o <- (tree <- hclust(as.dist(d)))$order
   layout(matrix(1:3), heights = c(1.2, 0.12 * length(columns) + 0.1, 4))
   par(mar = c(0, 8, 3, 9))
   plot(as.dendrogram(tree), leaflab = 'none', xlim = c(0.5, n + 0.5), xaxs = 'i', yaxt = 'n', main = paste('Sample distances,', title[[view]]))
@@ -126,6 +120,4 @@ for (view in names(views)) {
 }
 invisible(dev.off())
 
-write.table(do.call(rbind, scores), args$scores, sep = '\t', quote = FALSE, row.names = FALSE)
-write.table(do.call(rbind, loadings), args$loadings, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
-write.table(do.call(rbind, associations), args$associations, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
+for (f in c('scores', 'loadings', 'associations')) write.table(do.call(rbind, get(f)), args[[f]], sep = '\t', quote = FALSE, row.names = FALSE, na = '')

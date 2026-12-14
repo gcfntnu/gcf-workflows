@@ -1,7 +1,6 @@
-"""rnaseq's exploratory transforms (rnaseq/analysis/scripts/explore.R and its method files) and the common figures step
-(common/scripts/explore_figures.R) on a small file built by the rnaseq writer with a planted condition and a planted batch.
-Needs mudata, DE_RSCRIPT (an Rscript in the r-analysis image: logcpm, the figures) and DESEQ2_RSCRIPT (the deseq2 image: vst),
-as test_de_engine.py; a transform without its Rscript is skipped."""
+"""rnaseq's exploratory transforms (scripts/explore.R and its method files) and the common figures step on a file built by
+the rnaseq writer with a planted condition and batch. Needs mudata and the Rscripts of test_de_engine.py: DE_RSCRIPT
+(r-analysis: logcpm, the figures) and DESEQ2_RSCRIPT (deseq2: vst); a transform without its Rscript is skipped."""
 import json
 import os
 from pathlib import Path
@@ -34,15 +33,14 @@ def write_object(path, scale_b_lengths=False):
     genes = ['G{:04d}'.format(i) for i in range(GENES)]
     length = rng.uniform(500, 3000, (GENES, 1)) * rng.uniform(0.8, 1.25, (GENES, 12))
     mu = rng.gamma(2, 150, (GENES, 1)) * length / 1500
-    batch2, group_b = np.array(SHEET['Batch']) == '2', np.array(SHEET['Sample_Group']) == 'B'
-    mu[:500, batch2] *= 8
+    group_b = np.array(SHEET['Sample_Group']) == 'B'
+    mu[:500, np.array(SHEET['Batch']) == '2'] *= 8
     mu[500:650, group_b] *= 4
     mu[-20:] = 0.05  # filtered out by filterByExpr
     counts = rng.negative_binomial(20, 20 / (20 + mu)).astype(float)
     if scale_b_lengths:
         length[:, group_b] *= rng.uniform(0.3, 3, (GENES, 1))
-    tpm = counts / length
-    tpm = 1e6 * tpm / tpm.sum(axis=0)
+    tpm = 1e6 * (counts / length) / (counts / length).sum(axis=0)
     tables = []
     for level in ('tx', 'gene'):
         for name, values in (('counts', counts), ('abundance', tpm), ('length', length)):
