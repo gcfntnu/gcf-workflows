@@ -5,10 +5,7 @@ MuData file (exprs/<quant.method>.h5mu, or --config de_object=...); a missing on
 <de_dir>/<model>/<method>/: one rule per method, each in its image, so the method in the path picks the rule.
 """
 import hashlib
-import os
 from os.path import join
-
-import yaml
 
 include: '../../common/models.smk'
 
@@ -20,34 +17,14 @@ DE_IO = ['name', 'object', 'results', 'volcano', 'record']
 DE_METHODS = {'limma-voom': ('de_limma_voom.R', 'r-analysis'), 'edger-qlf': ('de_edger.R', 'r-analysis'), 'deseq2': ('de_deseq2.R', 'deseq2')}
 
 
-def de_first(last, section, key):
-    """config[section][key] in production's order (docs/configuration.md): the configuration, the GCF_SECRET file,
-    main.config and `last`."""
-    paths = ([os.environ['GCF_SECRET']] if os.environ.get('GCF_SECRET') else []) + [join(DE_HERE, '..', '..', 'main.config'), last]
-    layers = [config] + [yaml.safe_load(open(path)) or {} for path in paths]
-    return next(layer[section][key] for layer in layers if key in (layer.get(section) or {}))
-
-
-def de_setting(key, default):
-    value = config.get(key, default)
-    if not isinstance(value, str) or not value or '{' in value or '}' in value:
-        raise ValueError('{}: give a literal file or folder name, not {!r}'.format(key, value))
-    return value
-
-
 def de_digest(method):
-    """The method's code, as params: a changed frame, method file or reader reruns that method's models only."""
-    paths = [DE_SCRIPT, join(DE_HERE, 'scripts', DE_METHODS[method][0]), join(DE_HERE, '..', '..', 'common', 'scripts', 'read_h5mu.R')]
+    """The method's code, as params: a changed frame, method file or shared file reruns that method's models only."""
+    paths = [DE_SCRIPT, join(DE_HERE, 'scripts', DE_METHODS[method][0]), join(DE_HERE, 'scripts', 'model_samples.R')] + [
+        join(DE_HERE, '..', '..', 'common', 'scripts', f) for f in ('read_h5mu.R', 'engine_args.R')]
     return hashlib.md5(b''.join(open(path, 'rb').read() for path in paths)).hexdigest()
 
 
-DE_INTERIM = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
-if 'de_object' not in config:
-    route = str(de_first(join(DE_HERE, '..', 'rnaseq.config'), 'quant', 'method')).strip()
-    if not route or ',' in route:
-        raise ValueError('quant.method is {!r}: the analysis reads the file of one quantification; name it with de_object'.format(route))
-DE_OBJECT = de_setting('de_object', None if 'de_object' in config else join(DE_INTERIM, 'rnaseq', 'bfq', 'exprs', route + '.h5mu'))
-DE_DIR = de_setting('de_dir', join(DE_INTERIM, 'rnaseq', 'analysis', 'de'))
+DE_OBJECT, DE_DIR = analysis_io(DE_HERE, 'rnaseq', 'de')
 
 
 def de_method(name):
@@ -81,7 +58,7 @@ for de_name, (de_file, de_key) in DE_METHODS.items():
         params:
             script = DE_SCRIPT,
             code = de_digest(de_name),
-            args = lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=DE_IO)
+            args = lambda wildcards: model_args(wildcards.model, DE_DEFAULTS, reserved=DE_IO, skip=('transform', 'top'))  # explore.smk's keys
         threads: 1
         resources:
             mem_mb = 4000
@@ -90,7 +67,7 @@ for de_name, (de_file, de_key) in DE_METHODS.items():
         wildcard_constraints:
             model = r'[A-Za-z0-9][A-Za-z0-9_.-]*'
         container:
-            'docker://' + de_first(join(DE_HERE, '..', '..', 'docker.config'), 'docker', de_key)
+            'docker://' + analysis_first(DE_HERE, join(DE_HERE, '..', '..', 'docker.config'), 'docker', de_key)
         shell:
             'Rscript {params.script:q} --name={wildcards.model:q} --object={input.object:q} '
             '--results={output.results:q} --volcano={output.volcano:q} --record={output.record:q} '

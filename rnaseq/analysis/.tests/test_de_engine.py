@@ -25,18 +25,21 @@ GENES, DE = 200, 20  # the first DE genes are four-fold up in group B
 SAMPLES = ['S{:02d}'.format(i) for i in range(1, 13)]
 
 
-def write_object(path, scale_b_lengths=False):
-    """Twelve libraries, six per group, one transcript per gene. Group B's lengths change gene by gene with
-    scale_b_lengths (the counts stay)."""
+def write_object(path, scale_b_lengths=False, n_genes=GENES, plant=None):
+    """Twelve libraries, six per group, one transcript per gene. plant(mu) changes the expected counts (by default the
+    first DE genes four-fold up in group B). Group B's lengths change gene by gene with scale_b_lengths (the counts stay)."""
     rng = np.random.default_rng(1)
-    genes = ['G{:03d}'.format(i) for i in range(GENES)]
-    length = rng.uniform(500, 3000, (GENES, 1)) * rng.uniform(0.8, 1.25, (GENES, 12))
-    mu = rng.gamma(2, 150, (GENES, 1)) * length / 1500  # reads in proportion to the effective length
-    mu[:DE, 6:] *= 4
+    genes = ['G{:03d}'.format(i) for i in range(n_genes)]
+    length = rng.uniform(500, 3000, (n_genes, 1)) * rng.uniform(0.8, 1.25, (n_genes, 12))
+    mu = rng.gamma(2, 150, (n_genes, 1)) * length / 1500  # reads in proportion to the effective length
+    if plant:
+        plant(mu)
+    else:
+        mu[:DE, 6:] *= 4
     mu[-10:] = 0.05  # filtered out by filterByExpr
     counts = rng.negative_binomial(10, 10 / (10 + mu)).astype(float)
     if scale_b_lengths:
-        length[:, 6:] *= rng.uniform(0.3, 3, (GENES, 1))
+        length[:, 6:] *= rng.uniform(0.3, 3, (n_genes, 1))
     tpm = counts / length
     tpm = 1e6 * tpm / tpm.sum(axis=0)
     tables = []
@@ -45,9 +48,9 @@ def write_object(path, scale_b_lengths=False):
             tables.append(path.parent / '{}_{}.tsv'.format(level, name))
             pd.DataFrame(values, index=[g.replace('G', 'T') if level == 'tx' else g for g in genes], columns=SAMPLES).to_csv(tables[-1], sep='\t')
     pd.DataFrame({'transcript_id': [g.replace('G', 'T') for g in genes], 'gene_id': genes}).to_csv(path.parent / 'transcripts.tsv', sep='\t', index=False)
-    pd.DataFrame({'gene_id': genes}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
+    pd.DataFrame({'gene_id': genes, 'gene_name': ['name' + g for g in genes]}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
     pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 4 + ['24h'] * 4 + ['48h'] * 4, 'Batch': ['1', '2'] * 6,
-                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2, 'Dose': ['lo'] * 4 + ['mid'] * 4 + ['hi'] * 4}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
+                  'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'Plate': ['1', '1', '1', '2', '2', '2'] * 2, 'Label': ['x{:02d}'.format(i) for i in range(11)] + [''], 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2, 'Dose': ['lo'] * 4 + ['mid'] * 4 + ['hi'] * 4}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
     rnaseq_mudata.build(tables, 'example/tximport:test', 'salmon', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
                         path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
     return path

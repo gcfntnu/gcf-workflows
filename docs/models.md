@@ -118,6 +118,10 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `alpha` | the significance level for adjusted p-values |
 | `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
 | `lfc` | the smallest log2 fold change tested for (TREAT) |
+| `transform` | exploratory analysis: the transform the figures are drawn on; rnaseq: `logcpm` (default) or `vst` |
+| `top` | exploratory analysis: how many of the most variable features the figures use (default 500) |
+
+rnaseq's exploratory analysis also explores one set named `all`, every sample by `Sample_Group`, so no model may be named `all`.
 
 - **Role words, not tool words.**
   A key says what a variable is for, and the method decides how to use it.
@@ -144,7 +148,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 [common/models.smk](../common/models.smk) holds the helpers, functions only:
 
 - **`get_models()`** returns the models of `models:` and of the models file.
-- **`model_args(name, defaults, reserved)`** merges the model over the analysis's defaults file and returns its
+- **`model_args(name, defaults, reserved, skip)`** merges the model over the analysis's defaults file and returns its
   arguments, for `{params.args:q}`.
   - Each key becomes `--<key>=<value>`, in key order.
   - A list becomes one comma-separated value, and a comma inside an item is an error.
@@ -153,6 +157,8 @@ A workflow's engine documents which keys it supports, and stops on any other.
   - A nested mapping, a line break or another control character in a value is an error.
   - `reserved` lists the rule's own flags, such as `object` and `results`. A model that sets one is an error, so it
     cannot replace a rule's input or output.
+  - `skip` lists keys of another analysis sharing `models:`, left out; any other key reaches the engine, which stops on it.
+- **`analysis_first()` and `analysis_io()`** give rnaseq's entry files a setting in production's order and their `<name>_object` and `<name>_dir`.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**
   A changed model or a changed default reruns that model's job; reordering a file does not.
