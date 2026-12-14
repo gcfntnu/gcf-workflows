@@ -7,7 +7,8 @@ This is a convenience for recurring analyses, not a framework for research code.
 implementation: small-RNA differential expression and rnaseq's gene-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
-Models drive independent analyses: work on rule outputs in the project folder, run on request after production
+Models drive independent analyses: work on the files the workflow's rules write in the project folder (the route's object
+under `quant/`), not on the delivery, run on request after production
 ([terms](analysis-architecture.md#service-levels-and-terms)).
 Production (`multiqc_report`) and analyses carry different maintenance and test obligations: see the three tiers in the
 [requirements](analysis-architecture.md#requirements) of the analysis architecture.
@@ -34,7 +35,7 @@ snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml
 include: '../../common/models.smk'                 # nothing of production
 
 DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
-DE_OBJECT = de_setting('de_object', <the object a production rule writes>)   # each input a key
+DE_OBJECT = de_setting('de_object', <the route's object under quant/>)   # each input a key
 
 rule smallrna_de:
     input:
