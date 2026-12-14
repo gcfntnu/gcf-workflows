@@ -52,8 +52,8 @@ certain than a gene's. The methods take this into account differently:
 
 | `method` | The quantification uncertainty |
 | --- | --- |
-| `limma-voom`, `edger-qlf` | Each transcript's counts are divided by its overdispersion, estimated by `edgeR::catchSalmon` from Salmon's Gibbs draws of the model's own samples (a subset of samples gives another overdispersion), as edgeR's User's Guide writes differential transcript expression (sections 2.19 and 4.6). The divided counts enter a `DGEList` without a length offset; the rest is as for genes |
-| `deseq2` | Not used: `DESeqDataSetFromTximport` on the transcripts' counts and effective lengths, as for genes. Reads that Salmon cannot place with confidence move between a gene's transcripts from sample to sample, and `deseq2` reads that as a change: on simulated reads it called many more unchanged transcripts (unexpressed ones and siblings of changed ones among them) than the two methods above, also between replicates of one condition |
+| `limma-voom`, `edger-qlf` | Each transcript's counts are divided by its overdispersion, estimated by `edgeR::catchSalmon` from Salmon's Gibbs draws of the model's own samples (a subset of samples gives another overdispersion), as edgeR's User's Guide writes differential transcript expression (sections 2.19 and 4.6). The divided counts enter a `DGEList` without a length offset; the rest is as for genes. `glmQLFit` runs without `robust`, as at gene level, though the guide's case study (4.6.8) uses `robust = TRUE`: `feature` changes what is tested, not the method's options |
+| `deseq2` | Not used: `DESeqDataSetFromTximport` on the transcripts' counts and effective lengths, as for genes. On simulated reads it called many more unchanged transcripts than the two methods above, also between replicates of one condition, most of them transcripts with counts too low to pass those methods' `filterByExpr` |
 
 The draws are read from `<de_quant>/<Sample_ID>/aux_info/bootstrap/bootstraps.gz`, beside `quant.sf` and
 `aux_info/meta_info.json`; `de_quant` defaults to the object's folder, `data/tmp/rnaseq/quant/<quant.method>`, where the

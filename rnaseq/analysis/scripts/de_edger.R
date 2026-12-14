@@ -14,7 +14,8 @@ de_fit <- function(txi, coldata, design, contrasts, adjust, alpha, lfc, block = 
                pvalue = t$PValue, padj = p.adjust(t$PValue, adjust))
   }, simplify = FALSE)
   list(tables = tables, tested = nrow(y), packages = 'edgeR',
-       record = list(name = 'edger-qlf', steps = paste(if (is.null(txi$overdispersion)) 'DGEListFromTximport (lengths as offset),' else 'DGEList of the counts divided by the overdispersion,', 'filterByExpr, TMM, glmQLFit,',
+       record = c(list(name = 'edger-qlf', steps = paste(if (is.null(txi$overdispersion)) 'DGEListFromTximport (lengths as offset),' else 'DGEList of the counts divided by the overdispersion,', 'filterByExpr, TMM, glmQLFit,',
                                                        if (lfc > 0) 'glmTreat' else 'glmQLFTest'),
-                     mean = 'logCPM: average log2 CPM', statistic = 'quasi-likelihood F'))
+                     mean = 'logCPM: average log2 CPM', statistic = 'quasi-likelihood F'),
+                  if (!is.null(txi$overdispersion)) list(fit = "glmQLFit without robust, as for genes (edgeR's DTE case study, User's Guide 4.6.8, uses robust = TRUE)")))
 }
