@@ -1,15 +1,16 @@
 #-*- mode: snakemake -*-
 """Differential expression of a project's miRNAs, isomiRs or isomiR usage, one result per statistical model (#564, #566,
 smallrna/docs/differential-expression.md). An analysis entry file (docs/models.md): production never includes it, and it
-includes nothing of production (#656). It reads an existing file, the delivered route's MuData object (#564); a missing
-one stops it, and it never plans the job that would make it. The isomir and usage models also read a representation of
-the object (smallrna/docs/analytical-representations.md), which this file writes into a folder of its own.
+includes nothing of production (#656). It reads an existing file, the MuData object its route's rule writes,
+<interim>/smallrna/quant/<route>/<route>.h5mu (#564), not the delivery's link to it; a missing one stops it, and it never
+plans the job that would make it. The isomir and usage models also read a representation of the object
+(smallrna/docs/analytical-representations.md), which this file writes into a folder of its own.
 
 In the project directory, after production:
 
     snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 
-Elsewhere, such as a workspace reading a delivery, name the object and the output folders:
+To read another object or write elsewhere, name the object and the output folders:
 --config de_object=... de_dir=... usage_dir=... representation_dir=...
 """
 import hashlib
@@ -64,13 +65,13 @@ def de_image(key):
 
 
 def de_route():
-    """The delivered route, quant.method, which names its object (exprs/<route>.h5mu). Read as production reads it (names
-    separated by commas, each trimmed); delivery takes one route, so the analysis does too."""
+    """The route, quant.method, which names its object (quant/<route>/<route>.h5mu). Read as production reads it (names
+    separated by commas, each trimmed); the default object is one route's, so with several the object must be named."""
     value = next(layer['quant']['method'] for layer in de_layers(join(DE_HERE, '..', 'smallrna.config'))
                  if 'method' in (layer.get('quant') or {}))
     routes = [m.strip() for m in str(value).split(',')]
     if len(routes) != 1 or not routes[0]:
-        raise ValueError('quant.method is {!r}: the analysis reads the object of the one delivered route; name it with '
+        raise ValueError('quant.method is {!r}: the analysis reads the object of one route; name it with '
                          'de_object'.format(value))
     return routes[0]
 
@@ -89,13 +90,13 @@ def de_setting(key, default):
 
 
 # The input and the output folders are keys. The defaults are a project's, in its interim folder as production resolves
-# it (interim_dir, then GCF_INTERIM): the delivered route's object, and folders of the analysis's own.
+# it (interim_dir, then GCF_INTERIM): the object the route's rule writes, and folders of the analysis's own.
 for retired in ('de_counts', 'de_features', 'de_samples'):
     if retired in config:  # an ignored key would analyse another input than the one named
-        raise ValueError('{}: the analysis reads the delivered object since #564; name it with de_object '
-                         '(exprs/<route>.h5mu), or leave it out for the project\'s'.format(retired))
+        raise ValueError("{}: the analysis reads the route's object since #564; name it with de_object "
+                         '(quant/<route>/<route>.h5mu), or leave it out for the project\'s'.format(retired))
 DE_INTERIM = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
-DE_OBJECT = de_setting('de_object', None if 'de_object' in config else join(DE_INTERIM, 'smallrna', 'bfq', 'exprs', '{}.h5mu'.format(de_route())))
+DE_OBJECT = de_setting('de_object', None if 'de_object' in config else join(DE_INTERIM, 'smallrna', 'quant', de_route(), '{}.h5mu'.format(de_route())))
 DE_DIR = de_setting('de_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'de'))
 USAGE_DIR = de_setting('usage_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'usage'))
 REPR_DIR = de_setting('representation_dir', join(DE_INTERIM, 'smallrna', 'analysis', 'representations'))
