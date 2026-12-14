@@ -25,7 +25,7 @@ DE_MEM = {'gene': 4000, 'transcript': 8000}  # mem_mb
 
 def de_digest(method):
     """The method's code, as params: a changed frame, method file or shared file reruns that method's models only."""
-    paths = [DE_SCRIPT, join(DE_HERE, 'scripts', DE_METHODS[method][0]), join(DE_HERE, 'scripts', 'model_samples.R')] + [
+    paths = [DE_SCRIPT, join(DE_HERE, 'scripts', DE_METHODS[method][0]), join(DE_HERE, 'scripts', 'model_samples.R'), join(DE_HERE, 'scripts', 'model_frame.R')] + [
         join(DE_HERE, '..', '..', 'common', 'scripts', f) for f in ('read_h5mu.R', 'engine_args.R')]
     return hashlib.md5(b''.join(open(path, 'rb').read() for path in paths)).hexdigest()
 
