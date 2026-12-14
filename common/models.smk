@@ -148,3 +148,19 @@ def analysis_io(here, workflow_name, name):
         if not isinstance(value, str) or not value or '{' in value or '}' in value:
             raise ValueError('{}{}: give a literal file or folder name, not {!r}'.format(name, key, value))
     return paths
+
+
+def analysis_quant(here, workflow_name, name):
+    """`<name>_quant`, a literal folder holding one quantification folder per sample (<folder>/<Sample_ID>), for analyses
+    that read the quantifier's own files beside the object; by default <interim>/<workflow>/quant/<quant.method>."""
+    key = name + '_quant'
+    if key in config:
+        path = config[key]
+    else:
+        route = str(analysis_first(here, join(here, '..', workflow_name + '.config'), 'quant', 'method')).strip()
+        if not route or ',' in route:
+            raise ValueError('quant.method is {!r}: the analysis reads the folders of one quantification; name them with {}'.format(route, key))
+        path = join(config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp'), workflow_name, 'quant', route)
+    if not isinstance(path, str) or not path or '{' in path or '}' in path:
+        raise ValueError('{}: give a literal folder name, not {!r}'.format(key, path))
+    return path

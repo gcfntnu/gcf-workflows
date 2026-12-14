@@ -109,7 +109,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `formula` | a design formula such as `~ batch + treatment`, in place of `covariates`, `continuous`, `batch` and `pairs` |
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
-| `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
+| `feature` | what is counted, in the workflow's own words, when it counts more than one thing; rnaseq: `gene` (default) or `transcript` |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
 | `method` | `limma-voom`, `edger-qlf` or `deseq2`. smallrna accepts `limma-voom` only: its `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. rnaseq fits all three, one rule each |
@@ -139,8 +139,9 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
 - **Library size** belongs to what a workflow counts, not to a key.
   In smallrna it is a sample's total in the counted miRNA matrix, before filtering
   ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)), for every `type`.
-- **`type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is planned, as
-  `feature` would be (below); in smallrna a `usage` model's results go to a folder of their own
+- **`feature`, `type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is
+  planned (below); in rnaseq a `transcript` model of `limma-voom` or `edger-qlf` also reads Salmon's folders
+  ([transcript level](../rnaseq/docs/differential-expression.md#transcript-level)); in smallrna a `usage` model's results go to a folder of their own
   ([isomir and usage models](../smallrna/docs/differential-expression.md#isomir-and-usage-models)).
 
 ## From a model to its engine
@@ -158,7 +159,7 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
   - `reserved` lists the rule's own flags, such as `object` and `results`. A model that sets one is an error, so it
     cannot replace a rule's input or output.
   - `skip` lists keys of another analysis sharing `models:`, left out; any other key reaches the engine, which stops on it.
-- **`analysis_first()` and `analysis_io()`** give rnaseq's entry files a setting in production's order and their `<name>_object` and `<name>_dir`.
+- **`analysis_first()`, `analysis_io()` and `analysis_quant()`** give rnaseq's entry files a setting in production's order, their `<name>_object` and `<name>_dir`, and `<name>_quant`, the folder of the per-sample quantification folders.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**
   A changed model or a changed default reruns that model's job; reordering a file does not.

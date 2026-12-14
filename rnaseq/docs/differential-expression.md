@@ -1,14 +1,15 @@
 # Differential expression (bulk RNA-seq)
 
-Gene-level differential expression on the project's MuData file ([contract](anndata-contract.md)), one result per
-[model](../../docs/models.md). It runs on request after production, and production never includes it:
+Differential expression of genes or transcripts on the project's MuData file ([contract](anndata-contract.md)), one
+result per [model](../../docs/models.md). It runs on request after production, and production never includes it:
 
 ```bash
 snakemake -s src/gcf-workflows/rnaseq/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 ```
 
-It reads `data/tmp/rnaseq/bfq/exprs/<quant.method>.h5mu`, or the file `de_object` names: the gene modality's estimated
-counts and effective lengths, as stored, and the sample sheet. Each model writes `<de_dir>/<model>/<method>/`
+It reads `data/tmp/rnaseq/bfq/exprs/<quant.method>.h5mu`, or the file `de_object` names: the model's modality's
+estimated counts and effective lengths, as stored, and the sample sheet. A [transcript model](#transcript-level) of
+`limma-voom` or `edger-qlf` also reads Salmon's folders. Each model writes `<de_dir>/<model>/<method>/`
 (default `data/tmp/rnaseq/analysis/de`): `results.tsv` for every contrast, `volcano.pdf` with one page per contrast,
 `record.json` and `de.log`. Defaults are in [de.defaults.yaml](../analysis/de.defaults.yaml).
 
@@ -23,13 +24,45 @@ treated_vs_control:          # in models.yaml (models_file:) or models: of the c
 ## Methods
 
 `method` chooses one rule, which runs in its own image. The filter and the normalization are fixed per method, so
-`normalization` and `filter` are not keys here. The lengths enter every fit, as stored, also for a subset of samples.
+`normalization` and `filter` are not keys here. At gene level the lengths enter every fit, as stored, also for a subset
+of samples; at [transcript level](#transcript-level), `deseq2` only.
 
 | `method` | Steps | How lengths enter | Image |
 | --- | --- | --- | --- |
 | `limma-voom` (default) | `filterByExpr`, TMM, `voomLmFit`, `contrasts.fit`, `eBayes` (`treat` when `lfc` > 0) | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
 | `edger-qlf` | `filterByExpr`, TMM, `glmQLFit`, `glmQLFTest` (`glmTreat` when `lfc` > 0) | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
 | `deseq2` | `DESeq` (Wald, no shrinkage), `results` with independent filtering at `alpha` | normalization factors of `DESeqDataSetFromTximport` (rounded counts) | `deseq2` |
+
+## Transcript level
+
+`feature: transcript` tests each transcript instead of each gene (`feature: gene` is the default). A comparison wanted at
+both levels is two models. The design keys, contrasts and methods are the same; `results.tsv` has `transcript_id` and
+the transcript's `gene_id` in place of `gene_id`.
+
+```yaml
+tx_treated_vs_control:
+  ref_level: control
+  feature: transcript
+  method: edger-qlf
+```
+
+Salmon divides a read that fits several transcripts of a gene between them, so a transcript's estimated count is less
+certain than a gene's. The methods take this into account differently:
+
+| `method` | The quantification uncertainty |
+| --- | --- |
+| `limma-voom`, `edger-qlf` | Each transcript's counts are divided by its overdispersion, estimated by `edgeR::catchSalmon` from Salmon's Gibbs draws of the model's own samples (a subset of samples gives another overdispersion), as edgeR's User's Guide writes differential transcript expression (sections 2.19 and 4.6). The divided counts enter a `DGEList` without a length offset; the rest is as for genes |
+| `deseq2` | Not used: `DESeqDataSetFromTximport` on the transcripts' counts and effective lengths, as for genes |
+
+The draws are read from `<de_quant>/<Sample_ID>/aux_info/bootstrap/bootstraps.gz`, beside `quant.sf` and
+`aux_info/meta_info.json`; `de_quant` defaults to `data/tmp/rnaseq/quant/<quant.method>`, the folders of the map rule
+(`salmon2_map` or `salmon_map`, 100 draws per sample). The job stops when a used sample's folder has no draws, and when
+the folders' counts differ from the object's transcript counts by name (another quantification than the object's).
+The record names the folders and summarises the overdispersion (minimum, median, 90th percentile, maximum).
+
+Transcript level is not valid for 3' tag libraries (such as Lexogen QuantSeq FWD), whose reads cover a transcript's 3'
+end only and cannot tell most of a gene's transcripts apart. The object does not record the kit, so the job does not
+check it.
 
 ## Design keys
 

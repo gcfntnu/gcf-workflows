@@ -16,7 +16,7 @@ EX_FIGURES = os.path.normpath(join(EX_HERE, '..', '..', 'common', 'scripts', 'ex
 EX_IO = ['name', 'object', 'transformed', 'samples', 'record', 'blind', 'pca', 'scores', 'loadings', 'mds', 'distances', 'associations']
 # transform: (its file, its image key in docker.config)
 EX_METHODS = {'logcpm': ('explore_logcpm.R', 'r-analysis'), 'vst': ('explore_vst.R', 'deseq2')}
-EX_DE_KEYS = ('method', 'ref_level', 'contrasts', 'block', 'formula', 'alpha', 'adjust', 'lfc')  # models: is shared with DE (de.smk)
+EX_DE_KEYS = ('method', 'feature', 'ref_level', 'contrasts', 'block', 'formula', 'alpha', 'adjust', 'lfc')  # models: is shared with DE (de.smk)
 EX_SKIP = {'transform': EX_DE_KEYS + ('top',), 'figures': EX_DE_KEYS + ('transform', 'subset', 'exclude')}
 
 

@@ -1,14 +1,14 @@
-# The gene modality and a model's samples, for rnaseq's analysis engines (de.R, explore.R): source it after fail() and
+# A modality and a model's samples, for rnaseq's analysis engines (de.R, explore.R): source it after fail() and
 # common/scripts/read_h5mu.R and engine_args.R.
 
-# mod['gene'] of the MuData file (rnaseq/docs/anndata-contract.md): tximport's counts and effective lengths, as stored,
-# features × samples; the sample sheet as text, with the names as written; the gene table.
-read_gene <- function(path) {
+# mod['gene'] or mod['transcript'] of the MuData file (rnaseq/docs/anndata-contract.md): estimated counts and effective
+# lengths, as stored, features × samples; the sample sheet as text, with the names as written; the feature table.
+read_modality <- function(path, modality) {
   if (!file.exists(path)) fail(path, ': no such file')
-  gene <- tryCatch(read_h5mu_modality(path, 'gene'), error = function(e) fail(path, ': ', conditionMessage(e)))
+  gene <- tryCatch(read_h5mu_modality(path, modality), error = function(e) fail(path, ': ', conditionMessage(e)))
   ids <- as.character(gene$obs_names)
   counts <- t(as.matrix(gene$X))
-  if (is.null(gene$layers[['length']])) fail(path, ": mod['gene'] has no layers['length']")
+  if (is.null(gene$layers[['length']])) fail(path, ": mod['", modality, "'] has no layers['length']")
   len <- t(as.matrix(gene$layers[['length']]))
   dimnames(counts) <- dimnames(len) <- list(as.character(gene$var_names), ids)
   sheet <- data.frame(lapply(gene$obs, as.character), check.names = FALSE)
