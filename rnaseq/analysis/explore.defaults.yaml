@@ -1,5 +1,5 @@
 # Defaults of rnaseq's exploratory analysis (explore.smk, rnaseq/docs/exploratory-analysis.md): the values a model leaves
 # out, and the whole of the exploration `all`. The engines (scripts/explore.R, common/scripts/explore_figures.R) have none.
-transform: logcpm
+transform: logcpm  # or vst, or rlog (slow with many samples: vst above about 30)
 condition: Sample_Group
 top: 500

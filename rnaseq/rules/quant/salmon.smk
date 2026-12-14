@@ -12,9 +12,6 @@ SALMON_INTERIM = join(QUANT_INTERIM, 'salmon')
 if not 'SALMON_INDEX_TYPE' in locals():
    SALMON_INDEX_TYPE = config.get('quant', {}).get('salmon', {}).get('index', 'transcriptome')
    
-include:
-    'tximport.smk'
-    
 if not 'REF_DIR' in locals():
    raise ValueError
 
@@ -134,7 +131,7 @@ rule salmon2_map:
 
 # The map rule of the configured quantifier, whose logs QC and level 2 read
 SALMON_MAP = rules.salmon2_map if config['quant']['method'] == 'salmon2' else rules.salmon_map
-# The rules from tximport on serve both, by the method name ({quant}): quant/<method>/...
+# The object rules below serve both, by the method name ({quant}): quant/<method>/...
 SALMON_METHODS = 'salmon|salmon2'
 
 
@@ -168,27 +165,6 @@ rule salmon_unmapped_fastq:
         'salmontools extract-unmapped '
         '{params.args} '
         '-o {params.prefix} '
-
-
-rule salmon_tximport:
-    input:
-        files = expand(join(QUANT_INTERIM, '{{quant}}', '{sample}', 'quant.sf'), sample=SAMPLES),
-        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
-    params:
-        script = src_gcf('scripts/tximport.R')
-    container:
-        'docker://' + config['docker']['tximport']
-    threads:
-        48
-    output:
-        rds = join(QUANT_INTERIM, '{quant}', 'tximport', SALMON_INDEX_TYPE + '_{quant}.rds')
-    wildcard_constraints:
-        quant = SALMON_METHODS
-    shell:
-        'Rscript {params.script} {input.files} '
-        '--txinfo {input.txinfo} '
-        '-t salmon '
-        '-o {output} '
 
 
 # The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md) and its export, which level 2 delivers

@@ -4,7 +4,7 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 This is a convenience for recurring analyses, not a framework for research code. It describes the current
-implementation: small-RNA differential expression and rnaseq's gene-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
+implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
 Models drive independent analyses: work on the files the workflow's rules write in the project folder (the route's object
@@ -89,8 +89,8 @@ paired:
   There are no project-wide defaults: a project's models state what the project needs.
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
-- **rnaseq**'s SARTools rules, a hand-edited include with a `load_model('models.yaml')` call, use SARTools' own keys
-  and are not covered here; rnaseq's entry file `rnaseq/analysis/de.smk` uses these keys.
+- **rnaseq**'s SARTools rules are deprecated and no longer run (their files are kept in the tree); rnaseq's models are
+  read by the entry files `rnaseq/analysis/de.smk` and `explore.smk`, with these keys.
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -119,7 +119,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `alpha` | the significance level for adjusted p-values |
 | `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
 | `lfc` | the smallest log2 fold change tested for (TREAT) |
-| `transform` | exploratory analysis: the transform the figures are drawn on; rnaseq: `logcpm` (default) or `vst` |
+| `transform` | exploratory analysis: the transform the figures are drawn on; rnaseq: `logcpm` (default), `vst` or `rlog` |
 | `top` | exploratory analysis: how many of the most variable features the figures use (default 500) |
 
 rnaseq's exploratory analysis also explores one set named `all`, every sample by `Sample_Group`, so no model may be named `all`.

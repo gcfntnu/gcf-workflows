@@ -141,8 +141,14 @@ if (draws) {
 }
 
 # --- the method --------------------------------------------------------------------------------------------------------
+warning_text <- if (args$feature == 'transcript' && args$method == 'deseq2')
+  paste("deseq2 does not use Salmon's quantification uncertainty and has no expression filter: on simulated reads it called many low-count",
+        'transcripts falsely, also between replicates of one condition, where limma-voom and edger-qlf on divided counts did not;',
+        'use limma-voom or edger-qlf for transcript models')
+if (!is.null(warning_text)) message('de.R: warning: ', warning_text)
 txi <- list(counts = counts[, keep, drop = FALSE], length = len[, keep, drop = FALSE], countsFromAbundance = 'no', overdispersion = overdispersion)
 fit <- de_fit(txi, data.frame(condition, row.names = data$Sample_ID), design, contrasts, args$adjust, alpha, lfc, block = if (!is.null(args$block)) data[[args$block]])
+if (!is.null(warning_text)) fit$record$warning <- warning_text
 results <- do.call(rbind, lapply(contrast_names, function(name) {
   t <- setNames(fit$tables[[name]], c(paste0(args$feature, '_id'), names(fit$tables[[name]])[-1]))
   if (args$feature == 'transcript') t <- data.frame(t[1], gene_id = input$var$gene_id[match(t[[1]], rownames(counts))], t[-1], check.names = FALSE)

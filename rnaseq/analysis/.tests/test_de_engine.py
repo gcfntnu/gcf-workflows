@@ -244,6 +244,8 @@ def test_each_method_finds_the_changed_transcripts_at_transcript_level(method, t
     record = json.loads((out / 'record.json').read_text())
     assert record['input']['modality'] == 'transcript' and record['transcripts']['in_object'] == 200 and 'genes' not in record
     assert (record['input']['draws'] is None) == (method == 'deseq2')
+    assert ('use limma-voom or edger-qlf for transcript models' in record['method'].get('warning', '')) == (method == 'deseq2')
+    assert ('de.R: warning: deseq2 does not use' in err) == (method == 'deseq2'), err
 
 
 @pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')

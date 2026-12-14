@@ -24,13 +24,14 @@ project directory after a complete production run:
 snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 ```
 
-The analysis reads one existing file, the delivered route's MuData object (#564), and writes into folders of its own.
+The analysis reads one existing file, the route's MuData object as its rule writes it (#564), and writes into folders
+of its own.
 Each is a key, with a project's as its default, in the interim folder as production resolves it (`interim_dir`, then
 `GCF_INTERIM`, then `data/tmp`):
 
 | Key | Default | |
 | --- | --- | --- |
-| `de_object` | `<interim>/smallrna/bfq/exprs/<route>.h5mu` | the delivered route's object: its miRNA counts, features and samples |
+| `de_object` | `<interim>/smallrna/quant/<route>/<route>.h5mu` | the route's object, the output of its rule (`unitas_mudata`, `biocore_mudata`): its miRNA counts, features and samples |
 | `de_dir` | `<interim>/smallrna/analysis/de` | the results of `mirna` and `isomir` models, a folder per model |
 | `usage_dir` | `<interim>/smallrna/analysis/usage` | the results of `usage` models, a folder per model |
 | `representation_dir` | `<interim>/smallrna/analysis/representations` | the representations the `isomir` and `usage` models read, `isomir.h5mu` and `canonical.h5mu`, each written once for every model that reads it |
@@ -39,12 +40,13 @@ The three folders must differ, compared as the folders they resolve to (a link t
 same folder twice stops the call.
 
 - **The route** is `quant.method` as production reads it: the project configuration, then the `GCF_SECRET` file,
-  `main.config` and `smallrna/smallrna.config` (`unitas`), each name trimmed. Delivery takes one route; with several,
-  name the object with `de_object`. Kit entries are not read; no small-RNA kit sets it (a test checks).
+  `main.config` and `smallrna/smallrna.config` (`unitas`), each name trimmed. The default is one route's object; with
+  several, name the object with `de_object`. Kit entries are not read; no small-RNA kit sets it (a test checks).
 - **A missing input stops the call.** The analysis never plans the production job that would make it, and never
   rebuilds a production output.
-- **In a workspace of its own**, such as one reading a delivery's `exprs/<route>.h5mu`, name the object and the output
-  folders, in the workspace's configuration or with `--config de_object=... de_dir=... usage_dir=... representation_dir=...`.
+- **Not from a delivery.** The analysis starts from the files the workflow's rules write, not from `bfq/exprs/` or a
+  customer delivery. Another object or other folders are named in the configuration or with
+  `--config de_object=... de_dir=... usage_dir=... representation_dir=...`.
 - **Delivered tables are not read.** The keys `de_counts`, `de_features` and `de_samples` stop the call with a
   message: the object holds the same counts and features as those tables and the sample sheet's columns, so the
   results are the same as from the tables (the evidence is in #564's PR). Samples follow the object's order, not the
@@ -268,13 +270,13 @@ The engine takes the same arguments without Snakemake, every one as `--<key>=<va
 the entry's `de.defaults.yaml` supplies must be given, `--type` included (`--type=mirna` for a miRNA model).
 
 ```bash
-Rscript de.R --name=paired --object=exprs/unitas.h5mu \
+Rscript de.R --name=paired --object=quant/unitas/unitas.h5mu \
   --results=out/results.tsv --volcano=out/volcano.pdf --record=out/record.json \
   --type=mirna --condition=Sample_Group --ref_level=control --pairs=subject --method=limma-voom --normalization=tmmwsp \
   --filter=filterByExpr --alpha=0.05 --adjust=BH --lfc=0
 
-python representation.py --object=exprs/unitas.h5mu --composition=isomir --output=representations/isomir.h5mu
-Rscript de.R --name=usage --object=exprs/unitas.h5mu --representation=representations/isomir.h5mu \
+python representation.py --object=quant/unitas/unitas.h5mu --composition=isomir --output=representations/isomir.h5mu
+Rscript de.R --name=usage --object=quant/unitas/unitas.h5mu --representation=representations/isomir.h5mu \
   --results=usage/components.tsv --parents=usage/parents.tsv --volcano=usage/volcano.pdf --record=usage/record.json \
   --type=usage --composition=isomir --condition=Sample_Group --ref_level=control --method=limma-voom \
   --normalization=tmmwsp --filter=filterByExpr --alpha=0.05 --adjust=BH --lfc=0
