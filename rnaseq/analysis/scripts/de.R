@@ -8,7 +8,7 @@
 suppressPackageStartupMessages(library(jsonlite))
 
 IO <- c('name', 'object', 'results', 'volcano', 'record')
-MODEL <- c('method', 'condition', 'ref_level', 'contrasts', 'covariates', 'continuous', 'batch', 'pairs', 'block', 'subset', 'exclude', 'alpha', 'adjust', 'lfc')
+MODEL <- c('method', 'condition', 'ref_level', 'contrasts', 'covariates', 'continuous', 'batch', 'pairs', 'block', 'formula', 'subset', 'exclude', 'alpha', 'adjust', 'lfc')
 REQUIRED <- c(IO, 'method', 'condition', 'ref_level', 'alpha', 'adjust', 'lfc')
 METHODS <- c('limma-voom' = 'de_limma_voom.R', 'edger-qlf' = 'de_edger.R', deseq2 = 'de_deseq2.R')
 ADJUST <- c('BH', 'BY', 'holm', 'hochberg', 'hommel', 'bonferroni', 'none')
@@ -31,6 +31,7 @@ if (!isTRUE(alpha > 0 && alpha < 1)) fail('--alpha=', args$alpha, ' must be a nu
 if (!isTRUE(is.finite(lfc) && lfc >= 0)) fail('--lfc=', args$lfc, ' must be a finite number of at least 0')
 if (!is.null(args$block) && args$method != 'limma-voom') fail('--block (a correlation within units) is fitted by limma-voom only, not by ', args$method)
 if (!is.null(args$block) && !is.null(args$pairs)) fail('--pairs and --block in one model: give one of them')
+for (key in c('covariates', 'continuous', 'batch', 'pairs')) if (!is.null(args$formula) && !is.null(args[[key]])) fail('--formula replaces --', key, ': give one of them')
 
 here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))
 engine <- c(frame = file.path(here, 'de.R'), method = file.path(here, METHODS[[args$method]]),
@@ -55,7 +56,27 @@ sheet$Sample_ID <- ids
 roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
               pairs = args$pairs, block = args$block)
 columns <- unlist(roles)
-if (length(absent <- setdiff(columns, names(sheet)))) fail("not sample-sheet columns: ", paste(absent, collapse = ', '))
+formula <- NULL
+if (!is.null(args$formula)) {  # as small RNA's engine reads it: forms the design cannot represent faithfully stop
+  formula <- tryCatch(as.formula(args$formula), error = function(e) fail('--formula=', args$formula, ': ', conditionMessage(e)))
+  if (length(formula) != 2) fail('--formula=', args$formula, ': a formula has no left-hand side here, such as ~ batch + treatment')
+  if ('.' %in% all.vars(formula)) fail('--formula=', args$formula, ": '.' is not supported: name the variables")
+  labels <- attr(terms(formula), 'term.labels')
+  parsed <- lapply(labels, str2lang)
+  head_of <- function(e) if (!is.call(e)) '' else if (is.call(e[[1]]) && as.character(e[[1]][[1]]) %in% c('::', ':::')) as.character(e[[1]][[3]]) else as.character(e[[1]])[1]
+  heads <- vapply(parsed, head_of, '')
+  if (any(heads %in% c('|', '||'))) fail('--formula=', args$formula, ': random-effect terms are not supported; use --block')
+  if (!is.null(attr(terms(formula), 'offset')) || 'offset' %in% heads) fail('--formula=', args$formula, ': offset() is not supported')
+  plain <- vapply(parsed, function(e) is.name(e) && identical(as.character(e), args$condition), TRUE)
+  for (i in seq_along(labels)) {
+    if (args$condition %in% all.vars(parsed[[i]]) && length(all.vars(parsed[[i]])) > 1)
+      fail(sprintf("--formula=%s: the term '%s' combines the condition with another variable, so a contrast between its levels would be ambiguous", args$formula, labels[i]))
+    if (identical(all.vars(parsed[[i]]), args$condition) && !plain[i])
+      fail(sprintf("--formula=%s: the term '%s' transforms the condition; the condition is always a factor of its levels", args$formula, labels[i]))
+  }
+  if (!any(plain)) fail(sprintf("--formula=%s: the formula must contain the condition '%s' as a term of its own", args$formula, args$condition))
+}
+if (length(absent <- setdiff(c(columns, all.vars(formula)), names(sheet)))) fail("not sample-sheet columns: ", paste(absent, collapse = ', '))
 if (anyDuplicated(columns)) fail('a column has one role: ', columns[duplicated(columns)][1], ' is named twice')
 excluded <- as_list(args$exclude)
 if (length(unknown <- setdiff(excluded, ids))) fail('--exclude: not samples of the object: ', paste(unknown, collapse = ', '))
@@ -68,7 +89,7 @@ if (!is.null(args$subset)) {
   keep <- keep & chosen
 }
 data <- sheet[keep, , drop = FALSE]
-for (v in columns) if (any(data[[v]] %in% c('', 'NA'))) fail("'", v, "' has no value for ", paste(data$Sample_ID[data[[v]] %in% c('', 'NA')], collapse = ', '))
+for (v in unique(c(columns, all.vars(formula)))) if (any(data[[v]] %in% c('', 'NA'))) fail("'", v, "' has no value for ", paste(data$Sample_ID[data[[v]] %in% c('', 'NA')], collapse = ', '))
 for (v in roles$continuous) if (any(bad <- !is.finite(suppressWarnings(as.numeric(data[[v]])))))
   fail("--continuous=", v, ': not a number for ', paste(sprintf('%s (%s)', data$Sample_ID[bad], data[[v]][bad]), collapse = ', '))
 used <- unique(data[[args$condition]])
@@ -81,10 +102,25 @@ if (!is.null(args$pairs)) {
 }
 
 # --- design: ~ 0 + condition + covariates + continuous + batch + pairs; factors of the sheet's text, continuous as numbers ---
-terms <- c(roles$covariates, roles$continuous, roles$batch, roles$pairs)
-frame <- data.frame(condition)
-frame[terms] <- lapply(terms, function(v) if (v %in% roles$continuous) as.numeric(data[[v]]) else factor(data[[v]]))
-design <- model.matrix(as.formula(paste(c('~ 0 + condition', sprintf('`%s`', terms)), collapse = ' + ')), frame)
+# (or ~ 0 + condition + the formula's other terms, on the sheet's text: a slope is written in it, as.numeric(age))
+if (is.null(formula)) {
+  terms <- c(roles$covariates, roles$continuous, roles$batch, roles$pairs)
+  frame <- data.frame(condition)
+  frame[terms] <- lapply(terms, function(v) if (v %in% roles$continuous) as.numeric(data[[v]]) else factor(data[[v]]))
+  design_formula <- paste(c('~ 0 + condition', sprintf('`%s`', terms)), collapse = ' + ')
+} else {
+  terms <- labels[!plain]
+  frame <- data
+  frame[[name <- tail(make.unique(c(names(data), 'condition')), 1)]] <- condition  # a name no sample-sheet column has
+  design_formula <- paste(c(sprintf('~ 0 + `%s`', name), terms), collapse = ' + ')
+}
+warned <- character()  # no sample may leave the design silently: a value a term cannot use (as.numeric('abc')) stops
+frame <- tryCatch(withCallingHandlers(model.frame(as.formula(design_formula), frame, na.action = na.pass),
+                                      warning = function(w) { warned <<- c(warned, conditionMessage(w)); invokeRestart('muffleWarning') }),
+                  error = function(e) fail('the design: ', conditionMessage(e)))
+if (any(gone <- !complete.cases(frame)) || length(warned))
+  fail('the design has no usable value for ', paste(data$Sample_ID[gone], collapse = ', '), ' (', paste(unique(c(warned, 'a missing value')), collapse = '; '), ')')
+design <- model.matrix(attr(frame, 'terms'), frame)
 term_of <- c('condition', terms)[attr(design, 'assign')]
 colnames(design) <- c(levels(condition), colnames(design)[-seq_len(nlevels(condition))])
 rank <- qr(design)$rank
@@ -130,7 +166,7 @@ record <- list(model = args$name, arguments = args[setdiff(names(args), IO)],
                input = list(object = args$object, md5 = object_md5, modality = 'gene', lengths = "layers['length'], as stored"),
                samples = list(used = I(data$Sample_ID), excluded = I(excluded), removed_by_subset = I(setdiff(ids[!ids %in% excluded], data$Sample_ID)),
                               per_level = as.list(table(condition))),
-               design = list(columns = I(colnames(design)), terms = I(term_of), covariates = I(roles$covariates), continuous = I(roles$continuous), batch = I(roles$batch),
+               design = list(formula = args$formula, columns = I(colnames(design)), terms = I(term_of), covariates = I(roles$covariates), continuous = I(roles$continuous), batch = I(roles$batch),
                              pairs = args$pairs, block = args$block),
                contrasts = I(contrast_names), genes = list(in_object = nrow(counts), tested = fit$tested,
                                                            significant = as.list(tapply(results$significant, factor(results$contrast, contrast_names), sum))),

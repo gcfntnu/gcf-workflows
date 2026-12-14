@@ -106,7 +106,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `batch` | sample-sheet columns of technical groupings (run, plate), added as fixed terms and recorded as batch |
 | `pairs` | the sample-sheet column of units sampled under several levels of the condition, added as a fixed term |
 | `block` | the sample-sheet column of units with repeated samples, whose correlation within units is estimated |
-| `formula` | smallrna only: a design formula such as `~ batch + treatment`, in place of `covariates`, `continuous`, `batch` and `pairs` |
+| `formula` | a design formula such as `~ batch + treatment`, in place of `covariates`, `continuous`, `batch` and `pairs` |
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |

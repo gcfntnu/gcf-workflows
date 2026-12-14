@@ -104,6 +104,12 @@ def test_the_lengths_enter_each_fit(method, objects, tmp_path):
     (['--normalization=TMM'], 'limma-voom', 'not one of'),
     (['--continuous=Unit'], 'edger-qlf', '--continuous=Unit: not a number for S01 (u1)'),
     (['--continuous=RIN', '--covariates=RIN'], 'limma-voom', 'RIN is named twice'),
+    (['--formula=~ Sample_Group', '--batch=Batch'], 'limma-voom', '--formula replaces --batch: give one of them'),
+    (['--formula=~ Sample_Group * Batch'], 'limma-voom', "the term 'Sample_Group:Batch' combines the condition with another variable"),
+    (['--formula=~ Batch'], 'limma-voom', "the formula must contain the condition 'Sample_Group' as a term of its own"),
+    (['--formula=~ Sample_Group + (1 | Unit)'], 'limma-voom', 'random-effect terms are not supported; use --block'),
+    (['--formula=~ Sample_Group + as.numeric(Unit)'], 'edger-qlf', 'the design has no usable value for S01, S02'),
+    (['--formula=~ Sample_Group + Run'], 'limma-voom', 'cannot be estimated: Run confounded'),
 ])
 def test_a_design_that_is_not_valid_stops_naming_its_cause(model, method, message, objects, tmp_path):
     code, err, _ = engine(method, objects['object'], tmp_path, *model)
@@ -141,3 +147,25 @@ def test_a_continuous_slope_and_written_contrasts_over_three_levels_enter_each_f
     record = json.loads((out / 'record.json').read_text())
     assert record['design']['columns'] == ['lo', 'hi', 'mid', 'RIN'] and record['design']['continuous'] == ['RIN']
     assert set(pd.read_csv(out / 'results.tsv', sep='\t').contrast) == set(record['genes']['significant']) == {'hi - lo', '(mid + hi)/2 - lo'}
+
+
+FORMULA = '~ Sample_Group + as.numeric(RIN) + Batch'
+
+
+@pytest.mark.parametrize('method', METHODS)
+def test_a_formula_with_the_keys_terms_gives_the_keys_numbers(method, objects, tmp_path):
+    keys = engine(method, objects['object'], tmp_path / 'keys', '--continuous=RIN', '--batch=Batch')
+    formula = engine(method, objects['object'], tmp_path / 'formula', '--formula=' + FORMULA)
+    assert keys[0] == 0 and formula[0] == 0, keys[1] + formula[1]
+    pd.testing.assert_frame_equal(*[pd.read_csv(out / 'results.tsv', sep='\t') for _, _, out in (keys, formula)], check_exact=False, rtol=1e-10)
+    record = json.loads((formula[2] / 'record.json').read_text())
+    assert record['design']['formula'] == FORMULA and record['design']['columns'] == ['A', 'B', 'as.numeric.RIN.', 'Batch2']
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+def test_a_formula_fits_a_nuisance_interaction_and_a_transformed_slope_with_a_block(objects, tmp_path):
+    code, err, out = engine('limma-voom', objects['object'], tmp_path, '--formula=~ Sample_Group + Batch * Time + log(as.numeric(RIN))', '--block=Unit')
+    assert code == 0, err
+    record = json.loads((out / 'record.json').read_text())
+    assert {'Batch:Time', 'log(as.numeric(RIN))'} <= set(record['design']['terms']) and 'Batch2.Time24h' in record['design']['columns']
+    assert isinstance(record['method']['block_correlation'], float)

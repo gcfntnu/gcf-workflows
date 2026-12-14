@@ -207,11 +207,12 @@ What is common is the data contract and the metadata model. A model vocabulary i
 [models.md](models.md) is a convenience for recurring analyses, not a framework for research code. Its direction
 (#548):
 
-- **The model is a literal formula** with the engine's native semantics: its own formula machinery encodes the
-  variables, and roles are written in the formula (a factor, a slope, a random effect where the method has one).
-- **Shorthand** for the common case: `condition`, `ref_level` and `covariates`.
-- **Separate keys only for what a formula cannot carry:** `block` for methods that model grouping outside the formula,
-  and `subset` and `exclude`.
+- **Role keys for the common case:** `condition`, `ref_level`, `covariates`, `continuous`, `batch` and `pairs`,
+  validated and recorded.
+- **A literal formula** (`formula`) carries what the role keys cannot, with the engine's native semantics: its own
+  formula machinery encodes the variables. The two forms are not combined in one model.
+- **Keys of their own,** with either form: `block` for methods that model grouping outside the formula, and `subset`
+  and `exclude`.
 - **Native specifications** (random effects, joint hypotheses, method-specific designs) pass through, and are recorded.
 - **Hypotheses are named contrasts**, and the multiple-testing family is stated.
 - **`method` names one implementation.** There is no backend key, registry or universal schema.

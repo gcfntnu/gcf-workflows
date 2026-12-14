@@ -45,6 +45,29 @@ text, except `continuous`, whose columns enter as numbers. Nothing is inferred f
 | `block` | the correlation within units, `voomLmFit(block=)` | the method is not `limma-voom`, or `pairs` is also given |
 
 A column has one role. A design that cannot be estimated stops, naming the confounded term.
+
+### `formula`
+
+`formula` carries a design the keys cannot: an interaction between nuisance variables, a transformed or curved slope, a
+nested term. The design is `~ 0 + condition` plus the formula's other terms, in R's formula syntax.
+
+```yaml
+batch_by_time:
+  ref_level: control
+  formula: ~ Sample_Group + Batch * Time + log(as.numeric(RIN))
+  block: Unit                # limma-voom only, as without formula
+```
+
+- It replaces `covariates`, `continuous`, `batch` and `pairs`: given with one of them, the job stops. `block`, `subset`
+  and `exclude` go with it.
+- Its variables are the sheet's text, so each is a factor, unless the formula converts it (`as.numeric(RIN)`); in
+  `subset` they keep the types R infers.
+- It stops when the condition is not a term of its own, when a term transforms the condition (`factor(Sample_Group)`)
+  or combines it with another variable (`Sample_Group:Batch`), on `offset()`, random-effect terms (`(1 | Unit)`: use
+  `block`) and `.`, and when a term cannot use a used sample's value (`as.numeric()` of text, an empty value or `NA`):
+  no sample leaves the design unnoticed.
+- The three methods fit the same design matrix. The record holds the formula as written, the design's columns and
+  their terms.
 `subset`, `exclude`, `contrasts`, `alpha`, `adjust` and `lfc` are as in [models](../../docs/models.md); in `subset`,
 Sample_ID and the model's factor columns are the sheet's text (`timepoint != '00'`), other columns numbers where they read as such.
 
