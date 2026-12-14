@@ -19,7 +19,7 @@ REPRESENTATION = ROOT / 'smallrna' / 'analysis' / 'scripts' / 'representation.py
 
 # --- the entry ---------------------------------------------------------------------------------------------------------
 
-INPUTS = ('data/tmp/smallrna/bfq/exprs/unitas.h5mu',)
+INPUTS = ('data/tmp/smallrna/quant/unitas/unitas.h5mu',)
 OUT = 'data/tmp/smallrna/analysis/de'
 USAGE = 'data/tmp/smallrna/analysis/usage'
 REPRESENTATIONS = 'data/tmp/smallrna/analysis/representations'
@@ -76,12 +76,13 @@ def planned_jobs(output):
 
 
 def test_each_model_runs_the_engine_with_its_arguments_over_the_defaults(tmp_path):
-    """The model arguments are those the entry passed before #656; the input is the delivered object (#564)."""
+    """The model arguments are those the entry passed before #656; the input is the route's object as its rule writes it
+    (#564), not the delivery's link."""
     models = ('groups:\n  ref_level: CTRL/G1/StrainX\n  covariates: [Sample_Biosource]\n'
               'strain:\n  condition: Sample_Group\n  ref_level: "100/2/G1/A/StrainY"\n  lfc: 0.5\n  exclude: [SR01]\n')
     code, output = snakemake(workspace(tmp_path, models), 'de_all')
     assert code == 0, output
-    io = ("{engine} --name={m} --object=data/tmp/smallrna/bfq/exprs/unitas.h5mu "
+    io = ("{engine} --name={m} --object=data/tmp/smallrna/quant/unitas/unitas.h5mu "
           "--results={out}/{m}/results.tsv --volcano={out}/{m}/volcano.pdf --record={out}/{m}/record.json ")
     assert engine_commands(output) == [
         io.format(engine=ENGINE, m='groups', out=OUT) + '--adjust=BH --alpha=0.05 --condition=Sample_Group --covariates=Sample_Biosource '
@@ -110,13 +111,13 @@ def test_a_missing_object_stops_the_call_and_plans_no_producer(tmp_path):
 
 
 def test_a_named_object_and_output_folder(tmp_path):
-    """A workspace outside a project, reading a delivery's object."""
-    files = ('delivery/exprs/biocore.h5mu',)
+    """de_object names another object than the route's, de_dir another folder."""
+    files = ('objects/biocore.h5mu',)
     settings = dict(de_object=files[0], de_dir='results/de')
     code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings, files=files), 'de_all')
     assert code == 0, output
     assert engine_commands(output) == [
-        f'{ENGINE} --name=a --object=delivery/exprs/biocore.h5mu '
+        f'{ENGINE} --name=a --object=objects/biocore.h5mu '
         '--results=results/de/a/results.tsv --volcano=results/de/a/volcano.pdf --record=results/de/a/record.json '
         '--adjust=BH --alpha=0.05 --condition=Sample_Group --filter=filterByExpr --lfc=0 --method=limma-voom '
         '--normalization=tmmwsp --ref_level=x --type=mirna > results/de/a/de.log 2>&1']
@@ -124,9 +125,9 @@ def test_a_named_object_and_output_folder(tmp_path):
 
 @pytest.mark.parametrize('project, secret, route', [(None, None, 'unitas'), ('biocore', None, 'biocore'), (None, 'biocore', 'biocore'),
                                                     ('unitas', 'biocore', 'unitas'), (' biocore ', None, 'biocore')])
-def test_the_default_object_is_the_delivered_routes_in_productions_order(tmp_path, project, secret, route):
+def test_the_default_object_is_the_routes_in_productions_order(tmp_path, project, secret, route):
     """quant.method of the configuration, then the GCF_SECRET file's, main.config's and smallrna.config's (unitas)."""
-    files = [f'data/tmp/smallrna/bfq/exprs/{route}.h5mu']
+    files = [f'data/tmp/smallrna/quant/{route}/{route}.h5mu']
     work = workspace(tmp_path, 'a:\n  ref_level: x\n', {'quant': {'method': project}} if project else None, files=files)
     env = {}
     if secret:
@@ -139,11 +140,11 @@ def test_the_default_object_is_the_delivered_routes_in_productions_order(tmp_pat
 
 
 def test_several_routes_need_a_named_object(tmp_path):
-    """Delivery takes one route; with several in quant.method the analysis cannot tell which object, unless named."""
+    """The default is one route's object; with several in quant.method the analysis cannot tell which, unless named."""
     settings = {'quant': {'method': 'unitas, biocore'}}
     code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings), 'de_all')
-    assert code != 0 and "quant.method is 'unitas, biocore': the analysis reads the object of the one delivered route" in output, output
-    files = ('delivery/exprs/biocore.h5mu',)
+    assert code != 0 and "quant.method is 'unitas, biocore': the analysis reads the object of one route" in output, output
+    files = ('objects/biocore.h5mu',)
     code, output = snakemake(workspace(tmp_path / 'named', 'a:\n  ref_level: x\n', dict(settings, de_object=files[0]), files=files), 'de_all')
     assert code == 0, output
 
@@ -152,7 +153,7 @@ def test_several_routes_need_a_named_object(tmp_path):
 def test_the_retired_table_keys_stop_the_call(tmp_path, key):
     code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', {key: 'table.tsv'}), 'de_all')
     assert code != 0
-    assert f'{key}: the analysis reads the delivered object since #564; name it with de_object' in output
+    assert f"{key}: the analysis reads the route's object since #564; name it with de_object" in output
 
 
 @pytest.mark.parametrize('settings, env, interim', [
@@ -165,7 +166,7 @@ def test_the_defaults_follow_the_interim_folder_as_production_resolves_it(tmp_pa
     code, output = snakemake(workspace(tmp_path, 'a:\n  ref_level: x\n', settings, files=files), 'de_all', env=env)
     assert code == 0, output
     (command,) = engine_commands(output)
-    assert f'--object={interim}/smallrna/bfq/exprs/unitas.h5mu --results={interim}/smallrna/analysis/de/a/results.tsv ' in command
+    assert f'--object={interim}/smallrna/quant/unitas/unitas.h5mu --results={interim}/smallrna/analysis/de/a/results.tsv ' in command
 
 
 @pytest.mark.parametrize('project, secret, image', [
@@ -288,7 +289,7 @@ def test_a_mirna_model_alone_plans_no_representation(tmp_path):
 
 
 def test_named_folders_for_usage_and_representations(tmp_path):
-    files = ('delivery/exprs/unitas.h5mu',)
+    files = ('objects/unitas.h5mu',)
     settings = dict(de_object=files[0], de_dir='results/de', usage_dir='results/usage', representation_dir='cache/representations')
     code, output = snakemake(workspace(tmp_path, TYPES, settings, files=files), 'de_all')
     assert code == 0, output
