@@ -140,8 +140,9 @@ checks them again.
   one level only stops the job, naming it.
 - **`block`** is the correlation within units (`voomLmFit(block=)`), estimated and recorded, whatever the design.
   `pairs` and `block` in one model stop.
-  A models file written before this change that has `block` on a paired design must now say `pairs`: `block` there
-  fits a correlation instead, and does not stop.
+  A models file written before this change that has `block` on a paired design must now say `pairs` (with `formula`:
+  the unit as a term of the formula, and no `block`): `block` there fits a correlation instead, and does not stop.
+  The text `NA` in a `covariates`, `continuous`, `batch`, `pairs` or `block` column now stops, as an empty value does.
 - **Contrasts:** without `contrasts`, every level against `ref_level`.
   A contrast names levels as R names (`treated - control`, `(low + high)/2 - control`), and its weights must sum
   to 0: it is a difference between levels.

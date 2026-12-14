@@ -198,6 +198,9 @@ def test_pairs_stops_on_a_unit_with_one_level_of_the_condition(tmp_path):
     assert "--pairs=subject: units with one level of 'Sample_Group' only (leave their samples out with --exclude): p6" in err
     code, err = engine(data, write=False, ref_level='control', pairs='subject', exclude='S11')
     assert code == 0, err
+    set_column(data, 'subject', ['NA' if i == 2 else d[2] for i, d in enumerate(paired()[:-1])])  # a unit written as missing
+    code, err = engine(data, ref_level='control', pairs='subject', exclude='S11')
+    assert code == 1 and "'subject' has no value for S03" in err
 
 
 @needs_r

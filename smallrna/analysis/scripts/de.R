@@ -287,8 +287,8 @@ condition <- factor(data[[args$condition]], levels = c(args$ref_level, sort(setd
 rest <- if (is.null(formula)) c(covariates, continuous, batch, args$pairs) else labels[!plain]
 design_variables <- unique(c(covariates, continuous, batch, args$pairs, if (!is.null(formula)) all.vars(formula), args$block))
 for (v in setdiff(design_variables, args$condition)) {
-  if (anyNA(data[[v]]) || any(data[[v]] == '', na.rm = TRUE))
-    fail(sprintf("'%s' has no value for %s", v, paste(ids[is.na(data[[v]]) | data[[v]] %in% ''], collapse = ', ')))
+  no_value <- is.na(data[[v]]) | data[[v]] %in% c('', if (v %in% c(covariates, continuous, batch, args$pairs, args$block)) 'NA')  # as rnaseq's roles
+  if (any(no_value)) fail(sprintf("'%s' has no value for %s", v, paste(ids[no_value], collapse = ', ')))
 }
 for (v in continuous) {
   value <- suppressWarnings(as.numeric(data[[v]]))
