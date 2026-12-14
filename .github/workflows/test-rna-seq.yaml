@@ -60,5 +60,5 @@ jobs:
       run: ANNDATA_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/pytest" rnaseq/.tests/test_rnaseq_mudata.py
     - name: Differential expression on files built by the writer, limma-voom and edgeR in the r-analysis image, DESeq2 in the deseq2 image
       run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" DESEQ2_RSCRIPT="$PWD/.github/scripts/Rscript-deseq2" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/de" rnaseq/analysis/.tests/test_de_engine.py
-    - name: Exploratory transforms on a file built by the writer, logcpm and the figures in the r-analysis image, vst in the deseq2 image
+    - name: Exploratory transforms on a file built by the writer, logcpm and the figures in the r-analysis image, vst and rlog in the deseq2 image
       run: DE_RSCRIPT="$PWD/.github/scripts/Rscript-r-analysis" DESEQ2_RSCRIPT="$PWD/.github/scripts/Rscript-deseq2" python -m pytest -q -rs --basetemp="$RUNNER_TEMP/explore" rnaseq/analysis/.tests/test_explore_engine.py

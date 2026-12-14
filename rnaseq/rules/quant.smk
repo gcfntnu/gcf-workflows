@@ -20,5 +20,3 @@ include:
     'quant/salmon.smk'
 include:
     'quant/featurecounts.smk'
-include:
-    'quant/tximport.smk'

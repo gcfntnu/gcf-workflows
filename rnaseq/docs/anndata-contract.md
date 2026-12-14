@@ -12,8 +12,8 @@ sample table, `uns['reference']`, build then validate), and it is specific to th
 repository-level contract exists (#548).
 
 **Status.** The object is delivered: rule `salmon_mudata` builds and validates it, rule `salmon_export` writes the
-delivered tables from it (section 8), and level 2 places both in `bfq/exprs/` (`<method>.h5mu`). The VST tables still come
-from the tximport RDS. Scaled counts come next.
+delivered tables from it (section 8), and level 2 places both in `bfq/exprs/` (`<method>.h5mu`). The workflow writes no tximport RDS and
+delivers no VST tables; transformed values come from the [exploratory analysis](exploratory-analysis.md). Scaled counts come next.
 
 The object holds counts, abundances and effective lengths, the sample design and the features' annotation. Provenance
 and QC are recorded outside it.
@@ -41,8 +41,7 @@ and QC are recorded outside it.
   `sample_info.tsv` (`010` stays `010`, `NA` stays `NA`), a gap is an empty string, and no type is inferred. The file
   columns (`R1`, `R2`, `paired_end`) are left out. A `/` in a column name is written as `%2F` (`%` as `%25`);
   `uns['obs_column_names']` maps the written names back. Every quantified sample must have a row.
-- **Order: the order of the project configuration's `samples:`** (the workflow's `SAMPLES`), as in `salmon_tximport`'s
-  RDS and today's delivered tables.
+- **Order: the order of the project configuration's `samples:`** (the workflow's `SAMPLES`), as in the delivered tables.
 - **No library totals are stored.** A sample's total is the row sum of `mod['gene'].X`.
 
 ## 2. Values
@@ -111,7 +110,7 @@ importer runs.
 
 Rule `salmon_export` (`rnaseq_mudata.py export`) writes the delivered tables to `quant/<method>/export/`:
 `gene_counts`, `gene_tpm`, `gene_lengths`, `transcript_counts` and `transcript_tpm` (`X`, `abundance` and `length` of a
-modality) in the layout of today's tximport tables, features as rows and samples as columns, at 15 significant digits;
+modality) in the layout the tximport tables had, features as rows and samples as columns, at 15 significant digits;
 `gene_info` and `transcript_info`, the modality's `var` as written with the ID column first. All are `.tsv`.
 In R, `read_h5mu_modality` and `read_h5mu_shared` of [read_h5mu.R](../../common/scripts/read_h5mu.R) read a modality and
 the shared `obs`, every sheet value as text.
