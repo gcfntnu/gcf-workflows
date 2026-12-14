@@ -67,7 +67,11 @@ def test_the_object_is_tximports_result_by_id(built):
         for kind, layer in (('counts', None), ('abundance', 'abundance'), ('length', 'length')):
             theirs, ours = expected(level, kind), frame(mod, layer)
             assert sorted(ours.index) == sorted(theirs.index) and sorted(ours.columns) == sorted(theirs.columns)
-            np.testing.assert_array_equal(ours.loc[theirs.index, theirs.columns].to_numpy(), theirs.to_numpy(), err_msg=f'{level} {kind}')
+            ours = ours.loc[theirs.index, theirs.columns].to_numpy()
+            if kind == 'length':  # tximport's reference ran in another library order: the imputed lengths' sums differ in order
+                np.testing.assert_allclose(ours, theirs.to_numpy(), rtol=1e-12, atol=0, err_msg=f'{level} {kind}')
+            else:
+                np.testing.assert_array_equal(ours, theirs.to_numpy(), err_msg=f'{level} {kind}')
     assert list(built.obs_names) == ORDER and rnaseq_mudata.check(built) == [] and built.uns['route'] == 'salmon2'
     assert list(built.mod['transcript'].var_names) == list(expected('transcript', 'counts').index)  # Salmon's target order
     assert list(built.mod['gene'].var_names) == sorted(expected('gene', 'counts').index)  # code-point order

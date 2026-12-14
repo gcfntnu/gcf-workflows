@@ -50,7 +50,7 @@ and QC are recorded outside it.
 The transcript modality holds every sample's Salmon `quant.sf` as written. The gene values follow tximport's published
 method (`summarizeToGene`, [Soneson et al. 2015](https://doi.org/10.12688/f1000research.7563.2)) with
 `countsFromAbundance = "no"`, the original counts, recorded as `uns['counts_from_abundance']` `'no'`; the writer
-computes them, and they equal tximport's in every cell.
+computes them: counts and abundance equal tximport's exactly, lengths to within 1e-12 relative.
 
 - **`X`: estimated counts**, Salmon's `NumReads`: fractional, float64, never rounded.
 - **`layers['abundance']`: TPM.**

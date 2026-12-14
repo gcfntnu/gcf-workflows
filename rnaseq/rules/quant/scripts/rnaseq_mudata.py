@@ -83,8 +83,9 @@ def to_genes(gene_of, tx):
     summarizeToGene: X and abundance are the sums of the gene's transcripts, added in target order as R's rowsum adds;
     length is the abundance-weighted mean of their effective lengths. Where a gene's abundance is 0 in a sample, its
     length is the geometric mean of its lengths in the other samples; where it is 0 in every sample, the mean over the
-    gene's transcripts of their mean effective length over the samples. The arithmetic is R's (rowsum's order, r_mean,
-    libm), so the values equal tximport's to the bit."""
+    gene's transcripts of their mean effective length over the samples. The arithmetic follows R's (rowsum's order,
+    r_mean, libm): counts and abundance equal tximport's exactly, and the lengths to rounding (bit for bit in the
+    development runs)."""
     genes = sorted(set(gene_of))
     g = pd.Index(genes).get_indexer(gene_of)
 
