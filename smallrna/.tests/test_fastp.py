@@ -74,7 +74,7 @@ def test_resolved_workflow_commands(tmp_path, name):
     settings['libprepkit'] = name
     settings['filter'] = {'trim': {'quantifier': 'fastp', 'fastp': {'args': FASTP_PRESETS[name]}}}  # a pre-#350 project
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(settings))
-    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                       f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
     env.update(TMPDIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / '.cache'))

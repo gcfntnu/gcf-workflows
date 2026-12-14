@@ -1,0 +1,5 @@
+Sample_ID	Organism	Sample_Biosource	Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7)	Index2_p5 (If libraries are submitted  indicate what index sequence is used P75)	Project ID
+S01	Human	tissue type A	704	510	GCF-0000-001
+S02	Human	tissue type B	711	505	GCF-0000-001
+S03	Human	tissue type B	714	506	GCF-0000-001
+S04	Human	tissue type B	710	503	GCF-0000-001

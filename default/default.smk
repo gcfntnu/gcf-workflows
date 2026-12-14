@@ -11,6 +11,8 @@ Authors:
 Arnar Flatberg / flatberg <arnar.flatberg@ntnu.no>
 """
 include:
+    '../project.smk'
+include:
     '../utils.py'
 
 extra_conf_fn = src_gcf('default.config')
@@ -19,8 +21,6 @@ if os.path.exists(extra_conf_fn):
         c  = yaml.load(fh, Loader=Loader) or {}
         update_config2(config, c)
 
-if not 'SAMPLES' in locals():
-    SAMPLES = [str(name) for name in config.get('samples', {}).keys()]
 
 include:
     '../common.smk'

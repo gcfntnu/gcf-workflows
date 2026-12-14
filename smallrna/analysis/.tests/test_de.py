@@ -42,7 +42,7 @@ def workspace(tmp_path, models=None, settings=None, files=INPUTS):
 def production_project(tmp_path, update=None):
     """The fixture as a project directory whose Snakefile includes the workflow."""
     shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
-    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                       f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
     if update:

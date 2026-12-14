@@ -1,5 +1,4 @@
 #-*- mode:snakemake -*-
-import six
 from collections import defaultdict
 
 CR_INTERIM = join(QUANT_INTERIM, 'cellranger')
@@ -18,7 +17,7 @@ if config.get('ref_dir'):
 
 def input_fastq_path(wildcards, input):
     pths = set()
-    if isinstance(input.R1, six.string_types):
+    if isinstance(input.R1, str):
         R1 = [input.R1]
     else:
         R1 = input.R1

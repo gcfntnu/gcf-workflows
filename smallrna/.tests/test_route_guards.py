@@ -21,7 +21,7 @@ def dry_run(tmp_path, update, printshell=False, target='multiqc_report', dry=Tru
     settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
     update(settings)
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(settings))
-    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                       f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
     env.update(TMPDIR=str(tmp_path), XDG_CACHE_HOME=str(tmp_path / '.cache'))

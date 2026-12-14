@@ -1,3 +1,4 @@
+project_format: 1
 project_id:
 - GCF-0000-001
 organism: homo_sapiens
@@ -12,90 +13,30 @@ quant:
 fastq_dir: data/raw/fastq
 samples:
   S01:
-    R1: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S01_R1.fastq.gz
-    R2: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S01_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: S01
-    External_ID: ''
-    Project_ID: GCF-0000-001
-    Organism: Human
-    Sample_Biosource: tissue type A
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): 704
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): 510
-    Sample_Group: ''
-    Customer_Comment: ''
-    Project ID: GCF-0000-001
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S01_R1.fastq.gz
+        R2:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S01_R2.fastq.gz
   S02:
-    R1: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S02_R1.fastq.gz
-    R2: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S02_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: S02
-    External_ID: ''
-    Project_ID: GCF-0000-001
-    Organism: Human
-    Sample_Biosource: tissue type B
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): 711
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): 505
-    Sample_Group: ''
-    Customer_Comment: ''
-    Project ID: GCF-0000-001
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S02_R1.fastq.gz
+        R2:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S02_R2.fastq.gz
   S03:
-    R1: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S03_R1.fastq.gz
-    R2: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S03_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: S03
-    External_ID: ''
-    Project_ID: GCF-0000-001
-    Organism: Human
-    Sample_Biosource: tissue type B
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): 714
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): 506
-    Sample_Group: ''
-    Customer_Comment: ''
-    Project ID: GCF-0000-001
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S03_R1.fastq.gz
+        R2:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S03_R2.fastq.gz
   S04:
-    R1: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S04_R1.fastq.gz
-    R2: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S04_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: S04
-    External_ID: ''
-    Project_ID: GCF-0000-001
-    Organism: Human
-    Sample_Biosource: tissue type B
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): 710
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): 503
-    Sample_Group: ''
-    Customer_Comment: ''
-    Project ID: GCF-0000-001
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S04_R1.fastq.gz
+        R2:
+          path: 000101_NS000001_0001_ASYNTHFC01/GCF-0000-001/S04_R2.fastq.gz

@@ -25,10 +25,20 @@ metadata = load('create_metadata_tables')
 convert = load('convert_scanpy')
 
 
+def write_project(work, source):
+    project = copy.deepcopy(source)
+    rows = project.pop('annotations')
+    pd.DataFrame(list(rows.values())).to_csv(work / 'samples.tsv', sep='\t', index=False)
+    project.update(project_format=1, samples={sid: {'read_sets': [{'reads': {
+        role: {'path': f'{sid}_{role}.fastq.gz'} for role in ('R1', 'R2')}}]} for sid in rows})
+    project.setdefault('read_geometry', [75, 150])
+    (work / 'config.yaml').write_text(yaml.safe_dump(project))
+
+
 def config():
-    return {'libprepkit': 'Parse Biosciences Test', 'samples': {
-        '001': {'Sample_ID': '001', 'Concentration': 0, 'custom': 'lib A', 'R1': 'a.fastq.gz', 'I1': 'a-index.fastq.gz'},
-        '1': {'Sample_ID': '1', 'Concentration': 3, 'custom': 'lib B', 'R1': 'b.fastq.gz', 'I1': 'b-index.fastq.gz'},
+    return {'libprepkit': 'Parse Biosciences Test', 'annotations': {
+        '001': {'Sample_ID': '001', 'Concentration': 0, 'custom': 'lib A'},
+        '1': {'Sample_ID': '1', 'Concentration': 3, 'custom': 'lib B'},
     }, 'wells': {
         '007': {'Sample_ID': '007', 'Wells': 'A1-A2', 'custom': 'bio A', 'External_ID': '0007', 'zero': 0},
         '7': {'Sample_ID': '7', 'Wells': 'B1', 'custom': 'bio B', 'External_ID': '0008', 'zero': 0},
@@ -39,7 +49,7 @@ def config():
 def test_section_ownership_and_values(equal):
     source = config()
     if equal:
-        source['samples']['1']['Concentration'] = 0
+        source['annotations']['1']['Concentration'] = 0
     before = copy.deepcopy(source)
     samples, libraries = metadata.normalized_tables(source)
     assert source == before
@@ -49,14 +59,14 @@ def test_section_ownership_and_values(equal):
     assert samples.zero.tolist() == [0, 0]
     assert libraries.Concentration.tolist() == [0, 0 if equal else 3]
     assert 'Concentration' not in samples and 'Sample_ID' not in libraries
-    assert libraries.I1.tolist() == ['a-index.fastq.gz', 'b-index.fastq.gz']
+    assert 'read_sets' not in libraries and 'Flowcell_ID' not in libraries
 
 
 @pytest.mark.parametrize('field', ['Sample_Group', 'Sample_Biosource', 'External_ID'])
 @pytest.mark.parametrize('value', ['control', 0, False])
 def test_direct_config_rejects_biological_library_fields(field, value):
     source = config()
-    source['samples']['001'][field] = value
+    source['annotations']['001'][field] = value
     with pytest.raises(ValueError, match='Cell Multiplexing'):
         metadata.normalized_tables(source)
 
@@ -64,12 +74,12 @@ def test_direct_config_rejects_biological_library_fields(field, value):
 @pytest.mark.parametrize('value', [None, '', ' ', 'NA', float('nan')])
 def test_empty_reserved_fields_are_not_library_annotations(value):
     source = config()
-    source['samples']['001']['External_ID'] = value
+    source['annotations']['001']['External_ID'] = value
     _, libraries = metadata.normalized_tables(source)
     assert 'External_ID' not in libraries
 
 
-@pytest.mark.parametrize('section,field', [('samples', 'Sample_ID'), ('samples', 'library_id'), ('wells', 'Sample_ID')])
+@pytest.mark.parametrize('section,field', [('annotations', 'Sample_ID'), ('annotations', 'library_id'), ('wells', 'Sample_ID')])
 def test_conflicting_embedded_identity_fails(section, field):
     source = config()
     first = next(iter(source[section].values()))
@@ -80,7 +90,7 @@ def test_conflicting_embedded_identity_fails(section, field):
 
 def test_exact_whitespace_identity_is_not_trimmed():
     source = config()
-    source['samples'][' 001 '] = {'Sample_ID': ' 001 ', 'custom': 'value'}
+    source['annotations'][' 001 '] = {'Sample_ID': ' 001 ', 'custom': 'value'}
     _, libraries = metadata.normalized_tables(source)
     assert libraries.library_id.tolist() == ['001', '1', ' 001 ']
 
@@ -91,12 +101,12 @@ def test_non_parse_split_unchanged():
     samples, libraries = metadata.normalized_tables(source)
     assert samples.Sample_ID.tolist() == ['001', '1']
     assert 'Concentration' in samples and 'Concentration' not in libraries
-    assert 'R1' in libraries
+    assert 'read_sets' not in libraries and libraries.library_id.tolist() == ['001', '1']
 
 
 def tables(tmp_path):
     source = tmp_path / 'config.yaml'
-    source.write_text(yaml.safe_dump(config()))
+    write_project(tmp_path, config())
     sample, library = tmp_path / 'sample_info.tsv', tmp_path / 'library_info.tsv'
     subprocess.run([sys.executable, str(SCRIPTS / 'create_metadata_tables.py'), '--configfile', str(source),
                     '--sample-info', str(sample), '--library-info', str(library)], check=True)
@@ -304,8 +314,8 @@ def test_non_parse_converter_keeps_sheet_values_as_written(tmp_path):
     del source['wells']
     written = {'batch': ['010', '1.50'], 'flag': ['true', 'no'], 'note': ['NA', '<5'], 'dose': ['1e3', '']}
     for i, sample_id in enumerate(['001', '1']):
-        source['samples'][sample_id].update({column: values[i] for column, values in written.items()})
-    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(source))
+        source['annotations'][sample_id].update({column: values[i] for column, values in written.items()})
+    write_project(tmp_path, source)
     sample, library = tmp_path / 'sample_info.tsv', tmp_path / 'library_info.tsv'
     subprocess.run([sys.executable, str(SCRIPTS / 'create_metadata_tables.py'), '--configfile', str(tmp_path / 'config.yaml'),
                     '--sample-info', str(sample), '--library-info', str(library)], check=True)
@@ -354,7 +364,7 @@ def test_aggregated_barcode_tables_keep_identities_as_text(tmp_path):
 
 def test_export_does_not_coerce_integer_beside_missing_value(tmp_path):
     source = config()
-    del source['samples']['1']['Concentration']
+    del source['annotations']['1']['Concentration']
     _, library = metadata.normalized_tables(source)
     path = tmp_path / 'library.tsv'
     metadata.write_table(library, path)
@@ -374,12 +384,10 @@ def test_parse_workflow_metadata_delivery(tmp_path, method, kit):
     source.update(libprepkit=kit, workflow='singlecell',
                   organism='homo_sapiens', read_geometry=[100, 100], project_id=['SYNTHETIC'],
                   machine='Synthetic sequencer', quant={'method': method})
-    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(source))
+    write_project(tmp_path, source)
     workflow = SCRIPTS.parents[2] / 'singlecell.smk'
-    (tmp_path / 'pep.yaml').write_text('pep_version: 2.0.0\nsample_table: samples.csv\n')
-    (tmp_path / 'samples.csv').write_text('sample_name,R1,R2,paired_end\n001,a.fastq.gz,a2.fastq.gz,1\n1,b.fastq.gz,b2.fastq.gz,1\n')
     (tmp_path / 'Snakefile').write_text(
-        'pepfile: "pep.yaml"\nconfigfile: "config.yaml"\n' + f'include: {str(workflow)!r}\n' +
+        'configfile: "config.yaml"\n' + f'include: {str(workflow)!r}\n' +
         'assert set(rules.bfq_parse_metadata.output).issubset(set(rules.bfq_all.input))\n' +
         'assert str(rules.sample_info.output[0]) == "data/tmp/sample_info.tsv"\n')
     env = os.environ.copy()
@@ -414,17 +422,13 @@ def lightweight_parse_fixture(tmp_path, method):
         'libprepkit': 'Parse Biosciences Evercode WT v4', 'read_geometry': [64, 58],
         'machine': 'Synthetic sequencer', 'ref_dir': 'reference',
         'interim_dir': 'data/tmp', 'ext_dir': 'data/ext', 'fastq_dir': 'data/raw/fastq',
-        'samples': {'lib1': {'R1': 'a.fastq.gz', 'R2': 'a2.fastq.gz'},
-                    'lib2': {'R1': 'b.fastq.gz', 'R2': 'b2.fastq.gz'}},
+        'annotations': {sid: {'Sample_ID': sid} for sid in ('lib1', 'lib2')},
         'wells': {'bioA': {'Wells': 'A1'}, 'bioB': {'Wells': 'B1'}},
         'quant': {'method': method, 'use_velo': False, 'starsolo': {'feature_count': 'Gene'}}}
-    (tmp_path / 'config.yaml').write_text(yaml.safe_dump(source))
-    (tmp_path / 'pep.yaml').write_text('pep_version: 2.0.0\nsample_table: samples.csv\n')
-    (tmp_path / 'samples.csv').write_text(
-        'sample_name,R1,R2,paired_end\nlib1,a.fastq.gz,a2.fastq.gz,1\nlib2,b.fastq.gz,b2.fastq.gz,1\n')
+    write_project(tmp_path, source)
     workflow = SCRIPTS.parents[2] / 'singlecell.smk'
     (tmp_path / 'Snakefile').write_text(
-        'pepfile: "pep.yaml"\nconfigfile: "config.yaml"\n' + f'include: {str(workflow)!r}\n')
+        'configfile: "config.yaml"\n' + f'include: {str(workflow)!r}\n')
     reference = tmp_path / 'reference/anno/genes.tsv'
     reference.parent.mkdir(parents=True)
     reference.write_text('gene_id\tgene_symbols\ng1\tGeneA\ng2\tGeneB\ng3\tGeneC\n')

@@ -17,15 +17,15 @@ COUNT_TARGET = '_tmp_libA/outs/web_summary.html'
 def plan(work, organism, target='multiqc_report', expect_success=True, **settings):
     config = dict(workflow='singlecell', organism=organism, project_id=['SYNTHETIC'], libprepkit=TENX_KIT,
                   machine='Synthetic sequencer', read_geometry=[28, 90],
-                  samples={'libA': {'R1': 'libA_R1.fastq.gz', 'R2': 'libA_R2.fastq.gz'}}, **settings)
+                  samples={'libA': {'read_sets': [{'reads': {role: {'path': f'libA_{role}.fastq.gz'} for role in ('R1', 'R2')}}]}}, **settings)
+    config['project_format'] = 1
+    (work / 'samples.tsv').write_text('Sample_ID\n' + '\n'.join(config['samples']) + '\n')
     (work / 'config.yaml').write_text(yaml.safe_dump(config))
-    (work / 'pep.yaml').write_text('pep_version: 2.0.0\nsample_table: samples.csv\n')
-    (work / 'samples.csv').write_text('sample_name,R1,R2,paired_end\nlibA,libA_R1.fastq.gz,libA_R2.fastq.gz,1\n')
-    (work / 'Snakefile').write_text(f'pepfile: "pep.yaml"\nconfigfile: "config.yaml"\ninclude: {str(WORKFLOW)!r}\n')
+    (work / 'Snakefile').write_text(f'configfile: "config.yaml"\ninclude: {str(WORKFLOW)!r}\n')
     fastqs = work / 'data/raw/fastq'
     fastqs.mkdir(parents=True)
-    for name in config['samples']['libA'].values():
-        (fastqs / name).touch()
+    for read in config['samples']['libA']['read_sets'][0]['reads'].values():
+        (fastqs / read['path']).touch()
     assert not (work / 'data/ext').exists()
     result = subprocess.run([sys.executable, '-m', 'snakemake', '-n', '-p', '--cores', '1', target],
                             cwd=work, env=protected_env(work), capture_output=True, text=True, timeout=120)

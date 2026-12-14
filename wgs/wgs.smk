@@ -1,5 +1,7 @@
 #-*- mode: snakemake -*-
 include:
+    '../project.smk'
+include:
     '../utils.py'
 
 extra_conf_fn = src_gcf('wgs.config')
@@ -7,8 +9,6 @@ if os.path.exists(extra_conf_fn):
     with open(extra_conf_fn) as fh:
         update_config2(config, yaml.load(fh, Loader=Loader) or {})
 
-if not 'SAMPLES' in locals():
-    SAMPLES = [str(name) for name in config.get('samples', {}).keys()]
 
 include:
     '../common.smk'

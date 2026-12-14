@@ -31,7 +31,7 @@ class ReportContractTests(unittest.TestCase):
             (work / report_dir / directory).mkdir()
         config = {
             "project_id": ["SYNTHETIC"], "workflow": profile, "organism": "homo_sapiens",
-            "libprepkit": "Custom", "read_geometry": [151, 151], "machine": "Synthetic", "skip_peppy": True,
+            "libprepkit": "Custom", "read_geometry": [151, 151], "machine": "Synthetic",
         }
         config.update(overrides or {})
         (work / "config.yaml").write_text(yaml.safe_dump(config))
@@ -129,7 +129,7 @@ class ReportContractTests(unittest.TestCase):
         command = commands[0]
         self.assertEqual(command[1], str(ROOT / "misc/multiqc/create_mqc_config.py"))
         self.assertEqual(command[command.index("-S") + 1], "data/tmp/sample_info.tsv")
-        self.assertEqual(command[command.index("--pep") + 1], "config.yaml")
+        self.assertEqual(command[command.index("--project-config") + 1], "config.yaml")
         self.assertEqual(command[command.index("--config-template") + 1],
                          str(ROOT / "misc/multiqc/multiqc_config-singlecell.yaml"))
         self.assertEqual(command[command.index("-o") + 1], "data/tmp/singlecell/bfq/.multiqc_config.yaml")

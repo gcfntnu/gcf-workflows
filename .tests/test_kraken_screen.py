@@ -159,7 +159,7 @@ class KrakenScreenRuleTests(unittest.TestCase):
             work = Path(directory)
             shutil.copytree(ROOT/'default/.tests', work, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
-            (work/'Snakefile').write_text('pepfile: "pep/pep_config.yaml"\nconfigfile: "config.yaml"\n'
+            (work/'Snakefile').write_text('configfile: "config.yaml"\n'
                                         f'include: {str(ROOT/"default/default.smk")!r}\n')
             env = {k:v for k,v in os.environ.items() if not k.startswith('GCF_')}
             env.update(TMPDIR=str(work), XDG_CACHE_HOME=str(work/'.cache'))

@@ -55,15 +55,17 @@ class ConfigurationTests(unittest.TestCase):
                 add_workflow(settings, src_dir=work / 'src', libprep_config=ROOT / 'libprep.config')
             finally:
                 os.chdir(previous)
-        if len(settings['read_geometry']) == 2:
-            for sample in settings['samples'].values():
-                if not sample.get('R2'):
-                    sample['R2'] = sample['R1'].replace('_R1.', '_R2.')
-                for read in ('R1', 'R2'):
-                    for filename in sample[read].split(','):
-                        path = work / 'data/raw/fastq' / filename
-                        path.parent.mkdir(parents=True, exist_ok=True)
-                        path.touch()
+        for sample in settings['samples'].values():
+            for record in sample['read_sets']:
+                reads = record['reads']
+                if len(settings['read_geometry']) == 2:
+                    reads.setdefault('R2', {'path': reads['R1']['path'].replace('_R1.', '_R2.')})
+                else:
+                    reads.pop('R2', None)
+                for read in reads.values():
+                    path = work / 'data/raw/fastq' / read['path']
+                    path.parent.mkdir(parents=True, exist_ok=True)
+                    path.touch()
         (work / 'config.yaml').write_text(yaml.safe_dump(settings))
         source_root = ROOT
         if workflow_defaults is not None:
@@ -71,7 +73,7 @@ class ConfigurationTests(unittest.TestCase):
             shutil.copytree(ROOT, source_root, ignore=shutil.ignore_patterns('.git', '.dev', '.tests', '.snakemake', '__pycache__'))
             (source_root / workflow / (workflow + '.config')).write_text(yaml.safe_dump(workflow_defaults))
         (work / 'Snakefile').write_text(
-            'pepfile: "pep/pep_config.yaml"\nconfigfile: "config.yaml"\n'
+            'configfile: "config.yaml"\n'
             f'include: {str(source_root / workflow / (workflow + ".smk"))!r}\n'
             'import json\nfrom pathlib import Path\n'
             'Path("effective.json").write_text(json.dumps(config, default=str))\n'

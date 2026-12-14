@@ -1,3 +1,4 @@
+project_format: 1
 workflow: smallrna
 project_id:
 - GCF-0000-006
@@ -12,94 +13,22 @@ quant:
 fastq_dir: data/raw/fastq
 samples:
   SR01:
-    R1: smallrna_testdata/GCF-0000-006/SR01_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: SR01
-    External_ID: 100001
-    Project_ID: GCF-0000-006
-    Organism: mus musculus
-    Sample_Biosource: tissue type A
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: 1,5/2/G1/B/StrainX
-    Customer_Comment: Synthetic comment/kit A used (method B - step C not performed)
-    'Unnamed: 17': Synthetic note - not measured
-    Project ID: 100001.0
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: smallrna_testdata/GCF-0000-006/SR01_R1.fastq.gz
   SR02:
-    R1: smallrna_testdata/GCF-0000-006/SR02_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: SR02
-    External_ID: 100002
-    Project_ID: GCF-0000-006
-    Organism: mus musculus
-    Sample_Biosource: tissue type A
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: 1,5/2/G1/B/StrainX
-    Customer_Comment: Synthetic comment/kit A used (method B - step C not performed)
-    'Unnamed: 17': Synthetic note - not measured
-    Project ID: 100002.0
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: smallrna_testdata/GCF-0000-006/SR02_R1.fastq.gz
   SR03:
-    R1: smallrna_testdata/GCF-0000-006/SR03_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: SR03
-    External_ID: 100003
-    Project_ID: GCF-0000-006
-    Organism: mus musculus
-    Sample_Biosource: tissue type B
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: 100/2/G1/A/StrainY
-    Customer_Comment: Synthetic comment/kit A used (method B - step C not performed)
-    'Unnamed: 17': 1.71
-    Project ID: 100003.0
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: smallrna_testdata/GCF-0000-006/SR03_R1.fastq.gz
   SR04:
-    R1: smallrna_testdata/GCF-0000-006/SR04_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: SR04
-    External_ID: 100004
-    Project_ID: GCF-0000-006
-    Organism: mus musculus
-    Sample_Biosource: tissue type B
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: CTRL/G1/StrainX
-    Customer_Comment: Synthetic comment/kit A used (method B - step C not performed)
-    'Unnamed: 17': 1.91
-    Project ID: 100004.0
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: smallrna_testdata/GCF-0000-006/SR04_R1.fastq.gz

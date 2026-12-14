@@ -110,9 +110,6 @@ rule merged_interleave_fastq:
 
 
 def get_filtered_fastq(wildcards):
-    R1 = config['samples'][wildcards.sample].get('R1', '')
-    R2 = config['samples'][wildcards.sample].get('R2', '')
-
     fastq_quantifier = config['filter'].get('trim', {}).get('quantifier', 'fastq')
     if fastq_quantifier in ['', 'skip', 'NA', 'na', 'None', 'none']:
         fastq_quantifier = 'fastq'
@@ -124,7 +121,7 @@ def get_filtered_fastq(wildcards):
             FASTQ_EXT += '.gz'
         
     R1 = join(DST_PTH, wildcards.sample + '_R1' + FASTQ_EXT)
-    if R2:
+    if PE:
         R2 = join(DST_PTH, wildcards.sample + '_R2' + FASTQ_EXT)
         return {'R1': R1, 'R2': R2}
     return {'R1': R1}

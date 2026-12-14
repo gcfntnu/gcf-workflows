@@ -21,8 +21,6 @@ else:
 
 def hisat2_input(wildcards):
     fastq = get_filtered_fastq(wildcards)
-    sample = config['samples'][wildcards.sample]
-    PE = sample.get('paired_end') or len(config['read_geometry']) > 1
     R1 = fastq['R1']
     R2 = fastq.get('R2', [])
     if isinstance(R1, str):

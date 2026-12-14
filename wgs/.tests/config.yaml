@@ -1,3 +1,4 @@
+project_format: 1
 project_id:
 - GCF-0000-007
 organism: rangifer_tarandus
@@ -16,46 +17,16 @@ quant:
 fastq_dir: data/raw/fastq
 samples:
   WGS33:
-    R1: rangifer_tarandus_reduced/GCF-0000-007/WGS33_R1.fastq.gz
-    R2: rangifer_tarandus_reduced/GCF-0000-007/WGS33_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: WGS33
-    External_ID: ''
-    Project_ID: GCF-0000-007
-    Organism: rangifer_tarandus
-    Sample_Biosource: ''
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: group_a
-    Customer_Comment: ''
-    Project ID: GCF-0000-007
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: rangifer_tarandus_reduced/GCF-0000-007/WGS33_R1.fastq.gz
+        R2:
+          path: rangifer_tarandus_reduced/GCF-0000-007/WGS33_R2.fastq.gz
   WGS38:
-    R1: rangifer_tarandus_reduced/GCF-0000-007/WGS38_R1.fastq.gz
-    R2: rangifer_tarandus_reduced/GCF-0000-007/WGS38_R2.fastq.gz
-    paired_end: 1
-    Sample_ID: WGS38
-    External_ID: ''
-    Project_ID: GCF-0000-007
-    Organism: rangifer_tarandus
-    Sample_Biosource: ''
-    Index1_p7 (If dual indexed libraries are submitted indicate what index sequence is used P7): ''
-    Index2_p5 (If libraries are submitted  indicate what index sequence is used P75): ''
-    Sample_Group: group_b
-    Customer_Comment: ''
-    Project ID: GCF-0000-007
-    RIN: ''
-    SpikeIn: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: rangifer_tarandus_reduced/GCF-0000-007/WGS38_R1.fastq.gz
+        R2:
+          path: rangifer_tarandus_reduced/GCF-0000-007/WGS38_R2.fastq.gz

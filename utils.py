@@ -219,25 +219,7 @@ def picard_duplicate_args(machine, remove_optical_duplicates=False):
     return args
 
 def get_raw_fastq(wildcards):
-    """Returns path to fastq files per sample.
-    """
-    if 'sublib' in wildcards.keys(): # parsebio: sample==sublib
-        R1 = config['samples'][wildcards.sublib].get('R1', [])
-        R2 = config['samples'][wildcards.sublib].get('R2', [])
-    else:
-        R1 = config['samples'][wildcards.sample].get('R1', [])
-        R2 = config['samples'][wildcards.sample].get('R2', [])
-    if R1 == '':
-        R1 = []
-    if R2 == '':
-        R2 = []
-    if R1:
-        R1 = R1.split(',')
-    if R2:
-        R2 = R2.split(',')
-
-    R1 = [join(FASTQ_DIR, i) for i in R1]
-    if R2:
-        R2 = [join(FASTQ_DIR, i) for i in R2]
-        return {'R1': R1, 'R2': R2}
-    return {'R1': R1}
+    sample = wildcards.sublib if 'sublib' in wildcards.keys() else wildcards.sample
+    records = config['samples'][sample]['read_sets']
+    return {role: [join(FASTQ_DIR, record['reads'][role]['path']) for record in records]
+            for role in (('R1', 'R2') if PE else ('R1',))}

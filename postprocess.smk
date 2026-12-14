@@ -10,6 +10,7 @@ if 'delta_readlen' in config:
     
 rule multiqc_config:
     input:
+        project = workflow.configfiles[0],
         header_template = src_gcf(join('misc', 'multiqc', 'mqc_header.txt')),
         config_template = src_gcf(join('misc', 'multiqc', 'multiqc_config-{}.yaml'.format(WORKFLOW))),
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
@@ -23,7 +24,6 @@ rule multiqc_config:
         libprep = config['libprepkit'],
         blockers = '--blockers "{}" '.format(', '.join(config['blockers']) or 'none') if isinstance(config.get('blockers'), list) else '',
         repo_dir = src_gcf(os.path.dirname('main.config')),
-        pep = workflow.configfiles[0] if config.get('skip_peppy', False) else workflow.pepfile
     container:
         'docker://' + config['docker']['default']
     shell:
@@ -37,7 +37,7 @@ rule multiqc_config:
         '--repo-dir {params.repo_dir} '
         '--header-template {input.header_template} '
         '--config-template {input.config_template} '
-        '--pep {params.pep} '
+        '--project-config {input.project:q} '
         '-o {output.mqc_config} '
 
 def get_mqc_modules():

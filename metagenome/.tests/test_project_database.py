@@ -26,9 +26,9 @@ class ProjectDatabaseTests(unittest.TestCase):
         self.work = Path(temp.name)
         self.settings = yaml.safe_load((FIXTURE / "config.yaml").read_text())
         shutil.copytree(FIXTURE / "data", self.work / "data")
-        shutil.copytree(FIXTURE / "pep", self.work / "pep")
+        shutil.copyfile(FIXTURE / "samples.tsv", self.work / "samples.tsv")
         (self.work / "Snakefile").write_text(
-            'pepfile: "pep/pep_config.yaml"\nconfigfile: "config.yaml"\n'
+            'configfile: "config.yaml"\n'
             f'include: {str(ROOT / "metagenome/metagenome.smk")!r}\n'
         )
         self.db = self.work / DATABASE

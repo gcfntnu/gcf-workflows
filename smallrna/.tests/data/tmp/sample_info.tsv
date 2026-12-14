@@ -1,5 +1,0 @@
-Sample_ID	R1	paired_end	External_ID	Project_ID	Organism	Sample_Biosource	Sample_Group	Customer_Comment	Unnamed: 17	Project ID
-SR01	smallrna_testdata/GCF-0000-006/SR01_R1.fastq.gz	0	100001	GCF-0000-006	mus musculus	tissue type A	1,5/2/G1/B/StrainX	Synthetic comment/kit A used (method B - step C not performed)	Synthetic note - not measured	100001.0
-SR02	smallrna_testdata/GCF-0000-006/SR02_R1.fastq.gz	0	100002	GCF-0000-006	mus musculus	tissue type A	1,5/2/G1/B/StrainX	Synthetic comment/kit A used (method B - step C not performed)	Synthetic note - not measured	100002.0
-SR03	smallrna_testdata/GCF-0000-006/SR03_R1.fastq.gz	0	100003	GCF-0000-006	mus musculus	tissue type B	100/2/G1/A/StrainY	Synthetic comment/kit A used (method B - step C not performed)	1.71	100003.0
-SR04	smallrna_testdata/GCF-0000-006/SR04_R1.fastq.gz	0	100004	GCF-0000-006	mus musculus	tissue type B	CTRL/G1/StrainX	Synthetic comment/kit A used (method B - step C not performed)	1.91	100004.0

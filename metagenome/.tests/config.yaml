@@ -1,3 +1,4 @@
+project_format: 1
 project_id: &id001
 - GCF-0000-002
 organism: metagenome
@@ -58,21 +59,19 @@ descriptors:
     placement: 1001
 samples:
   Bact:
-    Sample_ID: Bact
-    Project_ID: GCF-0000-002
-    Organism: pteropus_vampyrus
-    Flowcell_Name: 000102_M000001_0002_000000000-SYN02
-    Flowcell_ID: 000000000-SYN02
-    R1: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R1.fastq.gz
-    R2: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R2.fastq.gz
+    read_sets:
+    - reads:
+        R1:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R1.fastq.gz
+        R2:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R2.fastq.gz
   Yeast:
-    Sample_ID: Yeast
-    Project_ID: GCF-0000-002
-    Organism: saccharomyces_cerevisiae
-    Flowcell_Name: 000102_M000001_0002_000000000-SYN02
-    Flowcell_ID: 000000000-SYN02
-    R1: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R1.fastq.gz
-    R2: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R2.fastq.gz
+    read_sets:
+    - reads:
+        R1:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R1.fastq.gz
+        R2:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R2.fastq.gz
 db:
   reference_db: langmead
 workflow: metagenome

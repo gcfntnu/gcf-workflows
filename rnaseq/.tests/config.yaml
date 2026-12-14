@@ -1,3 +1,4 @@
+project_format: 1
 workflow: rnaseq
 project_id:
 - GCF-0000-004
@@ -13,90 +14,22 @@ quant:
 fastq_dir: data/raw/fastq
 samples:
   GRPA_1:
-    R1: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPA_1_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: GRPA_1
-    External_ID: GRPA_1
-    Project_ID: ''
-    Organism: Human
-    Sample_Biosource: cell line B
-    Sample_Group: GRPA
-    Customer_Comment: ''
-    Sample_Name: GRPA_1
-    Project ID: GCF-0000-004
-    KIT: Lexogen Corall total RNA
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: 200
-    Fragment_SD: ''
-    Concentration: 105.5
-    260/280: 2.11
-    260/230: 1.71
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPA_1_R1.fastq.gz
   GRPB_2:
-    R1: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPB_2_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: GRPB_2
-    External_ID: GRPB_2
-    Project_ID: ''
-    Organism: Human
-    Sample_Biosource: cell line B
-    Sample_Group: GRPB
-    Customer_Comment: ''
-    Sample_Name: GRPB_2
-    Project ID: GCF-0000-004
-    KIT: Lexogen Corall total RNA
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: 200
-    Fragment_SD: ''
-    Concentration: 21.54
-    260/280: 2.13
-    260/230: 1.8
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPB_2_R1.fastq.gz
   GRPC_2:
-    R1: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPC_2_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: GRPC_2
-    External_ID: GRPC_2
-    Project_ID: ''
-    Organism: Human
-    Sample_Biosource: cell line A
-    Sample_Group: GRPC
-    Customer_Comment: ''
-    Sample_Name: GRPC_2
-    Project ID: GCF-0000-004
-    KIT: Lexogen Corall total RNA
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: 200
-    Fragment_SD: ''
-    Concentration: 31.74
-    260/280: 2.14
-    260/230: 1.72
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPC_2_R1.fastq.gz
   GRPD_2:
-    R1: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPD_2_R1.fastq.gz
-    R2: ''
-    paired_end: 0
-    Sample_ID: GRPD_2
-    External_ID: GRPD_2
-    Project_ID: ''
-    Organism: Human
-    Sample_Biosource: cell line A
-    Sample_Group: GRPD
-    Customer_Comment: ''
-    Sample_Name: GRPD_2
-    Project ID: GCF-0000-004
-    KIT: Lexogen Corall total RNA
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: 200
-    Fragment_SD: ''
-    Concentration: 41.03
-    260/280: 2.12
-    260/230: 1.73
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000104_NS000001_0004_ASYNTHFC04/GCF-0000-004/GRPD_2_R1.fastq.gz

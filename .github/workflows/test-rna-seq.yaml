@@ -31,7 +31,7 @@ jobs:
     - name: Install dependencies
       run: |
         python -m pip install --upgrade pip
-        python -m pip install snakemake==9.7.1 pyyaml==6.0 peppy rich pulp==2.7.0 pytest numpy==2.4.6 pandas==3.0.5 -r .tests/requirements-config.txt
+        python -m pip install snakemake==9.7.1 pyyaml==6.0 rich pulp==2.7.0 pytest numpy==2.4.6 pandas==3.0.5 -r .tests/requirements-config.txt
         python --version
     - name: Dry run multiqc_report
       working-directory: ./rnaseq/.tests

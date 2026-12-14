@@ -1,7 +1,7 @@
 """Exercise report provenance with real repositories and the config-generation CLI.
 
 Run: python -m unittest discover -s misc/multiqc/.tests -p 'test_*.py' -v
-Requires Git, pandas, PyYAML, matplotlib and peppy. No sequencing data or containers.
+Requires Git, pandas, PyYAML, matplotlib. No sequencing data or containers.
 """
 
 import importlib.util
@@ -106,21 +106,18 @@ class GitRevisionTests(unittest.TestCase):
         sample_info.write_text("Sample_ID\tExternal_ID\nS1\tExample\n")
         config = self.work / "config.yaml"
         config.write_text(yaml.safe_dump({"samples": {"S1": {"External_ID": "Example"}}}))
-        pep = self.work / "pep_config.yaml"
-        pep.write_text("pep_version: 2.0.0\nsample_table: samples.csv\n")
-        (self.work / "samples.csv").write_text("sample_name,External_ID\nS1,Example\n")
         output = self.work / "multiqc.yaml"
         for detached in (False, True):
             if detached:
                 self.git("checkout", "--detach", "-q", self.commit)
             ref = self.commit if detached else BRANCH
-            for project in (config, pep):
+            for project in (config,):
                 with self.subTest(detached=detached, project=project.name):
                     result = subprocess.run(
                         [sys.executable, str(SCRIPT), "-p", "GCF-TEST", "-S", str(sample_info),
                          "--repo-dir", str(self.repo), "--header-template", str(MULTIQC / "mqc_header.txt"),
                          "--config-template", str(MULTIQC / "multiqc_config-default.yaml"),
-                         "--pep", str(project), "--read-geometry", "75,75", "-o", str(output)],
+                         "--project-config", str(project), "--read-geometry", "75,75", "-o", str(output)],
                         cwd=self.work, capture_output=True, text=True, timeout=30,
                     )
                     self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
@@ -138,10 +135,7 @@ class SampleMetadataTests(unittest.TestCase):
         # Deliberately stale metadata: only the TSV may supply sample rows/values.
         self.config = self.work / "active.yaml"
         self.config.write_text(yaml.safe_dump({"samples": {"stale": {"External_ID": "outdated"}}}))
-        self.pep = self.work / "pep_config.yaml"
-        self.pep.write_text("pep_version: 2.0.0\nsample_table: samples.csv\n")
-        (self.work / "samples.csv").write_text("sample_name,External_ID\nstale,outdated\n")
-        self.projects = (self.config, self.pep)
+        self.projects = (self.config,)
         version = patch.object(MQC, "get_software_versions", return_value="Analysis pipeline: synthetic")
         version.start()
         self.addCleanup(version.stop)
@@ -152,14 +146,29 @@ class SampleMetadataTests(unittest.TestCase):
         project.write_text(yaml.safe_dump(config))
         info = io.StringIO(contents)
         info.name = "sample_info.tsv"
-        with project.open() as pep:
+        with project.open() as stream:
             args = SimpleNamespace(
-                pep=pep, sample_info=info, config_template=io.StringIO("extra_fn_clean_exts: []\n"),
+                project_config=stream, sample_info=info, config_template=io.StringIO("extra_fn_clean_exts: []\n"),
                 header_template=io.StringIO("Project {pname}"), project_id="GCF-TEST", read_geometry=[75, 75],
                 machine="Synthetic", organism="N/A", libkit="default", workflow="default", repo_dir=self.work, **extra,
             )
             # Verify the serialized configuration consumed by MultiQC, including key types.
             return yaml.safe_load(yaml.safe_dump(MQC.create_mqc_config(args)))
+
+    def test_combined_project_reports_original_geometry_and_kit(self):
+        self.config.write_text(yaml.safe_dump({
+            "project_id": ["first", "other"], "machine": "Synthetic 2", "workflow": "smallrna",
+            "organism": "mus_musculus", "libprepkit": "Synthetic kit", "blockers": ["A", "B"],
+            "read_geometry": [75, 150], "delta_readlen": [-2, 0],
+        }))
+        report = self.generate(self.config, "Sample_ID\n001\n1\n")
+        self.assertEqual(report["title"], "first")
+        self.assertEqual(report["report_header_info"], [
+            {"Sequencing Platform": "Synthetic 2"},
+            {"Read Geometry": "Paired end - forward read length (R1): 75, reverse read length (R2): 150"},
+            {"Organism": "Mus Musculus"}, {"Lib prep kit": "Synthetic kit"},
+            {"Small RNA blockers": "A, B"}, {"Workflow": "smallrna"},
+        ])
 
     def test_fastqc_uses_declared_project_geometry(self):
         for geometry, single in (([75], True), ("151,151", False)):

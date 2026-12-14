@@ -1,0 +1,5 @@
+Sample_ID	External_ID	Organism	Sample_Biosource	Sequence1_p7	Sequence2_p5	Sample_Group	Project ID	Fragment_Length
+101	EXT_A_0m_20000101	microbes	sample type A	CTGAAGCT	TATAGCCT	test_group_1	GCF-0000-003	601
+102	EXT_B_0m_20000102	microbes	sample type A	CGCTCATT	CCTATCCT	test_group_1	GCF-0000-003	601
+103	EXT_C_0m_20000103	microbes	sample type A	CTGAAGCT	CCTATCCT	test_group_2	GCF-0000-003	601
+104	EXT_D_0m_20000104	microbes	sample type A	CGCTCATT	TAATCTTA	test_group_2	GCF-0000-003	601

@@ -34,25 +34,17 @@ else:
 
 
 def get_fragment_length(wildcards):
-    val = config['samples'][wildcards.sample].get('Fragment_Length', '180')
-    if not val or val == 'NA':
-        val = '180'
-    return val
-    
+    return fragment_integer(SAMPLE_ROWS[wildcards.sample], 'Fragment_Length', 180)
+
+
 def get_fragment_sd(wildcards):
-    val = config['samples'][wildcards.sample].get('Fragment_SD', '20')
-    if not val or val == 'NA':
-        val = '20'
-    if int(val) < 20:
-        val = '20'
-    return val
-    
+    return max(20, fragment_integer(SAMPLE_ROWS[wildcards.sample], 'Fragment_SD', 20))
+
+
 def sample_args(wildcards):
     """Sample specific args
     """
     args = ''
-    sample = config['samples'][wildcards.sample]
-    PE = sample.get('paired_end') or len(config['read_geometry']) > 1
     fastq = get_filtered_fastq(wildcards)
     if isinstance(fastq['R1'], str):
         salmon_r1 = fastq['R1']
@@ -140,8 +132,6 @@ def unmapped_sample_args(wildcards):
     """Sample specific args for unmapped reads.
     """
     args = ''
-    sample = config['samples'][wildcards.sample]
-    PE = sample.get('paired_end') or len(config['read_geometry']) > 1
     fastq = get_filtered_fastq(wildcards)
     salmon_r1 = ' '.join(fastq['R1'])
     if PE:

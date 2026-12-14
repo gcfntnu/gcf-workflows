@@ -11,6 +11,8 @@ Authors:
 Arnar Flatberg / flatberg <arnar.flatberg@ntnu.no>
 """
 include:
+    '../project.smk'
+include:
     '../utils.py'
 
 extra_conf_fn = src_gcf('singlecell.config')
@@ -24,8 +26,6 @@ include:
     'rules/immune_config.py'
 
 SINGLECELL_ASSAY = validate_singlecell_assay(config)
-if not 'SAMPLES' in locals():
-    SAMPLES = list(config.get('samples', {}).keys())
 
 if config['quant']['method'].startswith('parse') or config['quant']['method'].startswith('splitpipe'):
     PARSEBIO_SAMPLES = list(config.get('wells', {}).keys())

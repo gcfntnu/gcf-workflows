@@ -10,7 +10,7 @@ Local checks use synthetic fixtures only. They do not need facility data, contai
 
 The suite's supported runtime is **Snakemake 9.7.1**.
 Every CI job that uses Snakemake pins this exact version, including the focused reference tests.
-The PyYAML 6.0 and PuLP 2.7.0 pins and the unpinned peppy requirement work with 9.7.1.
+Use PyYAML 6.0, PuLP 2.7.0 and the immutable gcf-tools reader in .tests/requirements-config.txt.
 
 ## Prepare local environments
 
@@ -195,8 +195,8 @@ When a change affects behaviour that only those can show, say so in the PR and l
 
 ## Test fixtures and data
 
-- `<workflow>/.tests/` contains each workflow's dry-run fixture: `Snakefile`, `config.yaml`, `pep/`, and empty FASTQ placeholders under `data/raw/fastq/`. Some fixtures also have `data/tmp/sample_info.tsv` or small reference files.
-- Fixtures use clearly synthetic identifiers, for example projects `GCF-0000-00N`. Keep config, PEP and `sample_info.tsv` consistent when you change them, and preserve the relationships the tests rely on: sample sets, paired mates, groups and quoting edge cases.
+- `<workflow>/.tests/` contains each workflow's dry-run fixture: `Snakefile`, `config.yaml`, `samples.tsv`, and empty FASTQ placeholders under `data/raw/fastq/`. Some fixtures also have `data/tmp/sample_info.tsv` or small reference files.
+- Fixtures use clearly synthetic identifiers, for example projects `GCF-0000-00N`. Keep config, samples.tsv and `sample_info.tsv` consistent when you change them, and preserve the relationships the tests rely on: sample sets, paired mates, groups and quoting edge cases.
 - Unit tests create their own inputs in temporary directories. They must not depend on files outside the checkout or on network access at test time.
 - Never add real project, sample, run or instrument identifiers, customer metadata, facility paths or credentials ([AGENTS.md](../AGENTS.md#public-repository-content)).
 

@@ -9,7 +9,7 @@ Code references are to `bfq-dev`. The precedence below was verified by dry-runni
 
 A project's configuration comes from two steps that run at different times:
 
-1. **Initialization (configmaker, gcf-tools).** `configmaker.py` writes the project's `config.yaml` and PEP once, before Snakemake runs. See [Initialization](#initialization-configmaker).
+1. **Initialization (configmaker, gcf-tools).** `configmaker.py` writes the project's `config.yaml` and samples.tsv once, before Snakemake runs. See [Initialization](#initialization-configmaker).
 2. **Workflow loading (this repository).** Every Snakemake invocation loads `config.yaml` and merges shared defaults into it. See [Workflow loading](#workflow-loading-utilspy-and-entry-points).
 
 Editing `config.yaml` in a project workdir changes the project values used in step 2. Editing shared files in `src/gcf-workflows` changes only keys the project does not set.
@@ -25,14 +25,48 @@ configmaker validates the SampleSheet and submission form, selects the library-p
   - `libprepkit`, `workflow` and the other top-level fields of the selected kit entry, such as `read_orientation`, `adapter` and `delta_readlen`
   - the kit's nested defaults (for example `filter.trim`), filled in only where the project does not set them
   - `libprep_selection`: diagnostics with the source file, its SHA-256, the selected entry, the read geometry and the workflow
-  - `samples`: one mapping per sample, with metadata and the `R1`/`R2` FASTQ paths relative to `fastq_dir`
-- `pep/pep_config.yaml` and `pep/sample_table.csv`
-- `Snakefile`, which loads `config.yaml` and the PEP and includes `src/gcf-workflows/<workflow>/<workflow>.smk`
+  - `project_format: 1` (integer) and a nonempty `samples` mapping
+- `samples.tsv` with one row per effective sample
+- `Snakefile`, which loads `config.yaml` and includes `src/gcf-workflows/<workflow>/<workflow>.smk`
 
-The PEP and peppy are deprecated: a plain sample table, read by this repository's own code, is to replace them
-([#610](https://github.com/gcfntnu/gcf-workflows/issues/610)).
-Until then, new code adds no peppy uses and does not rely on peppy's behaviour, such as its reading the sample table as
-text.
+The raw entry points run `project.smk` before defaults. The shared
+`configmaker.project_format` reader requires a UTF-8, tab-delimited header starting
+with `Sample_ID`. Quote fields containing tabs, newlines or quotes with double
+quotes and double any embedded quotes. Rows must have the header width. IDs are
+unique, nonblank and must match the YAML string keys exactly. Quote numeric IDs
+such as `'001'` and `'1'` in YAML. The table determines sample order.
+
+```yaml
+project_format: 1
+project_id: [GCF-2099-001]
+read_geometry: [75, 150]
+samples:
+  '001':
+    read_sets:
+      - run: 990101_SYNTHETIC_0001_A
+        flowcell_id: A
+        project_id: GCF-2099-002
+        lane: L001
+        reads:
+          R1: {path: 'A/001_S1_L001_R1_001.fastq.gz'}
+          R2: {path: 'A/001_S1_L001_R2_001.fastq.gz'}
+```
+
+Each ordered read set binds one contribution. Paths are relative to `fastq_dir`.
+Each read may also carry an `md5`. Include R1, R2 for paired geometry, and I1 only
+where present. Omit a merged or unknown lane. Standalone projects may omit unknown
+origins. BFQ checks all three source identifiers against the owned run and project.
+Keep source projects distinct from the top-level analysis project.
+
+The `sample_info` rule reads `samples.tsv` and writes `data/tmp/sample_info.tsv`.
+It preserves annotation text and excludes technical read and source fields.
+With `--keep-batch`, use `Src_Sample_ID` to identify the submitted sample. Supply
+statistical batches explicitly. RNA fragment parameters are converted at use.
+Parse root IDs represent pools and `wells` maps biological IDs separately.
+Delivered-object analyses use their own config and do not require a raw project.
+
+Regenerate older projects with matching tools and workflows. A new table alone
+cannot update an old launcher, workflow copy or read mapping.
 
 The selection rules (kit name matching, `PE`/`SE` suffixes, read geometry, `workflow: default`) are owned by gcf-tools: see [libprep-config.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/libprep-config.md) and [compatibility.md](https://github.com/gcfntnu/gcf-tools/blob/bfq-dev/docs/compatibility.md).
 Under BFQ, configmaker verifies the libprep configuration hash, entry and read geometry that BFQ captured; see [suite.md](suite.md#distinctions-that-matter).
@@ -41,7 +75,7 @@ Because configmaker already writes the kit entry's values into `config.yaml`, th
 
 ## Workflow loading (`utils.py` and entry points)
 
-Every workflow entry point first includes [utils.py](../utils.py), then merges its own workflow configuration.
+Each raw workflow includes `project.smk` and then [utils.py](../utils.py), then merges its own workflow configuration.
 Two merge operations are used, and the difference matters:
 
 | Operation | Function | Effect on a key that already exists |
@@ -53,7 +87,7 @@ Loading happens in this order:
 
 | Step | What happens | Merge |
 | --- | --- | --- |
-| 1 | Snakemake loads `config.yaml` (the `configfile:` in the generated `Snakefile`) and the PEP. Values from Snakemake's `--config` and `--configfile` options are part of this project configuration. | — |
+| 1 | Snakemake loads `config.yaml` (the `configfile:` in the generated `Snakefile`). Raw entries validate `samples.tsv` and the read sets. Values from Snakemake's `--config` and `--configfile` options are part of this project configuration. | — |
 | 2 | `utils.py` resolves `INTERIM_DIR`, `EXT_DIR` and `FASTQ_DIR` ([Paths](#paths)). This happens before any defaults are merged, so these paths come only from the project configuration, the environment or the built-in defaults. | — |
 | 3 | `organism` is normalized: lowercased, spaces replaced by `_`, `N/A` when missing. `PE` is set from the number of `read_geometry` values. The sections `db`, `quant`, `filter`, `analysis`, `qc`, `bfq`, `samples` and `protocol` are created empty if missing. | — |
 | 4 | A defaults mapping is loaded from [main.config](../main.config). | — |

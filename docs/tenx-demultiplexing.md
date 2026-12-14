@@ -60,7 +60,7 @@ retry after conversion fails.
 Direct BCL Convert files remain in `<run>/<project>/`, with standard sample-number,
 optional lane and mate names. All oligos for one library retain one Sample_ID and
 one form row. Tools discovers all matching R1/R2 files and emits one logical sample
-with subsamples in PEP when needed. The Cell Ranger count rule consumes the raw
+with ordered read sets for its contributions. The Cell Ranger count rule consumes the raw
 FASTQ directories; it does not require a mkfastq-only directory. The optional legacy
 flowcell directory remains an optional archive input.
 
@@ -79,7 +79,7 @@ chemistry and analysis image continue to come from each project's kit configurat
 
 Local tests cover the complete catalogue, expansion/identity, duplicate and collision
 failures, geometry/orientation/trimming, correction reversibility, converter arguments,
-failed conversion without retries, direct filename discovery, PEP logical samples,
+failed conversion without retries, direct filename discovery, logical sample IDs,
 and existing delivery/recovery contracts. Workflow tests construct synthetic reporting
 DAGs for ordinary v3 and Multiome GEX with preprocessing enabled and disabled.
 No quantifiers, containers, SMTP or reference downloads run in these local tests.

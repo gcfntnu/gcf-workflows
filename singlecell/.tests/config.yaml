@@ -1,3 +1,4 @@
+project_format: 1
 workflow: singlecell
 project_id:
 - GCF-0000-005
@@ -15,46 +16,54 @@ quant:
 fastq_dir: data/raw/fastq
 samples:
   SCX2:
-    R1: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L001_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L002_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L003_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L004_R1_001.fastq.gz
-    R2: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L001_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L002_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L003_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L004_R2_001.fastq.gz
-    paired_end: 1
-    Sample_ID: SCX2
-    External_ID: EXT_A
-    Project_ID: GCF-0000-005
-    Organism: Mouse
-    Sample_Biosource: tissue/cell type A
-    Sample_Group: group_a
-    Customer_Comment: "500 cells/\xB5l"
-    Sample_Name: ''
-    Project ID: GCF-0000-005
-    KIT: ''
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L001_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L001_R2_001.fastq.gz
+      lane: L001
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L002_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L002_R2_001.fastq.gz
+      lane: L002
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L003_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L003_R2_001.fastq.gz
+      lane: L003
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L004_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX2/SCX2_S2_L004_R2_001.fastq.gz
+      lane: L004
   SCX4:
-    R1: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L001_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L002_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L003_R1_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L004_R1_001.fastq.gz
-    R2: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L001_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L002_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L003_R2_001.fastq.gz,000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L004_R2_001.fastq.gz
-    paired_end: 1
-    Sample_ID: SCX4
-    External_ID: EXT_B
-    Project_ID: GCF-0000-005
-    Organism: Mouse
-    Sample_Biosource: tissue/cell type A
-    Sample_Group: group_b
-    Customer_Comment: "500 cells/\xB5l"
-    Sample_Name: ''
-    Project ID: GCF-0000-005
-    KIT: ''
-    RIN: ''
-    ERCC: ''
-    Fragment_Length: ''
-    Fragment_SD: ''
-    Concentration: ''
-    260/280: ''
-    260/230: ''
-    Lab_Comment: ''
+    read_sets:
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L001_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L001_R2_001.fastq.gz
+      lane: L001
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L002_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L002_R2_001.fastq.gz
+      lane: L002
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L003_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L003_R2_001.fastq.gz
+      lane: L003
+    - reads:
+        R1:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L004_R1_001.fastq.gz
+        R2:
+          path: 000105_NS000001_0005_ASYNTHFC05/GCF-0000-005/SCX4/SCX4_S4_L004_R2_001.fastq.gz
+      lane: L004

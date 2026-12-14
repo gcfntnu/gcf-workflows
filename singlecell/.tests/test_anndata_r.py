@@ -25,7 +25,7 @@ from scipy.io import mmwrite  # noqa: E402
 import scipy.sparse as sp  # noqa: E402
 import yaml  # noqa: E402
 
-from test_metadata import SCRIPTS, config, write_10x_library  # noqa: E402
+from test_metadata import SCRIPTS, config, write_project, write_10x_library  # noqa: E402
 
 # sheet values a reader could type: numbers, a missing-value word and a gap; per sample, and per library
 WRITTEN = {'batch': ['010', '1.50'], 'note': ['NA', '']}
@@ -62,9 +62,9 @@ def read(tmp_path_factory):
     source['libprepkit'] = '10x Test'
     del source['wells']
     for i, sample_id in enumerate(['001', '1']):
-        source['samples'][sample_id].update({column: values[i] for column, values in WRITTEN.items()})
+        source['annotations'][sample_id].update({column: values[i] for column, values in WRITTEN.items()})
     source['libraries'] = {library_id: {column: values[i] for column, values in LIBRARIES.items()} for i, library_id in enumerate(['001', '1'])}
-    (base / 'config.yaml').write_text(yaml.safe_dump(source))
+    write_project(base, source)
     sample, library = base / 'sample_info.tsv', base / 'library_info.tsv'
     subprocess.run([sys.executable, str(SCRIPTS / 'create_metadata_tables.py'), '--configfile', str(base / 'config.yaml'),
                     '--sample-info', str(sample), '--library-info', str(library)], check=True)

@@ -25,6 +25,7 @@ LIBRARY_METADATA_COLUMNS = {
 def parse_args() -> argparse.Namespace:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--configfile", required=True)
+    parser.add_argument("--samples", help="Root sample table (default beside config)")
     parser.add_argument("--sample-info", required=True)
     parser.add_argument("--library-info", required=True)
     return parser.parse_args()
@@ -71,19 +72,19 @@ def frame_from_records(records: list[dict], key: str, source: str, *, preserve_v
     return frame
 
 
-def split_legacy_sample_rows(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
-    """Split legacy one-row-per-sample/library metadata by known technical columns."""
+def split_sample_rows(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+    """Split one-row-per-sample/library metadata by known technical columns."""
     sample_records = []
     library_records = []
 
-    for entry_key, raw in require_mapping(config, "samples").items():
+    for entry_key, raw in require_mapping(config, "annotations").items():
         if not isinstance(raw, dict):
-            raise ValueError(f"config['samples'][{entry_key!r}] must be a mapping")
+            raise ValueError(f"samples.tsv[{entry_key!r}] must be a mapping")
 
-        sample_id = canonical_id(entry_key, raw, "Sample_ID", "config['samples']")
-        library_id = str(entry_key).strip()
+        sample_id = parse_identifier(entry_key, raw, "Sample_ID", "samples.tsv")
+        library_id = entry_key
         if not library_id:
-            raise ValueError("config['samples'] contains an empty library key")
+            raise ValueError("samples.tsv contains an empty library key")
 
         sample_record = {"Sample_ID": sample_id}
         library_record = {"library_id": library_id}
@@ -100,8 +101,8 @@ def split_legacy_sample_rows(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
         library_records.append(library_record)
 
     return (
-        frame_from_records(sample_records, "Sample_ID", "config['samples']"),
-        frame_from_records(library_records, "library_id", "config['samples']"),
+        frame_from_records(sample_records, "Sample_ID", "samples.tsv"),
+        frame_from_records(library_records, "library_id", "samples.tsv"),
     )
 
 
@@ -124,18 +125,18 @@ def biological_samples_from_wells(config: dict) -> pd.DataFrame:
     return frame_from_records(records, "Sample_ID", "config['wells']", preserve_values=True)
 
 
-def parse_legacy_metadata(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
+def parse_metadata(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     """Keep Parse biological and library metadata in their source sections."""
     sample_info = biological_samples_from_wells(config)
     library_records = []
     # Coordinated with gcf-tools #68; no general biological-field ontology.
     reserved = {"Sample_Group", "Sample_Biosource", "External_ID"}
-    for entry_key, raw in require_mapping(config, "samples").items():
+    for entry_key, raw in require_mapping(config, "annotations").items():
         if not isinstance(raw, dict):
-            raise ValueError(f"config['samples'][{entry_key!r}] must be a mapping")
-        library_id = parse_identifier(entry_key, raw, "Sample_ID", "config['samples']")
+            raise ValueError(f"samples.tsv[{entry_key!r}] must be a mapping")
+        library_id = parse_identifier(entry_key, raw, "Sample_ID", "samples.tsv")
         if "library_id" in raw and raw["library_id"] != library_id:
-            raise ValueError(f"config['samples'][{entry_key!r}]: conflicting library_id")
+            raise ValueError(f"samples.tsv[{entry_key!r}]: conflicting library_id")
         for field in reserved & raw.keys():
             value = raw[field]
             missing = value is None or (isinstance(value, str) and (not value.strip() or value == "NA"))
@@ -143,7 +144,7 @@ def parse_legacy_metadata(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
                 raise ValueError(f"Pooled library {library_id!r}: {field}={value!r} belongs in config.wells / Cell Multiplexing")
         record = {key: value for key, value in raw.items() if key not in reserved | {"Sample_ID", "library_id"}}
         library_records.append({"library_id": library_id, **record})
-    return sample_info, frame_from_records(library_records, "library_id", "config['samples']", preserve_values=True)
+    return sample_info, frame_from_records(library_records, "library_id", "samples.tsv", preserve_values=True)
 
 
 def libraries_from_explicit_config(config: dict) -> pd.DataFrame:
@@ -168,14 +169,14 @@ def normalized_tables(config: dict) -> tuple[pd.DataFrame, pd.DataFrame]:
     libprepkit = str(config.get("libprepkit", "")).strip().casefold()
 
     if libprepkit.startswith("parse biosciences"):
-        return parse_legacy_metadata(config)
+        return parse_metadata(config)
 
     if config.get("libraries") is not None:
-        sample_info, _ = split_legacy_sample_rows(config)
+        sample_info, _ = split_sample_rows(config)
         library_info = libraries_from_explicit_config(config)
         return sample_info, library_info
 
-    return split_legacy_sample_rows(config)
+    return split_sample_rows(config)
 
 
 def write_table(frame: pd.DataFrame, path: str) -> None:
@@ -187,7 +188,18 @@ def write_table(frame: pd.DataFrame, path: str) -> None:
 def main() -> int:
     args = parse_args()
     config = read_config(args.configfile)
-    sample_info, library_info = normalized_tables(config)
+    path = args.samples or Path(args.configfile).with_name("samples.tsv")
+    rows = pd.read_csv(path, sep="\t", dtype=str, keep_default_na=False).to_dict(orient="records")
+    samples = require_mapping(config, "samples")
+    annotations = {row["Sample_ID"]: row for row in rows}
+    if len(annotations) != len(rows) or annotations.keys() != samples.keys():
+        raise ValueError(f"{path}: expected one row per configured sample")
+    for sid, row in annotations.items():
+        for key, field in (("flowcell_id", "Flowcell_ID"), ("run", "Flowcell_Name")):
+            values = dict.fromkeys(record[key] for record in samples[sid]["read_sets"] if key in record)
+            if values:
+                row[field] = ",".join(values)
+    sample_info, library_info = normalized_tables(dict(config, annotations=annotations))
 
     write_table(sample_info, args.sample_info)
     write_table(library_info, args.library_info)
