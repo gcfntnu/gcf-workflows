@@ -7,7 +7,8 @@ request after production, and production never includes it:
 snakemake -s src/gcf-workflows/rnaseq/analysis/explore.smk --configfile config.yaml --cores 4 --use-apptainer explore_all
 ```
 
-It reads the file [differential expression](differential-expression.md) reads (here named by `explore_object`) and
+It reads the object [differential expression](differential-expression.md) reads, the quantification rule's output in
+the project folder (here named by `explore_object`), and
 writes `<explore_dir>/<name>/<transform>/` (default `data/tmp/rnaseq/analysis/explore`). Defaults are in
 [explore.defaults.yaml](../analysis/explore.defaults.yaml).
 

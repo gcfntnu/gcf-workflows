@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 ENTRY = ROOT / 'rnaseq' / 'analysis' / 'de.smk'
-OBJECT = 'data/tmp/rnaseq/bfq/exprs/{}.h5mu'.format(yaml.safe_load((ROOT / 'rnaseq/rnaseq.config').read_text())['quant']['method'].strip())
+OBJECT = 'data/tmp/rnaseq/quant/{0}/{0}.h5mu'.format(yaml.safe_load((ROOT / 'rnaseq/rnaseq.config').read_text())['quant']['method'].strip())
 OUT = 'data/tmp/rnaseq/analysis/de'
 
 
@@ -52,8 +52,8 @@ def test_an_unknown_method_stops_when_the_call_is_planned(tmp_path):
 
 
 def test_the_input_and_output_folder_are_keys_and_a_missing_input_stops(tmp_path):
-    code, out = dry_run(tmp_path, 'm:\n  ref_level: short\n', settings={'de_object': 'delivery/salmon.h5mu', 'de_dir': 'results'}, files=())
-    assert code != 0 and 'delivery/salmon.h5mu' in out and 'Missing input files' in out, out
+    code, out = dry_run(tmp_path, 'm:\n  ref_level: short\n', settings={'de_object': 'other/salmon.h5mu', 'de_dir': 'results'}, files=())
+    assert code != 0 and 'other/salmon.h5mu' in out and 'Missing input files' in out, out
     code, out = dry_run(tmp_path, 'm:\n  ref_level: short\n', settings={'de_object': OBJECT, 'de_dir': 'results'})
     assert code == 0 and 'results/m/limma-voom/results.tsv' in out, out
 
@@ -68,7 +68,7 @@ def test_each_method_runs_in_its_image(tmp_path):
     assert 'images: docker://{0} docker://{0} docker://{1}\n'.format(docker['r-analysis'], docker['deseq2']) in result.stdout, result.stdout + result.stderr
 
 
-QUANT = 'data/tmp/rnaseq/quant/{}'.format(OBJECT.rsplit('/', 1)[1][:-len('.h5mu')])
+QUANT = OBJECT.rsplit('/', 1)[0]  # the object's folder
 
 
 def test_a_transcript_model_reads_the_salmon_folders_when_its_method_divides_by_their_draws(tmp_path):

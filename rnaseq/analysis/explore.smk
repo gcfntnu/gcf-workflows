@@ -1,7 +1,8 @@
 #-*- mode: snakemake -*-
 """Exploratory analysis of a bulk RNA-seq project (rnaseq/docs/exploratory-analysis.md), an analysis entry file as de.smk:
 one exploration per model of `models:` and `all`, every sample, in <explore_dir>/<name>/<transform>/. One transform rule
-per method, each in its image, reads the MuData file; the common figures step reads the transform's two tables.
+per method, each in its image, reads the MuData file the quantification rule writes (as de.smk; explore_object
+overrides it); the common figures step reads the transform's two tables.
 """
 import hashlib
 import os

@@ -1,8 +1,9 @@
 #-*- mode: snakemake -*-
 """Differential expression of a bulk RNA-seq project, gene or transcript level, one result per model
 (rnaseq/docs/differential-expression.md). An analysis entry file: production never includes it, and it includes nothing
-of production. It reads the delivered MuData file (exprs/<quant.method>.h5mu, or --config de_object=...); a missing one
-stops it. A transcript model of limma-voom or edger-qlf also reads the Salmon folders (de_quant: <folder>/<Sample_ID>).
+of production. It reads the MuData file the quantification rule writes (quant/<quant.method>/<quant.method>.h5mu, or
+--config de_object=...), a rule output in the project folder; a missing one stops it. A transcript model of limma-voom or
+edger-qlf also reads the Salmon folders beside it (de_quant, default the object's folder: <folder>/<Sample_ID>).
 A model's results are <de_dir>/<model>/<method>/: one rule per method, each in its image, so the method in the path
 picks the rule.
 """
@@ -48,7 +49,7 @@ def de_settings(name):
 def de_quant(name):
     """The Salmon folders' parent for a model whose method divides by the draws' overdispersion, else None."""
     method, feature = de_settings(name)
-    return analysis_quant(DE_HERE, 'rnaseq', 'de') if feature == 'transcript' and method in DE_DRAWS else None
+    return analysis_quant('de', DE_OBJECT) if feature == 'transcript' and method in DE_DRAWS else None
 
 
 def de_input(method):

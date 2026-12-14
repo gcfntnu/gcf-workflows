@@ -9,7 +9,7 @@ import yaml
 
 ROOT = Path(__file__).resolve().parents[3]
 ENTRY = ROOT / 'rnaseq' / 'analysis' / 'explore.smk'
-OBJECT = 'data/tmp/rnaseq/bfq/exprs/{}.h5mu'.format(yaml.safe_load((ROOT / 'rnaseq/rnaseq.config').read_text())['quant']['method'].strip())
+OBJECT = 'data/tmp/rnaseq/quant/{0}/{0}.h5mu'.format(yaml.safe_load((ROOT / 'rnaseq/rnaseq.config').read_text())['quant']['method'].strip())
 OUT = 'data/tmp/rnaseq/analysis/explore'
 FIGURES = ROOT / 'common/scripts/explore_figures.R'
 

@@ -7,7 +7,7 @@ This is a convenience for recurring analyses, not a framework for research code.
 implementation: small-RNA differential expression and rnaseq's gene-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
-Models drive independent analyses: work on the delivered data, run on request after production
+Models drive independent analyses: work on rule outputs in the project folder, run on request after production
 ([terms](analysis-architecture.md#service-levels-and-terms)).
 Production (`multiqc_report`) and analyses carry different maintenance and test obligations: see the three tiers in the
 [requirements](analysis-architecture.md#requirements) of the analysis architecture.
@@ -34,7 +34,7 @@ snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml
 include: '../../common/models.smk'                 # nothing of production
 
 DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
-DE_OBJECT = de_setting('de_object', <the project's delivered object>)   # each input a key
+DE_OBJECT = de_setting('de_object', <the object a production rule writes>)   # each input a key
 
 rule smallrna_de:
     input:
@@ -55,7 +55,7 @@ rule de_all:
 - **Nothing of production is included.** The analysis reads existing files: its inputs and output folder are
   keys, whose defaults are the project's files. A missing input stops the call; it never plans the production job that
   would make it, and it never rebuilds a production output.
-  So run it after a complete production run, or point its keys at a delivery.
+  So run it after a complete production run; it reads rule outputs in the project folder, not a delivery.
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.

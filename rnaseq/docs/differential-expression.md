@@ -7,8 +7,9 @@ result per [model](../../docs/models.md). It runs on request after production, a
 snakemake -s src/gcf-workflows/rnaseq/analysis/de.smk --configfile config.yaml --cores 4 --use-apptainer de_all
 ```
 
-It reads `data/tmp/rnaseq/bfq/exprs/<quant.method>.h5mu`, or the file `de_object` names: the model's modality's
-estimated counts and effective lengths, as stored, and the sample sheet. A [transcript model](#transcript-level) of
+It reads `data/tmp/rnaseq/quant/<quant.method>/<quant.method>.h5mu`, the object rule `salmon_mudata` writes in the
+project folder, or the file `de_object` names: the model's modality's estimated counts and effective lengths, as
+stored, and the sample sheet. An analysis reads rule outputs in the project folder, not a delivery. A [transcript model](#transcript-level) of
 `limma-voom` or `edger-qlf` also reads Salmon's folders. Each model writes `<de_dir>/<model>/<method>/`
 (default `data/tmp/rnaseq/analysis/de`): `results.tsv` for every contrast, `volcano.pdf` with one page per contrast,
 `record.json` and `de.log`. Defaults are in [de.defaults.yaml](../analysis/de.defaults.yaml).
@@ -55,8 +56,8 @@ certain than a gene's. The methods take this into account differently:
 | `deseq2` | Not used: `DESeqDataSetFromTximport` on the transcripts' counts and effective lengths, as for genes. Reads that Salmon cannot place with confidence move between a gene's transcripts from sample to sample, and `deseq2` reads that as a change: on simulated reads it called many more unchanged transcripts (unexpressed ones and siblings of changed ones among them) than the two methods above, also between replicates of one condition |
 
 The draws are read from `<de_quant>/<Sample_ID>/aux_info/bootstrap/bootstraps.gz`, beside `quant.sf` and
-`aux_info/meta_info.json`; `de_quant` defaults to `data/tmp/rnaseq/quant/<quant.method>`, the folders of the map rule
-(`salmon2_map` or `salmon_map`, 100 draws per sample). The job stops when a used sample's folder has no draws, and when
+`aux_info/meta_info.json`; `de_quant` defaults to the object's folder, `data/tmp/rnaseq/quant/<quant.method>`, where the
+map rule (`salmon2_map` or `salmon_map`, 100 draws per sample) writes the sample folders. The job stops when a used sample's folder has no draws, and when
 the folders' counts differ from the object's transcript counts by name (another quantification than the object's).
 The record names the folders and summarises the overdispersion (minimum, median, 90th percentile, maximum).
 

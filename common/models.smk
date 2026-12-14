@@ -134,14 +134,14 @@ def analysis_first(here, last, section, key):
 
 def analysis_io(here, workflow_name, name):
     """The input object and the output folder of the analysis `name`, literal paths: `<name>_object`, by default the
-    delivered file of quant.method (<interim>/<workflow>/bfq/exprs/<quant.method>.h5mu), and `<name>_dir`, by default
-    <interim>/<workflow>/analysis/<name>."""
+    object the quantification rule of quant.method writes (<interim>/<workflow>/quant/<quant.method>/<quant.method>.h5mu,
+    a rule output in the project folder, not the delivery), and `<name>_dir`, by default <interim>/<workflow>/analysis/<name>."""
     interim = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
     if name + '_object' not in config:
         route = str(analysis_first(here, join(here, '..', workflow_name + '.config'), 'quant', 'method')).strip()
         if not route or ',' in route:
             raise ValueError('quant.method is {!r}: the analysis reads the file of one quantification; name it with {}_object'.format(route, name))
-    defaults = {'_object': None if name + '_object' in config else join(interim, workflow_name, 'bfq', 'exprs', route + '.h5mu'),
+    defaults = {'_object': None if name + '_object' in config else join(interim, workflow_name, 'quant', route, route + '.h5mu'),
                 '_dir': join(interim, workflow_name, 'analysis', name)}
     paths = [config.get(name + key, default) for key, default in defaults.items()]
     for key, value in zip(defaults, paths):
@@ -150,17 +150,12 @@ def analysis_io(here, workflow_name, name):
     return paths
 
 
-def analysis_quant(here, workflow_name, name):
+def analysis_quant(name, object_path):
     """`<name>_quant`, a literal folder holding one quantification folder per sample (<folder>/<Sample_ID>), for analyses
-    that read the quantifier's own files beside the object; by default <interim>/<workflow>/quant/<quant.method>."""
+    that read the quantifier's own files beside the object; by default the object's folder (analysis_io's default object
+    is written there, beside the sample folders: <interim>/<workflow>/quant/<quant.method>)."""
     key = name + '_quant'
-    if key in config:
-        path = config[key]
-    else:
-        route = str(analysis_first(here, join(here, '..', workflow_name + '.config'), 'quant', 'method')).strip()
-        if not route or ',' in route:
-            raise ValueError('quant.method is {!r}: the analysis reads the folders of one quantification; name them with {}'.format(route, key))
-        path = join(config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp'), workflow_name, 'quant', route)
+    path = config.get(key, os.path.dirname(object_path))
     if not isinstance(path, str) or not path or '{' in path or '}' in path:
         raise ValueError('{}: give a literal folder name, not {!r}'.format(key, path))
     return path
