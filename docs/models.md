@@ -73,7 +73,7 @@ treated_vs_control:
   ref_level: control
 paired:
   ref_level: control
-  block: subject
+  pairs: subject
   contrasts: ["treated - control"]
 ```
 
@@ -106,7 +106,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `batch` | sample-sheet columns of technical groupings (run, plate), added as fixed terms and recorded as batch |
 | `pairs` | the sample-sheet column of units sampled under several levels of the condition, added as a fixed term |
 | `block` | the sample-sheet column of units with repeated samples, whose correlation within units is estimated |
-| `formula` | a design formula such as `~ batch + treatment`, in place of `covariates` |
+| `formula` | smallrna only: a design formula such as `~ batch + treatment`, in place of `covariates`, `continuous`, `batch` and `pairs` |
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
 | `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
@@ -125,7 +125,6 @@ A workflow's engine documents which keys it supports, and stops on any other.
   `pairs` is a fixed term in every method, and stops when a used unit holds one level of the condition only.
   `block` is the correlation within units (`voomLmFit(block=)`), so limma-voom only; the other methods stop.
   The two in one model stop, and a column has one role.
-  Small RNA's engine still reads `block` the earlier way, as a fixed term or a correlation by the design; it moves to these keys later.
 - **Formulas** use the part of R's formula syntax that other formula parsers read the same way: terms, `+`, `:`, `*`,
   and `0 +` or `- 1`.
   There is no random-effect syntax such as `(1 | subject)`: that is what `block` is for.

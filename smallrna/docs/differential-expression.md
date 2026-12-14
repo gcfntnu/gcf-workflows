@@ -60,12 +60,16 @@ treated_vs_control:
   ref_level: control
 paired:
   ref_level: control
-  block: subject
+  pairs: subject
   lfc: 0.5
+repeated:
+  ref_level: control
+  block: subject
 liver_only:
   ref_level: control
   subset: tissue == 'liver'
-  covariates: [batch]
+  batch: [run]
+  continuous: [age]
 isomirs:
   type: isomir
   ref_level: control
@@ -94,8 +98,8 @@ A model states only what differs from the defaults, and a `null` removes a defau
 | `adjust` | `BH` | `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
 | `lfc` | `0` | 0 or more; above 0, TREAT tests for a larger change; `usage` models take 0 only |
 
-`contrasts`, `covariates`, `block`, `formula`, `subset` and `exclude` have no default, and mean what
-[docs/models.md](../../docs/models.md#keys) says. `feature` is not supported: `type` says what is tested.
+`contrasts`, `covariates`, `continuous`, `batch`, `pairs`, `block`, `formula`, `subset` and `exclude` have no default,
+and mean what [docs/models.md](../../docs/models.md#keys) says. `feature` is not supported: `type` says what is tested.
 `type` and `composition` choose a model's rule and representation, so a value the analysis does not know, a `usage`
 model without `composition`, or a `composition` on another type stops the call when it plans the model; the engine
 checks them again.
@@ -118,23 +122,26 @@ checks them again.
   would read as a factor (whose `as.numeric()` gives level codes). Column names come back as written (the object
   escapes `/` as `%2F`).
   `subset` is an R expression on the sheet's columns, with R's own column types inferred over the object's samples (a
-  column of numbers compares as numbers); `Sample_ID`, the condition and the block stay text there.
-- **Design:** `~ 0 + condition + covariates`, or `~ 0 + condition` plus the other terms of `formula`, so each level of
-  the condition has its own column and contrasts are differences between levels.
+  column of numbers compares as numbers); `Sample_ID`, the condition and the `batch`, `pairs` and `block` columns stay text there.
+- **Design:** `~ 0 + condition + covariates + continuous + batch + pairs`, or `~ 0 + condition` plus the other terms of
+  `formula`, so each level of the condition has its own column and contrasts are differences between levels.
+  `formula` takes neither `continuous`, `batch` nor `pairs`, a column has one role, and an empty value of a design
+  variable stops the job.
   - Design variables are the sheet's values as written, so each is a factor of its values, also when they look like
     numbers (batches `1`, `2`, `3`).
-  - A slope is written in the formula: `~ Sample_Group + as.numeric(age)`.
-    A value it cannot convert, such as `abc`, stops the job, as does an empty value: no sample leaves the design
+  - A slope is a `continuous` column, or written in the formula: `~ Sample_Group + as.numeric(age)`.
+    A value that is not a number, such as `abc`, stops the job, naming the samples: no sample leaves the design
     unnoticed.
   - The formula must hold the condition as a term of its own. A term that transforms the condition
     (`factor(Sample_Group)`) or combines it with another variable (`Sample_Group:batch`), `offset()`, random-effect
     terms (`(1 | subject)`: use `block`) and `.` stop the job. `0 +` and `- 1` change nothing: the condition always
     has a column per level.
-- **`block`:**
-  - every block holds several levels of the condition (pairs): `block` is a fixed term;
-  - every block holds one level (repeated samples of a subject): the correlation within blocks is estimated
-    (`voomLmFit(block=)`), and recorded;
-  - otherwise the job stops: a design that mixes the two is not decided yet.
+- **`pairs`** is a fixed term of the units (subjects sampled under several levels of the condition); a used unit with
+  one level only stops the job, naming it.
+- **`block`** is the correlation within units (`voomLmFit(block=)`), estimated and recorded, whatever the design.
+  `pairs` and `block` in one model stop.
+  A models file written before this change that has `block` on a paired design must now say `pairs`: `block` there
+  fits a correlation instead, and does not stop.
 - **Contrasts:** without `contrasts`, every level against `ref_level`.
   A contrast names levels as R names (`treated - control`, `(low + high)/2 - control`), and its weights must sum
   to 0: it is a difference between levels.
@@ -144,7 +151,7 @@ checks them again.
   `significant` is the adjusted p-value below `alpha`.
   The p-values are adjusted per contrast, across the tested miRNAs.
   Contrasts are computed with `contrasts.fit`.
-  Its standard errors are exact for the condition alone, and approximate when a covariate, a slope or `block` is added:
+  Its standard errors are exact for the condition alone, and approximate when a covariate, `batch`, `pairs`, a slope or `block` is added:
   limma's documentation calls them exact only when the compared coefficients are independent.
   In simulated data the t-statistics differed from an exact fit by up to 6% (median 1%) with a fixed subject term, 2%
   with a batch covariate, and 4% with an uncentred slope; that can change small p-values by up to about a factor of
@@ -159,8 +166,8 @@ counts are under (`templated_tails` in the routes' objects). The representation 
 layer (`uns['source']`); the engine stops unless they are the object's, the representation is the one the model's type
 and composition read, its samples are the object's in the object's order, each component's parent is among its
 parents, its parents are the features the layer counts (`counted_in` `all`), and their totals are the object's counts
-in `X` (to 1e-6 plus 1e-9 relative, the validator's tolerance). Samples, design, `block` and contrasts are the miRNA
-model's.
+in `X` (to 1e-6 plus 1e-9 relative, the validator's tolerance). Samples, design (`pairs` and `block` included) and
+contrasts are the miRNA model's.
 
 **`isomir`: isomiR abundance.** The features are the components of `isomir_usage`, each isomiR row of the default
 universe (`<read>|<miRNA>`).
@@ -178,8 +185,8 @@ universe (`<read>|<miRNA>`).
 - **Per component**, its log odds against the rest of its parent in each sample,
   `E = log2((y + 0.5) / (N - y + 0.5))`, where `N` is the parent's total in the layer, from the representation's
   `parents`: filtering never changes a parent's denominator. `N - y` is clipped at 0.
-- **Fit:** `lmFit` on `E` without precision weights (`block`: a fixed term, or `duplicateCorrelation` on `E` with the
-  correlation in `lmFit`), `contrasts.fit`, then `eBayes` with the prior variance trended on each row's mean binomial
+- **Fit:** `lmFit` on `E` without precision weights (`block`: `duplicateCorrelation` on `E`, with the correlation in
+  `lmFit`), `contrasts.fit`, then `eBayes` with the prior variance trended on each row's mean binomial
   information, `log2(y (N - y) / max(N, 1) + 0.5)` (a sample without the parent's reads gives 0). The estimate is a
   log2 odds ratio: the change in a component's odds of being the parent's read form.
   The correlation within blocks needs residual degrees of freedom both within and between blocks: a design that leaves
@@ -222,8 +229,8 @@ Per `mirna` or `isomir` model, in `<de_dir>/<model>/` (in a project: `<interim>/
 - `volcano.pdf`: a page per contrast.
 - `record.json`: the arguments, the type, the input (the object as given, as read with links resolved, and its MD5;
   the route, modality and layer; for `isomir` the representation likewise, with its name and source), the samples
-  used and left out (excluded, removed by `subset`), the design formula and columns, the block handling and
-  correlation, the contrasts, the method in words, the testing family, the feature counts (in the table, countable,
+  used and left out (excluded, removed by `subset`), the design formula and columns, its `covariates`, `continuous`,
+  `batch`, `pairs` and `block`, the correlation within blocks, the contrasts, the method in words, the testing family, the feature counts (in the table, countable,
   tested, significant; for `isomir` the components' and the miRNAs'), the library sizes, the normalization factors,
   the engine's files (`de.R`, the adapter and the object reader) with their paths and MD5s, and the R, edgeR and limma
   versions.
@@ -261,7 +268,7 @@ the entry's `de.defaults.yaml` supplies must be given, `--type` included (`--typ
 ```bash
 Rscript de.R --name=paired --object=exprs/unitas.h5mu \
   --results=out/results.tsv --volcano=out/volcano.pdf --record=out/record.json \
-  --type=mirna --condition=Sample_Group --ref_level=control --block=subject --method=limma-voom --normalization=tmmwsp \
+  --type=mirna --condition=Sample_Group --ref_level=control --pairs=subject --method=limma-voom --normalization=tmmwsp \
   --filter=filterByExpr --alpha=0.05 --adjust=BH --lfc=0
 
 python representation.py --object=exprs/unitas.h5mu --composition=isomir --output=representations/isomir.h5mu
@@ -284,6 +291,8 @@ It stops with a message on:
 - an object that changed while the engine ran (it is read once, at its resolved path, and its MD5 checked before the
   results are written);
 - a column the sheet (`obs`) does not have, or a design variable without a usable value for a used sample;
+- a column given two roles, `pairs` with `block`, `formula` with `covariates`, `continuous`, `batch` or `pairs`, a
+  `continuous` value that is not a number, or a `pairs` unit with one level of the condition among the used samples;
 - a formula the engine cannot represent faithfully (see [What it tests](#what-it-tests));
 - a reference level or contrast level without samples in the counts after `subset` and `exclude`;
 - a sample or feature that is in the object twice, or counts that are not finite numbers of 0 or more;

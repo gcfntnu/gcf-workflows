@@ -19,16 +19,17 @@
 #           canonical_usage) as its log odds against the rest of its parent, log2((y + 0.5) / (N - y + 0.5)) with N the
 #           parent's total in the representation, fitted with lmFit and an eBayes prior trended on the mean binomial
 #           information; a parent's p-value is Simes over its tested components, adjusted over the parents of a contrast.
-# Design: ~ 0 + condition + covariates (or the formula's other terms), so contrasts are expressions over the condition's
-# levels; by default every level against ref_level. Design variables are the sheet's text, so each is a factor; a slope
-# is written in the formula, as.numeric(age). block: a fixed term when every block holds several levels of the
-# condition (pairs), the correlation within blocks when every block holds one (repeated samples of a subject); a design
-# that mixes the two stops (usage also stops when the design leaves no residual degrees of freedom within or between
-# blocks to estimate the correlation from, or the estimate is not finite). lfc > 0 tests with TREAT (mirna and isomir only).
+# Design: ~ 0 + condition + covariates + continuous + batch + pairs (or the formula's other terms), so contrasts are
+# expressions over the condition's levels; by default every level against ref_level. Design variables are the sheet's
+# text, so each is a factor, except continuous's columns, which are numbers (a value that is not one stops). pairs: the
+# unit as a fixed term, and every used unit must hold several levels of the condition. block: the correlation within
+# units (usage also stops when the design leaves no residual degrees of freedom within or between blocks to estimate
+# it from, or the estimate is not finite). pairs and block do not go together, a column has one role, and formula
+# takes neither pairs, batch nor continuous (docs/models.md). lfc > 0 tests with TREAT (mirna and isomir only).
 #
 # Outputs: --results (every contrast, a `contrast` column: the tested features, or for usage the tested components),
 # --parents (usage only: every parent of the composition), --volcano (PDF, a page per contrast), --record (JSON: the
-# arguments, inputs, samples, design, block handling, features, library sizes, normalization factors, method, testing
+# arguments, inputs, samples, design and its roles, features, library sizes, normalization factors, method, testing
 # family, engine files and package versions). A usage model with fewer than two components to fit runs no tests and
 # does not stop: --parents lists every parent with its status and no statistics, --results holds its header, each
 # volcano page says no tests ran, and the record says why.
@@ -41,8 +42,8 @@ suppressPackageStartupMessages({
 })
 
 IO <- c('name', 'object', 'representation', 'results', 'parents', 'volcano', 'record')
-MODEL <- c('type', 'composition', 'condition', 'ref_level', 'contrasts', 'covariates', 'block', 'formula', 'subset', 'exclude',
-           'method', 'normalization', 'filter', 'min_count', 'min_samples', 'alpha', 'adjust', 'lfc')
+MODEL <- c('type', 'composition', 'condition', 'ref_level', 'contrasts', 'covariates', 'continuous', 'batch', 'pairs', 'block', 'formula',
+           'subset', 'exclude', 'method', 'normalization', 'filter', 'min_count', 'min_samples', 'alpha', 'adjust', 'lfc')
 REQUIRED <- c('name', 'object', 'results', 'volcano', 'record', 'type', 'condition', 'ref_level', 'method', 'normalization',
               'filter', 'alpha', 'adjust', 'lfc')
 TYPES <- c('mirna', 'isomir', 'usage')
@@ -129,8 +130,9 @@ if (identical(args$filter, 'counts')) {
 } else {
   for (key in c('min_count', 'min_samples')) if (!is.null(args[[key]])) problems <- c(problems, sprintf('--%s is used only with --filter=counts', key))
 }
-if (!is.null(args$formula) && length(as_list(args$covariates)))
-  problems <- c(problems, '--formula replaces --covariates: give one of them')
+for (key in c('covariates', 'continuous', 'batch', 'pairs'))
+  if (!is.null(args$formula) && !is.null(args[[key]])) problems <- c(problems, sprintf('--formula replaces --%s: give one of them', key))
+if (!is.null(args$pairs) && !is.null(args$block)) problems <- c(problems, '--pairs and --block in one model: give one of them')
 usage <- identical(args$type, 'usage')
 if (!args$type %in% TYPES) {
   problems <- c(problems, sprintf('--type=%s must be one of %s', args$type, paste(TYPES, collapse = ', ')))
@@ -212,7 +214,11 @@ if (!is.null(args$representation)) {
 
 # --- samples --------------------------------------------------------------------------------------------------------
 covariates <- as_list(args$covariates)
-named <- c(condition = args$condition, block = args$block, setNames(covariates, rep('covariates', length(covariates))))
+continuous <- as_list(args$continuous)
+batch <- as_list(args$batch)
+roles <- list(condition = args$condition, covariates = covariates, continuous = continuous, batch = batch, pairs = args$pairs, block = args$block)
+named <- setNames(unlist(roles, use.names = FALSE), rep(names(roles), lengths(roles)))  # a column, by its role
+if (anyDuplicated(named)) fail('a column has one role: ', named[duplicated(named)][1], ' is named twice')
 formula <- NULL
 if (!is.null(args$formula)) {
   formula <- tryCatch(as.formula(args$formula), error = function(e) fail('--formula=', args$formula, ': ', conditionMessage(e)))
@@ -240,16 +246,14 @@ if (!is.null(args$formula)) {
 }
 absent <- named[!named %in% names(sheet)]
 if (length(absent)) fail_all(sprintf("--%s: '%s' is not a sample-sheet column", names(absent), absent))
-if (!is.null(args$block) && args$block == args$condition) fail('--block cannot be the condition')
-if (args$condition %in% covariates) fail('--covariates cannot hold the condition')
 
 # --subset sees the sheet with R's inferred column types (trusted R code), inferred over the object's samples; IDs,
-# levels and blocks stay text
+# levels, pairs, batches and blocks stay text
 typed <- sheet
 typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
 typed$Sample_ID <- sheet$Sample_ID
 typed[[args$condition]] <- sheet[[args$condition]]
-if (!is.null(args$block)) typed[[args$block]] <- sheet[[args$block]]
+for (v in c(batch, args$pairs, args$block)) typed[[v]] <- sheet[[v]]
 keep <- rep(TRUE, nrow(sheet))
 excluded <- as_list(args$exclude)
 missing_ids <- setdiff(excluded, sheet$Sample_ID)
@@ -280,30 +284,26 @@ if (any(data[[args$condition]] == ''))
 condition <- factor(data[[args$condition]], levels = c(args$ref_level, sort(setdiff(levels_kept, args$ref_level), method = 'radix')))
 
 # --- design ---------------------------------------------------------------------------------------------------------
-rest <- covariates
-if (!is.null(formula)) rest <- labels[!plain]
-block_handling <- 'none'
-block <- NULL
-if (!is.null(args$block)) {
-  per_block <- tapply(as.character(condition), data[[args$block]], function(x) length(unique(x)))
-  if (all(per_block > 1)) {
-    block_handling <- 'fixed term'
-    rest <- c(rest, sprintf('`%s`', args$block))
-    data[[args$block]] <- factor(data[[args$block]])
-  } else if (all(per_block == 1)) {
-    block_handling <- 'duplicateCorrelation'
-    block <- data[[args$block]]
-  } else {
-    fail(sprintf("--block=%s: %d blocks hold several levels of '%s' and %d hold one; a design that mixes pairs with between-block comparisons is not decided yet",
-                 args$block, sum(per_block > 1), args$condition, sum(per_block == 1)))
-  }
-}
-design_variables <- unique(c(covariates, if (!is.null(formula)) all.vars(formula), args$block))
+rest <- if (is.null(formula)) c(covariates, continuous, batch, args$pairs) else labels[!plain]
+design_variables <- unique(c(covariates, continuous, batch, args$pairs, if (!is.null(formula)) all.vars(formula), args$block))
 for (v in setdiff(design_variables, args$condition)) {
   if (anyNA(data[[v]]) || any(data[[v]] == '', na.rm = TRUE))
     fail(sprintf("'%s' has no value for %s", v, paste(ids[is.na(data[[v]]) | data[[v]] %in% ''], collapse = ', ')))
 }
-rest_terms <- vapply(rest, function(x) if (grepl('^`', x) || !x %in% names(data)) x else sprintf('`%s`', x), '')
+for (v in continuous) {
+  value <- suppressWarnings(as.numeric(data[[v]]))
+  if (any(!is.finite(value)))
+    fail(sprintf('--continuous=%s: not a number for %s', v, paste(sprintf('%s (%s)', ids[!is.finite(value)], data[[v]][!is.finite(value)]), collapse = ', ')))
+  data[[v]] <- value
+}
+if (!is.null(args$pairs)) {
+  per_unit <- tapply(as.character(condition), data[[args$pairs]], function(x) length(unique(x)))
+  if (any(per_unit < 2))
+    fail(sprintf("--pairs=%s: units with one level of '%s' only (leave their samples out with --exclude): %s", args$pairs, args$condition,
+                 paste(names(per_unit)[per_unit < 2], collapse = ', ')))
+}
+block <- if (!is.null(args$block)) data[[args$block]]
+rest_terms <- vapply(rest, function(x) if (!x %in% names(data)) x else sprintf('`%s`', x), '')
 condition_var <- tail(make.unique(c(names(data), '.condition')), 1)  # a name no sample-sheet column has
 data[[condition_var]] <- condition
 design_formula <- as.formula(paste(sprintf('~ 0 + `%s`', condition_var), paste(c('', rest_terms), collapse = ' + ')))
@@ -572,8 +572,8 @@ record <- list(
   input = input_record,
   samples = list(used = I(ids), excluded = I(excluded), removed_by_subset = I(subset_out),
                  per_level = as.list(table(as.character(condition))[levels(condition)])),
-  design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), block = args$block, block_handling = block_handling,
-                consensus_correlation = consensus_correlation),
+  design = list(formula = paste(deparse(design_formula), collapse = ' '), columns = I(column_labels), covariates = I(covariates),
+                continuous = I(continuous), batch = I(batch), pairs = args$pairs, block = args$block, consensus_correlation = consensus_correlation),
   contrasts = I(contrast_names),
   method = method,
   testing = c(list(family = family, adjust = args$adjust, alpha = alpha),
