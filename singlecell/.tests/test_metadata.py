@@ -115,6 +115,28 @@ def tables(tmp_path):
     return sample, library, barcode
 
 
+def test_pool_provenance_does_not_assign_biological_ids(tmp_path):
+    write_project(tmp_path, config())
+    path = tmp_path / 'config.yaml'
+    project = yaml.safe_load(path.read_text())
+    pool = project['samples']['001']
+    pool['read_sets'] = [
+        {'run': run, 'flowcell_id': fc, 'reads': {
+            role: {'path': f'{run}/001_{role}.fastq.gz'} for role in ('R1', 'R2')}}
+        for run, fc in [('run_B', 'B'), ('run_A', 'A')]
+    ]
+    path.write_text(yaml.safe_dump(project))
+    sample, library = tmp_path / 'sample_info.tsv', tmp_path / 'library_info.tsv'
+    subprocess.run([sys.executable, str(SCRIPTS / 'create_metadata_tables.py'), '--configfile', str(path),
+                    '--sample-info', str(sample), '--library-info', str(library)], check=True)
+    pools = pd.read_csv(library, sep='\t', dtype=str, keep_default_na=False)
+    assert pools.library_id.tolist() == ['001', '1']
+    assert pools.Flowcell_ID.tolist() == ['B,A', '']
+    assert pools.Flowcell_Name.tolist() == ['run_B,run_A', '']
+    assert 'read_sets' not in pools and '.fastq.gz' not in library.read_text()
+    assert pd.read_csv(sample, sep='\t', dtype=str).Sample_ID.tolist() == ['007', '7']
+
+
 def test_tsv_parser_broadcast_and_h5ad_roundtrip(tmp_path):
     sample, library, barcode = tables(tmp_path)
     args = convert.create_parser().parse_args(['-f', 'splitpipe', '-o', str(tmp_path / 'out.h5ad'),
