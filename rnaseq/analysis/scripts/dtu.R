@@ -48,7 +48,12 @@ list2env(model_design(args, input$sheet), environment())  # data, keep, excluded
 od <- if (draws) salmon_overdispersion(args$quant, data$Sample_ID, counts, keep)
 
 # --- the method ----------------------------------------------------------------------------------------------------------
+warning_text <- if (args$dtu_method == 'limma-diffsplice')
+  paste('limma-diffsplice called more false transcripts and genes than its adjusted p-values allow on simulated reads, also between',
+        'replicates of one condition, where edger-diffsplice and saturn did not; use edger-diffsplice or saturn')
+if (!is.null(warning_text)) message('dtu.R: warning: ', warning_text)
 fit <- dtu_fit(counts[, keep, drop = FALSE], od$overdispersion, genes, design, contrasts, block = if (!is.null(args$block)) data[[args$block]])
+if (!is.null(warning_text)) fit$record$warning <- warning_text
 gene_of <- setNames(genes, rownames(counts))
 table_of <- function(tables, id) do.call(rbind, lapply(contrast_names, function(name) {
   t <- tables[[name]]

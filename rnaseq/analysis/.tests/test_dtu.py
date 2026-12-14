@@ -28,9 +28,9 @@ def test_each_model_runs_under_its_dtu_method_without_the_other_entries_keys(tmp
     assert commands == [
         '{s} --name=sat --object={o} --transcripts={d}/sat/saturn/transcripts.tsv --figures={d}/sat/saturn/usage.pdf --record={d}/sat/saturn/record.json '
         '--adjust=BH --alpha=0.05 --batch=Batch --condition=Sample_Group --dtu_method=saturn --ref_level=short > {d}/sat/saturn/dtu.log 2>&1'.format(s=script, o=OBJECT, d=OUT),
-        '{s} --name=tx --object={o} --transcripts={d}/tx/limma-diffsplice/transcripts.tsv --figures={d}/tx/limma-diffsplice/usage.pdf '
-        '--record={d}/tx/limma-diffsplice/record.json --quant={q} --genes={d}/tx/limma-diffsplice/genes.tsv '
-        '--adjust=BH --alpha=0.05 --condition=Sample_Group --dtu_method=limma-diffsplice --ref_level=short > {d}/tx/limma-diffsplice/dtu.log 2>&1'.format(
+        '{s} --name=tx --object={o} --transcripts={d}/tx/edger-diffsplice/transcripts.tsv --figures={d}/tx/edger-diffsplice/usage.pdf '
+        '--record={d}/tx/edger-diffsplice/record.json --quant={q} --genes={d}/tx/edger-diffsplice/genes.tsv '
+        '--adjust=BH --alpha=0.05 --condition=Sample_Group --dtu_method=edger-diffsplice --ref_level=short > {d}/tx/edger-diffsplice/dtu.log 2>&1'.format(
             s=script, o=OBJECT, d=OUT, q=QUANT)]
 
 
@@ -43,13 +43,13 @@ def test_de_and_the_exploration_skip_dtu_method(tmp_path):
 
 def test_a_target_under_another_method_or_an_unknown_method_stops_when_planned(tmp_path):
     code, out = run(tmp_path, 'm:\n  ref_level: short\n', OUT + '/m/saturn/transcripts.tsv')
-    assert code != 0 and 'model m has dtu_method limma-diffsplice, not saturn: its results are under {}/m/limma-diffsplice'.format(OUT) in out, out
+    assert code != 0 and 'model m has dtu_method edger-diffsplice, not saturn: its results are under {}/m/edger-diffsplice'.format(OUT) in out, out
     code, out = run(tmp_path, 'm:\n  ref_level: short\n  dtu_method: dexseq\n')
-    assert code != 0 and "model m: dtu_method: 'dexseq': give one of limma-diffsplice, edger-diffsplice, saturn" in out, out
+    assert code != 0 and "model m: dtu_method: 'dexseq': give one of edger-diffsplice, limma-diffsplice, saturn" in out, out
 
 
 def test_the_salmon_folders_are_a_key_read_by_the_diffsplice_methods_only(tmp_path):
-    models = 'e:\n  ref_level: short\n  dtu_method: edger-diffsplice\n'
+    models = 'e:\n  ref_level: short\n  dtu_method: limma-diffsplice\n'
     code, out = run(tmp_path, models, settings={'dtu_quant': 'salmon_folders'})
     assert code != 0 and 'salmon_folders' in out and 'Missing input files' in out, out
     code, out = run(tmp_path, 'sat:\n  ref_level: short\n  dtu_method: saturn\n', settings={'dtu_quant': 'salmon_folders', 'dtu_dir': 'results'})

@@ -36,8 +36,8 @@ with at least two transcripts left.
 
 | `dtu_method` | Steps | Counts | Gene-level test | Image |
 | --- | --- | --- | --- | --- |
-| `limma-diffsplice` (default) | `filterByExpr`, TMM, `voomLmFit` (with `block`, the correlation within units), `contrasts.fit`, `diffSplice`, `topSplice` | divided by the overdispersion | F | `r-analysis` |
-| `edger-diffsplice` | `filterByExpr`, TMM, `glmQLFit` (no `robust`), `diffSplice` per contrast, `topSplice` | divided by the overdispersion | quasi-likelihood F | `r-analysis` |
+| `limma-diffsplice` (see the warning below) | `filterByExpr`, TMM, `voomLmFit` (with `block`, the correlation within units), `contrasts.fit`, `diffSplice`, `topSplice` | divided by the overdispersion | F | `r-analysis` |
+| `edger-diffsplice` (default) | `filterByExpr`, TMM, `glmQLFit` (no `robust`), `diffSplice` per contrast, `topSplice` | divided by the overdispersion | quasi-likelihood F | `r-analysis` |
 | `saturn` | `filterByExpr`, `fitDTU` (quasi-binomial models of each transcript's share), `testDTU` | as stored | none | `saturn` |
 
 - **The diffSplice methods** follow edgeR's User's Guide for differential transcript usage (sections 2.20 and 4.6.9):
@@ -52,6 +52,10 @@ with at least two transcripts left.
   per design column, in the frame's design order). Its p-value is satuRn's empirical one, or its regular one in a
   contrast with fewer than 500 tested transcripts, where satuRn computes no empirical one; the record says which. It has
   no gene-level test.
+> **Warning: prefer `edger-diffsplice` or `saturn`.** On simulated reads `limma-diffsplice` called more false transcripts
+> and genes than its adjusted p-values allow, also between replicates of one condition ([below](#on-simulated-reads)).
+> A model with `limma-diffsplice` still runs; its log and record carry this warning.
+
 - `saturn` filters with edgeR 5.0.0 (its image), the diffSplice methods with edgeR 4.10.7 (`r-analysis`).
 
 ## Outputs
@@ -70,7 +74,20 @@ each transcript's counts over its effective length, as a share of its gene's (TP
 
 ## On simulated reads
 
-<!-- filled from the development run -->
+Simulated reads (two sets, 6 against 6 libraries each; planted isoform switches and single-transcript changes in 244
+genes, and genes changed as a whole with their shares kept), quantified by production, at an adjusted p-value of 0.05:
+
+| `dtu_method` | Transcripts: false discovery proportion | Genes: false discovery proportion | Calls between replicates of one condition |
+| --- | --- | --- | --- |
+| `edger-diffsplice` | 0.055 | 0.068 | none |
+| `limma-diffsplice` | 0.081 | 0.120 | 1 transcript, 2 genes |
+| `saturn` | 0.032 | (no gene test) | none |
+
+`limma-diffsplice` gave more small p-values than expected for genes without a change, also between replicates, so its
+calls are less reliable than `edger-diffsplice`'s. Without the division by the overdispersion both diffSplice methods
+called more false transcripts (0.19 and 0.13). No gene changed as a whole was called. The diffSplice methods found
+every planted transcript that passed their filter, `saturn` 94 of 135; the filter left out most planted transcripts of
+low expression (the diffSplice methods' more, as it reads the divided counts).
 
 Transcript level is not valid for 3' tag libraries (such as Lexogen QuantSeq FWD), whose reads cannot tell most of a
 gene's transcripts apart. The object does not record the kit, so the job does not check it.

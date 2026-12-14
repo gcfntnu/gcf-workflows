@@ -114,7 +114,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
 | `method` | `limma-voom`, `edger-qlf` or `deseq2`. smallrna accepts `limma-voom` only: its `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. rnaseq fits all three, one rule each |
-| `dtu_method` | differential transcript usage (rnaseq): `limma-diffsplice` (default), `edger-diffsplice` or `saturn`; a key of its own, since a model shared with DE keeps DE's `method` |
+| `dtu_method` | differential transcript usage (rnaseq): `edger-diffsplice` (default), `limma-diffsplice` or `saturn`; a key of its own, since a model shared with DE keeps DE's `method` |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |

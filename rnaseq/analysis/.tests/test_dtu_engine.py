@@ -82,6 +82,7 @@ def test_each_method_calls_the_switches_and_not_a_gene_whose_total_changes(metho
     assert record['method']['name'] == method and record['contrasts'] == ['B - A'] and record['transcripts']['in_object'] == 3 * GENES
     assert record['transcripts']['left_out_by_filter'] >= 30 and record['transcripts']['tested'] == len(t) and record['genes']['tested'] == t.gene_id.nunique()
     assert (record['input']['draws'] is None) == (method == 'saturn') and (out / 'usage.pdf').stat().st_size > 0
+    assert ('use edger-diffsplice or saturn' in record['method'].get('warning', '')) == ('dtu.R: warning: limma-diffsplice' in err) == (method == 'limma-diffsplice'), err
     if method == 'saturn':
         assert not (out / 'genes.tsv').exists() and record['method']['pvalue'] == {'B - A': 'empirical (empirical_pval)'}
     else:

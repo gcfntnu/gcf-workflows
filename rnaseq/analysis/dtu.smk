@@ -15,7 +15,7 @@ DTU_DEFAULTS = join(DTU_HERE, 'dtu.defaults.yaml')
 DTU_SCRIPT = join(DTU_HERE, 'scripts', 'dtu.R')
 DTU_IO = ['name', 'object', 'quant', 'transcripts', 'genes', 'figures', 'record']
 # method: (its file, its image key in docker.config, whether it divides by the draws' overdispersion and tests genes)
-DTU_METHODS = {'limma-diffsplice': ('dtu_limma.R', 'r-analysis', True), 'edger-diffsplice': ('dtu_edger.R', 'r-analysis', True), 'saturn': ('dtu_saturn.R', 'saturn', False)}
+DTU_METHODS = {'edger-diffsplice': ('dtu_edger.R', 'r-analysis', True), 'limma-diffsplice': ('dtu_limma.R', 'r-analysis', True), 'saturn': ('dtu_saturn.R', 'saturn', False)}
 DTU_SKIP = ('method', 'feature', 'lfc', 'transform', 'top')  # de.smk's and explore.smk's keys in the shared models:
 
 
