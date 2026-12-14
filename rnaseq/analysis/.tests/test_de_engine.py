@@ -42,17 +42,16 @@ def write_object(path, scale_b_lengths=False, n_genes=GENES, plant=None):
         length[:, 6:] *= rng.uniform(0.3, 3, (n_genes, 1))
     tpm = counts / length
     tpm = 1e6 * tpm / tpm.sum(axis=0)
-    tables = []
-    for level in ('tx', 'gene'):
-        for name, values in (('counts', counts), ('abundance', tpm), ('length', length)):
-            tables.append(path.parent / '{}_{}.tsv'.format(level, name))
-            pd.DataFrame(values, index=[g.replace('G', 'T') if level == 'tx' else g for g in genes], columns=SAMPLES).to_csv(tables[-1], sep='\t')
+    for j, sample in enumerate(SAMPLES):  # Salmon's quant.sf per library, in its folder
+        (path.parent / sample).mkdir(exist_ok=True)
+        pd.DataFrame({'Name': [g.replace('G', 'T') for g in genes], 'Length': np.ceil(length[:, j]).astype(int), 'EffectiveLength': length[:, j],
+                      'TPM': tpm[:, j], 'NumReads': counts[:, j]}).to_csv(path.parent / sample / 'quant.sf', sep='\t', index=False)
     pd.DataFrame({'transcript_id': [g.replace('G', 'T') for g in genes], 'gene_id': genes}).to_csv(path.parent / 'transcripts.tsv', sep='\t', index=False)
     pd.DataFrame({'gene_id': genes, 'gene_name': ['name' + g for g in genes]}).to_csv(path.parent / 'genes.tsv', sep='\t', index=False)
     pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6, 'Time': ['0h'] * 4 + ['24h'] * 4 + ['48h'] * 4, 'Batch': ['1', '2'] * 6,
                   'Unit': ['u1', 'u2', 'u3', 'u4', 'u5', 'u6'] * 2, 'Run': ['r1'] * 6 + ['r2'] * 6, 'Plate': ['1', '1', '1', '2', '2', '2'] * 2, 'Label': ['x{:02d}'.format(i) for i in range(11)] + [''], 'RIN': ['7.5', '8', '9.1', '6.8', '8.4', '7.2'] * 2, 'Dose': ['lo'] * 4 + ['mid'] * 4 + ['hi'] * 4}).to_csv(path.parent / 'sample_info.tsv', sep='\t', index=False)
-    rnaseq_mudata.build(tables, 'example/tximport:test', 'salmon', SAMPLES, path.parent / 'sample_info.tsv', path.parent / 'transcripts.tsv',
-                        path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
+    rnaseq_mudata.build([path.parent / s / 'quant.sf' for s in SAMPLES], 'salmon', SAMPLES, path.parent / 'sample_info.tsv',
+                        path.parent / 'transcripts.tsv', path.parent / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(path)
     return path
 
 

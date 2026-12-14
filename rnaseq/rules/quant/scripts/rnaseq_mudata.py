@@ -1,11 +1,10 @@
 #!/usr/bin/env python
 """The bulk RNA-seq MuData object of a quantification (`quant/salmon/salmon.h5mu`, #605; rnaseq/docs/anndata-contract.md):
 modalities `gene` and `transcript` over one sample table, each with Salmon's estimated counts in X and TPM and effective
-length as layers, as tximport gives them (countsFromAbundance 'no'). It packages the six tables of
-rnaseq_object_inputs.R with gcfdb's transcript and gene tables and the sample sheet; it computes no values.
+length as layers. The transcripts' values are every sample's `quant.sf` as read; the genes' are computed here by
+tximport's published method (summarizeToGene, countsFromAbundance 'no'): to_genes().
 
-    rnaseq_mudata.py build --tables tx_counts.tsv.gz tx_abundance.tsv.gz tx_length.tsv.gz gene_counts.tsv.gz \\
-        gene_abundance.tsv.gz gene_length.tsv.gz --importer-image gcfntnu/tximport:1.42.0-1 --route salmon --samples S1 S2 [...] \\
+    rnaseq_mudata.py build --quant S1/quant.sf S2/quant.sf [...] --route salmon --samples S1 S2 [...] \\
         --sample-info sample_info.tsv --transcript-info transcripts.tsv --gene-info genes.tsv \\
         --organism homo_sapiens --genome-assembly GRCh38 --gene-annotation 'Ensembl 116' --output salmon.h5mu
     rnaseq_mudata.py validate salmon.h5mu
@@ -28,13 +27,14 @@ import sample_sheet  # noqa: E402
 
 CONTRACT_VERSION = '0'  # 0: the draft (#605)
 CONTRACT = {'name': 'rnaseq MuData', 'version': CONTRACT_VERSION, 'document': 'rnaseq/docs/anndata-contract.md'}
-TABLES = ('tx_counts', 'tx_abundance', 'tx_length', 'gene_counts', 'gene_abundance', 'gene_length')
+# the matrices (X or a layer) and the quant.sf column each is read from
+QUANT = (('X', 'NumReads'), ('abundance', 'TPM'), ('length', 'EffectiveLength'))
 REFERENCE_KEYS = ('organism', 'genome_assembly', 'gene_annotation')
 # export's value tables: file stem, modality, layer (None: X); features as rows, samples as columns, as tximport2csv.R wrote them
 EXPORTS = (('gene_counts', 'gene', None), ('gene_tpm', 'gene', 'abundance'), ('gene_lengths', 'gene', 'length'),
            ('transcript_counts', 'transcript', None), ('transcript_tpm', 'transcript', 'abundance'))
 INFO = (('gene_info', 'gene', 'gene_id'), ('transcript_info', 'transcript', 'transcript_id'))
-# The gene modality agrees with the transcripts it sums to this relative tolerance (the sums' order differs from R's)
+# validate: the gene modality agrees with the transcripts it sums to this relative tolerance (any order of summing)
 RELATIVE = 1e-12
 
 
@@ -46,13 +46,48 @@ def fail(message):
     sys.exit('rnaseq_mudata.py: ' + message)
 
 
-def read_values(path, samples):
-    """(feature IDs, obs × features float64) of one of the supplier's tables; its libraries must be `samples`, in order.
-    The values are read as text and converted by Python, which rounds the 17 digits written correctly."""
-    frame = pd.read_csv(path, sep='\t', dtype=str, keep_default_na=False, index_col=0)
-    if list(frame.columns) != list(samples):
-        fail('{}: the libraries must be the samples in the workflow\'s order {}, got {}'.format(path, list(samples), list(frame.columns)))
-    return frame.index, np.ascontiguousarray(frame.to_numpy(dtype=np.float64).T)
+def read_quant(paths, samples):
+    """(targets, {matrix: obs × targets float64}) of every sample's quant.sf (QUANT), in `samples`' order. A sample is
+    named by its quantification folder: the folders must be `samples`, in order, and every file's targets the first's.
+    Values are converted correctly rounded (round_trip), so the transcripts' values are Salmon's text as written."""
+    folders = [os.path.basename(os.path.dirname(os.path.abspath(p))) for p in paths]
+    if folders != list(samples):
+        fail("the quantification folders must be the workflow's samples in its order {}, got {}".format(list(samples), folders))
+    targets, values = None, {key: [] for key, _ in QUANT}
+    for path in paths:
+        table = pd.read_csv(path, sep='\t', usecols=['Name'] + [column for _, column in QUANT], dtype={'Name': str}, float_precision='round_trip')
+        if targets is None:
+            targets = pd.Index(table['Name'])
+        elif not targets.equals(pd.Index(table['Name'])):
+            fail("{}: the targets differ from {}'s (Salmon's target order must be the same in every sample)".format(path, paths[0]))
+        for key, column in QUANT:
+            values[key].append(table[column].to_numpy(np.float64))
+    return targets, {key: np.vstack(v) for key, v in values.items()}
+
+
+def to_genes(gene_of, tx):
+    """(gene IDs in code-point order, {matrix: obs × genes}) of the transcript matrices `tx` (QUANT's keys), by tximport's
+    summarizeToGene: X and abundance are the sums of the gene's transcripts, added in target order as R's rowsum adds;
+    length is the abundance-weighted mean of their effective lengths. Where a gene's abundance is 0 in a sample, its
+    length is the geometric mean of its lengths in the other samples; where it is 0 in every sample, the mean over the
+    gene's transcripts of their mean effective length over the samples. Counts and abundance equal tximport's exactly;
+    the lengths equal them to rounding (the means' order of summing differs from R's)."""
+    genes = sorted(set(gene_of))
+    g = pd.Index(genes).get_indexer(gene_of)
+
+    def rowsum(m):
+        out = np.zeros((m.shape[0], len(genes)))
+        np.add.at(out, (slice(None), g), m)
+        return out
+
+    counts, abundance = rowsum(tx['X']), rowsum(tx['abundance'])
+    missing = abundance == 0
+    with np.errstate(invalid='ignore', divide='ignore'):
+        length = rowsum(tx['abundance'] * tx['length']) / abundance
+        geometric = np.exp(np.log(np.where(missing, 1, length)).sum(axis=0) / (~missing).sum(axis=0))
+    average = np.bincount(g, weights=tx['length'].mean(axis=0), minlength=len(genes)) / np.bincount(g, minlength=len(genes))
+    length = np.where(missing, np.where(missing.all(axis=0), average, geometric), length)
+    return genes, {'X': counts, 'abundance': abundance, 'length': length}
 
 
 def read_info(path, id_column, ids):
@@ -65,34 +100,30 @@ def read_info(path, id_column, ids):
     return table.loc[list(ids)]
 
 
-def build(tables, importer_image, route, samples, sample_info, transcript_info, gene_info, reference):
-    """The object of quantifier `route` from the supplier's six `tables` (paths, in TABLES' order), for `samples` in the
-    workflow's order, with `reference` = (organism, genome assembly, gene annotation)."""
+def build(quant, route, samples, sample_info, transcript_info, gene_info, reference):
+    """The object of quantifier `route` from every sample's `quant` file (paths, in `samples`' order, the workflow's), with
+    `reference` = (organism, genome assembly, gene annotation)."""
     import anndata as ad
     import mudata
 
-    values = {}
-    for name, path in zip(TABLES, tables):
-        ids, values[name] = read_values(path, samples)
-        level = name.split('_')[0]
-        if level in values and not ids.equals(values[level]):
-            fail('{}: the features differ from {}_counts'.format(path, level))
-        values[level] = ids
+    targets, tx = read_quant(quant, samples)
+    tx_var = read_info(transcript_info, 'transcript_id', targets)
+    no_gene = [t for t, gene in zip(targets, tx_var['gene_id']) if gene == '']
+    if no_gene:
+        fail('{}: {} quantified targets have no gene: {}'.format(transcript_info, len(no_gene), no_gene[:10]))
+    genes, gene = to_genes(tx_var['gene_id'].tolist(), tx)
     try:
         obs = sample_sheet.read_sample_sheet(sample_info, samples)
     except sample_sheet.SampleSheetError as error:
         fail(str(error))
     names = sample_sheet.encode_column_names(obs)
-    mods = {'gene': ad.AnnData(X=values['gene_counts'], obs=obs.copy(), var=read_info(gene_info, 'gene_id', values['gene']),
-                               layers={'abundance': values['gene_abundance'], 'length': values['gene_length']}),
-            'transcript': ad.AnnData(X=values['tx_counts'], obs=obs.copy(),
-                                     var=read_info(transcript_info, 'transcript_id', values['tx']),
-                                     layers={'abundance': values['tx_abundance'], 'length': values['tx_length']})}
+    mods = {'gene': ad.AnnData(X=gene['X'], obs=obs.copy(), var=read_info(gene_info, 'gene_id', genes),
+                               layers={'abundance': gene['abundance'], 'length': gene['length']}),
+            'transcript': ad.AnnData(X=tx['X'], obs=obs.copy(), var=tx_var, layers={'abundance': tx['abundance'], 'length': tx['length']})}
     mdata = mudata.MuData(mods)
     mdata.obs = obs.copy()
     mdata.uns['contract'] = dict(CONTRACT)
     mdata.uns['route'] = route
-    mdata.uns['importer'] = {'name': 'tximport', 'image': importer_image}
     mdata.uns['counts_from_abundance'] = 'no'
     mdata.uns['reference'] = dict(zip(REFERENCE_KEYS, reference))
     if names:
@@ -147,10 +178,9 @@ def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split('\n\n')[0])
     sub = parser.add_subparsers(dest='command', required=True)
     b = sub.add_parser('build')
-    b.add_argument('--tables', nargs=6, required=True, help="rnaseq_object_inputs.R's tables: " + ', '.join(TABLES))
-    b.add_argument('--importer-image', required=True, help='the image tximport ran in')
+    b.add_argument('--quant', nargs='+', required=True, help="every sample's quant.sf, in its quantification folder (the Sample_ID), in --samples' order")
     b.add_argument('--route', required=True, help="the quantifier, quant.method: salmon or salmon2")
-    b.add_argument('--samples', nargs='+', required=True, help="the workflow's samples, in its order (the tables' columns)")
+    b.add_argument('--samples', nargs='+', required=True, help="the workflow's samples, in its order")
     b.add_argument('--sample-info', required=True, help='the sample sheet, sample_info.tsv')
     b.add_argument('--transcript-info', required=True, help="gcfdb's transcripts.tsv")
     b.add_argument('--gene-info', required=True, help="gcfdb's genes.tsv")
@@ -165,7 +195,7 @@ def main(argv=None):
     args = parser.parse_args(argv)
     import mudata
     if args.command == 'build':
-        mdata = build(args.tables, args.importer_image, args.route, args.samples, args.sample_info, args.transcript_info, args.gene_info,
+        mdata = build(args.quant, args.route, args.samples, args.sample_info, args.transcript_info, args.gene_info,
                       (args.organism, args.genome_assembly, args.gene_annotation))
         try:
             validate(mdata)

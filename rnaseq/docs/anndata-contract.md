@@ -27,7 +27,7 @@ and QC are recorded outside it.
 | `obs` (shared, and the same in both modalities) | one row per `Sample_ID`: the sample sheet's design columns |
 | `mod['gene']` | `X`: estimated counts per gene; `layers['abundance']`: TPM; `layers['length']`: effective length; `var`: gcfdb's gene table; all dense |
 | `mod['transcript']` | `X`: estimated counts per transcript; `layers['abundance']`: TPM; `layers['length']`: effective length; `var`: gcfdb's transcript table; all dense |
-| `uns` | contract, route, importer, the counts mode, the reference |
+| `uns` | contract, route, the counts mode, the reference |
 
 ## 1. Observations
 
@@ -47,22 +47,26 @@ and QC are recorded outside it.
 
 ## 2. Values
 
-Both modalities hold tximport's import of Salmon's `quant.sf` (`txOut`, then `summarizeToGene`), with
-`countsFromAbundance = "no"`: the original counts, recorded as `uns['counts_from_abundance']` `'no'`. tximport
-computes every value; the writer packages them.
+The transcript modality holds every sample's Salmon `quant.sf` as written. The gene values follow tximport's published
+method (`summarizeToGene`, [Soneson et al. 2015](https://doi.org/10.12688/f1000research.7563.2)) with
+`countsFromAbundance = "no"`, the original counts, recorded as `uns['counts_from_abundance']` `'no'`; the writer
+computes them: counts and abundance equal tximport's exactly; lengths are equal where measured and agree to about 4e-15
+relative where imputed (the order of summing in the means differs from R's).
 
 - **`X`: estimated counts**, Salmon's `NumReads`: fractional, float64, never rounded.
 - **`layers['abundance']`: TPM.**
 - **`layers['length']`: effective length in bases**, per sample and feature, the input to an offset.
-- **Genes:** `X` and `abundance` are the sums of the gene's transcripts; `length` is tximport's abundance-weighted mean
-  of their effective lengths. Where the gene's abundance is 0, it is tximport's imputation over the object's libraries,
-  not a measurement; an analysis of a subset uses the lengths as stored ([differential expression](differential-expression.md)).
+- **Genes:** `X` and `abundance` are the sums of the gene's transcripts; `length` is the abundance-weighted mean of
+  their effective lengths. Where the gene's abundance is 0 in a sample, `length` is imputed over the object's samples,
+  as tximport does: the geometric mean of the gene's lengths in the other samples, or, when the abundance is 0 in every
+  sample, the mean over the gene's transcripts of their mean effective length. It is not a measurement; an analysis of a
+  subset uses the lengths as stored ([differential expression](differential-expression.md)).
 
 ## 3. Features
 
 - **Transcripts: every target Salmon quantified, zero-count ones included, in Salmon's target order.**
-- **Genes: those with a quantified transcript, in code-point order of `gene_id`** (tximport's order; the supplier
-  collates as bytes, so the host's locale does not change it).
+- **Genes: those with a quantified transcript, in code-point order of `gene_id`** (tximport's order under a byte
+  collation; the host's locale does not change it).
 - **`var` is gcfdb's table as written**, `transcripts.tsv` and `genes.tsv` under `REF_DIR/anno/`, every column as text,
   the ID column as the index. Only `mod['transcript'].var['gene_id']` is required; an analysis that needs another
   column checks for it itself.
@@ -73,7 +77,6 @@ computes every value; the writer packages them.
 | --- | --- |
 | `contract` | `name` (`rnaseq MuData`), `version` (`0`), `document` (this file) |
 | `route` | the quantifier, `quant.method`: `salmon` or `salmon2` |
-| `importer` | `name` (`tximport`), `image` (the `tximport` image of `docker.config`) |
 | `counts_from_abundance` | `no` |
 | `reference` | `organism`, `genome_assembly` (e.g. `GRCh38`) and `gene_annotation` (e.g. `Ensembl 116`). With a project `ref_dir` `gene_annotation` is `ref_dir` and `genome_assembly` empty |
 | `obs_column_names` | only when a sample sheet column name had a `/` or `%` |
@@ -87,10 +90,9 @@ computes every value; the writer packages them.
 - every transcript's `gene_id` is a gene of the gene modality;
 - the gene modality's `X` and `abundance` are the sums of its transcripts', to 1e-12 relative.
 
-The build also stops, before the object exists, when the libraries' targets differ (tximport's check), a quantified
-target has no gene in the transcript table, the quantification folders or the tables' libraries are not the workflow's
-samples in order, the tables of one level differ in features, a sample has no sample sheet row or a feature no row in
-its gcfdb table.
+The build also stops, before the object exists, when the samples' targets differ (in name or order), a quantified
+target has no gene in the transcript table, the quantification folders are not the workflow's samples in order, a
+sample has no sample sheet row or a feature no row in its gcfdb table.
 
 ## 6. What is not in the object
 
@@ -99,11 +101,11 @@ its gcfdb table.
 - **Scaled counts** (`lengthScaledTPM`, `scaledTPM`, `dtuScaledTPM`) come as a function, not as layers.
 - Transformed values, model offsets, normalization factors and quality summaries belong to the analysis or to QC.
 
-## 7. Inputs
+## 7. Build
 
-Rule `salmon_object_inputs` runs [rnaseq_object_inputs.R](../rules/quant/scripts/rnaseq_object_inputs.R) in the
-`tximport` image and writes six tables at 17 significant digits; rule `salmon_mudata` runs
-[rnaseq_mudata.py](../rules/quant/scripts/rnaseq_mudata.py) `build` on them in the `scanpy` image.
+Rule `salmon_mudata` runs [rnaseq_mudata.py](../rules/quant/scripts/rnaseq_mudata.py) `build` in the `scanpy` image,
+in one step, on every sample's `quant.sf`, gcfdb's `transcripts.tsv` and `genes.tsv`, and the sample sheet. No
+importer runs.
 
 ## 8. Export and reading in R
 

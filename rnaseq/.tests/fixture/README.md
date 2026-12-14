@@ -1,6 +1,6 @@
 # Synthetic Salmon fixture
 
-A small synthetic bulk RNA-seq quantification for tests of the tximport rules and, later, the bulk object (#605). It is
+A small synthetic bulk RNA-seq quantification for tests of the bulk object (#605). It is
 made once by `make_fixture.py` (seeded) and `run_salmon.sh`; tests use the committed files and never rerun Salmon.
 
 - **Transcriptome:** 70 transcripts in 36 genes (`SYNT*`, `SYNG*`), with transcript versions in the IDs.
@@ -16,6 +16,10 @@ made once by `make_fixture.py` (seeded) and `run_salmon.sh`; tests use the commi
   1.7.0 and `salmon_map`'s arguments (`-l SR`, `--numGibbsSamples 100`). Each library keeps `quant.sf`, `cmd_info.json`,
   `aux_info/meta_info.json` and the 100 Gibbs draws in `aux_info/bootstrap/`, which tximport reads as inferential
   replicates. Salmon's target order is the same in every library.
+- **tximport's gene values:** `tximport/gene_{counts,abundance,length}.tsv`, genes as rows and libraries as columns at
+  17 significant digits, written once by tximport 1.42.0 (`gcfntnu/tximport:1.42.0-1`) from the four `quant.sf` files
+  and `transcripts.tsv` (`tximport(files, type = "salmon", tx2gene = ...)`, countsFromAbundance `no`). The object's
+  writer must give these values; `SYNG0001` to `SYNG0003` take each branch of the gene length rule.
 
 ## Cases
 
@@ -32,11 +36,12 @@ made once by `make_fixture.py` (seeded) and `run_salmon.sh`; tests use the commi
 
 ## Used by
 
-- `rnaseq/.tests/test_rnaseq_mudata.py` (#605): runs the bulk object's two scripts, the supplier in the tximport image,
-  and compares the object with a separate R tximport call.
+- `rnaseq/.tests/test_rnaseq_mudata.py` (#605): builds the bulk object from the `quant.sf` files and compares its genes
+  with `tximport/`.
 
 ## Regenerating
 
 `python3 make_fixture.py WORK/fixture && ./run_salmon.sh WORK` rewrites `salmon/`, `transcripts.tsv` and `genes.tsv`;
 `sample_info.tsv` is written by hand. Gibbs
-sampling is random, so the draws and estimates change; tests that use the fixture must then pass again.
+sampling is random, so the draws and estimates change: `tximport/` must then be written again from the new files, and
+tests that use the fixture must pass again.
