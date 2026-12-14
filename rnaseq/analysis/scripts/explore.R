@@ -1,14 +1,14 @@
 #!/usr/bin/env Rscript
 # The transform of rnaseq's exploratory analysis for one exploration (rnaseq/docs/exploratory-analysis.md). The frame:
 # arguments, the gene modality of the MuData file, the samples and the design of the roles; then the transform, a file of
-# its own (explore_logcpm.R, explore_vst.R) defining explore_transform(); then transformed.tsv (genes × samples),
+# its own (explore_logcpm.R, explore_vst.R, explore_rlog.R) defining explore_transform(); then transformed.tsv (genes × samples),
 # samples.tsv (the used samples, the role columns as written) and the record. The exploration arrives as --<key>=<value>
 # arguments with no defaults here (explore.smk passes the model over explore.defaults.yaml); every flag must be one of these.
 suppressPackageStartupMessages(library(jsonlite))
 
 IO <- c('name', 'object', 'transformed', 'samples', 'record')
 MODEL <- c('transform', 'condition', 'covariates', 'continuous', 'batch', 'pairs', 'subset', 'exclude', 'blind')
-METHODS <- c(logcpm = 'explore_logcpm.R', vst = 'explore_vst.R')
+METHODS <- c(logcpm = 'explore_logcpm.R', vst = 'explore_vst.R', rlog = 'explore_rlog.R')
 
 fail <- function(...) { message('explore.R: ', ...); quit(save = 'no', status = 1) }
 here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))

@@ -17,6 +17,17 @@ sys.path.insert(0, str(Path(__file__).resolve().parents[4] / 'common' / 'scripts
 from multiqc_pca import scatter_datasets
 
 
+# prior count of log_cpm(), as edgeR's cpm(log = TRUE): scaled by each library's size over the mean library size
+PRIOR_COUNT = 2
+
+
+def log_cpm(counts, prior_count=PRIOR_COUNT):
+    """log2 counts per million of genes × samples counts, library sizes from every gene (no normalization factors)"""
+    lib_size = counts.sum(axis=0)
+    prior = prior_count * lib_size / lib_size.mean()
+    return np.log2((counts + prior) / (lib_size + 2 * prior) * 1e6)
+
+
 def var_filter(E, f=0.5, axis=1):
     """Simple signal/variance filter 
     keep top 10% percentile of signal size and top 50% highest variance
@@ -61,14 +72,14 @@ def pairs_scores(T, S=None, n_comp=4):
 def multiqc_fig(T, S=None, n_comp=4):
     p = pairs_scores(T, S, n_comp=n_comp)
     plt.subplots_adjust(top=0.9)
-    p.fig.suptitle("PCA on variance transformed gene expression data")
+    p.fig.suptitle("PCA on log2 counts per million of gene counts")
     p.savefig(args.output)
     
 def multiqc_yaml(T, S=None, n_comp=2):
     groups = S.get('Sample_Group') if S is not None else None
     axes = ['PC1', 'PC2', 'PC3', 'PC4']
     section = {'id': 'pca', 'section_name': 'PCA', 'plot_type': 'scatter',
-               'description': 'Principal Component Analysis of variance transformed gene counts.'}
+               'description': 'Principal Component Analysis of log2 counts per million (prior count {}) of the gene counts.'.format(PRIOR_COUNT)}
     pconfig = {'id': 'pca_scatter', 'title': 'PCA', 'xlab': axes[0], 'ylab': axes[1]}
     pconfig['data_labels'], datasets = scatter_datasets(T, groups, axes)
     section['pconfig'] = pconfig
@@ -77,8 +88,8 @@ def multiqc_yaml(T, S=None, n_comp=2):
         yaml.dump(section, fh, default_flow_style=False, sort_keys=False)
 
 def argparser():
-    parser = argparse.ArgumentParser(description="PCA figure for QC report")
-    parser.add_argument("exprs")
+    parser = argparse.ArgumentParser(description="PCA figure for QC report, on log2 counts per million of a gene count table")
+    parser.add_argument("exprs", help="gene counts, genes as rows and samples as columns")
     parser.add_argument(
         "--sample-info",
         help="Optional sample sheet. Will subset expr table if needed",
@@ -119,7 +130,7 @@ if __name__ == "__main__":
             warnings.warn("missing annotations in feature info!")
         F = F.loc[E.index, :]
 
-    F = var_filter(E)
+    F = var_filter(log_cpm(E))
     T, P = pca(F.T)
 
     if args.output.endswith('_mqc.png'):

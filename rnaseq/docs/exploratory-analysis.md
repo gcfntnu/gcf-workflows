@@ -21,16 +21,20 @@ writes `<explore_dir>/<name>/<transform>/` (default `data/tmp/rnaseq/analysis/ex
   A condition with one level among the used samples is left out of the design. DE's own keys are not read here, and DE
   does not read `transform` or `top`; any other key stops in both.
 - **A model with `formula`** is explored with its samples and condition only: no role columns, no batch removal, and
-  `vst`'s design is `~ condition`.
+  the design of `vst` and `rlog` is `~ condition`.
 
 ## Transforms
 
-`transform` chooses one rule, in its own image; there is no filter or normalization key. The lengths enter both, as stored.
+`transform` chooses one rule, in its own image; there is no filter or normalization key. The lengths enter each, as stored.
 
 | `transform` | Steps | How lengths enter | Image |
 | --- | --- | --- | --- |
 | `logcpm` (default) | `filterByExpr` on the design of the roles, TMM, `cpm(log = TRUE)` | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
 | `vst` | `varianceStabilizingTransformation(blind = FALSE)` on the design of the roles, every gene kept | normalization factors of `DESeqDataSetFromTximport` | `deseq2` |
+| `rlog` | `rlog(blind = FALSE)` on the design of the roles, every gene kept | normalization factors of `DESeqDataSetFromTximport` | `deseq2` |
+
+`rlog` fits a model per gene and sample and is slow with many samples; DESeq2's advice is `vst` above about 30
+samples.
 
 The transform writes `transformed.tsv` (`gene_id`, `gene_name`, one column per used sample), `samples.tsv` (`Sample_ID`
 and the role columns as written) and `record.json`.

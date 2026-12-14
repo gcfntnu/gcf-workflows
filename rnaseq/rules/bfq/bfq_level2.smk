@@ -3,7 +3,7 @@ QUANT_EXPORT = join(QUANT_INTERIM, config['quant']['method'], 'export')
 
 rule bfq_level2_pca:
     input:
-        exprs = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_vst.tsv'),
+        exprs = join(QUANT_EXPORT, 'gene_counts.tsv'),
         sample_info =  join(INTERIM_DIR, 'sample_info.tsv')
     params:
         script = src_gcf('scripts/plotpca.py')
@@ -97,11 +97,9 @@ rule bfq_level2_exprs:
     input:
         mudata = join(QUANT_INTERIM, config['quant']['method'], config['quant']['method'] + '.h5mu'),
         gene_counts = join(QUANT_EXPORT, 'gene_counts.tsv'),
-        gene_vst = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'gene_vst.tsv'),
         gene_tpm = join(QUANT_EXPORT, 'gene_tpm.tsv'),
         gene_lengths = join(QUANT_EXPORT, 'gene_lengths.tsv'),
         transcript_counts = join(QUANT_EXPORT, 'transcript_counts.tsv'),
-        transcript_vst = join(QUANT_INTERIM, config['quant']['method'], 'tximport', 'transcript_vst.tsv'),
         transcript_tpm = join(QUANT_EXPORT, 'transcript_tpm.tsv'),
         gene_info = join(QUANT_EXPORT, 'gene_info.tsv'),
         tx_info = join(QUANT_EXPORT, 'transcript_info.tsv')
@@ -110,21 +108,22 @@ rule bfq_level2_exprs:
     output:
         mudata = join(BFQ_INTERIM, 'exprs', config['quant']['method'] + '.h5mu'),
         gene_counts = join(BFQ_INTERIM, 'exprs', 'gene_counts.tsv'),
-        gene_vst = join(BFQ_INTERIM, 'exprs', 'gene_vst.tsv'),
         gene_tpm = join(BFQ_INTERIM, 'exprs', 'gene_tpm.tsv'),
         gene_lengths = join(BFQ_INTERIM, 'exprs', 'gene_lengths.tsv'),
         transcript_counts = join(BFQ_INTERIM, 'exprs', 'transcript_counts.tsv'),
-        transcript_vst = join(BFQ_INTERIM, 'exprs', 'transcript_vst.tsv'),
         transcript_tpm = join(BFQ_INTERIM, 'exprs', 'transcript_tpm.tsv'),
         gene_info = join(BFQ_INTERIM, 'exprs', 'gene_info.tsv'),
         tx_info = join(BFQ_INTERIM, 'exprs', 'transcript_info.tsv')
     run:
         for fn in input:
             shell('ln -srfv -t {params.outdir} {fn}')
-        # after a switch between Salmon and Salmon 2, the other method's object must not stay beside these tables
+        # after a switch between Salmon and Salmon 2, the other method's object must not stay beside these tables,
+        # nor the VST tables an earlier version delivered from the tximport RDS
         other = {'salmon': 'salmon2', 'salmon2': 'salmon'}.get(config['quant']['method'])
-        if other and os.path.lexists(join(params.outdir, other + '.h5mu')):
-            shell('rm -v {params.outdir}/{other}.h5mu')
+        stale = ([other + '.h5mu'] if other else []) + ['gene_vst.tsv', 'transcript_vst.tsv']
+        for name in stale:
+            if os.path.lexists(join(params.outdir, name)):
+                shell('rm -v {params.outdir}/{name}')
 
 rule bfq_level2_aligned:
     input:

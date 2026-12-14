@@ -118,7 +118,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `alpha` | the significance level for adjusted p-values |
 | `adjust` | the p-value adjustment: `BH`, `BY`, `holm`, `hochberg`, `hommel`, `bonferroni`, `none` |
 | `lfc` | the smallest log2 fold change tested for (TREAT) |
-| `transform` | exploratory analysis: the transform the figures are drawn on; rnaseq: `logcpm` (default) or `vst` |
+| `transform` | exploratory analysis: the transform the figures are drawn on; rnaseq: `logcpm` (default), `vst` or `rlog` |
 | `top` | exploratory analysis: how many of the most variable features the figures use (default 500) |
 
 rnaseq's exploratory analysis also explores one set named `all`, every sample by `Sample_Group`, so no model may be named `all`.

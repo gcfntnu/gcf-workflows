@@ -1,6 +1,7 @@
 """rnaseq's exploratory transforms (scripts/explore.R and its method files) and the common figures step on a file built by
 the rnaseq writer (test_de_engine.py's builder) with a planted condition and batch. Needs mudata and the Rscripts of test_de_engine.py: DE_RSCRIPT
-(r-analysis: logcpm, the figures) and DESEQ2_RSCRIPT (deseq2: vst); a transform without its Rscript is skipped."""
+(r-analysis: logcpm, the figures) and DESEQ2_RSCRIPT (deseq2: vst, rlog); a transform without its Rscript is skipped. rlog,
+slow, runs in the first test only."""
 import json
 import os
 from pathlib import Path
@@ -14,9 +15,9 @@ ROOT = Path(__file__).resolve().parents[3]
 sys.path.insert(0, str(Path(__file__).parent))
 from test_de_engine import write_object  # noqa: E402
 
-RSCRIPT = {'logcpm': 'DE_RSCRIPT', 'vst': 'DESEQ2_RSCRIPT'}
+RSCRIPT = {'logcpm': 'DE_RSCRIPT', 'vst': 'DESEQ2_RSCRIPT', 'rlog': 'DESEQ2_RSCRIPT'}
 NEEDS = {m: pytest.mark.skipif(not (os.environ.get(v) and os.environ.get('DE_RSCRIPT')), reason=v + ' and DE_RSCRIPT') for m, v in RSCRIPT.items()}
-TRANSFORMS = [pytest.param(m, marks=NEEDS[m]) for m in RSCRIPT]
+TRANSFORMS = [pytest.param(m, marks=NEEDS[m]) for m in ('logcpm', 'vst')]
 SAMPLES = ['S{:02d}'.format(i) for i in range(1, 13)]
 
 
@@ -49,7 +50,7 @@ def figures(out, *roles, condition='Sample_Group'):
                '--condition=' + condition, '--top=500', *roles)
 
 
-@pytest.mark.parametrize('method', TRANSFORMS)
+@pytest.mark.parametrize('method', TRANSFORMS + [pytest.param('rlog', marks=NEEDS['rlog'])])
 def test_the_batch_leads_as_measured_and_the_condition_after_its_removal(method, objects, tmp_path):
     code, err = transform(method, objects['object'], tmp_path, '--batch=Plate', '--continuous=RIN')
     assert code == 0, err
@@ -60,7 +61,7 @@ def test_the_batch_leads_as_measured_and_the_condition_after_its_removal(method,
     assert table['batch_removed', 'PC1', 'Sample_Group'] > 0.9 and table['batch_removed', 'PC1', 'Plate'] < 0.01, table.loc['batch_removed', 'PC1']
     record = json.loads((tmp_path / 'record.json').read_text())
     assert record['transform']['name'] == method and record['design']['terms'] == ['(Intercept)', 'Sample_Group', 'RIN', 'Plate']
-    assert (record['genes']['transformed'] < 200) == (method == 'logcpm')  # filterByExpr; vst keeps every gene
+    assert (record['genes']['transformed'] < 200) == (method == 'logcpm')  # filterByExpr; vst and rlog keep every gene
     assert list(pd.read_csv(tmp_path / 'samples.tsv', sep='\t', dtype=str).columns) == ['Sample_ID', 'Sample_Group', 'RIN', 'Plate']
     loadings = pd.read_csv(tmp_path / 'loadings.tsv', sep='\t')
     assert set(loadings.view) == {'measured', 'batch_removed'} and (loadings.gene_name == 'name' + loadings.gene_id).all()

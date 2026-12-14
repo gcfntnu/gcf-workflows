@@ -29,7 +29,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 | filter | `rules/filter.smk`, shared `common/` rules | FASTQ merging and fastp trimming |
 | assembly | `rules/assembly.smk` | Transcript and genome assembly rules, loaded only when an assembler is not `skip` (the default) |
 | align | `rules/align/star.smk`, `hisat2.smk` | STAR by default (`align.genome.aligner`); HISAT2 available |
-| quant | `rules/quant/salmon.smk`, `featurecounts.smk`, `tximport.smk` | Salmon 2 by default (`quant.method`), Salmon 1.x, featureCounts, tximport |
+| quant | `rules/quant/salmon.smk`, `featurecounts.smk` | Salmon 2 by default (`quant.method`), Salmon 1.x, featureCounts |
 | qc | `rules/qc/fastq.smk`, `bam.smk`, `quant.smk`; shared `common/` rules | FastQC and Kraken2 screening (shared); BAM (Picard RNA metrics, RSeQC TIN) and quantification QC |
 | bfq | `rules/bfq/` (levels 1–3) | Collect delivery products into `bfq/` |
 
@@ -37,6 +37,7 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 
 - `rules/analysis/` (`diff_expr`, `co-exprs`): `rules/analysis.smk` includes nothing.
   The SARTools differential-expression rules (`rules/analysis/diff_expr/sartools.smk`) read `config['models']` and run only through an include added by hand ([models](../docs/models.md)).
+  They and the co-expression rules (`gwena.smk`, `wgcna.smk`) read the tximport RDS and its VST table, which the workflow no longer writes, so they no longer run.
 - `rules/quant/` alternative splicing, CNVkit, HLA typing, T-cell repertoire and variant calling.
 
 ## Outputs in `bfq/`
@@ -47,8 +48,8 @@ The kit entries set the strand orientation, adapters, trimming parameters, read-
 multiqc_<project>.html, .multiqc_config.yaml
 align/<sample>.sorted.bam, .sorted.bai, .sorted.bam.md5
 exprs/salmon2.h5mu
-exprs/gene_counts.tsv, gene_tpm.tsv, gene_lengths.tsv, gene_vst.tsv, gene_info.tsv
-exprs/transcript_counts.tsv, transcript_tpm.tsv, transcript_vst.tsv, transcript_info.tsv
+exprs/gene_counts.tsv, gene_tpm.tsv, gene_lengths.tsv, gene_info.tsv
+exprs/transcript_counts.tsv, transcript_tpm.tsv, transcript_info.tsv
 figs/gene_biotypes_mqc.yaml, gene_high_mqc.yaml, pca_mqc.yaml
 logs/krona_all_samples_kraken.html
 logs/<sample>/<sample>.fastp.html, .fastp.json, _fastqc.html, _fastqc.zip
@@ -57,7 +58,7 @@ logs/<sample>/<sample>.Log.final.out, .rnaseq.metrics, .tin.summary.txt
 logs/<sample>/aux_info/meta_info.json
 ```
 
-`exprs/salmon2.h5mu` (`salmon.h5mu` with `quant.method: salmon`) is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables other than VST are its export.
+`exprs/salmon2.h5mu` (`salmon.h5mu` with `quant.method: salmon`) is the bulk object ([contract](docs/anndata-contract.md)); the `exprs/` tables are its export. Transformed values (logcpm, vst, rlog) come from the [exploratory analysis](docs/exploratory-analysis.md), on request.
 
 ## Key configuration
 

@@ -54,16 +54,16 @@ def test_a_model_named_all_stops(tmp_path):
 def test_a_target_under_another_transform_and_an_unknown_transform_stop(tmp_path):
     code, out = dry_run(tmp_path, 'm:\n  transform: vst\n', OUT + '/m/logcpm/pca.pdf')
     assert code != 0 and 'm has transform vst, not logcpm: its files are under {}/m/vst'.format(OUT) in out, out
-    code, out = dry_run(tmp_path, 'm:\n  transform: rlog\n')
-    assert code != 0 and "model m: transform: 'rlog': give one of logcpm, vst" in out, out
+    code, out = dry_run(tmp_path, 'm:\n  transform: zscore\n')
+    assert code != 0 and "model m: transform: 'zscore': give one of logcpm, vst, rlog" in out, out
 
 
 def test_each_step_runs_in_its_image(tmp_path):
     (tmp_path / 'probe.smk').write_text(f'include: {str(ENTRY)!r}\n'
-                                        'print("images:", *(workflow.get_rule(r).container_img for r in ("rnaseq_explore_logcpm", "rnaseq_explore_vst", "rnaseq_explore_figures")))\n')
+                                        'print("images:", *(workflow.get_rule(r).container_img for r in ("rnaseq_explore_logcpm", "rnaseq_explore_vst", "rnaseq_explore_rlog", "rnaseq_explore_figures")))\n')
     code, out = dry_run(tmp_path, '', entry=tmp_path / 'probe.smk')
     docker = yaml.safe_load((ROOT / 'docker.config').read_text())['docker']
-    assert 'images: docker://{0} docker://{1} docker://{0}\n'.format(docker['r-analysis'], docker['deseq2']) in out, out
+    assert 'images: docker://{0} docker://{1} docker://{1} docker://{0}\n'.format(docker['r-analysis'], docker['deseq2']) in out, out
 
 
 def test_models_shared_with_de_leave_out_each_others_keys_and_pass_a_misspelled_key_to_both_engines(tmp_path):
