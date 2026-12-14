@@ -122,7 +122,7 @@ checks them again.
   would read as a factor (whose `as.numeric()` gives level codes). Column names come back as written (the object
   escapes `/` as `%2F`).
   `subset` is an R expression on the sheet's columns, with R's own column types inferred over the object's samples (a
-  column of numbers compares as numbers); `Sample_ID`, the condition and the `batch`, `pairs` and `block` columns stay text there.
+  column of numbers compares as numbers); `Sample_ID`, the condition and the `covariates`, `batch`, `pairs` and `block` columns stay text there.
 - **Design:** `~ 0 + condition + covariates + continuous + batch + pairs`, or `~ 0 + condition` plus the other terms of
   `formula`, so each level of the condition has its own column and contrasts are differences between levels.
   `formula` takes neither `continuous`, `batch` nor `pairs`, a column has one role, and an empty value of a design
@@ -142,7 +142,8 @@ checks them again.
   `pairs` and `block` in one model stop.
   A models file written before this change that has `block` on a paired design must now say `pairs` (with `formula`:
   the unit as a term of the formula, and no `block`): `block` there fits a correlation instead, and does not stop.
-  The text `NA` in a `covariates`, `continuous`, `batch`, `pairs` or `block` column now stops, as an empty value does.
+  The text `NA` in a `covariates`, `continuous`, `batch`, `pairs` or `block` column now stops, as an empty value does,
+  and a `subset` that compared a `covariates` column as a number must now compare its text (`visit != '00'`).
 - **Contrasts:** without `contrasts`, every level against `ref_level`.
   A contrast names levels as R names (`treated - control`, `(low + high)/2 - control`), and its weights must sum
   to 0: it is a difference between levels.

@@ -179,6 +179,9 @@ def test_pairs_and_batch_are_the_fixed_terms_a_covariate_gives(tmp_path):
     rows, record = fit(data, 'batch', batch='batch')
     assert record['design']['batch'] == ['batch'] and record['design']['covariates'] == []
     assert fit(data, 'batch_covariate', covariates='batch')[0] == rows
+    set_column(data, 'visit', ['00', '06', '24'] * 4)  # a covariate stays text in subset: '00' is not read as 0
+    write_object(data)
+    assert fit(data, 'visit', covariates='visit', subset="visit != '00'")[1]['samples']['removed_by_subset'] == ['S01', 'S04', 'S07', 'S10']
 
 
 @needs_r

@@ -248,12 +248,12 @@ absent <- named[!named %in% names(sheet)]
 if (length(absent)) fail_all(sprintf("--%s: '%s' is not a sample-sheet column", names(absent), absent))
 
 # --subset sees the sheet with R's inferred column types (trusted R code), inferred over the object's samples; IDs,
-# levels, pairs, batches and blocks stay text
+# levels, covariates, pairs, batches and blocks stay text
 typed <- sheet
 typed[] <- lapply(sheet, function(x) type.convert(x, as.is = TRUE))
 typed$Sample_ID <- sheet$Sample_ID
 typed[[args$condition]] <- sheet[[args$condition]]
-for (v in c(batch, args$pairs, args$block)) typed[[v]] <- sheet[[v]]
+for (v in c(covariates, batch, args$pairs, args$block)) typed[[v]] <- sheet[[v]]
 keep <- rep(TRUE, nrow(sheet))
 excluded <- as_list(args$exclude)
 missing_ids <- setdiff(excluded, sheet$Sample_ID)
