@@ -4,10 +4,11 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 This is a convenience for recurring analyses, not a framework for research code. It describes the current
-implementation: small-RNA differential expression and rnaseq's gene-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules keep their own keys, below); its direction, including literal formulas with the engine's native semantics, is in the
+implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
-Models drive independent analyses: work on the delivered data, run on request after production
+Models drive independent analyses: work on the files the workflow's rules write in the project folder (the route's object
+under `quant/`), not on the delivery, run on request after production
 ([terms](analysis-architecture.md#service-levels-and-terms)).
 Production (`multiqc_report`) and analyses carry different maintenance and test obligations: see the three tiers in the
 [requirements](analysis-architecture.md#requirements) of the analysis architecture.
@@ -34,7 +35,7 @@ snakemake -s src/gcf-workflows/smallrna/analysis/de.smk --configfile config.yaml
 include: '../../common/models.smk'                 # nothing of production
 
 DE_DEFAULTS = join(str(workflow.current_basedir), 'de.defaults.yaml')   # this analysis's defaults, next to it
-DE_OBJECT = de_setting('de_object', <the project's delivered object>)   # each input a key
+DE_OBJECT = de_setting('de_object', <the route's object under quant/>)   # each input a key
 
 rule smallrna_de:
     input:
@@ -55,7 +56,7 @@ rule de_all:
 - **Nothing of production is included.** The analysis reads existing files: its inputs and output folder are
   keys, whose defaults are the project's files. A missing input stops the call; it never plans the production job that
   would make it, and it never rebuilds a production output.
-  So run it after a complete production run, or point its keys at a delivery.
+  So run it after a complete production run; it reads rule outputs in the project folder, not a delivery.
 - **The file run is the analysis.** No key lists analyses, and a broken analysis affects neither production nor another
   analysis.
   Code shared by analyses goes in a file that the analyses needing it include.
@@ -88,8 +89,8 @@ paired:
   There are no project-wide defaults: a project's models state what the project needs.
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
-- **rnaseq**'s SARTools rules, a hand-edited include with a `load_model('models.yaml')` call, use SARTools' own keys
-  and are not covered here; rnaseq's entry file `rnaseq/analysis/de.smk` uses these keys.
+- **rnaseq**'s SARTools rules are deprecated and no longer run (their files are kept in the tree); rnaseq's models are
+  read by the entry files `rnaseq/analysis/de.smk` and `explore.smk`, with these keys.
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -109,7 +110,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `formula` | a design formula such as `~ batch + treatment`, in place of `covariates`, `continuous`, `batch` and `pairs` |
 | `subset` | an expression on the sample sheet's columns, such as `tissue == 'liver'` |
 | `exclude` | sample IDs left out |
-| `feature` | what is counted, in the workflow's own words, when it counts more than one thing |
+| `feature` | what is counted, in the workflow's own words, when it counts more than one thing; rnaseq: `gene` (default) or `transcript` |
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
 | `method` | `limma-voom`, `edger-qlf` or `deseq2`. smallrna accepts `limma-voom` only: its `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. rnaseq fits all three, one rule each |
@@ -139,8 +140,9 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
 - **Library size** belongs to what a workflow counts, not to a key.
   In smallrna it is a sample's total in the counted miRNA matrix, before filtering
   ([differential expression](../smallrna/docs/differential-expression.md#what-it-tests)), for every `type`.
-- **`type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is planned, as
-  `feature` would be (below); in smallrna a `usage` model's results go to a folder of their own
+- **`feature`, `type` and `composition`** choose a model's rule and its inputs, so they are checked when the call is
+  planned (below); in rnaseq a `transcript` model of `limma-voom` or `edger-qlf` also reads Salmon's folders
+  ([transcript level](../rnaseq/docs/differential-expression.md#transcript-level)); in smallrna a `usage` model's results go to a folder of their own
   ([isomir and usage models](../smallrna/docs/differential-expression.md#isomir-and-usage-models)).
 
 ## From a model to its engine
@@ -158,7 +160,7 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
   - `reserved` lists the rule's own flags, such as `object` and `results`. A model that sets one is an error, so it
     cannot replace a rule's input or output.
   - `skip` lists keys of another analysis sharing `models:`, left out; any other key reaches the engine, which stops on it.
-- **`analysis_first()` and `analysis_io()`** give rnaseq's entry files a setting in production's order and their `<name>_object` and `<name>_dir`.
+- **`analysis_first()`, `analysis_io()` and `analysis_quant()`** give rnaseq's entry files a setting in production's order, their `<name>_object` and `<name>_dir`, and `<name>_quant`, the folder of the per-sample quantification folders.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**
   A changed model or a changed default reruns that model's job; reordering a file does not.

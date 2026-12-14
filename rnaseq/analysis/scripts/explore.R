@@ -22,7 +22,7 @@ engine <- c(frame = file.path(here, 'explore.R'), method = file.path(here, METHO
 for (path in engine[c('reader', 'samples', 'method')]) source(path)
 
 object_md5 <- unname(tools::md5sum(args$object))
-input <- read_gene(args$object)
+input <- read_modality(args$object, 'gene')
 roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
               pairs = args$pairs)
 blind <- identical(args$blind, 'true')  # `all`, the first look: design ~ 1; the condition only labels the samples, a blank as '(blank)'

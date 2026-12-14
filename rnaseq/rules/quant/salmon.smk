@@ -88,7 +88,8 @@ rule salmon_map:
     output:
         quant = join(SALMON_INTERIM, '{sample}', 'quant.sf'),
         meta_log = join(SALMON_INTERIM, '{sample}', 'aux_info', 'meta_info.json'),
-        dist_log = join(SALMON_INTERIM, '{sample}', 'libParams', 'flenDist.txt')
+        dist_log = join(SALMON_INTERIM, '{sample}', 'libParams', 'flenDist.txt'),
+        draws = join(SALMON_INTERIM, '{sample}', 'aux_info', 'bootstrap', 'bootstraps.gz')  # Gibbs draws, read by transcript-level DE
     shell:
         'salmon quant '
         '-i {params.index} '
@@ -112,7 +113,8 @@ rule salmon2_map:
     output:
         quant = join(QUANT_INTERIM, 'salmon2', '{sample}', 'quant.sf'),
         meta_log = join(QUANT_INTERIM, 'salmon2', '{sample}', 'aux_info', 'meta_info.json'),
-        dist_log = join(QUANT_INTERIM, 'salmon2', '{sample}', 'libParams', 'flenDist.txt')
+        dist_log = join(QUANT_INTERIM, 'salmon2', '{sample}', 'libParams', 'flenDist.txt'),
+        draws = join(QUANT_INTERIM, 'salmon2', '{sample}', 'aux_info', 'bootstrap', 'bootstraps.gz')  # Gibbs draws, read by transcript-level DE
     params:
         output = join(QUANT_INTERIM, 'salmon2', '{sample}'),
         nboot = 100,

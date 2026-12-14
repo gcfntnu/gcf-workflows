@@ -1,7 +1,8 @@
 """rnaseq's differential expression engine (rnaseq/analysis/scripts/de.R and its method files) on small files built by the
-rnaseq writer (rnaseq_mudata.build), each method in its image. Needs mudata, and DE_RSCRIPT (an Rscript in the r-analysis
+rnaseq writer (rnaseq_mudata.build), each method in its image, gene and transcript level (with synthetic Salmon folders). Needs mudata, and DE_RSCRIPT (an Rscript in the r-analysis
 image: limma-voom, edgeR) and DESEQ2_RSCRIPT (in the deseq2 image); CI: .github/scripts/Rscript-r-analysis and
 Rscript-deseq2, whose mounts need pytest's temporary directory under RUNNER_TEMP. A method without its Rscript is skipped."""
+import gzip
 import json
 import os
 from pathlib import Path
@@ -64,7 +65,7 @@ def engine(method, object_path, out, *model):
     out.mkdir(parents=True, exist_ok=True)
     args = ['--name=m', '--object={}'.format(object_path), '--results={}'.format(out / 'results.tsv'), '--volcano={}'.format(out / 'volcano.pdf'),
             '--record={}'.format(out / 'record.json'), '--method=' + method, '--alpha=0.05', '--adjust=BH'] + list(model)
-    args += [a for a in ('--condition=Sample_Group', '--ref_level=A', '--lfc=0') if a.split('=')[0] not in ' '.join(model)]
+    args += [a for a in ('--condition=Sample_Group', '--ref_level=A', '--lfc=0', '--feature=gene') if a.split('=')[0] not in ' '.join(model)]
     result = subprocess.run([os.environ[RSCRIPT[method]], str(ENGINE)] + args, capture_output=True, text=True, timeout=600)
     return result.returncode, result.stderr, out
 
@@ -171,3 +172,99 @@ def test_a_formula_fits_a_nuisance_interaction_and_a_transformed_slope_with_a_bl
     record = json.loads((out / 'record.json').read_text())
     assert {'Batch:Time', 'log(as.numeric(RIN))'} <= set(record['design']['terms']) and 'Batch2.Time24h' in record['design']['columns']
     assert isinstance(record['method']['block_correlation'], float)
+
+
+# --- transcript level ---------------------------------------------------------------------------------------------------
+TX_DE, NOISY = 20, 0  # transcripts 0, 2, ..., 38 (one of each of the first 20 genes) four-fold up in group B; 0 has noisy draws
+
+
+def write_salmon_folders(root, counts, draws):
+    """Salmon's folders <root>/<sample>: quant.sf, aux_info/meta_info.json and Gibbs draws in aux_info/bootstrap/bootstraps.gz
+    (doubles, one block of every transcript's value per draw, as Salmon writes them); draws(j) gives sample j's draws ×
+    transcripts, or None for a folder without draws."""
+    names = ['T{:04d}'.format(i) for i in range(counts.shape[0])]
+    for j, sample in enumerate(SAMPLES):
+        folder = root / sample
+        (folder / 'aux_info' / 'bootstrap').mkdir(parents=True, exist_ok=True)
+        length = 1000.0 + 10 * np.arange(len(names))
+        tpm = 1e6 * (counts[:, j] / length) / (counts[:, j] / length).sum()
+        pd.DataFrame({'Name': names, 'Length': (length + 200).astype(int), 'EffectiveLength': length, 'TPM': tpm,
+                      'NumReads': counts[:, j]}).to_csv(folder / 'quant.sf', sep='\t', index=False)
+        d = draws(j)
+        (folder / 'aux_info' / 'meta_info.json').write_text(json.dumps({'num_targets': len(names), 'num_bootstraps': 0 if d is None else len(d), 'samp_type': 'gibbs'}))
+        if d is not None:
+            with gzip.open(folder / 'aux_info' / 'bootstrap' / 'bootstraps.gz', 'wb') as fh:
+                fh.write(np.ascontiguousarray(d, dtype='<f8').tobytes())
+
+
+@pytest.fixture(scope='module')
+def tx(tmp_path_factory):
+    """An object with two transcripts per gene built from the folders in <dir>/salmon (Poisson draws, transcript 0's draws
+    very spread), and folder sets over the same quant.sf: flat (constant draws, overdispersion 1), nodraws (S03 has none),
+    other (S05's counts differ from the object's)."""
+    root = tmp_path_factory.mktemp('tx')
+    rng = np.random.default_rng(2)
+    n = 200
+    mu = rng.gamma(2, 150, (n, 1)) * np.ones((1, 12))
+    mu[0:2 * TX_DE:2, 6:] *= 4
+    counts = rng.negative_binomial(10, 10 / (10 + mu)).astype(float)
+    def poisson(j):
+        d = rng.poisson(counts[:, j], (30, n)).astype(float)
+        d[:, NOISY] = counts[NOISY, j] * rng.uniform(0, 2, 30)
+        return d
+    write_salmon_folders(root / 'salmon', counts, poisson)
+    write_salmon_folders(root / 'flat', counts, lambda j: np.tile(counts[:, j], (30, 1)))
+    write_salmon_folders(root / 'nodraws', counts, lambda j: None if SAMPLES[j] == 'S03' else np.tile(counts[:, j], (30, 1)))
+    other = counts.copy()
+    other[5, 4] += 1
+    write_salmon_folders(root / 'other', other, lambda j: np.tile(other[:, j], (30, 1)))
+    names = ['T{:04d}'.format(i) for i in range(n)]
+    pd.DataFrame({'transcript_id': names, 'gene_id': ['G{:03d}'.format(i // 2) for i in range(n)]}).to_csv(root / 'transcripts.tsv', sep='\t', index=False)
+    pd.DataFrame({'gene_id': ['G{:03d}'.format(i) for i in range(n // 2)]}).to_csv(root / 'genes.tsv', sep='\t', index=False)
+    pd.DataFrame({'Sample_ID': SAMPLES, 'Sample_Group': ['A'] * 6 + ['B'] * 6}).to_csv(root / 'sample_info.tsv', sep='\t', index=False)
+    rnaseq_mudata.build([root / 'salmon' / s / 'quant.sf' for s in SAMPLES], 'salmon', SAMPLES, root / 'sample_info.tsv',
+                        root / 'transcripts.tsv', root / 'genes.tsv', ('synthetic', '', 'ref_dir')).write(root / 'salmon.h5mu')
+    return root
+
+
+def tx_engine(method, tx, out, quant='salmon'):
+    return engine(method, tx / 'salmon.h5mu', out, '--feature=transcript', *(['--quant={}'.format(tx / quant)] if method != 'deseq2' else []))
+
+
+@pytest.mark.parametrize('method', METHODS)
+def test_each_method_finds_the_changed_transcripts_at_transcript_level(method, tx, tmp_path):
+    code, err, out = tx_engine(method, tx, tmp_path)
+    assert code == 0, err
+    results = pd.read_csv(out / 'results.tsv', sep='\t', keep_default_na=False, na_values=[''])
+    assert list(results.columns[:9]) == ['contrast', 'transcript_id', 'gene_id', 'log2FC', 'mean', 'statistic', 'pvalue', 'padj', 'significant']
+    assert (results.gene_id == results.transcript_id.map(lambda t: 'G{:03d}'.format(int(t[1:]) // 2))).all()
+    truth = {'T{:04d}'.format(i) for i in range(2, 2 * TX_DE, 2)}  # all but the noisy transcript
+    called = set(results.transcript_id[results.significant])
+    assert len(called & truth) >= len(truth) - 2 and len(called - truth - {'T0000'}) <= len(called) // 4, (sorted(called - truth), sorted(truth - called))
+    record = json.loads((out / 'record.json').read_text())
+    assert record['input']['modality'] == 'transcript' and record['transcripts']['in_object'] == 200 and 'genes' not in record
+    assert (record['input']['draws'] is None) == (method == 'deseq2')
+    assert ('use limma-voom or edger-qlf for transcript models' in record['method'].get('warning', '')) == (method == 'deseq2')
+    assert ('de.R: warning: deseq2 does not use' in err) == (method == 'deseq2'), err
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+@pytest.mark.parametrize('method', ['limma-voom', 'edger-qlf'])
+def test_a_transcript_with_spread_draws_loses_significance_against_the_same_counts_undivided(method, tx, tmp_path):
+    """Constant draws give an overdispersion of 1, so the flat folders fit the counts as they are."""
+    tables, records = {}, {}
+    for quant in ('salmon', 'flat'):
+        code, err, out = tx_engine(method, tx, tmp_path / quant, quant)
+        assert code == 0, err
+        tables[quant] = pd.read_csv(out / 'results.tsv', sep='\t').set_index('transcript_id')
+        records[quant] = json.loads((out / 'record.json').read_text())['input']['draws']['overdispersion']
+    assert records['flat']['min'] == records['flat']['max'] == 1 and records['salmon']['max'] > 20
+    assert tables['flat'].loc['T0000', 'significant'] and not tables['salmon'].significant.get('T0000', False)  # not called, or filtered out
+
+
+@pytest.mark.skipif(not os.environ.get('DE_RSCRIPT'), reason='DE_RSCRIPT: an Rscript in the r-analysis image')
+@pytest.mark.parametrize('quant, message', [('nodraws', 'nodraws/S03: no Gibbs draws'),
+                                            ('other', "counts differ from the object's transcript X for 1 transcripts (T0005)")])
+def test_folders_without_draws_or_of_another_quantification_stop(quant, message, tx, tmp_path):
+    code, err, _ = tx_engine('edger-qlf', tx, tmp_path, quant)
+    assert code == 1 and message in err, err

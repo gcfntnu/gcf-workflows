@@ -56,6 +56,8 @@ The small-RNA benchmark's own design is in [its README](../smallrna/benchmark/RE
    - The object is the normal starting point for analysing those measurements. Research may also start from other
      sources: reads, alignments, QC data, external data.
    - Delivered TSV and other exports remain deliverables, not the internal analysis interface.
+   - An analysis reads rule outputs in the project folder (what it reads is in a production rule's `output:`), not a
+     delivery; it is not meant to be reproduced from a customer delivery.
 2. **Self-sufficient objects.** An object carries what is needed to interpret its measurements:
    - matrices and named layers;
    - the identities of observations and features, and the entities behind them;

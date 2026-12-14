@@ -95,8 +95,9 @@ sample has no sample sheet row or a feature no row in its gcfdb table.
 
 ## 6. What is not in the object
 
-- **Salmon's Gibbs draws** stay in the tximport RDS of rule `salmon_tximport`, aligned with the transcript modality by
-  position (both follow Salmon's target order).
+- **Salmon's Gibbs draws** stay in Salmon's folders, `quant/<method>/<sample>/aux_info/bootstrap/bootstraps.gz`, a
+  declared output of the map rule (`salmon2_map`, `salmon_map`); transcript-level differential expression reads them
+  there ([transcript level](differential-expression.md#transcript-level)).
 - **Scaled counts** (`lengthScaledTPM`, `scaledTPM`, `dtuScaledTPM`) come as a function, not as layers.
 - Transformed values, model offsets, normalization factors and quality summaries belong to the analysis or to QC.
 

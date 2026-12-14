@@ -1,7 +1,8 @@
 #-*- mode: snakemake -*-
 """Exploratory analysis of a bulk RNA-seq project (rnaseq/docs/exploratory-analysis.md), an analysis entry file as de.smk:
 one exploration per model of `models:` and `all`, every sample, in <explore_dir>/<name>/<transform>/. One transform rule
-per method, each in its image, reads the MuData file; the common figures step reads the transform's two tables.
+per method, each in its image, reads the MuData file the quantification rule writes (as de.smk; explore_object
+overrides it); the common figures step reads the transform's two tables.
 """
 import hashlib
 import os
@@ -16,7 +17,7 @@ EX_FIGURES = os.path.normpath(join(EX_HERE, '..', '..', 'common', 'scripts', 'ex
 EX_IO = ['name', 'object', 'transformed', 'samples', 'record', 'blind', 'pca', 'scores', 'loadings', 'mds', 'distances', 'associations']
 # transform: (its file, its image key in docker.config)
 EX_METHODS = {'logcpm': ('explore_logcpm.R', 'r-analysis'), 'vst': ('explore_vst.R', 'deseq2'), 'rlog': ('explore_rlog.R', 'deseq2')}
-EX_DE_KEYS = ('method', 'ref_level', 'contrasts', 'block', 'formula', 'alpha', 'adjust', 'lfc')  # models: is shared with DE (de.smk)
+EX_DE_KEYS = ('method', 'feature', 'ref_level', 'contrasts', 'block', 'formula', 'alpha', 'adjust', 'lfc')  # models: is shared with DE (de.smk)
 EX_SKIP = {'transform': EX_DE_KEYS + ('top',), 'figures': EX_DE_KEYS + ('transform', 'subset', 'exclude')}
 
 
