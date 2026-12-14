@@ -48,6 +48,16 @@ def dtu_input(method):
     return files
 
 
+def dtu_args(method):
+    """The Salmon folders and the gene table for a method that reads the draws, then the model over the defaults without the
+    other entries' keys. A function per method: the shell string of a rule made in a loop sees the loop's last method
+    when the job runs."""
+    def args(wildcards):
+        draws = ['--quant=' + analysis_quant('dtu', DTU_OBJECT), '--genes=' + join(DTU_DIR, wildcards.model, method, 'genes.tsv')] if DTU_METHODS[method][2] else []
+        return draws + model_args(wildcards.model, DTU_DEFAULTS, reserved=DTU_IO, skip=DTU_SKIP)
+    return args
+
+
 for dtu_name, (dtu_file, dtu_key, dtu_draws) in DTU_METHODS.items():
     rule:
         name: 'rnaseq_dtu_' + dtu_name.replace('-', '_')
@@ -61,7 +71,7 @@ for dtu_name, (dtu_file, dtu_key, dtu_draws) in DTU_METHODS.items():
         params:
             script = DTU_SCRIPT,
             code = dtu_digest(dtu_name),
-            args = lambda wildcards: model_args(wildcards.model, DTU_DEFAULTS, reserved=DTU_IO, skip=DTU_SKIP)
+            args = dtu_args(dtu_name)
         threads: 1
         resources:
             mem_mb = 8000
@@ -74,7 +84,7 @@ for dtu_name, (dtu_file, dtu_key, dtu_draws) in DTU_METHODS.items():
         shell:
             'Rscript {params.script:q} --name={wildcards.model:q} --object={input.object:q} '
             '--transcripts={output.transcripts:q} --figures={output.figures:q} --record={output.record:q} '
-            + ('--quant={input.quant:q} --genes={output.genes:q} ' if dtu_draws else '') + '{params.args:q} > {log:q} 2>&1'
+            '{params.args:q} > {log:q} 2>&1'
 
 
 def dtu_models(wildcards):

@@ -22,6 +22,9 @@ treated_vs_control:          # in models.yaml (models_file:) or models: of the c
   method: deseq2             # the same model under another method is a second model
 ```
 
+The models are shared with the [exploratory analysis](exploratory-analysis.md) and
+[differential transcript usage](differential-usage.md): DE does not read their keys (`transform`, `top`, `dtu_method`).
+
 ## Methods
 
 `method` chooses one rule, which runs in its own image. The filter and the normalization are fixed per method, so
