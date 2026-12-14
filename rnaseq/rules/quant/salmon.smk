@@ -190,7 +190,6 @@ rule salmon_tximport:
 
 
 # The bulk RNA-seq object (#605, rnaseq/docs/anndata-contract.md) and its export, which level 2 delivers
-SALMON_OBJECT_INPUTS = join(QUANT_INTERIM, '{quant}', 'object')
 
 
 def salmon_object_reference():
@@ -204,29 +203,9 @@ def salmon_object_reference():
     return str(db.get('assembly') or ''), '{} {}'.format(provider, db.get('release') or '').strip()
 
 
-rule salmon_object_inputs:
-    input:
-        quant = expand(join(QUANT_INTERIM, '{{quant}}', '{sample}', 'quant.sf'), sample=SAMPLES),
-        txinfo = join(REF_DIR, 'anno', 'transcripts.tsv')
-    output:
-        expand(join(SALMON_OBJECT_INPUTS, '{level}_{kind}.tsv.gz'), level=('tx', 'gene'), kind=('counts', 'abundance', 'length'), allow_missing=True)
-    params:
-        script = src_gcf('scripts/rnaseq_object_inputs.R'),
-        outdir = SALMON_OBJECT_INPUTS,
-        samples = SAMPLES  # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
-    resources:
-        mem_mb = 1000 + 100 * len(SAMPLES)
-    wildcard_constraints:
-        quant = SALMON_METHODS
-    container:
-        'docker://' + config['docker']['tximport']
-    shell:
-        'Rscript {params.script:q} --samples {params.samples:q} --txinfo {input.txinfo:q} --outdir {params.outdir:q} {input.quant:q}'
-
-
 rule salmon_mudata:
     input:
-        tables = rules.salmon_object_inputs.output,
+        quant = expand(join(QUANT_INTERIM, '{{quant}}', '{sample}', 'quant.sf'), sample=SAMPLES),
         sample_info = join(INTERIM_DIR, 'sample_info.tsv'),
         txinfo = join(REF_DIR, 'anno', 'transcripts.tsv'),
         geneinfo = join(REF_DIR, 'anno', 'genes.tsv')
@@ -234,9 +213,9 @@ rule salmon_mudata:
         join(QUANT_INTERIM, '{quant}', '{quant}.h5mu')
     params:
         script = src_gcf('scripts/rnaseq_mudata.py'),
-        contract_revision = '0: the draft (#605), every matrix dense (#751)',  # changing it rebuilds an object written under an earlier draft
-        image = config['docker']['tximport'],
-        samples = SAMPLES,
+        # changing it rebuilds an object written under an earlier draft
+        contract_revision = '0: the draft (#605), every matrix dense (#751), gene values computed by the writer (no importer)',
+        samples = SAMPLES,  # in order: Snakemake's input trigger ignores the files' order, its params trigger does not
         organism = ORG,
         assembly = salmon_object_reference()[0],
         annotation = salmon_object_reference()[1]
@@ -247,7 +226,7 @@ rule salmon_mudata:
     container:
         'docker://' + config['docker']['scanpy']
     shell:
-        'python {params.script:q} build --tables {input.tables:q} --importer-image {params.image:q} --route {wildcards.quant:q} --samples {params.samples:q} '
+        'python {params.script:q} build --quant {input.quant:q} --route {wildcards.quant:q} --samples {params.samples:q} '
         '--sample-info {input.sample_info:q} --transcript-info {input.txinfo:q} --gene-info {input.geneinfo:q} '
         '--organism {params.organism:q} --genome-assembly={params.assembly:q} --gene-annotation={params.annotation:q} '
         '--output {output:q}'
