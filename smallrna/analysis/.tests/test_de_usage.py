@@ -335,14 +335,14 @@ def test_the_parents_p_values_are_simes_over_their_components_and_adjusted_over_
 
 
 @needs_r
-@pytest.mark.parametrize('design, block, handling', [(paired, 'subject', 'fixed term'), (between, 'subject', 'duplicateCorrelation')])
-def test_usage_handles_block_as_the_mirna_model_does(tmp_path, design, block, handling):
+@pytest.mark.parametrize('design, key', [(paired, 'pairs'), (between, 'block')])
+def test_usage_handles_pairs_and_block_as_the_mirna_model_does(tmp_path, design, key):
     data, _ = setup(tmp_path, design())
-    code, err = run(data, block=block)
+    code, err = run(data, **{key: 'subject'})
     assert code == 0, err
     rec = record(data)
-    assert rec['design']['block_handling'] == handling
-    assert (handling == 'duplicateCorrelation') == isinstance(rec['design']['consensus_correlation'], float)
+    assert rec['design'][key] == 'subject' and ('subjectp2' in rec['design']['columns']) == (key == 'pairs')
+    assert (key == 'block') == isinstance(rec['design']['consensus_correlation'], float)
     assert rec['testing']['tests_ran'] is True and rec['testing']['no_tests_because'] is None
 
 

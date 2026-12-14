@@ -131,10 +131,10 @@ def test_the_record_names_the_object_as_given_as_read_and_by_content(tmp_path):
 @needs_r
 def test_pairs_get_a_fixed_subject_term_and_the_differences_are_found(tmp_path):
     data = write_data(tmp_path / 'd', paired())
-    code, err = engine(data, ref_level='control', block='subject')
+    code, err = engine(data, ref_level='control', pairs='subject')
     assert code == 0, err
     rows, record = outputs(data)
-    assert record['design']['block_handling'] == 'fixed term'
+    assert record['design']['pairs'] == 'subject' and record['design']['consensus_correlation'] is None
     assert record['design']['columns'][:2] == ['control', 'treated'] and 'subjectp2' in record['design']['columns']
     assert {r['contrast'] for r in rows} == {'treated - control'}
     assert not {r['mirna_id'] for r in rows} & {'arm-1-5p', 'arm-2-3p'}
@@ -156,17 +156,68 @@ def test_repeated_samples_of_subjects_use_the_correlation_within_blocks(tmp_path
     code, err = engine(data, ref_level='control', block='subject')
     assert code == 0, err
     _, record = outputs(data)
-    assert record['design']['block_handling'] == 'duplicateCorrelation'
+    assert record['design']['block'] == 'subject' and record['design']['pairs'] is None
     assert isinstance(record['design']['consensus_correlation'], float)
     assert record['design']['columns'] == ['control', 'treated']
 
 
+def fit(data, out, **model):
+    code, err = engine(data, out=out, write=False, ref_level='control', **model)
+    assert code == 0, err
+    rows, record = outputs(data, out)
+    return [(r['mirna_id'], r['logFC'], r['t'], r['P.Value']) for r in rows], record
+
+
 @needs_r
-def test_a_design_that_mixes_pairs_and_single_blocks_stops(tmp_path):
-    design = paired()[:-1]  # p6 has a control only
-    code, err = engine(write_data(tmp_path / 'd', design), ref_level='control', block='subject')
+def test_pairs_and_batch_are_the_fixed_terms_a_covariate_gives(tmp_path):
+    """pairs is the fixed unit term the earlier block gave a paired design (every unit under several levels), and batch
+    a covariate recorded as batch: the same design, the same numbers."""
+    data = write_data(tmp_path / 'd', paired())
+    write_object(data)
+    rows, _ = fit(data, 'pairs', pairs='subject')
+    assert fit(data, 'covariate', covariates='subject')[0] == rows
+    rows, record = fit(data, 'batch', batch='batch')
+    assert record['design']['batch'] == ['batch'] and record['design']['covariates'] == []
+    assert fit(data, 'batch_covariate', covariates='batch')[0] == rows
+    set_column(data, 'visit', ['00', '06', '24'] * 4)  # a covariate stays text in subset: '00' is not read as 0
+    write_object(data)
+    assert fit(data, 'visit', covariates='visit', subset="visit != '00'")[1]['samples']['removed_by_subset'] == ['S01', 'S04', 'S07', 'S10']
+
+
+@needs_r
+def test_block_on_a_paired_design_fits_the_correlation_not_a_fixed_term(tmp_path):
+    """The earlier block made a fixed term of a paired design's units; block is now always the correlation within units."""
+    data = write_data(tmp_path / 'd', paired())
+    write_object(data)
+    _, record = fit(data, 'block', block='subject')
+    assert record['design']['columns'] == ['control', 'treated'] and isinstance(record['design']['consensus_correlation'], float)
+
+
+@needs_r
+def test_pairs_stops_on_a_unit_with_one_level_of_the_condition(tmp_path):
+    data = write_data(tmp_path / 'd', paired()[:-1])  # p6 has a control only
+    code, err = engine(data, ref_level='control', pairs='subject')
     assert code == 1
-    assert '--block=subject: 5 blocks hold several levels of' in err and '1 hold one' in err
+    assert "--pairs=subject: units with one level of 'Sample_Group' only (leave their samples out with --exclude): p6" in err
+    code, err = engine(data, write=False, ref_level='control', pairs='subject', exclude='S11')
+    assert code == 0, err
+    set_column(data, 'subject', ['NA' if i == 2 else d[2] for i, d in enumerate(paired()[:-1])])  # a unit written as missing
+    code, err = engine(data, ref_level='control', pairs='subject', exclude='S11')
+    assert code == 1 and "'subject' has no value for S03" in err
+
+
+@needs_r
+def test_continuous_columns_are_numeric_slopes_and_a_value_that_is_not_a_number_stops(tmp_path):
+    data = write_data(tmp_path / 'd', paired())
+    set_column(data, 'age', AGES)
+    write_object(data)
+    rows, record = fit(data, 'continuous', continuous='age')
+    assert record['design']['columns'] == ['control', 'treated', 'age'] and record['design']['continuous'] == ['age']
+    expected = fit(data, 'formula', formula='~ Sample_Group + as.numeric(age)')[0]
+    assert rows == expected  # the same slope, written in the formula
+    set_column(data, 'age', AGES[:2] + ['abc'] + AGES[3:])
+    code, err = engine(data, ref_level='control', continuous='age')
+    assert code == 1 and '--continuous=age: not a number for S03 (abc)' in err
 
 
 @needs_r
@@ -200,6 +251,9 @@ def test_three_levels_default_and_explicit_contrasts_and_treat(tmp_path):
     ({'min_count': '5'}, '--min_count is used only with --filter=counts'),
     ({'formula': '~ Sample_Group * batch'}, "the term 'Sample_Group:batch' combines the condition with another variable"),
     ({'formula': '~ batch', 'covariates': 'batch'}, '--formula replaces --covariates: give one of them'),
+    ({'formula': '~ Sample_Group', 'pairs': 'subject'}, '--formula replaces --pairs: give one of them'),
+    ({'pairs': 'subject', 'block': 'subject'}, '--pairs and --block in one model: give one of them'),
+    ({'batch': 'Sample_Group'}, 'a column has one role: Sample_Group is named twice'),
     ({'formula': '~ `Sample_Group` + batch'}, None),
     ({'formula': '~ 0 + Sample_Group + batch'}, None),
     ({'formula': '~ batch'}, "--formula=~ batch: the formula must contain the condition 'Sample_Group' as a term of its own"),
@@ -301,14 +355,14 @@ def test_a_contrast_must_be_a_difference_between_levels(tmp_path):
 
 
 @needs_r
-def test_a_block_column_named_like_the_internal_condition_stays_a_fixed_term(tmp_path):
+def test_a_pairs_column_named_like_the_internal_condition_stays_a_fixed_term(tmp_path):
     data = write_data(tmp_path / 'd', paired())
     sheet = (data / 'sample_info.tsv').read_text().replace('\tsubject\t', '\t.condition\t')
     (data / 'sample_info.tsv').write_text(sheet)
-    code, err = engine(data, ref_level='control', block='.condition')
+    code, err = engine(data, ref_level='control', pairs='.condition')
     assert code == 0, err
     _, record = outputs(data)
-    assert record['design']['block_handling'] == 'fixed term' and len(record['design']['columns']) == 7
+    assert record['design']['pairs'] == '.condition' and len(record['design']['columns']) == 7
 
 
 @needs_r
