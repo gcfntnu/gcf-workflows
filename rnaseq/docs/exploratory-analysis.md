@@ -13,9 +13,11 @@ writes `<explore_dir>/<name>/<transform>/` (default `data/tmp/rnaseq/analysis/ex
 
 ## What is explored
 
-- **`all`**: every sample by `Sample_Group`, a first look before a model is written. No model may be named `all`.
+- **`all`**: every sample, the blind first look before a model is written: its transform's design is `~ 1`, and
+  `Sample_Group` only colours the figures (a blank value as `(blank)`). No model may be named `all`.
 - **Each entry of `models:`**, shared with DE: its samples (`subset`, `exclude`), `condition`, `covariates`,
-  `continuous`, `batch` and `pairs`, with the meaning and stops DE gives them; a design that cannot be estimated stops.
+  `continuous`, `batch` and `pairs`, fitted with their design and with the stops DE gives them; a design that cannot be
+  estimated stops.
   A condition with one level among the used samples is left out of the design. DE's own keys are not read here, and DE
   does not read `transform` or `top`; any other key stops in both.
 - **A model with `formula`** is explored with its samples and condition only: no role columns, no batch removal, and
@@ -44,7 +46,7 @@ arguments, so another workflow's transform can use it. Its features are the `top
 | `scores.tsv`, `loadings.tsv` | the samples' scores and the genes' loadings (with names) on the first ten components |
 | `mds.pdf` | `limma::plotMDS`: the leading log2 fold change between each pair of samples |
 | `distances.pdf` | Euclidean sample distances, clustered, with one colour bar per role column |
-| `associations.tsv` | per component and role column: the share of the component's variance it explains (R²) and its p-value |
+| `associations.tsv` | per component and role column: the share of the component's variance it explains (R²) and its p-value; NA for a column with one value or a level per sample |
 
 **With `batch`, every figure and table comes twice** (column `view`; one page each): as measured, and after
 `limma::removeBatchEffect` removes the `batch` columns while condition, `covariates` and `continuous` are protected. The

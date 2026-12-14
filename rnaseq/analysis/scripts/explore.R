@@ -7,7 +7,7 @@
 suppressPackageStartupMessages(library(jsonlite))
 
 IO <- c('name', 'object', 'transformed', 'samples', 'record')
-MODEL <- c('transform', 'condition', 'covariates', 'continuous', 'batch', 'pairs', 'subset', 'exclude')
+MODEL <- c('transform', 'condition', 'covariates', 'continuous', 'batch', 'pairs', 'subset', 'exclude', 'blind')
 METHODS <- c(logcpm = 'explore_logcpm.R', vst = 'explore_vst.R')
 
 fail <- function(...) { message('explore.R: ', ...); quit(save = 'no', status = 1) }
@@ -25,13 +25,16 @@ object_md5 <- unname(tools::md5sum(args$object))
 input <- read_gene(args$object)
 roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
               pairs = args$pairs)
-chosen <- select_samples(input$sheet, roles, args$subset, args$exclude)
+blind <- identical(args$blind, 'true')  # `all`, the first look: design ~ 1; the condition only labels the samples, a blank as '(blank)'
+if (blind && !args$condition %in% names(input$sheet)) fail('not sample-sheet columns: ', args$condition)
+chosen <- select_samples(input$sheet, if (blind) list() else roles, args$subset, args$exclude)
 data <- chosen$data
+if (blind) data[[args$condition]][is.na(data[[args$condition]]) | data[[args$condition]] %in% c('', 'NA')] <- '(blank)'
 if (nrow(data) < 3) fail('fewer than three samples after --subset and --exclude')
 
 # --- design of the roles: ~ condition + covariates + continuous + batch + pairs (a condition of one level is left out) ----
 condition <- factor(data[[args$condition]])
-terms <- c(if (nlevels(condition) > 1) args$condition, roles$covariates, roles$continuous, roles$batch, roles$pairs)
+terms <- if (blind) character() else c(if (nlevels(condition) > 1) args$condition, roles$covariates, roles$continuous, roles$batch, roles$pairs)
 frame <- data.frame(row.names = data$Sample_ID)
 frame[terms] <- lapply(terms, function(v) if (v %in% roles$continuous) as.numeric(data[[v]]) else factor(data[[v]]))
 design <- model.matrix(as.formula(paste(c('~ 1', sprintf('`%s`', terms)), collapse = ' + ')), frame)

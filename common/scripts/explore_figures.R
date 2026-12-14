@@ -63,7 +63,8 @@ for (view in names(views)) {
   scores[[view]] <- data.frame(view = view, Sample_ID = samples$Sample_ID, pc$x[, seq_len(k), drop = FALSE], check.names = FALSE)
   loadings[[view]] <- data.frame(view = view, tab[features[[view]], c('gene_id', 'gene_name')], pc$rotation[, seq_len(k), drop = FALSE], check.names = FALSE)
   associations[[view]] <- do.call(rbind, lapply(seq_len(k), function(i) do.call(rbind, lapply(columns, function(column) {
-    fit <- if (length(unique(value(column))) > 1) summary(lm(pc$x[, i] ~ value(column)))$fstatistic  # R² = F df1 / (F df1 + df2)
+    y <- value(column)  # not testable (NA): one value, or a level per sample
+    fit <- if (length(unique(y)) > 1 && (is.numeric(y) || nlevels(y) < length(y))) summary(lm(pc$x[, i] ~ y))$fstatistic  # R² = F df1 / (F df1 + df2)
     data.frame(view = view, component = paste0('PC', i), component_variance = share[i], column = column, role = rep(names(roles), lengths(roles))[match(column, columns)],
                variance_explained = if (is.null(fit)) NA else fit[1] * fit[2] / (fit[1] * fit[2] + fit[3]),
                p_value = if (is.null(fit)) NA else pf(fit[1], fit[2], fit[3], lower.tail = FALSE))

@@ -38,16 +38,16 @@ def run(variable, script, *args):
     return result.returncode, result.stderr
 
 
-def transform(method, object_path, out, *model):
+def transform(method, object_path, out, *model, condition='Sample_Group'):
     out.mkdir(parents=True, exist_ok=True)
     return run(RSCRIPT[method], 'rnaseq/analysis/scripts/explore.R', '--name=m', '--object={}'.format(object_path), '--transformed={}'.format(out / 'transformed.tsv'),
-               '--samples={}'.format(out / 'samples.tsv'), '--record={}'.format(out / 'record.json'), '--transform=' + method, '--condition=Sample_Group', *model)
+               '--samples={}'.format(out / 'samples.tsv'), '--record={}'.format(out / 'record.json'), '--transform=' + method, '--condition=' + condition, *model)
 
 
-def figures(out, *roles):
+def figures(out, *roles, condition='Sample_Group'):
     return run('DE_RSCRIPT', 'common/scripts/explore_figures.R', '--transformed={}'.format(out / 'transformed.tsv'), '--samples={}'.format(out / 'samples.tsv'),
                *('--{}={}'.format(f.split('.')[0], out / f) for f in ('pca.pdf', 'scores.tsv', 'loadings.tsv', 'mds.pdf', 'distances.pdf', 'associations.tsv')),
-               '--condition=Sample_Group', '--top=500', *roles)
+               '--condition=' + condition, '--top=500', *roles)
 
 
 @pytest.mark.parametrize('method', TRANSFORMS)
@@ -87,6 +87,15 @@ def test_without_batch_one_view_and_a_one_level_condition_is_left_out_of_the_des
     code, err = figures(tmp_path, '--pairs=Batch')
     assert code == 0, err
     assert set(pd.read_csv(tmp_path / 'scores.tsv', sep='\t').view) == {'measured'}
+
+
+@pytest.mark.parametrize('method', TRANSFORMS)
+def test_all_is_blind_and_runs_on_a_group_per_sample_and_a_blank(method, objects, tmp_path):
+    code, err = transform(method, objects['object'], tmp_path, '--blind=true', condition='Label')
+    assert code == 0 and json.loads((tmp_path / 'record.json').read_text())['design']['terms'] == ['(Intercept)'], err
+    assert pd.read_csv(tmp_path / 'samples.tsv', sep='\t', dtype=str).Label.iloc[-1] == '(blank)'
+    code, err = figures(tmp_path, condition='Label')
+    assert code == 0 and pd.read_csv(tmp_path / 'associations.tsv', sep='\t').variance_explained.isna().all(), err
 
 
 @NEEDS['logcpm']

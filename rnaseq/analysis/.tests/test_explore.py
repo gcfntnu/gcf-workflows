@@ -36,7 +36,7 @@ def test_each_exploration_runs_its_transform_and_the_figures_with_the_models_rol
     d = {name: '{}/{}/{}'.format(OUT, name, t) for name, t in (('all', 'logcpm'), ('de_model', 'vst'), ('with_formula', 'logcpm'))}
     assert commands(out, ROOT / 'rnaseq/analysis/scripts/explore.R') == sorted(
         '--name={n} --object={o} --transformed={d}/transformed.tsv --samples={d}/samples.tsv --record={d}/record.json {a}'.format(n=n, o=OBJECT, d=d[n], a=a) for n, a in (
-            ('all', '--condition=Sample_Group --transform=logcpm'),
+            ('all', '--blind=true --condition=Sample_Group --transform=logcpm'),
             ('de_model', "--batch=Batch,Lane --condition=Sample_Group --continuous=RIN '--subset=Tissue == '\"'\"'liver'\"'\"'' --transform=vst"),
             ('with_formula', '--condition=Sample_Group --transform=logcpm')))
     assert commands(out, FIGURES) == sorted(
