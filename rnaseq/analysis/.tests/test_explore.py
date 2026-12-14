@@ -64,3 +64,11 @@ def test_each_step_runs_in_its_image(tmp_path):
     code, out = dry_run(tmp_path, '', entry=tmp_path / 'probe.smk')
     docker = yaml.safe_load((ROOT / 'docker.config').read_text())['docker']
     assert 'images: docker://{0} docker://{1} docker://{0}\n'.format(docker['r-analysis'], docker['deseq2']) in out, out
+
+
+def test_models_shared_with_de_leave_out_each_others_keys_and_pass_a_misspelled_key_to_both_engines(tmp_path):
+    models = 'm:\n  ref_level: A\n  transform: vst\n  top: 100\n  bacth: Run\n'
+    de = commands(dry_run(tmp_path, models, 'de_all', entry=ROOT / 'rnaseq/analysis/de.smk')[1], ROOT / 'rnaseq/analysis/scripts/de.R')
+    explore = commands(dry_run(tmp_path, models)[1], ROOT / 'rnaseq/analysis/scripts/explore.R')
+    assert len(de) == 1 and '--bacth=Run' in de[0] and '--ref_level=A' in de[0] and '--transform' not in de[0] and '--top' not in de[0], de
+    assert '--bacth=Run' in explore[1] and '--ref_level' not in explore[1], explore

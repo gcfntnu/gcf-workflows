@@ -6,8 +6,10 @@ Production never includes this file. An analysis reads `models:`, `models_file:`
 its input or params functions run, so a wrong model stops that analysis and nothing else. The engine a rule runs checks
 the values; these functions only gather the models and turn one into arguments.
 """
+import os
 import re
 from collections.abc import Mapping
+from os.path import join
 
 import yaml
 
@@ -87,9 +89,10 @@ def model_text(name, key, value):
     return text
 
 
-def model_args(name, defaults, reserved=()):
+def model_args(name, defaults, reserved=(), skip=()):
     """The model `name` over the analysis's defaults file `defaults`, as arguments `--<key>=<value>` in key order, for
-    `{params.args:q}`. `reserved` lists the rule's own flags (such as counts, output), which a model may not set.
+    `{params.args:q}`. `reserved` lists the rule's own flags (such as counts, output), which a model may not set; `skip`
+    the keys of other analyses sharing `models:`, left out (any other key reaches the engine, which stops on it).
     A list is one comma-separated value; a null or an empty list leaves the argument out; true/false stay true/false."""
     models = get_models()
     if name not in models:
@@ -102,7 +105,7 @@ def model_args(name, defaults, reserved=()):
             raise ValueError('model {}: key {!r}: start with a letter, and use only letters, digits and _'.format(name, key))
         if key in reserved:
             raise ValueError('model {}: {} is set by the rule itself, not by a model'.format(name, key))
-        if value is None or (isinstance(value, list) and not value):
+        if key in skip or value is None or (isinstance(value, list) and not value):
             continue
         if isinstance(value, Mapping):
             raise ValueError('model {}: {} is a mapping; model keys are flat (docs/models.md)'.format(name, key))
@@ -119,3 +122,29 @@ def model_args(name, defaults, reserved=()):
         else:
             args.append('--{}={}'.format(key, model_text(name, key, value)))
     return args
+
+
+def analysis_first(here, last, section, key):
+    """config[section][key] in production's order (docs/configuration.md): the configuration, the GCF_SECRET file,
+    main.config and `last`; `here` is the entry file's folder, <workflow>/analysis."""
+    paths = ([os.environ['GCF_SECRET']] if os.environ.get('GCF_SECRET') else []) + [join(here, '..', '..', 'main.config'), last]
+    layers = [config] + [yaml.safe_load(open(path)) or {} for path in paths]
+    return next(layer[section][key] for layer in layers if key in (layer.get(section) or {}))
+
+
+def analysis_io(here, workflow_name, name):
+    """The input object and the output folder of the analysis `name`, literal paths: `<name>_object`, by default the
+    delivered file of quant.method (<interim>/<workflow>/bfq/exprs/<quant.method>.h5mu), and `<name>_dir`, by default
+    <interim>/<workflow>/analysis/<name>."""
+    interim = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
+    if name + '_object' not in config:
+        route = str(analysis_first(here, join(here, '..', workflow_name + '.config'), 'quant', 'method')).strip()
+        if not route or ',' in route:
+            raise ValueError('quant.method is {!r}: the analysis reads the file of one quantification; name it with {}_object'.format(route, name))
+    defaults = {'_object': None if name + '_object' in config else join(interim, workflow_name, 'bfq', 'exprs', route + '.h5mu'),
+                '_dir': join(interim, workflow_name, 'analysis', name)}
+    paths = [config.get(name + key, default) for key, default in defaults.items()]
+    for key, value in zip(defaults, paths):
+        if not isinstance(value, str) or not value or '{' in value or '}' in value:
+            raise ValueError('{}{}: give a literal file or folder name, not {!r}'.format(name, key, value))
+    return paths

@@ -9,15 +9,8 @@ IO <- c('transformed', 'samples', 'pca', 'scores', 'loadings', 'mds', 'distances
 MODEL <- c('condition', 'covariates', 'continuous', 'batch', 'pairs', 'top')
 
 fail <- function(...) { message('explore_figures.R: ', ...); quit(save = 'no', status = 1) }
-as_list <- function(value) if (is.null(value)) character() else strsplit(value, ',', fixed = TRUE)[[1]]
-
-argv <- commandArgs(trailingOnly = TRUE)
-m <- regmatches(argv, regexec('^--([A-Za-z][A-Za-z0-9_]*)=(.+)$', argv))
-bad <- argv[lengths(m) == 0 | !vapply(m, `[`, '', 2) %in% c(IO, MODEL)]
-if (length(bad)) fail('not one of --', paste(c(IO, MODEL), collapse = '=, --'), '=: ', paste(bad, collapse = ' '))
-args <- setNames(lapply(m, `[`, 3), vapply(m, `[`, '', 2))
-if (anyDuplicated(names(args))) fail('given twice: --', names(args)[duplicated(names(args))][1])
-if (length(missing <- setdiff(c(IO, 'condition', 'top'), names(args)))) fail('missing --', paste(missing, collapse = ', --'))
+source(file.path(dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1]))), 'engine_args.R'))
+args <- read_args(c(IO, MODEL), c(IO, 'condition', 'top'))
 top <- suppressWarnings(as.integer(args$top))
 if (!isTRUE(top >= 2 && as.character(top) == args$top)) fail('--top=', args$top, ' must be a whole number of at least 2')
 

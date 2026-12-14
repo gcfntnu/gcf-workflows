@@ -11,24 +11,18 @@ MODEL <- c('transform', 'condition', 'covariates', 'continuous', 'batch', 'pairs
 METHODS <- c(logcpm = 'explore_logcpm.R', vst = 'explore_vst.R')
 
 fail <- function(...) { message('explore.R: ', ...); quit(save = 'no', status = 1) }
-as_list <- function(value) if (is.null(value)) character() else strsplit(value, ',', fixed = TRUE)[[1]]
-
-argv <- commandArgs(trailingOnly = TRUE)
-m <- regmatches(argv, regexec('^--([A-Za-z][A-Za-z0-9_]*)=(.+)$', argv))
-bad <- argv[lengths(m) == 0 | !vapply(m, `[`, '', 2) %in% c(IO, MODEL)]
-if (length(bad)) fail('not one of --', paste(c(IO, MODEL), collapse = '=, --'), '=: ', paste(bad, collapse = ' '))
-args <- setNames(lapply(m, `[`, 3), vapply(m, `[`, '', 2))
-if (anyDuplicated(names(args))) fail('given twice: --', names(args)[duplicated(names(args))][1])
-if (length(missing <- setdiff(c(IO, 'transform', 'condition'), names(args)))) fail('missing --', paste(missing, collapse = ', --'))
+here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))
+source(file.path(here, '..', '..', '..', 'common', 'scripts', 'engine_args.R'))
+args <- read_args(c(IO, MODEL), c(IO, 'transform', 'condition'))
 if (!args$transform %in% names(METHODS)) fail('--transform=', args$transform, ' must be one of ', paste(names(METHODS), collapse = ', '))
 
-here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))
 engine <- c(frame = file.path(here, 'explore.R'), method = file.path(here, METHODS[[args$transform]]), samples = file.path(here, 'model_samples.R'),
-            reader = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'read_h5mu.R')))
+            reader = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'read_h5mu.R')),
+            args = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'engine_args.R')))
 for (path in engine[c('reader', 'samples', 'method')]) source(path)
 
-input <- read_gene(args$object)
 object_md5 <- unname(tools::md5sum(args$object))
+input <- read_gene(args$object)
 roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
               pairs = args$pairs)
 chosen <- select_samples(input$sheet, roles, args$subset, args$exclude)

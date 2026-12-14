@@ -7,8 +7,6 @@ import hashlib
 import os
 from os.path import join
 
-import yaml
-
 include: '../../common/models.smk'
 
 EX_HERE = str(workflow.current_basedir)
@@ -22,32 +20,12 @@ EX_DE_KEYS = ('method', 'ref_level', 'contrasts', 'block', 'formula', 'alpha', '
 EX_SKIP = {'transform': EX_DE_KEYS + ('top',), 'figures': EX_DE_KEYS + ('transform', 'subset', 'exclude')}
 
 
-def ex_first(last, section, key):
-    """config[section][key] in production's order, as de_first in de.smk."""
-    paths = ([os.environ['GCF_SECRET']] if os.environ.get('GCF_SECRET') else []) + [join(EX_HERE, '..', '..', 'main.config'), last]
-    layers = [config] + [yaml.safe_load(open(path)) or {} for path in paths]
-    return next(layer[section][key] for layer in layers if key in (layer.get(section) or {}))
-
-
-def ex_setting(key, default):
-    value = config.get(key, default)
-    if not isinstance(value, str) or not value or '{' in value or '}' in value:
-        raise ValueError('{}: give a literal file or folder name, not {!r}'.format(key, value))
-    return value
-
-
 def ex_digest(*files):
     """The code as params: a changed engine reruns its jobs only."""
     return hashlib.md5(b''.join(open(path, 'rb').read() for path in files)).hexdigest()
 
 
-EX_INTERIM = config.get('interim_dir') or os.environ.get('GCF_INTERIM', 'data/tmp')
-if 'explore_object' not in config:
-    route = str(ex_first(join(EX_HERE, '..', 'rnaseq.config'), 'quant', 'method')).strip()
-    if not route or ',' in route:
-        raise ValueError('quant.method is {!r}: the analysis reads the file of one quantification; name it with explore_object'.format(route))
-EX_OBJECT = ex_setting('explore_object', None if 'explore_object' in config else join(EX_INTERIM, 'rnaseq', 'bfq', 'exprs', route + '.h5mu'))
-EX_DIR = ex_setting('explore_dir', join(EX_INTERIM, 'rnaseq', 'analysis', 'explore'))
+EX_OBJECT, EX_DIR = analysis_io(EX_HERE, 'rnaseq', 'explore')
 
 
 def ex_models():
@@ -59,9 +37,9 @@ def ex_models():
 def ex_args(name, step):
     """The exploration `name` over the defaults as arguments for one step, without the other step's and DE's keys; any
     other key reaches the engine, which stops on it. `all` is the defaults alone."""
-    defaults = read_mapping(EX_DEFAULTS, 'the exploration defaults')
-    args = model_args(name, EX_DEFAULTS, reserved=EX_IO) if name in ex_models() else ['--{}={}'.format(k, v) for k, v in sorted(defaults.items())]
-    return [a for a in args if a[2:].split('=', 1)[0] not in EX_SKIP[step]]
+    if name in ex_models():
+        return model_args(name, EX_DEFAULTS, reserved=EX_IO, skip=EX_SKIP[step])
+    return ['--{}={}'.format(k, v) for k, v in sorted(read_mapping(EX_DEFAULTS, 'the exploration defaults').items()) if k not in EX_SKIP[step]]
 
 
 def ex_transform(name):
@@ -94,17 +72,17 @@ for ex_name, (ex_file, ex_key) in EX_METHODS.items():
         params:
             script = EX_SCRIPT,
             code = ex_digest(EX_SCRIPT, join(EX_HERE, 'scripts', ex_file), join(EX_HERE, 'scripts', 'model_samples.R'),
-                             join(EX_HERE, '..', '..', 'common', 'scripts', 'read_h5mu.R')),
+                             *(join(EX_HERE, '..', '..', 'common', 'scripts', f) for f in ('read_h5mu.R', 'engine_args.R'))),
             args = lambda wildcards: ex_args(wildcards.exploration, 'transform')
         threads: 1
         resources:
-            mem_mb = 8000
+            mem_mb = 4000
         log:
             join(EX_DIR, '{exploration}', ex_name, 'transform.log')
         wildcard_constraints:
             exploration = r'[A-Za-z0-9][A-Za-z0-9_.-]*'
         container:
-            'docker://' + ex_first(join(EX_HERE, '..', '..', 'docker.config'), 'docker', ex_key)
+            'docker://' + analysis_first(EX_HERE, join(EX_HERE, '..', '..', 'docker.config'), 'docker', ex_key)
         shell:
             'Rscript {params.script:q} --name={wildcards.exploration:q} --object={input.object:q} '
             '--transformed={output.transformed:q} --samples={output.samples:q} --record={output.record:q} '
@@ -122,7 +100,7 @@ rule rnaseq_explore_figures:
         **{f.split('.')[0]: join(EX_DIR, '{exploration}', '{transform}', f) for f in EX_FILES}
     params:
         script = EX_FIGURES,
-        code = ex_digest(EX_FIGURES),
+        code = ex_digest(EX_FIGURES, join(EX_HERE, '..', '..', 'common', 'scripts', 'engine_args.R')),
         args = lambda wildcards: ex_args(wildcards.exploration, 'figures')
     threads: 1
     resources:
@@ -133,7 +111,7 @@ rule rnaseq_explore_figures:
         exploration = r'[A-Za-z0-9][A-Za-z0-9_.-]*',
         transform = '|'.join(EX_METHODS)
     container:
-        'docker://' + ex_first(join(EX_HERE, '..', '..', 'docker.config'), 'docker', 'r-analysis')
+        'docker://' + analysis_first(EX_HERE, join(EX_HERE, '..', '..', 'docker.config'), 'docker', 'r-analysis')
     shell:
         'Rscript {params.script:q} --transformed={input.transformed:q} --samples={input.samples:q} '
         '--pca={output.pca:q} --scores={output.scores:q} --loadings={output.loadings:q} --mds={output.mds:q} '

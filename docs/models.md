@@ -148,7 +148,7 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
 [common/models.smk](../common/models.smk) holds the helpers, functions only:
 
 - **`get_models()`** returns the models of `models:` and of the models file.
-- **`model_args(name, defaults, reserved)`** merges the model over the analysis's defaults file and returns its
+- **`model_args(name, defaults, reserved, skip)`** merges the model over the analysis's defaults file and returns its
   arguments, for `{params.args:q}`.
   - Each key becomes `--<key>=<value>`, in key order.
   - A list becomes one comma-separated value, and a comma inside an item is an error.
@@ -157,6 +157,10 @@ rnaseq's exploratory analysis also explores one set named `all`, every sample by
   - A nested mapping, a line break or another control character in a value is an error.
   - `reserved` lists the rule's own flags, such as `object` and `results`. A model that sets one is an error, so it
     cannot replace a rule's input or output.
+  - `skip` lists keys of another analysis that shares `models:`, left out (rnaseq's DE and exploration skip each
+    other's); any other key still reaches the engine, which stops on one it does not know.
+- **`analysis_first()` and `analysis_io()`** give rnaseq's entry files a setting in production's order, and their
+  `<name>_object` and `<name>_dir` keys.
 - **Quoting.** `{params.args:q}` quotes every argument for the shell, including formulas, contrasts and expressions.
 - **The logged command is what ran.**
   A changed model or a changed default reruns that model's job; reordering a file does not.

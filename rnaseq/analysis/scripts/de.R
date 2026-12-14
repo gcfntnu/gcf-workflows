@@ -14,15 +14,9 @@ METHODS <- c('limma-voom' = 'de_limma_voom.R', 'edger-qlf' = 'de_edger.R', deseq
 ADJUST <- c('BH', 'BY', 'holm', 'hochberg', 'hommel', 'bonferroni', 'none')
 
 fail <- function(...) { message('de.R: ', ...); quit(save = 'no', status = 1) }
-as_list <- function(value) if (is.null(value)) character() else strsplit(value, ',', fixed = TRUE)[[1]]
-
-argv <- commandArgs(trailingOnly = TRUE)
-m <- regmatches(argv, regexec('^--([A-Za-z][A-Za-z0-9_]*)=(.+)$', argv))
-bad <- argv[lengths(m) == 0 | !vapply(m, `[`, '', 2) %in% c(IO, MODEL)]
-if (length(bad)) fail('not one of --', paste(c(IO, MODEL), collapse = '=, --'), '=: ', paste(bad, collapse = ' '))
-args <- setNames(lapply(m, `[`, 3), vapply(m, `[`, '', 2))
-if (anyDuplicated(names(args))) fail('given twice: --', names(args)[duplicated(names(args))][1])
-if (length(missing <- setdiff(REQUIRED, names(args)))) fail('missing --', paste(missing, collapse = ', --'))
+here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))
+source(file.path(here, '..', '..', '..', 'common', 'scripts', 'engine_args.R'))
+args <- read_args(c(IO, MODEL), REQUIRED)
 if (!args$method %in% names(METHODS)) fail('--method=', args$method, ' must be one of ', paste(names(METHODS), collapse = ', '))
 if (!args$adjust %in% ADJUST) fail('--adjust=', args$adjust, ' must be one of ', paste(ADJUST, collapse = ', '))
 alpha <- suppressWarnings(as.numeric(args$alpha))
@@ -33,24 +27,18 @@ if (!is.null(args$block) && args$method != 'limma-voom') fail('--block (a correl
 if (!is.null(args$block) && !is.null(args$pairs)) fail('--pairs and --block in one model: give one of them')
 for (key in c('covariates', 'continuous', 'batch', 'pairs')) if (!is.null(args$formula) && !is.null(args[[key]])) fail('--formula replaces --', key, ': give one of them')
 
-here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(FALSE), value = TRUE)[1])))
-engine <- c(frame = file.path(here, 'de.R'), method = file.path(here, METHODS[[args$method]]),
-            reader = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'read_h5mu.R')))
-source(engine[['reader']])
-source(engine[['method']])
+engine <- c(frame = file.path(here, 'de.R'), method = file.path(here, METHODS[[args$method]]), samples = file.path(here, 'model_samples.R'),
+            reader = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'read_h5mu.R')),
+            args = normalizePath(file.path(here, '..', '..', '..', 'common', 'scripts', 'engine_args.R')))
+for (path in engine[c('reader', 'samples', 'method')]) source(path)
 
-# --- input: the gene modality, features × samples ----------------------------------------------------------------------
-if (!file.exists(args$object)) fail(args$object, ': no such file')
+# --- input: the gene modality, features × samples (model_samples.R) ----------------------------------------------------
 object_md5 <- unname(tools::md5sum(args$object))
-gene <- tryCatch(read_h5mu_modality(args$object, 'gene'), error = function(e) fail(args$object, ': ', conditionMessage(e)))
-ids <- as.character(gene$obs_names)
-counts <- t(as.matrix(gene$X))
-if (is.null(gene$layers[['length']])) fail(args$object, ": mod['gene'] has no layers['length']")
-len <- t(as.matrix(gene$layers[['length']]))
-dimnames(counts) <- dimnames(len) <- list(as.character(gene$var_names), ids)
-sheet <- data.frame(lapply(gene$obs, as.character), check.names = FALSE)
-names(sheet) <- gsub('%25', '%', gsub('%2F', '/', names(gene$obs), fixed = TRUE), fixed = TRUE)
-sheet$Sample_ID <- ids
+input <- read_gene(args$object)
+counts <- input$counts
+len <- input$length
+sheet <- input$sheet
+ids <- sheet$Sample_ID
 
 # --- samples ------------------------------------------------------------------------------------------------------------
 roles <- list(condition = args$condition, covariates = as_list(args$covariates), continuous = as_list(args$continuous), batch = as_list(args$batch),
@@ -76,22 +64,10 @@ if (!is.null(args$formula)) {  # as small RNA's engine reads it: forms the desig
   }
   if (!any(plain)) fail(sprintf("--formula=%s: the formula must contain the condition '%s' as a term of its own", args$formula, args$condition))
 }
-if (length(absent <- setdiff(c(columns, all.vars(formula)), names(sheet)))) fail("not sample-sheet columns: ", paste(absent, collapse = ', '))
-if (anyDuplicated(columns)) fail('a column has one role: ', columns[duplicated(columns)][1], ' is named twice')
-excluded <- as_list(args$exclude)
-if (length(unknown <- setdiff(excluded, ids))) fail('--exclude: not samples of the object: ', paste(unknown, collapse = ', '))
-keep <- !ids %in% excluded
-if (!is.null(args$subset)) {
-  typed <- data.frame(lapply(sheet, type.convert, as.is = TRUE), check.names = FALSE)
-  for (v in c('Sample_ID', setdiff(columns, roles$continuous))) typed[[v]] <- sheet[[v]]  # factor columns compare as written ('00')
-  chosen <- tryCatch(eval(parse(text = args$subset), typed, baseenv()), error = function(e) fail('--subset: ', conditionMessage(e)))
-  if (!is.logical(chosen) || length(chosen) != length(ids) || anyNA(chosen)) fail('--subset=', args$subset, ': give TRUE or FALSE for every sample')
-  keep <- keep & chosen
-}
-data <- sheet[keep, , drop = FALSE]
-for (v in unique(c(columns, all.vars(formula)))) if (any(data[[v]] %in% c('', 'NA'))) fail("'", v, "' has no value for ", paste(data$Sample_ID[data[[v]] %in% c('', 'NA')], collapse = ', '))
-for (v in roles$continuous) if (any(bad <- !is.finite(suppressWarnings(as.numeric(data[[v]])))))
-  fail("--continuous=", v, ': not a number for ', paste(sprintf('%s (%s)', data$Sample_ID[bad], data[[v]][bad]), collapse = ', '))
+chosen <- select_samples(sheet, roles, args$subset, args$exclude, extra = all.vars(formula))
+data <- chosen$data
+keep <- chosen$keep
+excluded <- chosen$excluded
 used <- unique(data[[args$condition]])
 if (!args$ref_level %in% used) fail('--ref_level=', args$ref_level, " has no samples of '", args$condition, "' after --subset and --exclude")
 if (length(used) < 2) fail("'", args$condition, "' has fewer than two levels after --subset and --exclude")
