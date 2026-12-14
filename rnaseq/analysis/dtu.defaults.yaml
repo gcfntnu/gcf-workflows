@@ -1,0 +1,6 @@
+# Defaults of rnaseq's differential transcript usage (dtu.smk, rnaseq/docs/differential-usage.md): the values a model leaves
+# out. The engine (scripts/dtu.R and the method files) has none of its own.
+dtu_method: limma-diffsplice
+condition: Sample_Group
+alpha: 0.05
+adjust: BH

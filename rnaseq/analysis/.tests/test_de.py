@@ -13,7 +13,7 @@ OBJECT = 'data/tmp/rnaseq/quant/{0}/{0}.h5mu'.format(yaml.safe_load((ROOT / 'rna
 OUT = 'data/tmp/rnaseq/analysis/de'
 
 
-def dry_run(tmp_path, models, *targets, settings=None, files=(OBJECT,)):
+def dry_run(tmp_path, models, *targets, settings=None, files=(OBJECT,), entry=ENTRY):
     """A workspace holding only a configuration, the models and the input files, then a dry run in it."""
     for name in files:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -21,7 +21,7 @@ def dry_run(tmp_path, models, *targets, settings=None, files=(OBJECT,)):
     (tmp_path / 'models.yaml').write_text(models)
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump({'models_file': 'models.yaml', **(settings or {})}))
     env = {k: v for k, v in os.environ.items() if not k.startswith('GCF_')}
-    command = [str(Path(sys.executable).with_name('snakemake')), '-s', str(ENTRY), '--configfile', 'config.yaml', '--cores', '1', '-n', '-p']
+    command = [str(Path(sys.executable).with_name('snakemake')), '-s', str(entry), '--configfile', 'config.yaml', '--cores', '1', '-n', '-p']
     result = subprocess.run(command + list(targets or ['de_all']), cwd=tmp_path, env=env, capture_output=True, text=True, timeout=180)
     return result.returncode, result.stdout + result.stderr
 

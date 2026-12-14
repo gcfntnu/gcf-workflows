@@ -73,7 +73,7 @@ for de_name, (de_file, de_key) in DE_METHODS.items():
         params:
             script = DE_SCRIPT,
             code = de_digest(de_name),
-            args = lambda wildcards: ['--quant=' + q for q in [de_quant(wildcards.model)] if q] + model_args(wildcards.model, DE_DEFAULTS, reserved=DE_IO, skip=('transform', 'top'))  # explore.smk's keys
+            args = lambda wildcards: ['--quant=' + q for q in [de_quant(wildcards.model)] if q] + model_args(wildcards.model, DE_DEFAULTS, reserved=DE_IO, skip=('transform', 'top', 'dtu_method'))  # explore.smk's and dtu.smk's keys
         threads: 1
         resources:
             mem_mb = lambda wildcards: DE_MEM[de_settings(wildcards.model)[1]]

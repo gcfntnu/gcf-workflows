@@ -1,0 +1,9 @@
+#!/bin/sh
+# Rscript in the saturn image of docker.config, as the calling user on a read-only root filesystem (as Apptainer
+# runs images), with the checkout (read-only) and RUNNER_TEMP mounted: SATURN_RSCRIPT for the satuRn tests of rnaseq's differential transcript usage in CI
+# (rnaseq/analysis/.tests/test_dtu_engine.py). Pytest's temporary directory must be under RUNNER_TEMP.
+set -eu
+image=$(sed -n 's/^  saturn: *//p' "$GITHUB_WORKSPACE/docker.config")
+test -n "$image"
+exec docker run --rm -i --user "$(id -u):$(id -g)" -e HOME=/tmp --read-only --tmpfs /tmp \
+  -v "$RUNNER_TEMP:$RUNNER_TEMP" -v "$GITHUB_WORKSPACE:$GITHUB_WORKSPACE:ro" "$image" Rscript "$@"
