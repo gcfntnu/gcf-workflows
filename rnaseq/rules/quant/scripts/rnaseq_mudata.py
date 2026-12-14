@@ -15,7 +15,6 @@ delivered tables (EXPORTS and the two var tables).
 Needs anndata, mudata, numpy, pandas and scipy (the `scanpy` image).
 """
 import argparse
-import math
 import os
 import sys
 
@@ -66,26 +65,13 @@ def read_quant(paths, samples):
     return targets, {key: np.vstack(v) for key, v in values.items()}
 
 
-def r_mean(x, group, n):
-    """R's mean of `x` within each of `n` groups, as tapply(x, group, mean) gives it: a long double sum, divided, then
-    corrected by a second pass (mean.default for doubles); NaN for an empty group."""
-    x, count = x.astype(np.longdouble), np.bincount(group, minlength=n)
-    s, t = np.zeros(n, np.longdouble), np.zeros(n, np.longdouble)
-    np.add.at(s, group, x)
-    with np.errstate(invalid='ignore'):
-        s /= count
-        np.add.at(t, group, x - s[group])
-        return (s + t / count).astype(np.float64)
-
-
 def to_genes(gene_of, tx):
     """(gene IDs in code-point order, {matrix: obs × genes}) of the transcript matrices `tx` (QUANT's keys), by tximport's
     summarizeToGene: X and abundance are the sums of the gene's transcripts, added in target order as R's rowsum adds;
     length is the abundance-weighted mean of their effective lengths. Where a gene's abundance is 0 in a sample, its
     length is the geometric mean of its lengths in the other samples; where it is 0 in every sample, the mean over the
-    gene's transcripts of their mean effective length over the samples. The arithmetic follows R's (rowsum's order,
-    r_mean, libm): counts and abundance equal tximport's exactly, and the lengths to rounding (bit for bit in the
-    development runs)."""
+    gene's transcripts of their mean effective length over the samples. Counts and abundance equal tximport's exactly;
+    the lengths equal them to rounding (the means' order of summing differs from R's)."""
     genes = sorted(set(gene_of))
     g = pd.Index(genes).get_indexer(gene_of)
 
@@ -96,16 +82,10 @@ def to_genes(gene_of, tx):
 
     counts, abundance = rowsum(tx['X']), rowsum(tx['abundance'])
     missing = abundance == 0
-    with np.errstate(invalid='ignore'):
+    with np.errstate(invalid='ignore', divide='ignore'):
         length = rowsum(tx['abundance'] * tx['length']) / abundance
-    # R's rowMeans: a long double sum over the samples
-    tx_mean = np.zeros(tx['length'].shape[1], np.longdouble)
-    for row in tx['length']:
-        tx_mean += row
-    average = r_mean((tx_mean / len(tx['length'])).astype(np.float64), g, len(genes))
-    cell = np.nonzero((~missing & missing.any(axis=0)).T)  # (gene, sample) of the measured cells of a gene with imputed ones
-    log = np.array([math.log(v) for v in length.T[cell]])  # libm's log and exp, as R's: numpy's own can differ in the last bit
-    geometric = np.array([math.exp(v) for v in r_mean(log, cell[0], len(genes))])
+        geometric = np.exp(np.log(np.where(missing, 1, length)).sum(axis=0) / (~missing).sum(axis=0))
+    average = np.bincount(g, weights=tx['length'].mean(axis=0), minlength=len(genes)) / np.bincount(g, minlength=len(genes))
     length = np.where(missing, np.where(missing.all(axis=0), average, geometric), length)
     return genes, {'X': counts, 'abundance': abundance, 'length': length}
 

@@ -68,7 +68,7 @@ def test_the_object_is_tximports_result_by_id(built):
             theirs, ours = expected(level, kind), frame(mod, layer)
             assert sorted(ours.index) == sorted(theirs.index) and sorted(ours.columns) == sorted(theirs.columns)
             ours = ours.loc[theirs.index, theirs.columns].to_numpy()
-            if kind == 'length':  # tximport's reference ran in another library order: the imputed lengths' sums differ in order
+            if kind == 'length':  # the imputed lengths' means are summed in another order than R's
                 np.testing.assert_allclose(ours, theirs.to_numpy(), rtol=1e-12, atol=0, err_msg=f'{level} {kind}')
             else:
                 np.testing.assert_array_equal(ours, theirs.to_numpy(), err_msg=f'{level} {kind}')
