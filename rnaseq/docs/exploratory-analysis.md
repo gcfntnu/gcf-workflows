@@ -16,8 +16,8 @@ writes `<explore_dir>/<name>/<transform>/` (default `data/tmp/rnaseq/analysis/ex
 - **`all`**: every sample, the blind first look before a model is written: its transform's design is `~ 1`, and
   `Sample_Group` only colours the figures (a blank value as `(blank)`). No model may be named `all`.
 - **Each entry of `models:`**, shared with DE: its samples (`subset`, `exclude`), `condition`, `covariates`,
-  `continuous`, `batch` and `pairs`, fitted with their design and with the stops DE gives them; a design that cannot be
-  estimated stops.
+  `continuous`, `batch` and `pairs`, fitted with their design and with the stops DE gives them, except DE's pairs check
+  (an incomplete pair is worth seeing here); a design that cannot be estimated stops.
   A condition with one level among the used samples is left out of the design. DE's own keys are not read here, and DE
   does not read `transform` or `top`; any other key stops in both.
 - **A model with `formula`** is explored with its samples and condition only: no role columns, no batch removal, and
@@ -30,7 +30,7 @@ writes `<explore_dir>/<name>/<transform>/` (default `data/tmp/rnaseq/analysis/ex
 | `transform` | Steps | How lengths enter | Image |
 | --- | --- | --- | --- |
 | `logcpm` (default) | `filterByExpr` on the design of the roles, TMM, `cpm(log = TRUE)` | offset of `DGEListFromTximport`, kept by the filter | `r-analysis` |
-| `vst` | `vst(blind = FALSE)` on the design of the roles, every gene kept | normalization factors of `DESeqDataSetFromTximport` | `deseq2` |
+| `vst` | `varianceStabilizingTransformation(blind = FALSE)` on the design of the roles, every gene kept | normalization factors of `DESeqDataSetFromTximport` | `deseq2` |
 
 The transform writes `transformed.tsv` (`gene_id`, `gene_name`, one column per used sample), `samples.tsv` (`Sample_ID`
 and the role columns as written) and `record.json`.

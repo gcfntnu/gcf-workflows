@@ -17,20 +17,19 @@ from test_de_engine import write_object  # noqa: E402
 RSCRIPT = {'logcpm': 'DE_RSCRIPT', 'vst': 'DESEQ2_RSCRIPT'}
 NEEDS = {m: pytest.mark.skipif(not (os.environ.get(v) and os.environ.get('DE_RSCRIPT')), reason=v + ' and DE_RSCRIPT') for m, v in RSCRIPT.items()}
 TRANSFORMS = [pytest.param(m, marks=NEEDS[m]) for m in RSCRIPT]
-GENES = 1500  # vst needs 1000 genes with a mean normalized count above 5
 SAMPLES = ['S{:02d}'.format(i) for i in range(1, 13)]
 
 
 def plant(mu):
-    """Plate 2 eight-fold up in 500 genes, group B four-fold up in 150 others, Plate crossed with the group: the batch
+    """Plate 2 eight-fold up in 60 of 200 genes, group B four-fold up in 30 others, Plate crossed with the group: the batch
     leads the variance as measured and the condition after its removal."""
-    mu[:500, [3, 4, 5, 9, 10, 11]] *= 8
-    mu[500:650, 6:] *= 4
+    mu[:60, [3, 4, 5, 9, 10, 11]] *= 8
+    mu[60:90, 6:] *= 4
 
 
 @pytest.fixture(scope='module')
 def objects(tmp_path_factory):
-    return {key: write_object(tmp_path_factory.mktemp(key) / 'salmon.h5mu', key == 'lengths', GENES, plant) for key in ('object', 'lengths')}
+    return {key: write_object(tmp_path_factory.mktemp(key) / 'salmon.h5mu', key == 'lengths', plant=plant) for key in ('object', 'lengths')}
 
 
 def run(variable, script, *args):
@@ -61,7 +60,7 @@ def test_the_batch_leads_as_measured_and_the_condition_after_its_removal(method,
     assert table['batch_removed', 'PC1', 'Sample_Group'] > 0.9 and table['batch_removed', 'PC1', 'Plate'] < 0.01, table.loc['batch_removed', 'PC1']
     record = json.loads((tmp_path / 'record.json').read_text())
     assert record['transform']['name'] == method and record['design']['terms'] == ['(Intercept)', 'Sample_Group', 'RIN', 'Plate']
-    assert (record['genes']['transformed'] < GENES) == (method == 'logcpm')  # filterByExpr; vst keeps every gene
+    assert (record['genes']['transformed'] < 200) == (method == 'logcpm')  # filterByExpr; vst keeps every gene
     assert list(pd.read_csv(tmp_path / 'samples.tsv', sep='\t', dtype=str).columns) == ['Sample_ID', 'Sample_Group', 'RIN', 'Plate']
     loadings = pd.read_csv(tmp_path / 'loadings.tsv', sep='\t')
     assert set(loadings.view) == {'measured', 'batch_removed'} and (loadings.gene_name == 'name' + loadings.gene_id).all()
