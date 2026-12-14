@@ -58,10 +58,10 @@ batch_by_time:
   block: Unit                # limma-voom only, as without formula
 ```
 
-- It replaces `covariates`, `continuous`, `batch` and `pairs`: given with one of them, the job stops. `block`, `subset`
-  and `exclude` go with it.
+- It replaces `covariates`, `continuous`, `batch` and `pairs`: given with one of them, the job stops. `condition`,
+  `ref_level`, `block`, `subset` and `exclude` go with it.
 - Its variables are the sheet's text, so each is a factor, unless the formula converts it (`as.numeric(RIN)`); in
-  `subset` they keep the types R infers.
+  `subset` they keep the types R infers, so a column of `00`, `06` and `24` compares as numbers there.
 - It stops when the condition is not a term of its own, when a term transforms the condition (`factor(Sample_Group)`)
   or combines it with another variable (`Sample_Group:Batch`), on `offset()`, random-effect terms (`(1 | Unit)`: use
   `block`) and `.`, and when a term cannot use a used sample's value (`as.numeric()` of text, an empty value or `NA`):
@@ -69,7 +69,8 @@ batch_by_time:
 - The three methods fit the same design matrix. The record holds the formula as written, the design's columns and
   their terms.
 `subset`, `exclude`, `contrasts`, `alpha`, `adjust` and `lfc` are as in [models](../../docs/models.md); in `subset`,
-Sample_ID and the model's factor columns are the sheet's text (`timepoint != '00'`), other columns numbers where they read as such.
+Sample_ID, the condition and the columns of `covariates`, `batch`, `pairs` and `block` are the sheet's text (`timepoint != '00'`),
+other columns, a formula's variables included, numbers where they read as such (`timepoint != 0`).
 
 `results.tsv` starts with `contrast`, `gene_id`, `log2FC`, `mean`, `statistic`, `pvalue`, `padj` and `significant`
 (`padj` < `alpha`), followed by the method's own columns (`deseq2`: `lfcSE`). `mean` and `statistic` are the method's

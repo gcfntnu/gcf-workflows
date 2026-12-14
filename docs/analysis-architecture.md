@@ -210,7 +210,8 @@ What is common is the data contract and the metadata model. A model vocabulary i
 - **Role keys for the common case:** `condition`, `ref_level`, `covariates`, `continuous`, `batch` and `pairs`,
   validated and recorded.
 - **A literal formula** (`formula`) carries what the role keys cannot, with the engine's native semantics: its own
-  formula machinery encodes the variables. The two forms are not combined in one model.
+  formula machinery encodes the variables. It replaces `covariates`, `continuous`, `batch` and `pairs`, which it is
+  never combined with; `condition` and `ref_level` go with both forms.
 - **Keys of their own,** with either form: `block` for methods that model grouping outside the formula, and `subset`
   and `exclude`.
 - **Native specifications** (random effects, joint hypotheses, method-specific designs) pass through, and are recorded.
