@@ -53,17 +53,16 @@ def workflow_fixture(tmp_path, methods=None, use_velo=OMITTED, kit=PARSE_KIT):
     source.update(workflow='singlecell', organism='mus_musculus', project_id=['SYNTHETIC'], libprepkit=kit,
         machine='Synthetic sequencer', read_geometry=geometry, ext_dir='data/ext', interim_dir='data/tmp',
         fastq_dir='data/raw/fastq', preprocessing={'enabled': False},
-        samples={sample: {'R1': f'{sample}_R1.fastq.gz', 'R2': f'{sample}_R2.fastq.gz'} for sample in ['libA', 'libB']})
+        samples={sample: {'read_sets': [{'reads': {role: {'path': f'{sample}_{role}.fastq.gz'} for role in ('R1', 'R2')}}]} for sample in ['libA', 'libB']})
     if methods is not None:
         source['quant']['method'] = methods
     if use_velo is not OMITTED:
         source['quant']['use_velo'] = use_velo
     if parse:
         source['wells'] = {'bioA': {'Wells': 'A1'}, 'bioB': {'Wells': 'B1'}}
+    source['project_format'] = 1
+    (tmp_path / 'samples.tsv').write_text('Sample_ID\n' + '\n'.join(source['samples']) + '\n')
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(source))
-    (tmp_path / 'pep.yaml').write_text('pep_version: 2.0.0\nsample_table: samples.csv\n')
-    (tmp_path / 'samples.csv').write_text('sample_name,R1,R2,paired_end\n'
-        'libA,libA_R1.fastq.gz,libA_R2.fastq.gz,1\nlibB,libB_R1.fastq.gz,libB_R2.fastq.gz,1\n')
     fastqs = tmp_path / 'data/raw/fastq'
     fastqs.mkdir(parents=True)
     for sample in source['samples']:
@@ -87,7 +86,7 @@ if any(method in PARSEBIO_STARSOLO_MODES for method in METHODS):
     velocity_contract['parse_sample_outputs'] = list(rules.parsebio_starsolo_sample_raw.output)
 Path('velocity-contract.json').write_text(json.dumps(velocity_contract))
 '''
-    (tmp_path / 'Snakefile').write_text('from pathlib import Path\npepfile: "pep.yaml"\nconfigfile: "config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('from pathlib import Path\nconfigfile: "config.yaml"\n'
         + f'include: {str(WORKFLOW)!r}\n' + inspection)
     return source
 

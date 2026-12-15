@@ -13,7 +13,7 @@ ROOT = Path(__file__).resolve().parents[2]
 def test_unitas_delivery_links_are_relative(tmp_path):
     work = tmp_path / 'project'
     shutil.copytree(ROOT / 'smallrna/.tests', work, ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
-    (work / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (work / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                   f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     samples = list(yaml.safe_load((work / 'config.yaml').read_text())['samples'])
     unitas = work / 'data/tmp/smallrna/quant/unitas/unitas'

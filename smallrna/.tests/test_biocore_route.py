@@ -259,7 +259,7 @@ def test_an_edit_of_the_class_map_reruns_the_assignment_and_the_tables(tmp_path)
     repo, project = tmp_path / 'repo', tmp_path / 'project'
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
     dry_run(project, 'biocore')
-    (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (project / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                        f'include: {str(repo / "smallrna/smallrna.smk")!r}\n')
     returncode, output = dry_run(project, 'biocore')
     assert returncode == 0, output

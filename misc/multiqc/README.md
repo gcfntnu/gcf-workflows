@@ -6,7 +6,7 @@ text: `001` and `1` are distinct, and identifiers such as `NA` or `NULL` are lit
 values. Text metadata, including `External_ID`, retains leading zeros and is not
 inferred as numeric or missing. Empty metadata cells are omitted or displayed blank.
 
-The PEP or native YAML config still supplies report headers and column descriptors.
+The YAML file passed to `--project-config` supplies report headers and column descriptors.
 Columns explicitly described with `dtype: numerical` use numeric values rounded to
 two decimal places; missing-value tokens in those columns display blank, while
 annotations such as `<1` remain intact. `Sample_ID` and `External_ID` always remain
@@ -22,7 +22,7 @@ by `multiqc_config`. The workflow checkout's Git metadata must be readable. Link
 need access to their shared Git directory inside the container. Missing Git, invalid repositories,
 and checkouts without a commit fail explicitly rather than producing unknown or incorrect provenance.
 
-The focused checks create temporary Git repositories and execute the CLI with both PEP and plain-config
+The focused checks create temporary Git repositories and execute the CLI with YAML and TSV
 inputs. Synthetic Snakemake dry-runs exercise the shared report command, all seven module selections,
 report/configuration paths, search directories and explicit project overrides.
 They do not run scientific analysis or download containers. They run in the default CI job;

@@ -45,7 +45,7 @@ def configure(tmp_path, method, update=None):
     if not (tmp_path / 'Snakefile').exists():
         shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True,
                         ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
-        (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+        (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                           f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
     settings.setdefault('quant', {})['method'] = method
@@ -138,8 +138,9 @@ def test_no_production_file_names_a_benchmark_route_or_includes_the_benchmark():
 def test_unitas_reads_every_lane_through_the_filter(tmp_path):
     def two_lanes(settings):
         sample = next(iter(settings['samples']))
-        first = settings['samples'][sample]['R1']
-        settings['samples'][sample]['R1'] = first + ',' + first.replace('_R1', '_R1_lane2')
+        sets = settings['samples'][sample]['read_sets']
+        first = sets[0]['reads']['R1']['path']
+        sets.append({'reads': {'R1': {'path': first.replace('_R1', '_R1_lane2')}}})
         lane2 = tmp_path / settings['fastq_dir'] / first.replace('_R1', '_R1_lane2')
         shutil.copy(tmp_path / settings['fastq_dir'] / first, lane2)
     returncode, output = dry_run(tmp_path, 'unitas', two_lanes, printshell=True)

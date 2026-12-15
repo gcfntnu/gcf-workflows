@@ -7,6 +7,8 @@ small-rna
 small-rna Analysis Pipeline.
 """
 include:
+    '../project.smk'
+include:
     '../utils.py'
 
 extra_conf_fn = src_gcf('smallrna.config')
@@ -35,8 +37,6 @@ if config.get('organism') == 'rattus_norvegicus' and str(_ensembl_release) != SM
         "tRNA set, and 104 and earlier is Rnor_6.0. Set db.ensembl.release: '{0}' in the project's config.yaml.".format(
             SMALLRNA_RAT_ENSEMBL_RELEASE, _ensembl_release))
 
-if not 'SAMPLES' in locals():
-    SAMPLES = [str(name) for name in config.get('samples', {}).keys()]
 
 include:
     '../common.smk'

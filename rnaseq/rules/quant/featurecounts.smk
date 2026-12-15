@@ -16,13 +16,6 @@ def featurecounts_strand(wildcards, **kw):
     return STRAND
 
 def featurecounts_paired_end(wildcards):
-    sample = config['samples'][wildcards.sample]
-    PE = False
-    if 'paired_end' in sample:
-        if sample['paired_end']:
-            PE = True
-    else:
-        PE = len(config['read_geometry']) > 1
     return '-p -B -C ' if PE else ''
 
 rule featurecounts:

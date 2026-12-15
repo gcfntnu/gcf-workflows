@@ -23,10 +23,10 @@ import mirgff3  # noqa: E402
 import smallrna_mudata  # noqa: E402
 from smallrna_mudata import MIRNA_CLASS as MIRNA, _dense  # noqa: E402
 
-FIXTURE_SHEET = Path(__file__).resolve().parent / 'data/tmp/sample_info.tsv'
+FIXTURE_SHEET = Path(__file__).resolve().parent / 'samples.tsv'
 
 
-def write_sheet(path, samples=SAMPLES, drop_r1=False):
+def write_sheet(path, samples=SAMPLES, include_file_column=False):
     """The workflow fixture's sample sheet with its first rows as `samples`, a column with '/' in its name and gaps in a
     text and a numeric column."""
     with open(FIXTURE_SHEET, newline='') as fh:
@@ -36,9 +36,10 @@ def write_sheet(path, samples=SAMPLES, drop_r1=False):
         row[0] = sample
     body[1][header.index('Sample_Biosource')] = ''
     body[0][header.index('Ratio 260/280')] = ''
-    if drop_r1:
-        i = header.index('R1')
-        header, body = header[:i] + header[i + 1:], [r[:i] + r[i + 1:] for r in body]
+    if include_file_column:
+        header.append('R1')
+        for row in body:
+            row.append(row[0] + '_R1.fastq.gz')
     path.write_text('\n'.join('\t'.join(r) for r in [header] + body) + '\n')
 
 
@@ -1581,8 +1582,8 @@ def test_build_stops_on_unresolved_samples(tmp_path):
     (tmp_path / 'one.tsv').write_text(''.join(line for line in files['totals'].read_text().splitlines(True) if not line.startswith('S2')))
     result = build_cli(dict(files, totals=tmp_path / 'one.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode != 0 and 'no classes for sample S2' in result.stderr
-    write_sheet(tmp_path / 'nor1.tsv', drop_r1=True)  # the file columns are not needed
-    result = build_cli(dict(files, sample_info=tmp_path / 'nor1.tsv'), tmp_path / 'x.h5mu')
+    write_sheet(tmp_path / 'extra.tsv', include_file_column=True)  # extraneous file fields remain harmless
+    result = build_cli(dict(files, sample_info=tmp_path / 'extra.tsv'), tmp_path / 'x.h5mu')
     assert result.returncode == 0, result.stderr
 
 

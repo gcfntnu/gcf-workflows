@@ -52,8 +52,8 @@ class CustomReferenceTests(unittest.TestCase):
         fixture = ROOT / 'wgs/.tests'
         with tempfile.TemporaryDirectory() as directory:
             work = Path(directory)
-            for name in ('pep', 'data'):
-                shutil.copytree(fixture / name, work / name)
+            shutil.copytree(fixture / 'data', work / 'data')
+            shutil.copyfile(fixture / 'samples.tsv', work / 'samples.tsv')
             settings = yaml.safe_load((fixture / 'config.yaml').read_text())
             settings['db']['custom_reference']['assembly'] = 2024
             (work / 'config.yaml').write_text(yaml.safe_dump(settings))

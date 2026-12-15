@@ -72,7 +72,7 @@ working `bfq-dev` while the format change is in progress.
 - **Configuration.** Shared defaults go in `main.config`, workflow-specific ones in `<workflow>.config`; a workflow config cannot override `main.config` ([merge order](docs/configuration.md#effective-precedence)).
 - **Reference getters** resolve outputs under `EXT_DIR`. They never assign it or hardcode an absolute root (`gcfdb/.tests` checks this).
 - **Containers.** Set `container:` on each rule, never at workflow level; download rules that call `wget` or `curl` have none ([rules and containers](docs/architecture.md#rules-and-containers)).
-- **Tests.** Add regression coverage that proves the changed behaviour, using synthetic inputs in temporary directories. Fixture changes must keep config, PEP and `sample_info.tsv` consistent.
+- **Tests.** Add regression coverage that proves the changed behaviour, using synthetic inputs in temporary directories. Fixture changes must keep config, samples.tsv and `sample_info.tsv` consistent.
 - **Documentation.** Update the relevant documentation in the same PR as the behaviour it describes.
 - **Public content.** Use only synthetic identifiers and general descriptions in code, fixtures, commits, issues, PRs and logs ([AGENTS.md](AGENTS.md#public-repository-content)). Site-specific settings, real fixtures and operational procedures do not belong in this repository.
 

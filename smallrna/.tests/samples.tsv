@@ -1,0 +1,5 @@
+Sample_ID	External_ID	Organism	Sample_Biosource	Sample_Group	Customer_Comment	Unnamed: 17	Project ID
+SR01	100001	mus musculus	tissue type A	1,5/2/G1/B/StrainX	Synthetic comment/kit A used (method B - step C not performed)	Synthetic note - not measured	100001.0
+SR02	100002	mus musculus	tissue type A	1,5/2/G1/B/StrainX	Synthetic comment/kit A used (method B - step C not performed)	Synthetic note - not measured	100002.0
+SR03	100003	mus musculus	tissue type B	100/2/G1/A/StrainY	Synthetic comment/kit A used (method B - step C not performed)	1.71	100003.0
+SR04	100004	mus musculus	tissue type B	CTRL/G1/StrainX	Synthetic comment/kit A used (method B - step C not performed)	1.91	100004.0

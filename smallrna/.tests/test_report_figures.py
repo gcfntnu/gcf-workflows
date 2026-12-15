@@ -186,8 +186,8 @@ def keep_samples(names):
 
 def cut_samples(tmp_path, names):
     configure(tmp_path, 'unitas', keep_samples(names))
-    table = (tmp_path / 'pep/sample_table.csv').read_text().splitlines()
-    (tmp_path / 'pep/sample_table.csv').write_text('\n'.join([table[0]] + [r for r in table[1:] if r.split(',')[0] in names]) + '\n')
+    table = (tmp_path / 'samples.tsv').read_text().splitlines()
+    (tmp_path / 'samples.tsv').write_text('\n'.join([table[0]] + [r for r in table[1:] if r.split('\t')[0] in names]) + '\n')
 
 
 @pytest.mark.parametrize('names', [['SR01', 'SR02'], ['SR01', 'SR02', 'SR03']])

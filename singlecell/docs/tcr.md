@@ -70,7 +70,7 @@ configmaker.py --project-id GCF-YYYY-NNN --organism homo_sapiens \
 The CLI kit name is unsuffixed; the libprep entry ends in `PE`.
 Read lengths come from run metadata; the preset does not impose WT read lengths or trim reads.
 The completed TCR run used `--expected-read-geometry 242 58` as a metadata assertion; add it only when appropriate for the new run.
-Configmaker generates the Snakefile, PEP/configuration and raw-input links.
+Configmaker generates the Snakefile, samples.tsv, config.yaml and raw-input links.
 Verify that its Snakefile includes `src/gcf-workflows/singlecell/singlecell.smk` and that `config.samples` contains the intended sublibraries.
 If the submission has a generic kit label, the explicit libprep entry above selects the TCR preset.
 

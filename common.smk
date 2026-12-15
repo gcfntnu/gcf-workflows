@@ -19,13 +19,15 @@ include:
 include:
     'common/fastqscreen.smk'
 
+include:
+    'scripts/create_sampleinfo.py'
+
+
 rule sample_info:
+    input:
+        'samples.tsv'
     output:
         join(INTERIM_DIR, 'sample_info.tsv')
-    container:
-        'docker://' + config['docker']['default']
-    params:
-        script = src_gcf('scripts/create_sampleinfo.py'),
-        pep = workflow.configfiles[0] if config.get('skip_peppy', False) else workflow.pepfile
-    shell:
-        'python {params.script} {params.pep} {output}'
+    # Use the same host reader as DAG construction. Rule images do not install gcf-tools.
+    run:
+        write_samples(output[0], sample_info(read_project(config, input[0])))

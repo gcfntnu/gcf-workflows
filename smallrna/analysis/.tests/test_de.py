@@ -26,7 +26,7 @@ REPRESENTATIONS = 'data/tmp/smallrna/analysis/representations'
 
 
 def workspace(tmp_path, models=None, settings=None, files=INPUTS):
-    """A directory holding only a configuration, the models and the analysis's input files: no Snakefile, PEP or reads
+    """A directory holding only a configuration, the models and the analysis's input files: no Snakefile, sample table or reads
     (#656). A dry run reads none of the files' content."""
     for name in files:
         (tmp_path / name).parent.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,7 @@ def workspace(tmp_path, models=None, settings=None, files=INPUTS):
 def production_project(tmp_path, update=None):
     """The fixture as a project directory whose Snakefile includes the workflow."""
     shutil.copytree(ROOT / 'smallrna/.tests', tmp_path, dirs_exist_ok=True, ignore=shutil.ignore_patterns('.snakemake', '__pycache__'))
-    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                       f'include: {str(ROOT / "smallrna/smallrna.smk")!r}\n')
     settings = yaml.safe_load((tmp_path / 'config.yaml').read_text())
     if update:
@@ -94,11 +94,11 @@ def test_each_model_runs_the_engine_with_its_arguments_over_the_defaults(tmp_pat
 
 
 def test_the_analysis_plans_its_own_jobs_only(tmp_path):
-    """No production Snakefile, PEP or reads in the directory, and nothing but the analysis's jobs in the plan."""
+    """No production Snakefile, sample table or reads in the directory, and nothing but the analysis's jobs in the plan."""
     work = workspace(tmp_path, 'a:\n  ref_level: x\nb:\n  ref_level: y\n')
     code, output = snakemake(work, 'de_all')
     assert code == 0, output
-    assert not any((work / name).exists() for name in ('Snakefile', 'pep', 'data/raw'))
+    assert not any((work / name).exists() for name in ('Snakefile', 'samples.tsv', 'data/raw'))
     assert planned_jobs(output) == {'de_all': 1, 'smallrna_de': 2}
 
 

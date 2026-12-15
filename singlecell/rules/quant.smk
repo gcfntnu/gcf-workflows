@@ -169,7 +169,8 @@ SINGLECELL_LIBRARY_INFO = join(SINGLECELL_METADATA_DIR, 'library_info.tsv')
 
 rule singlecell_metadata_tables:
     input:
-        config = workflow.configfiles[0]
+        config = workflow.configfiles[0],
+        samples = 'samples.tsv'
     output:
         sample_info = SINGLECELL_SAMPLE_INFO,
         library_info = SINGLECELL_LIBRARY_INFO
@@ -181,14 +182,14 @@ rule singlecell_metadata_tables:
         'docker://' + config['docker']['default']
     shell:
         'python {params.script} '
-        '--configfile {input.config} '
+        '--configfile {input.config:q} --samples {input.samples:q} '
         '--sample-info {output.sample_info} '
         '--library-info {output.library_info} '
 
 
 if not config['quant']['aggregate'].get('skip', False):
     groupby = config['quant']['aggregate'].get('groupby', 'all_samples')
-    for sample_id, sample_meta in config['samples'].items():
+    for sample_id, sample_meta in SAMPLE_ROWS.items():
         if groupby == 'all_samples':
             AGGR_IDS['all_samples'].append(sample_id)
         elif groupby in sample_meta:
@@ -196,7 +197,7 @@ if not config['quant']['aggregate'].get('skip', False):
             AGGR_IDS[aggr_id].append(sample_id)
         else:
             raise ValueError(
-                f"Sample '{sample_id}' is missing groupby key '{groupby}' in config['samples']"
+                f"Sample '{sample_id}' is missing groupby key '{groupby}' in samples.tsv"
             )
 
     sample_order = {sample_id: i for i, sample_id in enumerate(SAMPLES)}

@@ -380,24 +380,24 @@ identifier.
 
 ### Parse transcriptome projects
 
-The input section (`wells` or `samples`) determines ownership; equality across sublibraries never
-establishes biological ownership.
+In project format 1, the pool IDs in `samples.tsv` must agree with the
+`samples` keys in `config.yaml`. The two tables below can have disjoint IDs.
 
-| Config source | Table | Key |
+| Source | Table | Key |
 | --- | --- | --- |
-| `wells` | `sample_info.tsv` | Biological `Sample_ID` |
-| `samples` | `library_info.tsv` | Technical `library_id` |
+| `config.yaml` → `wells` | `sample_info.tsv` | Biological `Sample_ID` |
+| Root `samples.tsv` | `library_info.tsv` | Technical `library_id` |
 
-Every supplied biological column, including custom fields and `Wells`, stays in the
-sample table. Every allowed library column, including custom metrics, concentrations,
-FASTQ paths, checksums and index-read fields, stays in the library table. Different
-concentrations across sublibraries are valid; equal concentrations are still library
-metadata. The historical library-row `Sample_ID` denotes the library key and is
-represented as `library_id`, never as a biological assignment.
+The root `Sample_ID` is the library key. Biological annotations and `Wells`
+stay in the biological table. Pool annotations, including custom metrics
+and concentrations, stay in the library table even if their values agree
+across pools. Optional `Flowcell_Name` and `Flowcell_ID` summarize known
+run and flowcell values in read-set order. They never determine library
+identity. Nested read sets, paths and checksums remain in the project YAML.
 
 `Sample_Group`, `Sample_Biosource` and `External_ID` are reserved for biological
 samples, coordinated with gcf-tools input validation. Populated values in manual
-Parse `samples` config are errors directing the author to `wells` / Cell Multiplexing.
+Parse pool rows are errors directing the author to `wells` / Cell Multiplexing.
 Empty template fields (missing, blank/whitespace, or exactly `NA`) are omitted from
 library metadata. Numeric zero and boolean false are populated values.
 
@@ -421,7 +421,7 @@ remain errors under the strict broadcast checks.
 
 Deliberate `.obs` exclusions remain case-insensitive: biological `Flowcell_ID`, `R1`,
 `R2`, `Wells`; library `Flowcell_Name`, `Flowcell_ID`, `Index1`, `Index2`, `R1`,
-`R1_md5sum`, `R2`, `R2_md5sum`. These fields remain in the delivered TSVs. Intermediate
+`R1_md5sum`, `R2`, `R2_md5sum`. These exclusions do not require those fields to be present. Intermediate
 `source_barcode` is also omitted from `.obs` after canonical barcode alignment.
 
 `singlecell_metadata_tables` writes the two tables under the quantification metadata
@@ -431,11 +431,11 @@ project QC delivery and archives. The common FASTQ-level `data/tmp/sample_info.t
 and its reporting role are separate. The tables add no TCR or 10x multiplexing
 analysis path.
 
-The `samples` and `wells` config sections are the interface shared with gcf-tools input validation.
+The shared gcf-tools reader validates the root table and raw read sets at DAG construction.
 
 ### Non-Parse compatibility
 
-Non-Parse `samples` rows are split using the technical field
+Non-Parse `samples.tsv` rows are split using the technical field
 list: `Flowcell_Name`, `Flowcell_ID`, `Index1`, `Index2`, `R1`, `R1_md5sum`, `R2`,
 `R2_md5sum`. Other columns remain sample metadata. A nonempty `libraries` mapping
 supplies the library table; an omitted or null `libraries` selects the one-library-per-sample

@@ -1,0 +1,5 @@
+Sample_ID	External_ID	Organism	Sample_Biosource	Sample_Group	Sample_Name	Project ID	KIT	Fragment_Length	Concentration	260/280	260/230
+GRPA_1	GRPA_1	Human	cell line B	GRPA	GRPA_1	GCF-0000-004	Lexogen Corall total RNA	200	105.5	2.11	1.71
+GRPB_2	GRPB_2	Human	cell line B	GRPB	GRPB_2	GCF-0000-004	Lexogen Corall total RNA	200	21.54	2.13	1.8
+GRPC_2	GRPC_2	Human	cell line A	GRPC	GRPC_2	GCF-0000-004	Lexogen Corall total RNA	200	31.74	2.14	1.72
+GRPD_2	GRPD_2	Human	cell line A	GRPD	GRPD_2	GCF-0000-004	Lexogen Corall total RNA	200	41.03	2.12	1.73

@@ -8,6 +8,8 @@ metagenome-seq Analysis Pipeline.
 
 """
 include:
+    '../project.smk'
+include:
     '../utils.py'
 
 extra_conf_fn = src_gcf('metagenome.config')
@@ -16,8 +18,6 @@ if os.path.exists(extra_conf_fn):
         c  = yaml.load(fh, Loader=Loader) or {}
         update_config2(config, c)
 
-if not 'SAMPLES' in locals():
-    SAMPLES = list(config.get('samples', {}).keys())
 
 
 include:

@@ -57,7 +57,7 @@ def test_level2_delivery_dag(tmp_path, method, kit, chemistry, preprocess):
         'libprepkit': kit,
         'machine': 'Synthetic sequencer', 'read_geometry': [100, 100] if parse else [28, 90],
         'ext_dir': 'data/ext', 'interim_dir': 'data/tmp', 'fastq_dir': 'data/raw/fastq',
-        'samples': {sample: {'R1': f'{sample}_R1.fastq.gz', 'R2': f'{sample}_R2.fastq.gz'}
+        'samples': {sample: {'read_sets': [{'reads': {role: {'path': f'{sample}_{role}.fastq.gz'} for role in ('R1', 'R2')}}]}
                     for sample in ['libA', 'libB']},
         'quant': {},
         'preprocessing': {'enabled': preprocess},
@@ -69,10 +69,9 @@ def test_level2_delivery_dag(tmp_path, method, kit, chemistry, preprocess):
             config['quant']['use_velo'] = False
     if parse:
         config['wells'] = {'bioA': {'Wells': 'A1'}, 'bioB': {'Wells': 'B1'}}
+    config['project_format'] = 1
+    (tmp_path / 'samples.tsv').write_text('Sample_ID\n' + '\n'.join(config['samples']) + '\n')
     (tmp_path / 'config.yaml').write_text(yaml.safe_dump(config))
-    (tmp_path / 'pep.yaml').write_text('pep_version: 2.0.0\nsample_table: samples.csv\n')
-    (tmp_path / 'samples.csv').write_text('sample_name,R1,R2,paired_end\n'
-        'libA,libA_R1.fastq.gz,libA_R2.fastq.gz,1\nlibB,libB_R1.fastq.gz,libB_R2.fastq.gz,1\n')
     fastqs = tmp_path / 'data/raw/fastq'
     fastqs.mkdir(parents=True)
     for sample in config['samples']:
@@ -104,7 +103,7 @@ assert config['quant']['cellranger']['chemistry'] == {chemistry!r}
 assert config['read_geometry'] == [28, 90]
 assert METHODS == ['cellranger']
 '''
-    (tmp_path / 'Snakefile').write_text('from pathlib import Path\npepfile: "pep.yaml"\nconfigfile: "config.yaml"\n'
+    (tmp_path / 'Snakefile').write_text('from pathlib import Path\nconfigfile: "config.yaml"\n'
         + f'include: {str(WORKFLOW)!r}\n' + assertions)
     env = os.environ.copy()
     env['PATH'] = str(Path(sys.executable).parent) + os.pathsep + env['PATH']

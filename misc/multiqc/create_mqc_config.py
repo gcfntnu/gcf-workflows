@@ -53,129 +53,13 @@ def str_read_geometry(read_geometry):
     return rg_str
 
 
-class DummyPep:
-    def __init__(self):
-        self.config = {}
-        self.samples = {}
-        self.sample_table = None
-
-        # flags
-        self.subsamples = False
-        self.multiple_flowcells = False
-        self.multiple_projects = False
-        self.single_cell = False
-
-    def _empty_col(self, col):
-        """Return True if a pandas Series is entirely empty / NA / ''."""
-        # col == '' will be False for non-string entries
-        return ((col == '') | col.isna()).all()
-
-    def set_sample_table(self):
-        samples = self.config.get("samples", {}) or {}
-        self.samples = samples
-
-        subsamples = False
-        multiple_flowcells = False
-        multiple_projects = False
-        single_cell = False
-
-        for sample_id, sample_conf in samples.items():
-            # Treat presence of I1 as single-cell (or adjust logic as needed)
-            if sample_conf.get("I1"):
-                single_cell = True
-
-            r1 = sample_conf.get("R1", "")
-            r2 = sample_conf.get("R2", "")
-            proj = sample_conf.get("Project_ID", "")
-            flow = sample_conf.get("Flowcell_ID", "")
-
-            # Any comma in R1/R2 means subsamples
-            if "," in r1 or "," in r2:
-                subsamples = True
-
-            # Multiple projects if project list has >1 unique entries
-            if "," in proj:
-                if len(set(proj.split(","))) > 1:
-                    multiple_projects = True
-
-            # Multiple flowcells if flowcell list has >1 unique entries
-            if "," in flow:
-                if len(set(flow.split(","))) > 1:
-                    multiple_flowcells = True
-
-        self.subsamples = subsamples
-        self.multiple_flowcells = multiple_flowcells
-        self.multiple_projects = multiple_projects
-        self.single_cell = single_cell
-
-    def from_configfile(self, fn):
-        with open(fn) as fh:
-            self.config = yaml.safe_load(fh)
-
-        self.set_sample_table()
-
-        # samples is a dict mapping Sample_ID -> dict of attributes
-        df = pd.DataFrame.from_dict(self.samples, orient="index")
-
-        # If the index is actually Sample_ID, keep that knowledge
-        if df.index.name is None:
-            df.index.name = "Sample_ID"
-
-        if self.subsamples:
-            drop_cols = [c for c in df.columns if c.endswith("_md5sum")]
-
-            # Flowcell columns
-            if "Flowcell_Name" in df.columns or "Flowcell_ID" in df.columns:
-                if self.multiple_flowcells:
-                    # Can't safely collapse; just drop these
-                    drop_cols.extend(
-                        [c for c in ("Flowcell_Name", "Flowcell_ID") if c in df.columns]
-                    )
-                else:
-                    # Collapse comma-separated flowcell entries to first element
-                    if "Flowcell_Name" in df.columns:
-                        df["Flowcell_Name"] = df["Flowcell_Name"].astype(str).str.split(",").str[0]
-                    if "Flowcell_ID" in df.columns:
-                        df["Flowcell_ID"] = df["Flowcell_ID"].astype(str).str.split(",").str[0]
-
-            # Project column
-            if "Project_ID" in df.columns:
-                if self.multiple_projects:
-                    drop_cols.append("Project_ID")
-                else:
-                    df["Project_ID"] = df["Project_ID"].astype(str).str.split(",").str[0]
-
-            df = df.drop(columns=drop_cols, errors="ignore")
-
-        # Normalize to have a 'sample_name' column
-        if "Sample_ID" in df.columns:
-            # Sample_ID was in columns (unlikely with orient="index", but safe)
-            df = df.set_index("Sample_ID")
-        else:
-            # Use index as Sample_ID
-            df = df.copy()
-            df.index.name = "Sample_ID"
-
-        df = df.reset_index().rename(columns={"Sample_ID": "sample_name"})
-        self.sample_table = df
-        return self
-
 def create_mqc_config(args):
-    pep_path = args.pep.name
-    if os.path.basename(pep_path) == "pep_config.yaml":
-        import peppy
-        pep = peppy.Project(pep_path)
-    else:
-        pep = DummyPep().from_configfile(pep_path)
-    
+    project = yaml.safe_load(args.project_config)
     mqc_conf = yaml.load(args.config_template, Loader=yaml.Loader)
-    project_id = pep.config.get('Project_ID', args.project_id)
-    if isinstance(project_id, str):
-        title = project_id
-    else:
-        title = ",".join(map(str, project_id))
+    project_id = project.get('project_id', args.project_id)
+    title = project_id[0] if isinstance(project_id, list) else project_id
     mqc_conf['title'] = title
-    rg = pep.config.get("read_geometry", args.read_geometry)
+    rg = project.get("read_geometry", args.read_geometry)
     # normalize to list of ints/strings
     if isinstance(rg, str):
         # e.g. "151,151" → ["151","151"]
@@ -191,14 +75,16 @@ def create_mqc_config(args):
 
     # ommit {'Contact E-mail': contact},
     report_header = [
-        {'Sequencing Platform': pep.config.get('machine', args.machine)},
+        {'Sequencing Platform': project.get('machine', args.machine)},
         {'Read Geometry': str_read_geometry(rg)},
-        {'Organism': pep.config.get('organism', args.organism).replace('_', ' ').title()},
-        {'Lib prep kit': pep.config.get('libprepkit', args.libkit)},
-        {'Workflow': pep.config.get('workflow', args.workflow)}
+        {'Organism': project.get('organism', args.organism).replace('_', ' ').title()},
+        {'Lib prep kit': project.get('libprepkit', args.libkit)},
+        {'Workflow': project.get('workflow', args.workflow)}
     ]
-    if getattr(args, 'blockers', None):
-        report_header.insert(4, {'Small RNA blockers': args.blockers})
+    blockers = project.get('blockers')
+    displayed = (', '.join(blockers) or 'none') if isinstance(blockers, list) else getattr(args, 'blockers', None)
+    if displayed:
+        report_header.insert(4, {'Small RNA blockers': displayed})
 
     mqc_conf['report_header_info'] = report_header
 
@@ -237,7 +123,7 @@ def create_mqc_config(args):
     s_df = s_df.drop(drop, axis=1)
 
     s_df = s_df.replace('', pd.NA)
-    desc = pep.config.get('descriptors', {})
+    desc = project.get('descriptors', {})
     na_vals = ['nan', 'NAN', 'na', 'NA', 'n/a', 'N/A', 'None', 'none', '<na>', '<NA>']
     for col in s_df.columns:
         if col != 'External_ID' and desc.get(col, {}).get('dtype') == 'numerical':
@@ -331,7 +217,7 @@ if __name__ == '__main__':
     parser.add_argument("--repo-dir",  help="Path to git repo of workflow.", required=True)
     parser.add_argument("--header-template",  help="Path to multiqc header template.", type=argparse.FileType('r'), required=True)
     parser.add_argument("--config-template",  help="Path to multiqc config template.", type=argparse.FileType('r'), required=True)
-    parser.add_argument("--pep",  help="Path to peppy project (can also be config.yaml)", type=argparse.FileType('r'), required=True)
+    parser.add_argument("--project-config", help="Path to the project config.yaml", type=argparse.FileType('r'), required=True)
 
     args = parser.parse_args()
 

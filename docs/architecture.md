@@ -8,13 +8,13 @@ Paths are relative to the repository root.
 
 | Path | Contents |
 | --- | --- |
-| `utils.py` | Included first by every workflow: path resolution, configuration merging, interim directories, shared helpers (`src_gcf`, `update_config2`, `get_raw_fastq`) |
+| `utils.py` | Included after `project.smk` in raw workflows: path resolution, configuration merging, interim directories, shared helpers (`src_gcf`, `update_config2`, `get_raw_fastq`) |
 | `common.smk`, `common/` | Shared rules: FASTQ merging (`fastq.smk`), fastp, FastQC, Kraken2 screening on subsampled reads, FastQ Screen, the `sample_info` rule; helper scripts |
 | `postprocess.smk` | Shared reporting: `multiqc_config` and `multiqc_report` |
 | `<workflow>/` | One directory per workflow: entry point `<workflow>.smk`, optional `<workflow>.config`, `rules/`, `.tests/` |
 | `gcfdb/` | Reference getters (`*.db`), index and format conversion rules (`indexes.smk`, `convert.smk`), checksums and tables |
 | `misc/multiqc/` | MultiQC report configuration per workflow and `create_mqc_config.py` |
-| `scripts/` | Shared scripts: sample-info creation from the PEP (deprecated, #610), AnnData helpers |
+| `scripts/` | Shared scripts: annotation projection from `samples.tsv`, AnnData helpers |
 | `main.config`, `libprep.config`, `docker.config`, `demultiplexing.config` | Shared configuration ([configuration.md](configuration.md)) |
 | `schemas/config.yaml` | Minimal schema, not used for validation ([configuration.md](configuration.md#validation)) |
 | `test-all.sh`, `.tests/`, `<workflow>/.tests/`, `.github/workflows/` | Checks ([Tests](#area-map)) |
@@ -25,9 +25,9 @@ Paths are relative to the repository root.
 
 ### Convention
 
-A generated project `Snakefile` loads `config.yaml` and the PEP, then includes `src/gcf-workflows/<workflow>/<workflow>.smk`. Entry points follow this order:
+A generated project `Snakefile` loads `config.yaml`, then includes `src/gcf-workflows/<workflow>/<workflow>.smk`. Entry points follow this order:
 
-1. `../utils.py`: path resolution, merges, interim directories ([configuration.md](configuration.md#workflow-loading-utilspy-and-entry-points))
+1. `../project.smk` validates the root table and read sets, then `../utils.py`: path resolution, merges, interim directories ([configuration.md](configuration.md#workflow-loading-utilspy-and-entry-points))
 2. the workflow's own `<workflow>.config`, fill missing
 3. `../common.smk`: reference getters (`gcfdb/ensembl.db`, `indexes.smk`, `convert.smk`) and the shared FASTQ rules
 4. the workflow's stage rules, `rules/<stage>.smk`
@@ -95,7 +95,7 @@ Only `BFQ_INTERIM` and `sample_info.tsv` are delivered; see the [README outputs]
 ### Reporting
 
 - **`bfq_all`** collects `BFQ_ALL`, the list of delivery products. The workflow's `rules/bfq.smk` and the files it includes append to it.
-- **`multiqc_config`** renders `BFQ_INTERIM/.multiqc_config.yaml`. It uses `misc/multiqc/multiqc_config-<workflow>.yaml`, the PEP and `sample_info.tsv`, and records the workflow's Git branch and commit ([misc/multiqc/README.md](../misc/multiqc/README.md)).
+- **`multiqc_config`** renders `BFQ_INTERIM/.multiqc_config.yaml`. It uses `misc/multiqc/multiqc_config-<workflow>.yaml`, `config.yaml` and `sample_info.tsv`, and records the workflow's Git branch and commit ([misc/multiqc/README.md](../misc/multiqc/README.md)).
 - **`multiqc_report`** takes `BFQ_ALL` and that configuration. It runs MultiQC with the modules from `multiqc.<workflow>.modules` over `BFQ_INTERIM` (its `logs/` and `figs/` subdirectories when present), and writes `BFQ_INTERIM/multiqc_<project>.html`.
 
 ### Shared Kraken2 screening

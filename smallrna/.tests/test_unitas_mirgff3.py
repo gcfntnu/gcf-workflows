@@ -401,7 +401,7 @@ def test_an_edit_of_the_class_maps_reader_reruns_unitas_ncrna(tmp_path):
     repo, project = tmp_path / 'repo', tmp_path / 'project'
     shutil.copytree(ROOT, repo, ignore=shutil.ignore_patterns('.git', '.dev', '.snakemake', '__pycache__', '.pytest_cache'))
     dry_run(project, 'unitas')
-    (project / 'Snakefile').write_text('configfile: "config.yaml"\npepfile: "pep/pep_config.yaml"\n'
+    (project / 'Snakefile').write_text('configfile: "config.yaml"\n'
                                        f'include: {str(repo / "smallrna/smallrna.smk")!r}\n')
     returncode, plan = dry_run(project, 'unitas', target=H5MU)
     assert returncode == 0, plan

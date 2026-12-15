@@ -1,3 +1,4 @@
+project_format: 1
 project_id: &id001
 - GCF-0000-002
 organism: metagenome
@@ -22,57 +23,27 @@ descriptors:
     subtype: organism
     description: organism name (genus_species)
     placement: 6
-  Flowcell_ID:
-    display_name: Flowcell ID
-    description: flowcell id tag
-    dtype: categorical
-    placement: 36
-    subtype: constant
-  Project_ID:
-    display_name: GCF Project ID
-    dtype: string
-    subtype: gcf_number
-    description: GCF project ID. (GCF-year-number)
-    placement: 4
-  Flowcell_Name:
-    display_name: Flowcell Name
-    description: flowcell folder name
-    dtype: string
-    subtype: no_conversion
-    placement: 35
-  R1:
-    display_name: Read 1
-    dtype: path
-    description: ' read 1 fastq filename'
-    placement: 1000
   Sample_ID:
     display_name: Sample ID
     dtype: string
     subtype: no_conversion
     description: unique sample id
     placement: 0
-  R2:
-    display_name: Read 2
-    dtype: path
-    description: read 2 fastq filename
-    placement: 1001
 samples:
   Bact:
-    Sample_ID: Bact
-    Project_ID: GCF-0000-002
-    Organism: pteropus_vampyrus
-    Flowcell_Name: 000102_M000001_0002_000000000-SYN02
-    Flowcell_ID: 000000000-SYN02
-    R1: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R1.fastq.gz
-    R2: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R2.fastq.gz
+    read_sets:
+    - reads:
+        R1:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R1.fastq.gz
+        R2:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Bact_R2.fastq.gz
   Yeast:
-    Sample_ID: Yeast
-    Project_ID: GCF-0000-002
-    Organism: saccharomyces_cerevisiae
-    Flowcell_Name: 000102_M000001_0002_000000000-SYN02
-    Flowcell_ID: 000000000-SYN02
-    R1: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R1.fastq.gz
-    R2: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R2.fastq.gz
+    read_sets:
+    - reads:
+        R1:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R1.fastq.gz
+        R2:
+          path: 000102_M000001_0002_000000000-SYN02/GCF-0000-002/Yeast_R2.fastq.gz
 db:
   reference_db: langmead
 workflow: metagenome
