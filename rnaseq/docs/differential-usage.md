@@ -70,7 +70,8 @@ with at least two transcripts left.
 
 `usage_change` is the method's own measure, and the record names it: for the diffSplice methods the transcript's log2
 fold change minus its gene's, for `saturn` the log odds ratio of the transcript's share. The shares in the figures are
-each transcript's counts over its effective length, as a share of its gene's (TPM's within a gene).
+each transcript's counts over its effective length, as a share of its gene's (TPM's within a gene), over all the gene's
+transcripts in the object; the share of those not tested is drawn in grey.
 
 ## On simulated reads
 

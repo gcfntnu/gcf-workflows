@@ -44,7 +44,7 @@ counts <- input$counts
 ids <- input$sheet$Sample_ID
 genes <- as.character(input$var$gene_id)  # var's rows are the counts' rows
 if (length(genes) != nrow(counts) || anyNA(genes)) fail(args$object, ": mod['transcript'].var has no gene_id for every transcript")
-list2env(model_design(args, input$sheet), environment())  # data, keep, excluded, roles, condition, design, term_of, contrasts, contrast_names
+invisible(list2env(model_design(args, input$sheet), environment()))  # data, keep, excluded, roles, condition, design, term_of, contrasts, contrast_names
 od <- if (draws) salmon_overdispersion(args$quant, data$Sample_ID, counts, keep)
 
 # --- the method ----------------------------------------------------------------------------------------------------------
@@ -73,8 +73,8 @@ for (path in c(args$transcripts, args$genes, args$figures, args$record)) dir.cre
 if (unname(tools::md5sum(args$object)) != object_md5) fail(args$object, ': changed while the analysis ran; nothing written')
 write.table(transcripts, args$transcripts, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
 if (draws) write.table(genes_table, args$genes, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
-scaled <- counts[tested, keep, drop = FALSE] / input$length[tested, keep, drop = FALSE]  # shares as TPM's within a gene
-share <- scaled / pmax(rowsum(scaled, gene_of[tested])[gene_of[tested], , drop = FALSE], .Machine$double.eps)
+scaled <- counts[, keep, drop = FALSE] / input$length[, keep, drop = FALSE]  # shares as TPM's within a gene, of all its transcripts
+share <- scaled[tested, , drop = FALSE] / pmax(rowsum(scaled, genes)[gene_of[tested], , drop = FALSE], .Machine$double.eps)
 by_level <- order(condition)
 pdf(args$figures, width = 9, height = 7)
 for (name in contrast_names) {
@@ -85,7 +85,8 @@ for (name in contrast_names) {
   par(mfrow = c(2, 3), mar = c(6, 4, 3, 1))
   for (g in top) {
     s <- share[gene_of[rownames(share)] == g, by_level, drop = FALSE]
-    barplot(s, col = hcl.colors(nrow(s), 'Set 2'), las = 2, cex.names = 0.7, ylab = 'share of the gene', main = g, border = NA,
+    s <- rbind(s, 'not tested' = pmax(1 - colSums(s), 0))  # the gene's transcripts the filter left out
+    barplot(s, col = c(hcl.colors(nrow(s) - 1, 'Set 2'), 'grey85'), las = 2, cex.names = 0.7, ylab = 'share of the gene', main = g, border = NA,
             legend.text = rownames(s), args.legend = list(x = 'topright', cex = 0.6, bg = 'white'))
     mtext(paste(levels(condition), collapse = ' | '), side = 1, line = 5, cex = 0.6)
   }
@@ -106,7 +107,7 @@ record <- list(model = args$name, arguments = args[setdiff(names(args), IO)],
                genes = list(tested = length(unique(gene_of[tested])), significant = if (draws) per_contrast(genes_table)),
                method = fit$record,
                testing = list(transcripts = 'the tested transcripts of one contrast', genes = if (draws) 'the tested genes of one contrast', adjust = args$adjust, alpha = alpha),
-               figures = sprintf("shares of each gene's transcripts per sample from counts / effective length (as TPM); the %d top genes per contrast by %s", TOP,
+               figures = sprintf("shares of each gene's transcripts per sample from counts / effective length (as TPM), of all its transcripts in the object (those not tested in grey); the %d top genes per contrast by %s", TOP,
                                  if (draws) "the gene-level p-value" else "their transcripts' smallest p-value"),
                engine = lapply(as.list(engine), function(p) list(path = p, md5 = unname(tools::md5sum(p)))),
                versions = c(list(R = R.version.string), sapply(fit$packages, function(p) as.character(packageVersion(p)), simplify = FALSE)))

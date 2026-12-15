@@ -47,7 +47,7 @@ sheet <- input$sheet
 ids <- sheet$Sample_ID
 
 # --- samples, design and contrasts (model_frame.R) ------------------------------------------------------------------------
-list2env(model_design(args, sheet), environment())  # data, keep, excluded, roles, condition, design, term_of, contrasts, contrast_names
+invisible(list2env(model_design(args, sheet), environment()))  # data, keep, excluded, roles, condition, design, term_of, contrasts, contrast_names
 
 # --- transcript level: the overdispersion of Salmon's draws in the model's own folders <quant>/<Sample_ID> ---------------
 overdispersion <- source_of_draws <- NULL
