@@ -14,7 +14,7 @@ dtu_fit <- function(counts, overdispersion, genes, design, contrasts, block = NU
   E <- matrix(log2((Y + 0.5) / (others + 0.5)), nrow(Y), dimnames = dimnames(Y))
   info <- log2(Y * others / N + 0.5)  # the binomial information N p (1 - p)
   fit <- limma::eBayes(limma::contrasts.fit(limma::lmFit(E, design), contrasts), trend = rowMeans(info, na.rm = TRUE))
-  simes <- function(p) { p <- sort(p); min(length(p) * p / seq_along(p)) }
+  simes <- function(p) { p <- sort(p); if (length(p)) min(length(p) * p / seq_along(p)) else NA_real_ }  # NA: nothing estimable in the gene
   list(filtered = rownames(counts)[filtered], packages = c('limma', 'edgeR'),
        transcripts = lapply(setNames(nm = colnames(contrasts)), function(name)
          data.frame(transcript_id = rownames(E), usage_change = fit$coefficients[, name], statistic = fit$t[, name], pvalue = fit$p.value[, name])),

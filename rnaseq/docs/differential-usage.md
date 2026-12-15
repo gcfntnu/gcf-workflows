@@ -58,7 +58,8 @@ with at least two transcripts left.
   over all its transcripts in the object (not only the tested ones), fitted by `lmFit` without weights, with `eBayes`'s
   prior trended on the mean binomial information. A gene's p-value is Simes' over its tested transcripts (no statistic).
   It reads the object only. Unlike small RNA, a sample where the gene has no reads gives no observation rather than log
-  odds 0, so a gene switched off in one condition is not read as a change in usage.
+  odds 0, so a gene switched off in one condition is not read as a change in usage. A gene without reads in every
+  sample of a condition is not tested in the contrasts that need that condition; its rows have empty p-values.
 > **Warning: prefer `edger-diffsplice` or `saturn`.** On simulated reads `limma-diffsplice` called more false transcripts
 > and genes than its adjusted p-values allow, also between replicates of one condition ([below](#on-simulated-reads)).
 > A model with `limma-diffsplice` still runs; its log and record carry this warning.
