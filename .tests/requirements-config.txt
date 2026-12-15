@@ -1,2 +1,2 @@
 # Shared selection and project format 1 reader, pinned to the matching producer.
-gcf-tools @ https://github.com/gcfntnu/gcf-tools/archive/0359326360c064be6e09123d97591db77581e547.zip
+gcf-tools @ https://github.com/gcfntnu/gcf-tools/archive/1981ba74bafe9a57b134c9e5fb275b2889cde78c.zip
