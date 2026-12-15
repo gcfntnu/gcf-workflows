@@ -78,8 +78,8 @@ with at least two transcripts left.
 | `dtu.log` | the engine's messages |
 
 `usage_change` is the method's own measure, and the record names it: for the diffSplice methods the transcript's log2
-fold change minus its gene's, for `saturn` the log odds ratio of the transcript's share, for `limma-logodds` the
-log2 odds ratio of the transcript against the rest of its gene. The shares in the figures are
+fold change minus its gene's, for `limma-logodds` the log2 odds ratio of the transcript against the rest of its gene,
+for `saturn` the log odds ratio of the transcript's share in natural log (`se` is on the same scale). The shares in the figures are
 each transcript's counts over its effective length, as a share of its gene's (TPM's within a gene), over all the gene's
 transcripts in the object; the share of those not tested is drawn in grey.
 

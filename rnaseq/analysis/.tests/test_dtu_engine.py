@@ -22,6 +22,7 @@ RSCRIPT = {'limma-diffsplice': 'DE_RSCRIPT', 'edger-diffsplice': 'DE_RSCRIPT', '
 METHODS = [pytest.param(m, marks=pytest.mark.skipif(not os.environ.get(v), reason=v + ': an Rscript in its image')) for m, v in RSCRIPT.items()]
 DIFFSPLICE = [p for p in METHODS if p.values[0] != 'saturn']
 GENES, SWITCH, WHOLE = 300, range(0, 20), range(20, 40)  # three transcripts per gene; switches: B swaps the shares of the first two; whole: B four-fold, shares kept
+TRIPLED = range(GENES - 20, GENES - 10)  # the first transcript three-fold in B, the others unchanged
 
 
 def gene(i):
@@ -34,6 +35,7 @@ def build(root, n_genes=GENES):
     mu = rng.gamma(2, 300, (n_genes, 1, 1)) * share[:, :, None] * np.ones((1, 1, 12))
     mu[list(SWITCH), 0, 6:], mu[list(SWITCH), 1, 6:] = mu[list(SWITCH), 1, 6:], mu[list(SWITCH), 0, 6:].copy()
     mu[list(WHOLE), :, 6:] *= 4
+    mu[-20:-10, 0, 6:] *= 3  # TRIPLED
     mu[-10:] = 0.05  # filtered out
     mu = mu.reshape(3 * n_genes, 12)
     counts = rng.negative_binomial(20, 20 / (20 + mu)).astype(float)
@@ -73,11 +75,15 @@ def test_each_method_calls_the_switches_and_not_a_gene_whose_total_changes(metho
     assert (t.gene_id == t.transcript_id.map(lambda x: gene(int(x[1:])))).all()
     switches = {'T{:04d}'.format(3 * g + k) for g in SWITCH for k in (0, 1)}
     whole = {'T{:04d}'.format(3 * g + k) for g in WHOLE for k in range(3)}
-    called = set(t.transcript_id[t.significant])
+    tripled = {gene(3 * i) for i in TRIPLED}
+    called = set(t.transcript_id[t.significant & ~t.gene_id.isin(tripled)])
     # at about 5% of 40 calls: satuRn calls two false here, one of them in a whole-gene change; the diffSplice methods none
     assert len(called & switches) >= len(switches) - 2 and len(called & whole) <= 1 and len(called - switches) <= 2, (sorted(called - switches), sorted(switches - called))
     up = t.set_index('transcript_id').loc[['T{:04d}'.format(3 * g + 1) for g in SWITCH], 'usage_change']
     assert (up > 0).all()  # the second transcript gains share in B
+    # three-fold against the rest of its gene, as a fold change and as an odds ratio: 1.58 in log2, 1.10 in satuRn's natural log
+    change = t.set_index('transcript_id').loc[['T{:04d}'.format(3 * g) for g in TRIPLED], 'usage_change'].median()
+    assert change == pytest.approx(np.log(3) if method == 'saturn' else np.log2(3), abs=0.2)
     record = json.loads((out / 'record.json').read_text())
     assert record['method']['name'] == method and record['contrasts'] == ['B - A'] and record['transcripts']['in_object'] == 3 * GENES
     assert record['transcripts']['left_out_by_filter'] >= 30 and record['transcripts']['tested'] == len(t) and record['genes']['tested'] == t.gene_id.nunique()
@@ -88,7 +94,7 @@ def test_each_method_calls_the_switches_and_not_a_gene_whose_total_changes(metho
     else:
         g = pd.read_csv(out / 'genes.tsv', sep='\t', keep_default_na=False, na_values=[''])
         assert list(g.columns) == ['contrast', 'gene_id', 'statistic', 'pvalue', 'padj', 'significant']
-        called = set(g.gene_id[g.significant])
+        called = set(g.gene_id[g.significant]) - tripled
         assert {gene(3 * i) for i in SWITCH} <= called and not called & {gene(3 * i) for i in WHOLE} and len(called) <= len(SWITCH) + 2, sorted(called)
 
 

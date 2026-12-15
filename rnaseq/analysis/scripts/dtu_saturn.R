@@ -26,6 +26,6 @@ dtu_fit <- function(counts, overdispersion, genes, design, contrasts, block = NU
   })
   list(filtered = rownames(counts)[filtered], packages = c('satuRn', 'edgeR'), transcripts = transcripts, genes = NULL,
        record = list(name = 'saturn', steps = 'filterByExpr on the counts as stored, genes with at least two transcripts, fitDTU, testDTU',
-                     usage_change = "log odds ratio of the transcript's share of its gene (satuRn's estimates)", statistic = 't',
+                     usage_change = "log odds ratio (natural log) of the transcript's share of its gene (satuRn's estimates)", statistic = 't',
                      pvalue = as.list(ifelse(empirical, 'empirical (empirical_pval)', 'regular (pval): fewer than 500 tested transcripts'))))
 }
