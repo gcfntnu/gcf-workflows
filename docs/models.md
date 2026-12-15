@@ -4,7 +4,7 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 This is a convenience for recurring analyses, not a framework for research code. It describes the current
-implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
+implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) and [differential transcript usage](../rnaseq/docs/differential-usage.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
 Models drive independent analyses: work on the files the workflow's rules write in the project folder (the route's object
