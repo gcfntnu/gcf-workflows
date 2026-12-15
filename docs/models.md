@@ -4,7 +4,7 @@ One set of flat keys for statistical models, shared by the workflows, so that a 
 rnaseq and later workflows (#548).
 
 This is a convenience for recurring analyses, not a framework for research code. It describes the current
-implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
+implementation: small-RNA differential expression and rnaseq's gene- and transcript-level [differential expression](../rnaseq/docs/differential-expression.md) and [differential transcript usage](../rnaseq/docs/differential-usage.md) (rnaseq's SARTools rules are deprecated and no longer run, below); its direction, including literal formulas with the engine's native semantics, is in the
 [downstream analysis architecture](analysis-architecture.md#model-specification-for-recurring-analyses).
 
 Models drive independent analyses: work on the files the workflow's rules write in the project folder (the route's object
@@ -90,7 +90,7 @@ paired:
 - **Simple models can be written before the run starts.**
   Their analysis still runs as its own call after production.
 - **rnaseq**'s SARTools rules are deprecated and no longer run (their files are kept in the tree); rnaseq's models are
-  read by the entry files `rnaseq/analysis/de.smk` and `explore.smk`, with these keys.
+  read by the entry files `rnaseq/analysis/de.smk`, `explore.smk` and `dtu.smk`, with these keys.
   microbiome's `models:` is a different, older format, and is not covered here.
 
 ## Keys
@@ -114,6 +114,7 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `type` | what a model tests, in the workflow's own words; smallrna: `mirna` (default), `isomir`, `usage` |
 | `composition` | for a test of usage (how a feature's reads divide over its parts): which division; smallrna: `isomir` or `canonical`, required for `type: usage` and refused otherwise |
 | `method` | `limma-voom`, `edger-qlf` or `deseq2`. smallrna accepts `limma-voom` only: its `mirna` and `isomir` models fit it, `usage` models pass the same check and fit log odds with `lmFit`. rnaseq fits all three, one rule each |
+| `dtu_method` | differential transcript usage (rnaseq): `edger-diffsplice` (default), `limma-diffsplice` or `saturn`; a key of its own, since a model shared with DE keeps DE's `method` |
 | `normalization` | `tmm`, `tmmwsp`, `rle`, `upperquartile`, `libsize`, `none` |
 | `filter` | `filterByExpr`, `counts` (with `min_count` and `min_samples`), `none` |
 | `alpha` | the significance level for adjusted p-values |
@@ -123,6 +124,10 @@ A workflow's engine documents which keys it supports, and stops on any other.
 | `top` | exploratory analysis: how many of the most variable features the figures use (default 500) |
 
 rnaseq's exploratory analysis also explores one set named `all`, every sample by `Sample_Group`, so no model may be named `all`.
+
+rnaseq's three entries share `models:`, and each leaves out the keys only the others read: `method`, `feature` and `lfc`
+(DE), `transform` and `top` (exploration), `dtu_method` (differential transcript usage). Any other key reaches each
+engine, which stops on one it does not support.
 
 - **Role words, not tool words.**
   A key says what a variable is for, and the method decides how to use it.
