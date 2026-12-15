@@ -18,7 +18,7 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from test_de_engine import ROOT, SAMPLES, rnaseq_mudata, write_salmon_folders  # noqa: E402
 
 ENGINE = ROOT / 'rnaseq/analysis/scripts/dtu.R'
-RSCRIPT = {'limma-diffsplice': 'DE_RSCRIPT', 'edger-diffsplice': 'DE_RSCRIPT', 'saturn': 'SATURN_RSCRIPT'}
+RSCRIPT = {'limma-diffsplice': 'DE_RSCRIPT', 'edger-diffsplice': 'DE_RSCRIPT', 'saturn': 'SATURN_RSCRIPT', 'limma-logodds': 'DE_RSCRIPT'}
 METHODS = [pytest.param(m, marks=pytest.mark.skipif(not os.environ.get(v), reason=v + ': an Rscript in its image')) for m, v in RSCRIPT.items()]
 DIFFSPLICE = [p for p in METHODS if p.values[0] != 'saturn']
 GENES, SWITCH, WHOLE = 300, range(0, 20), range(20, 40)  # three transcripts per gene; switches: B swaps the shares of the first two; whole: B four-fold, shares kept
@@ -58,8 +58,8 @@ def engine(method, root, out, *model, quant='salmon'):
     out.mkdir(parents=True, exist_ok=True)
     args = ['--name=m', '--object={}'.format(root / 'salmon.h5mu'), '--transcripts={}'.format(out / 'transcripts.tsv'), '--figures={}'.format(out / 'usage.pdf'),
             '--record={}'.format(out / 'record.json'), '--dtu_method=' + method, '--alpha=0.05', '--adjust=BH', '--condition=Sample_Group', '--ref_level=A']
-    if method != 'saturn':
-        args += ['--quant={}'.format(root / quant), '--genes={}'.format(out / 'genes.tsv')]
+    args += ['--quant={}'.format(root / quant)] if method.endswith('diffsplice') else []
+    args += ['--genes={}'.format(out / 'genes.tsv')] if method != 'saturn' else []
     result = subprocess.run([os.environ[RSCRIPT[method]], str(ENGINE)] + args + list(model), capture_output=True, text=True, timeout=600)
     return result.returncode, result.stderr, out
 
@@ -81,7 +81,7 @@ def test_each_method_calls_the_switches_and_not_a_gene_whose_total_changes(metho
     record = json.loads((out / 'record.json').read_text())
     assert record['method']['name'] == method and record['contrasts'] == ['B - A'] and record['transcripts']['in_object'] == 3 * GENES
     assert record['transcripts']['left_out_by_filter'] >= 30 and record['transcripts']['tested'] == len(t) and record['genes']['tested'] == t.gene_id.nunique()
-    assert (record['input']['draws'] is None) == (method == 'saturn') and (out / 'usage.pdf').stat().st_size > 0
+    assert (record['input']['draws'] is None) == (method in ('saturn', 'limma-logodds')) and (out / 'usage.pdf').stat().st_size > 0
     assert ('use edger-diffsplice or saturn' in record['method'].get('warning', '')) == ('dtu.R: warning: limma-diffsplice' in err) == (method == 'limma-diffsplice'), err
     if method == 'saturn':
         assert not (out / 'genes.tsv').exists() and record['method']['pvalue'] == {'B - A': 'empirical (empirical_pval)'}

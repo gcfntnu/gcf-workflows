@@ -14,8 +14,9 @@ DTU_HERE = str(workflow.current_basedir)
 DTU_DEFAULTS = join(DTU_HERE, 'dtu.defaults.yaml')
 DTU_SCRIPT = join(DTU_HERE, 'scripts', 'dtu.R')
 DTU_IO = ['name', 'object', 'quant', 'transcripts', 'genes', 'figures', 'record']
-# method: (its file, its image key in docker.config, whether it divides by the draws' overdispersion and tests genes)
-DTU_METHODS = {'edger-diffsplice': ('dtu_edger.R', 'r-analysis', True), 'limma-diffsplice': ('dtu_limma.R', 'r-analysis', True), 'saturn': ('dtu_saturn.R', 'saturn', False)}
+# method: (its file, its image key in docker.config, whether it divides by the draws' overdispersion, whether it tests genes)
+DTU_METHODS = {'edger-diffsplice': ('dtu_edger.R', 'r-analysis', True, True), 'limma-diffsplice': ('dtu_limma.R', 'r-analysis', True, True),
+               'saturn': ('dtu_saturn.R', 'saturn', False, False), 'limma-logodds': ('dtu_logodds.R', 'r-analysis', False, True)}
 DTU_SKIP = ('method', 'feature', 'lfc', 'transform', 'top')  # de.smk's and explore.smk's keys in the shared models:
 
 
@@ -49,23 +50,24 @@ def dtu_input(method):
 
 
 def dtu_args(method):
-    """The Salmon folders and the gene table for a method that reads the draws, then the model over the defaults without the
+    """The Salmon folders for a method that reads the draws, the gene table for one that tests genes, then the model over the defaults without the
     other entries' keys. A function per method: the shell string of a rule made in a loop sees the loop's last method
     when the job runs."""
     def args(wildcards):
-        draws = ['--quant=' + analysis_quant('dtu', DTU_OBJECT), '--genes=' + join(DTU_DIR, wildcards.model, method, 'genes.tsv')] if DTU_METHODS[method][2] else []
-        return draws + model_args(wildcards.model, DTU_DEFAULTS, reserved=DTU_IO, skip=DTU_SKIP)
+        draws = ['--quant=' + analysis_quant('dtu', DTU_OBJECT)] if DTU_METHODS[method][2] else []
+        genes = ['--genes=' + join(DTU_DIR, wildcards.model, method, 'genes.tsv')] if DTU_METHODS[method][3] else []
+        return draws + genes + model_args(wildcards.model, DTU_DEFAULTS, reserved=DTU_IO, skip=DTU_SKIP)
     return args
 
 
-for dtu_name, (dtu_file, dtu_key, dtu_draws) in DTU_METHODS.items():
+for dtu_name, (dtu_file, dtu_key, dtu_draws, dtu_genes) in DTU_METHODS.items():
     rule:
         name: 'rnaseq_dtu_' + dtu_name.replace('-', '_')
         input:
             unpack(dtu_input(dtu_name))
         output:
             transcripts = join(DTU_DIR, '{model}', dtu_name, 'transcripts.tsv'),
-            **({'genes': join(DTU_DIR, '{model}', dtu_name, 'genes.tsv')} if dtu_draws else {}),
+            **({'genes': join(DTU_DIR, '{model}', dtu_name, 'genes.tsv')} if dtu_genes else {}),
             figures = join(DTU_DIR, '{model}', dtu_name, 'usage.pdf'),
             record = join(DTU_DIR, '{model}', dtu_name, 'record.json')
         params:
@@ -92,7 +94,7 @@ def dtu_models(wildcards):
     if not models:  # a call without the configuration would otherwise do nothing, silently
         raise ValueError('dtu_all: no models; give them in models: or in the file models_file: names (in a project: --configfile config.yaml)')
     return [join(DTU_DIR, name, m, f) for name in models for m in [dtu_method(name)]
-            for f in ['transcripts.tsv', 'usage.pdf', 'record.json'] + (['genes.tsv'] if DTU_METHODS[m][2] else [])]
+            for f in ['transcripts.tsv', 'usage.pdf', 'record.json'] + (['genes.tsv'] if DTU_METHODS[m][3] else [])]
 
 
 rule dtu_all:

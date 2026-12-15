@@ -12,7 +12,7 @@ suppressPackageStartupMessages(library(jsonlite))
 IO <- c('name', 'object', 'quant', 'transcripts', 'genes', 'figures', 'record')
 MODEL <- c('dtu_method', 'condition', 'ref_level', 'contrasts', 'covariates', 'continuous', 'batch', 'pairs', 'block', 'formula', 'subset', 'exclude', 'alpha', 'adjust')
 REQUIRED <- c('name', 'object', 'transcripts', 'figures', 'record', 'dtu_method', 'condition', 'ref_level', 'alpha', 'adjust')
-METHODS <- c('limma-diffsplice' = 'dtu_limma.R', 'edger-diffsplice' = 'dtu_edger.R', saturn = 'dtu_saturn.R')
+METHODS <- c('limma-diffsplice' = 'dtu_limma.R', 'edger-diffsplice' = 'dtu_edger.R', saturn = 'dtu_saturn.R', 'limma-logodds' = 'dtu_logodds.R')
 ADJUST <- c('BH', 'BY', 'holm', 'hochberg', 'hommel', 'bonferroni', 'none')
 TOP <- 6  # genes per contrast whose transcript shares are drawn
 
@@ -21,9 +21,10 @@ here <- dirname(normalizePath(sub('^--file=', '', grep('^--file=', commandArgs(F
 source(file.path(here, '..', '..', '..', 'common', 'scripts', 'engine_args.R'))
 args <- read_args(c(IO, MODEL), REQUIRED)
 if (!args$dtu_method %in% names(METHODS)) fail('--dtu_method=', args$dtu_method, ' must be one of ', paste(names(METHODS), collapse = ', '))
-draws <- args$dtu_method != 'saturn'  # the diffSplice methods divide by the draws' overdispersion and test genes too
+draws <- args$dtu_method %in% c('limma-diffsplice', 'edger-diffsplice')  # they divide by the draws' overdispersion
+gene_test <- args$dtu_method != 'saturn'
 if (draws != !is.null(args$quant)) fail(if (draws) '--quant (the Salmon folders) is required' else '--quant is read', ' by limma-diffsplice and edger-diffsplice')
-if (draws != !is.null(args$genes)) fail(if (draws) '--genes is required' else '--genes is written', ' by limma-diffsplice and edger-diffsplice (saturn has no gene-level test)')
+if (gene_test != !is.null(args$genes)) fail(if (gene_test) '--genes is required' else '--genes is written', ' by every method but saturn (it has no gene-level test)')
 if (!args$adjust %in% ADJUST) fail('--adjust=', args$adjust, ' must be one of ', paste(ADJUST, collapse = ', '))
 alpha <- suppressWarnings(as.numeric(args$alpha))
 if (!isTRUE(alpha > 0 && alpha < 1)) fail('--alpha=', args$alpha, ' must be a number between 0 and 1')
@@ -64,7 +65,7 @@ table_of <- function(tables, id) do.call(rbind, lapply(contrast_names, function(
   data.frame(contrast = name, t[first], significant = !is.na(t$padj) & t$padj < alpha, t[setdiff(names(t), first)], check.names = FALSE, row.names = NULL)
 }))
 transcripts <- table_of(fit$transcripts, 'transcript_id')
-genes_table <- if (draws) table_of(fit$genes, 'gene_id')
+genes_table <- if (gene_test) table_of(fit$genes, 'gene_id')
 tested <- unique(transcripts$transcript_id)
 single <- setdiff(fit$filtered, tested)
 
@@ -72,7 +73,7 @@ single <- setdiff(fit$filtered, tested)
 for (path in c(args$transcripts, args$genes, args$figures, args$record)) dir.create(dirname(path), recursive = TRUE, showWarnings = FALSE)
 if (unname(tools::md5sum(args$object)) != object_md5) fail(args$object, ': changed while the analysis ran; nothing written')
 write.table(transcripts, args$transcripts, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
-if (draws) write.table(genes_table, args$genes, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
+if (gene_test) write.table(genes_table, args$genes, sep = '\t', quote = FALSE, row.names = FALSE, na = '')
 scaled <- counts[, keep, drop = FALSE] / input$length[, keep, drop = FALSE]  # shares as TPM's within a gene, of all its transcripts
 share <- scaled[tested, , drop = FALSE] / pmax(rowsum(scaled, genes)[gene_of[tested], , drop = FALSE], .Machine$double.eps)
 by_level <- order(condition)
@@ -81,7 +82,7 @@ for (name in contrast_names) {
   t <- transcripts[transcripts$contrast == name, ]
   plot(t$usage_change, -log10(t$pvalue), pch = 20, col = ifelse(t$significant, 'firebrick', 'grey50'), xlab = 'change in usage (record: usage_change)',
        ylab = '-log10 p-value', main = sprintf('%s (%s): %d of %d transcripts at %s adjusted p < %s', name, args$dtu_method, sum(t$significant), nrow(t), args$adjust, alpha))
-  top <- if (draws) head(genes_table$gene_id[genes_table$contrast == name], TOP) else head(unique(t$gene_id), TOP)
+  top <- if (gene_test) head(genes_table$gene_id[genes_table$contrast == name], TOP) else head(unique(t$gene_id), TOP)
   par(mfrow = c(2, 3), mar = c(6, 4, 3, 1))
   for (g in top) {
     s <- share[gene_of[rownames(share)] == g, by_level, drop = FALSE]
@@ -104,11 +105,11 @@ record <- list(model = args$name, arguments = args[setdiff(names(args), IO)],
                contrasts = I(contrast_names),
                transcripts = list(in_object = nrow(counts), left_out_by_filter = nrow(counts) - length(fit$filtered), left_out_single_in_gene = length(single),
                                   tested = length(tested), significant = per_contrast(transcripts)),
-               genes = list(tested = length(unique(gene_of[tested])), significant = if (draws) per_contrast(genes_table)),
+               genes = list(tested = length(unique(gene_of[tested])), significant = if (gene_test) per_contrast(genes_table)),
                method = fit$record,
-               testing = list(transcripts = 'the tested transcripts of one contrast', genes = if (draws) 'the tested genes of one contrast', adjust = args$adjust, alpha = alpha),
+               testing = list(transcripts = 'the tested transcripts of one contrast', genes = if (gene_test) 'the tested genes of one contrast', adjust = args$adjust, alpha = alpha),
                figures = sprintf("shares of each gene's transcripts per sample from counts / effective length (as TPM), of all its transcripts in the object (those not tested in grey); the %d top genes per contrast by %s", TOP,
-                                 if (draws) "the gene-level p-value" else "their transcripts' smallest p-value"),
+                                 if (gene_test) "the gene-level p-value" else "their transcripts' smallest p-value"),
                engine = lapply(as.list(engine), function(p) list(path = p, md5 = unname(tools::md5sum(p)))),
                versions = c(list(R = R.version.string), sapply(fit$packages, function(p) as.character(packageVersion(p)), simplify = FALSE)))
 writeLines(toJSON(record, auto_unbox = TRUE, pretty = TRUE, digits = NA, null = 'null'), args$record)
