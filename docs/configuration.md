@@ -92,7 +92,7 @@ Loading happens in this order:
 | 3 | `organism` is normalized: lowercased, spaces replaced by `_`, `N/A` when missing. `PE` is set from the number of `read_geometry` values. The sections `db`, `quant`, `filter`, `analysis`, `qc`, `bfq`, `samples` and `protocol` are created empty if missing. | — |
 | 4 | A defaults mapping is loaded from [main.config](../main.config). | — |
 | 5 | If `GCF_SECRET` names a file, that YAML is merged into the defaults. | Overwrite (into the defaults) |
-| 6 | The shared gcf-tools selector resolves `libprepkit` against `libprep.config` and the read geometry, and its entry is merged into the defaults. Recorded selection diagnostics are checked when present (see below). A missing kit without diagnostics still logs a warning. | Overwrite (into the defaults) |
+| 6 | The shared gcf-tools selector resolves `libprepkit` against `libprep.config` and the read geometry, and its entry is merged into the defaults. Recorded selection diagnostics are checked when present (see below). A missing kit without diagnostics still logs a warning; the project then runs with its own settings and the MultiQC report header shows `Lib prep kit: none`. The singlecell and microbiome workflows require a kit and stop at load without one. | Overwrite (into the defaults) |
 | 7 | The defaults are merged into the project configuration. | **Fill missing** |
 | 8 | If `delta_readlen` is set, each value is added to the matching `read_geometry` value. | — |
 | 9 | `workflow` defaults to `default` if missing. The per-stage interim directories are derived from it ([architecture.md](architecture.md#interim-directories)). | — |
@@ -283,6 +283,7 @@ There is no complete schema validation of the configuration.
   - gcf-tools validates SampleSheets, submission forms and kit selection at initialization.
   - `utils.py` rejects unknown kits, read-geometry conflicts and inconsistent selection diagnostics with a nonzero exit status.
   - singlecell validates `quant.assay` and the TCR settings (`singlecell/rules/immune_config.py`).
+  - singlecell and microbiome require `libprepkit`; metagenome requires it when `db.primers` enables primer demultiplexing. Each stops at load with a message naming `libprepkit`.
   - smallrna runs rat only on Ensembl 113 (mRatBN7.2) and stops at load otherwise; `db.ensembl.release` is one value for all organisms, so a rat smallrna project sets `113` in its configuration, as does its rnaseq run when the project needs one rat reference in both ([smallrna guide](../smallrna/README.md#key-configuration), #588).
   - gcf-bfq validates `demultiplexing.config`.
   - Missing keys used by rules fail at parse time or when the rule runs, with a Python `KeyError`.

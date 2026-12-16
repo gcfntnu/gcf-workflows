@@ -197,6 +197,27 @@ class ConfigurationTests(unittest.TestCase):
                 output = self.load_fixture('rnaseq', {'libprepkit': name, 'read_geometry': [75, 150]}, success=False)
                 self.assertIn(message, output)
 
+    def test_rnaseq_without_a_kit_uses_project_settings_and_reports_none(self):
+        config, output = self.load_fixture('rnaseq', {
+            'libprepkit': None, 'read_orientation': 'reverse',
+            'adapter': 'AGATCGGAAGAGCACACGTCTGAACTCCAGTCA',
+        })
+        self.assertIsNone(config['libprepkit'])
+        self.assertIn('rule k2_screen:', output)
+        self.assertIn('k2_subsample_R1', output)
+        self.assertNotIn('k2_subsample_R2', output)
+        self.assertIn('--libkit "none"', output)
+
+    def test_workflows_that_need_a_kit_say_so(self):
+        for workflow in ('singlecell', 'microbiome'):
+            with self.subTest(workflow=workflow):
+                output = self.load_fixture(workflow, {'libprepkit': None}, success=False)
+                self.assertIn('libprepkit: the {} workflow needs a library preparation kit'.format(workflow), output)
+
+    def test_metagenome_primer_demultiplexing_needs_a_kit(self):
+        output = self.load_fixture('metagenome', {'libprepkit': None, 'db': {'primers': {'V4': 'AAAA-BBBB'}}}, success=False)
+        self.assertIn('libprepkit: the metagenome primer demultiplexing step needs a library preparation kit', output)
+
     def test_project_workflow_is_independent_of_recorded_kit_default(self):
         kit = 'WGS Custom'
         reads = [151, 151]

@@ -7,6 +7,7 @@ values. Text metadata, including `External_ID`, retains leading zeros and is not
 inferred as numeric or missing. Empty metadata cells are omitted or displayed blank.
 
 The YAML file passed to `--project-config` supplies report headers and column descriptors.
+When the project has no `libprepkit`, the report header records `Lib prep kit: none`.
 Columns explicitly described with `dtype: numerical` use numeric values rounded to
 two decimal places; missing-value tokens in those columns display blank, while
 annotations such as `<1` remain intact. `Sample_ID` and `External_ID` always remain

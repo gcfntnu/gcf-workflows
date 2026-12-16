@@ -49,7 +49,7 @@ rule k2_subsample_R2:
         'bash {params.script:q} {input.R2:q} {output:q}'
 
 
-if config['libprepkit'].startswith("10X Genomics"):
+if (config.get('libprepkit') or '').startswith("10X Genomics"):
     FASTQ = rules.k2_subsample_R2.output
 else:
     FASTQ = rules.k2_subsample_R1.output

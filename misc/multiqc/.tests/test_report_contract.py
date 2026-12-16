@@ -121,6 +121,14 @@ class ReportContractTests(unittest.TestCase):
                          ["parse", "custom_content"])
         self.assertNotEqual(contract["config_image"], contract["report_image"])
 
+    def test_missing_project_kit_is_reported_as_none(self):
+        _, _, output = self.dry_run(overrides={"libprepkit": None}, prepared_config=False)
+        commands = [shlex.split(line.removeprefix("Shell command: python ")) for line in output.splitlines()
+                    if line.startswith("Shell command: python ")]
+        self.assertEqual(len(commands), 1, output)
+        command = commands[0]
+        self.assertEqual(command[command.index("--libkit") + 1], "none")
+
     def test_report_requires_config_generated_from_curated_metadata(self):
         _, _, output = self.dry_run(prepared_config=False)
         commands = [shlex.split(line.removeprefix("Shell command: ")) for line in output.splitlines()

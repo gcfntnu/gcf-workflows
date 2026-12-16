@@ -18,6 +18,8 @@ if os.path.exists(extra_conf_fn):
         c  = yaml.load(fh, Loader=Loader) or {}
         update_config2(config, c)
 
+if not config.get('libprepkit'):
+    raise ValueError('libprepkit: the microbiome workflow needs a library preparation kit; set libprepkit in the project configuration')
 
 
 include:
