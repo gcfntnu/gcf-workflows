@@ -20,7 +20,10 @@ if os.path.exists(extra_conf_fn):
     with open(extra_conf_fn) as fh:
         c  = yaml.load(fh, Loader=Loader) or {}
         update_config2(config, c)
-    
+
+if not config.get('libprepkit'):
+    raise ValueError('libprepkit: the singlecell workflow needs a library preparation kit; set libprepkit in the project configuration')
+
 # Validate assay routing before loading WT-specific rules or resolving their targets.
 include:
     'rules/immune_config.py'

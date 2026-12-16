@@ -21,7 +21,7 @@ rule multiqc_config:
         project_id = PROJECT_ID,
         machine = config['machine'],
         read_geometry = ','.join([str(x) for x in _original_read_geometry]),
-        libprep = config['libprepkit'],
+        libprep = config.get('libprepkit') or 'none',
         blockers = '--blockers "{}" '.format(', '.join(config['blockers']) or 'none') if isinstance(config.get('blockers'), list) else '',
         repo_dir = src_gcf(os.path.dirname('main.config')),
     container:

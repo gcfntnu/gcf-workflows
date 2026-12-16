@@ -125,6 +125,7 @@ class GitRevisionTests(unittest.TestCase):
                     self.assertEqual(report["title"], "GCF-TEST")
                     self.assertIn(self.expected(ref), report["intro_text"])
                     self.assertEqual(report["custom_data"]["general_statistics"]["data"]["S1"]["External_ID"], "Example")
+                    self.assertIn({"Lib prep kit": "none"}, report["report_header_info"])
 
 
 class SampleMetadataTests(unittest.TestCase):
@@ -140,7 +141,7 @@ class SampleMetadataTests(unittest.TestCase):
         version.start()
         self.addCleanup(version.stop)
 
-    def generate(self, project, contents, descriptors=None, **extra):
+    def generate(self, project, contents, descriptors=None, libkit="default", **extra):
         config = yaml.safe_load(project.read_text())
         config["descriptors"] = descriptors or {}
         project.write_text(yaml.safe_dump(config))
@@ -150,7 +151,7 @@ class SampleMetadataTests(unittest.TestCase):
             args = SimpleNamespace(
                 project_config=stream, sample_info=info, config_template=io.StringIO("extra_fn_clean_exts: []\n"),
                 header_template=io.StringIO("Project {pname}"), project_id="GCF-TEST", read_geometry=[75, 75],
-                machine="Synthetic", organism="N/A", libkit="default", workflow="default", repo_dir=self.work, **extra,
+                machine="Synthetic", organism="N/A", libkit=libkit, workflow="default", repo_dir=self.work, **extra,
             )
             # Verify the serialized configuration consumed by MultiQC, including key types.
             return yaml.safe_load(yaml.safe_dump(MQC.create_mqc_config(args)))
@@ -169,6 +170,13 @@ class SampleMetadataTests(unittest.TestCase):
             {"Organism": "Mus Musculus"}, {"Lib prep kit": "Synthetic kit"},
             {"Small RNA blockers": "A, B"}, {"Workflow": "smallrna"},
         ])
+
+    def test_project_without_a_kit_reports_none(self):
+        for project in ({}, {"libprepkit": None}, {"libprepkit": ""}):
+            self.config.write_text(yaml.safe_dump(project))
+            with self.subTest(project=project):
+                report = self.generate(self.config, "Sample_ID\nS1\n", libkit="none")
+                self.assertIn({"Lib prep kit": "none"}, report["report_header_info"])
 
     def test_fastqc_uses_declared_project_geometry(self):
         for geometry, single in (([75], True), ("151,151", False)):

@@ -78,7 +78,7 @@ def create_mqc_config(args):
         {'Sequencing Platform': project.get('machine', args.machine)},
         {'Read Geometry': str_read_geometry(rg)},
         {'Organism': project.get('organism', args.organism).replace('_', ' ').title()},
-        {'Lib prep kit': project.get('libprepkit', args.libkit)},
+        {'Lib prep kit': project.get('libprepkit') or args.libkit or 'none'},
         {'Workflow': project.get('workflow', args.workflow)}
     ]
     blockers = project.get('blockers')
@@ -209,7 +209,7 @@ if __name__ == '__main__':
     parser.add_argument("-o", "--output", default=".multiqc_config.yaml", help="Output config file", type=argparse.FileType('w'), required=True)
     parser.add_argument("-S", "--sample-info", type=argparse.FileType('r'), help="Sample info in tsv format", required=True)
     parser.add_argument("--organism",  help="Organism (if applicable to all samples). Overrides value from samplesheet.", default='N/A')
-    parser.add_argument("--libkit",  help="Library preparation kit name. (if applicable for all samples). Overrides value from samplesheet.", default='default')
+    parser.add_argument("--libkit",  help="Library preparation kit name (if applicable for all samples). Overrides value from samplesheet; none when the project has no kit.", default='none')
     parser.add_argument("--workflow",  help="Snakemake workflow.", default='default')    
     parser.add_argument("--blockers", help="Small RNA blockers used in library preparation (NEXTflex v4), or none; omitted for kits without them.", default=None)
     parser.add_argument("--machine",  help="Sequencer model.", default='')
